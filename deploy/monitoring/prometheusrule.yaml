@@ -1,0 +1,59 @@
+# The limits are starting values: adjust them to your traffic.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: moneystack-api
+  namespace: moneystack-api
+spec:
+  groups:
+    - name: moneystack-api
+      rules:
+        - alert: ResourceServerDown
+          expr: absent(up{namespace="moneystack-api", container="moneystack-api"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: No server can be read by Prometheus
+        - alert: ResourceServerCannotDecide
+          expr: sum by (problem) (rate(requests_refused_total{namespace="moneystack-api", error="Unavailable"}[5m])) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Requests are refused, because this cannot be reached: {{ $labels.problem }}"
+        - alert: ResourceServerInternalErrors
+          expr: sum(rate(requests_refused_total{namespace="moneystack-api", error="Internal"}[5m])) > 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: Requests fail because of a mistake in the server. The logs have the cause
+        - alert: ResourceServerBusy
+          expr: sum by (error) (rate(requests_refused_total{namespace="moneystack-api", error=~"Busy|TookTooLong"}[5m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: There are more requests than the servers can answer
+        - alert: ResourceServerSigningKeysOld
+          expr: time() - signing_keys_loaded_timestamp_seconds{namespace="moneystack-api"} > 900
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "The signing keys were not loaded for 15 minutes. After an hour every request is refused"
+        - alert: ResourceServerProofsReused
+          expr: sum(rate(requests_refused_total{namespace="moneystack-api", problem="AlreadyUsed"}[5m])) > 0.1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: DPoP proofs are sent twice. A client has a mistake, or somebody copied them
+        - alert: ResourceServerRestarts
+          expr: changes(process_start_time_seconds{namespace="moneystack-api"}[10m]) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: A server was started again

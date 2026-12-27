@@ -1,0 +1,17 @@
+# Brings the tables up to date. Run it before each new version of the API, which does not start without them:
+#
+#   kubectl delete job moneystack-api-migrations -n moneystack-api --ignore-not-found
+#   kubectl apply -k deploy/migrations
+#   kubectl wait -n moneystack-api --for=condition=complete --timeout=5m job/moneystack-api-migrations
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moneystack-api
+resources:
+  - job.yaml
+  - networkpolicy.yaml
+components:
+  - ../image
+configMapGenerator:
+  - name: moneystack-api-migrations
+    files:
+      - afterMigrate.sql
