@@ -1,0 +1,16 @@
+# New major versions of the actions, and new base images for the Dockerfile. It does not read build.sbt: the libraries
+# are updated by hand, and only the scan of the image (see the README) finds known vulnerabilities in them
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # A new major or minor version of Ubuntu or Java is our own decision. New digests still come
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
