@@ -22,7 +22,7 @@ If the keys, the authorization server or the database cannot be reached, request
 |---|---|---|---|
 | `/me` | Who the token is for | `profile:read` | The user's |
 | `/portfolio/...` | Accounts, trades, holdings, performance, goals, loans, net worth | `portfolio:read`, `portfolio:write` | The user's |
-| `/budget/...` | Wallets, transactions, budgets, schedules, insights | `budget:read`, `budget:write` | The user's, and wallets that others share with them, to read |
+| `/budget/...` | Wallets, transactions, budgets, schedules, insights | `budget:read`, `budget:write` | The user's, and wallets of others that they accepted, to read |
 | `/accountant/...` | Ledger, invoices, bills, bank rules, stock, reports | `accounting:read`, `accounting:write` | The company's, for its accountants |
 
 - `GET` needs the `read` scope and every other method the `write` scope.
@@ -39,7 +39,21 @@ If the keys, the authorization server or the database cannot be reached, request
 - Nothing that was posted to the ledger can be changed or deleted, also not by the server's database
   user. A mistake is corrected with a reversal.
 - A body has at most 64 KB, also a CSV file. Numbers must be below 100,000,000,000,000 and dates from
-  1900 to 2200 (`InputLimits`).
+  1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.tree`).
+- Sharing a wallet only invites the other user. Nothing changes for them before they accept:
+
+  | Request | Who | What it does |
+  |---|---|---|
+  | `POST /budget/wallets/{id}/shares` | The owner | Invites a user |
+  | `GET /budget/invitations` | The other user | Lists the invitations |
+  | `POST /budget/invitations/{id}/accept` | The other user | Accepts the wallet with this id |
+  | `DELETE /budget/wallets/{id}/shares/{user}` | Either of them | Takes back, declines or ends it |
+- `POST /budget/schedules/process` records at most 100 payments, so call it again until `recorded` is
+  0. `asOf` can be at most a year ahead.
+- In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
+  import removes it.
+- Anyone with `portfolio:write` can add an asset, and all users see it and share it. The first one to
+  add a symbol decides its name and currency.
 - With `PROOF_STORE=memory` there is no database, so only `/me` is there.
 
 ## Adding a route
