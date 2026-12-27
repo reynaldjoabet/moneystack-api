@@ -15,6 +15,7 @@ import moneystack.repository.portfolio.{
   MarketRepository,
   PlanRepository
 }
+import com.augustnagro.magnum.DbTx
 import Checks.*
 
 /**
@@ -256,22 +257,19 @@ final class PortfolioService(
     )
 
   /**
-    * Replays the account with `change` applied, so an edit can't leave a later sale unbacked.
+    * Writes a change of the account's activities, after replaying the account with `change`
+    * applied, so an edit can't leave a later sale unbacked.
     */
-  private def checkReplay(
+  private def replayed[A](
       owner: Subject,
       account: InvestmentAccountId,
       change: List[Activity] => List[Activity]
-  ): IO[PortfolioError, Unit] =
-    load(owner, Some(List(account)), CurrencyCode.USD).flatMap { (scope, ctx) =>
-      // Validation is about quantities, not values, so missing FX rates must not block it.
-      from(
-        Engine.replay(
-          account,
-          change(scope.activities.getOrElse(account, Nil)),
-          ctx.copy(fx = FxTable.unity)
-        )
-      ).unit
+  )(write: DbTx ?=> A): IO[PortfolioError, A] =
+    load(owner, Some(List(account)), CurrencyCode.USD).flatMap { (_, ctx) =>
+      activityRepo.change(account)(current =>
+        // Validation is about quantities, not values, so missing FX rates must not block it.
+        Engine.replay(account, change(current), ctx.copy(fx = FxTable.unity)).map(_ => ())
+      )(write)
     }
 
   def addActivity(owner: Subject, b: NewActivity): IO[PortfolioError, Activity] =
@@ -279,8 +277,7 @@ final class PortfolioService(
       id  <- uuid
       now <- Clock.instant
       a   <- build(owner, ActivityId.assume(id), b, now)
-      _   <- checkReplay(owner, a.accountId, _ :+ a)
-      out <- activityRepo.insert(a)
+      out <- replayed(owner, a.accountId, _ :+ a)(ActivityRepository.insert(a))
     } yield out
 
   def updateActivity(owner: Subject, id: ActivityId, b: NewActivity): IO[PortfolioError, Activity] =
@@ -292,16 +289,18 @@ final class PortfolioService(
              a.accountId == existing.accountId,
              PortfolioError.InvalidActivity("an activity can't move between accounts")
            )
-      _       <- checkReplay(owner, a.accountId, _.map(x => if (x.id == id) a else x))
-      written <- activityRepo.replace(a)
-      out     <- found(written, PortfolioError.ActivityNotFound(id))
+      written <- replayed(owner, a.accountId, _.map(x => if (x.id == id) a else x))(
+                   ActivityRepository.replace(a)
+                 )
+      out <- found(written, PortfolioError.ActivityNotFound(id))
     } yield out
 
   def deleteActivity(owner: Subject, id: ActivityId): IO[PortfolioError, Unit] =
     for {
       existing <- findActivity(owner, id)
-      _        <- checkReplay(owner, existing.accountId, _.filterNot(_.id == id))
-      _        <- activityRepo.delete(id, existing.accountId)
+      _        <- replayed(owner, existing.accountId, _.filterNot(_.id == id))(
+             ActivityRepository.delete(id, existing.accountId)
+           )
     } yield ()
 
   private def findActivity(owner: Subject, id: ActivityId): IO[PortfolioError, Activity] =
@@ -375,8 +374,15 @@ final class PortfolioService(
       _ <- ZIO.foreachDiscard(fresh)(a =>
              from(Engine.validate(a, catalogue.map(x => x.id -> x).toMap))
            )
-      _        <- checkReplay(owner, account, _ ++ fresh).unless(dryRun)
-      inserted <- if (dryRun) ZIO.succeed(fresh) else activityRepo.insertImported(fresh)
+      inserted <-
+        if (dryRun) ZIO.succeed(fresh)
+        else
+          // Another import may have added some of them since
+          replayed(
+            owner,
+            account,
+            now => now ++ fresh.filterNot(r => now.exists(_.importKey == r.importKey))
+          )(ActivityRepository.insertImported(fresh))
     } yield ImportReport(
       parsed.rows.size,
       inserted.size,

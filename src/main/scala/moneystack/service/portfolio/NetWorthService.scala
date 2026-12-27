@@ -160,25 +160,21 @@ final class NetWorthService(
              !b.date.isBefore(l.startDate),
              PortfolioError.InvalidInput("the payment is before the loan starts")
            )
-      ss  <- balanceSheet.statements(owner)
-      ps  <- balanceSheet.payments(owner)
-      owed = Amortization.owedBefore(
-               l,
-               ss.filter(_.liabilityId == id),
-               b.date,
-               ps.filter(_.liabilityId == id)
-             )
-      parts <- found(
-                 Amortization.split(l, owed, b.amount, b.principal, b.interest, b.fees),
+      pid <- uuid
+      now <- Clock.instant
+      p   <- balanceSheet.addPayment(id) { (statements, payments) =>
+             val owed = Amortization.owedBefore(l, statements, b.date, payments)
+             Amortization
+               .split(l, owed, b.amount, b.principal, b.interest, b.fees)
+               .map((principal, interest, fees) =>
+                 LoanPayment(LoanPaymentId.assume(pid), id, b.date, principal, interest, fees, now)
+               )
+               .toRight(
                  PortfolioError.InvalidInput(
                    s"principal, interest and fees must not be negative, add up to the amount, and pay at most the $owed owed"
                  )
                )
-      pid <- uuid
-      now <- Clock.instant
-      p   <- balanceSheet.addPayment(
-             LoanPayment(LoanPaymentId.assume(pid), id, b.date, parts._1, parts._2, parts._3, now)
-           )
+           }
     } yield p
 
   def deletePayment(

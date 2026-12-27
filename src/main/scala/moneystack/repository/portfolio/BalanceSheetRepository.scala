@@ -112,13 +112,33 @@ final class BalanceSheetRepository(database: CommonDatabase) {
     "id, liability_id, payment_date, principal, interest, fees, created_at"
   )
 
-  def addPayment(p: LoanPayment): UIO[LoanPayment] =
-    database.run(
-      sql"INSERT INTO portfolio.loan_payments ($PaymentCols) VALUES ($p) RETURNING $PaymentCols"
-        .returning[LoanPayment]
+  /**
+    * Records what `payment` makes of the loan's statements and payments that are there now. Of two
+    * payments at the same moment, the second one waits and then sees the first, so together they
+    * can't pay more than is owed.
+    */
+  def addPayment(loan: LiabilityId)(
+      payment: (List[LiabilityStatement], List[LoanPayment]) => Either[PortfolioError, LoanPayment]
+  ): IO[PortfolioError, LoanPayment] =
+    database.runOrRollback {
+      val _ = sql"SELECT id FROM portfolio.liabilities WHERE id = $loan FOR NO KEY UPDATE"
+        .query[LiabilityId]
         .run()
-        .head
-    )
+      val statements =
+        sql"""SELECT liability_id, statement_date, balance FROM portfolio.liability_statements
+              WHERE liability_id = $loan ORDER BY statement_date""".query[LiabilityStatement].run()
+      val payments =
+        sql"""SELECT $PaymentCols FROM portfolio.loan_payments
+              WHERE liability_id = $loan ORDER BY payment_date, created_at"""
+          .query[LoanPayment]
+          .run()
+      payment(statements.toList, payments.toList).map(p =>
+        sql"INSERT INTO portfolio.loan_payments ($PaymentCols) VALUES ($p) RETURNING $PaymentCols"
+          .returning[LoanPayment]
+          .run()
+          .head
+      )
+    }
 
   /**
     * The payments of all of `owner`'s loans, oldest first.

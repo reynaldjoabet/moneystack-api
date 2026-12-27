@@ -12,64 +12,76 @@ import com.augustnagro.magnum.*
   */
 final class ActivityRepository(database: CommonDatabase) {
 
+  /**
+    * Changes the activities of `account` with `write`, if `check` allows it for those that are
+    * there now. Of two changes at the same moment, the second one waits and then sees the first:
+    * otherwise two sales could each find enough shares for itself, and not for both.
+    */
+  def change[A](account: InvestmentAccountId)(
+      check: List[Activity] => Either[PortfolioError, Unit]
+  )(write: DbTx ?=> A): IO[PortfolioError, A] =
+    database.runOrRollback {
+      val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $account FOR NO KEY UPDATE"
+        .query[InvestmentAccountId]
+        .run()
+      check(ActivityRepository.of(List(account))).map(_ => write)
+    }
+
+  def forAccounts(ids: List[InvestmentAccountId]): UIO[List[Activity]] =
+    if (ids.isEmpty) ZIO.succeed(Nil)
+    else
+      database.run(ActivityRepository.of(ids))
+
+}
+
+object ActivityRepository {
+
   private val Cols = SqlLiteral(
     """id, account_id, asset_id, kind, activity_date, quantity, unit_price, amount, fee, currency, external,
        counter_account_id, note, import_key, created_at"""
   )
 
-  def insert(a: Activity): UIO[Activity] =
-    database.run(
-      sql"INSERT INTO portfolio.activities ($Cols) VALUES ($a) RETURNING $Cols"
-        .returning[Activity]
-        .run()
-        .head
-    )
+  private def of(accounts: List[InvestmentAccountId])(using DbCon): List[Activity] =
+    sql"SELECT $Cols FROM portfolio.activities WHERE account_id = ANY($accounts) ORDER BY activity_date, created_at, id"
+      .query[Activity]
+      .run()
+      .toList
+
+  // For `change`
+
+  def insert(a: Activity)(using DbTx): Activity =
+    sql"INSERT INTO portfolio.activities ($Cols) VALUES ($a) RETURNING $Cols"
+      .returning[Activity]
+      .run()
+      .head
 
   /**
-    * Inserts the rows whose `(account, import key)` is new, in one batch and one transaction, and
-    * answers those inserted. Their ids are new, so reading them back by id finds exactly the
-    * inserted ones.
+    * Inserts the rows whose `(account, import key)` is new, in one batch, and answers those
+    * inserted. Their ids are new, so reading them back by id finds exactly the inserted ones.
     */
-  def insertImported(as: List[Activity]): UIO[List[Activity]] =
-    if (as.isEmpty) ZIO.succeed(Nil)
-    else
-      database.runInTransaction {
-        val _ = batchUpdate(as)(a => sql"""INSERT INTO portfolio.activities ($Cols) VALUES ($a)
-                ON CONFLICT (account_id, import_key) DO NOTHING""".update)
-        val ids = as.map(_.id)
-        sql"SELECT $Cols FROM portfolio.activities WHERE id = ANY($ids) ORDER BY activity_date, created_at, id"
-          .query[Activity]
-          .run()
-          .toList
-      }
-
-  def replace(a: Activity): UIO[Option[Activity]] =
-    database.run(
-      sql"""UPDATE portfolio.activities SET ($Cols) = ($a)
-            WHERE id = ${a.id} AND account_id = ${a.accountId} RETURNING $Cols"""
-        .returning[Activity]
+  def insertImported(as: List[Activity])(using DbTx): List[Activity] =
+    if (as.isEmpty) Nil
+    else {
+      val _ = batchUpdate(as)(a => sql"""INSERT INTO portfolio.activities ($Cols) VALUES ($a)
+              ON CONFLICT (account_id, import_key) DO NOTHING""".update)
+      val ids = as.map(_.id)
+      sql"SELECT $Cols FROM portfolio.activities WHERE id = ANY($ids) ORDER BY activity_date, created_at, id"
+        .query[Activity]
         .run()
-        .headOption
-    )
+        .toList
+    }
 
-  def delete(id: ActivityId, account: InvestmentAccountId): UIO[Boolean] =
-    database.run(
-      sql"DELETE FROM portfolio.activities WHERE id = $id AND account_id = $account".update
-        .run() > 0
-    )
+  def replace(a: Activity)(using DbTx): Option[Activity] =
+    sql"""UPDATE portfolio.activities SET ($Cols) = ($a)
+          WHERE id = ${a.id} AND account_id = ${a.accountId} RETURNING $Cols"""
+      .returning[Activity]
+      .run()
+      .headOption
 
-  def forAccounts(ids: List[InvestmentAccountId]): UIO[List[Activity]] =
-    if (ids.isEmpty) ZIO.succeed(Nil)
-    else
-      database.run(
-        sql"SELECT $Cols FROM portfolio.activities WHERE account_id = ANY($ids) ORDER BY activity_date, created_at, id"
-          .query[Activity]
-          .run()
-          .toList
-      )
+  def delete(id: ActivityId, account: InvestmentAccountId)(using DbTx): Boolean =
+    sql"DELETE FROM portfolio.activities WHERE id = $id AND account_id = $account".update
+      .run() > 0
 
-}
-
-object ActivityRepository {
   val layer: URLayer[CommonDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]
+
 }
