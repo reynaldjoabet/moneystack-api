@@ -1,0 +1,39 @@
+package moneystack.http.profile
+
+import zio.http.{handler, Body, Header, MediaType, Method, Request, Response, Routes}
+import zio.json.*
+
+import moneystack.http.middleware.AuthMiddleware
+import moneystack.http.ApiRoutes
+import moneystack.model.{Scope, ScopeToken}
+import moneystack.model.profile.Profile
+import moneystack.model.token.AccessTokenClaims
+
+/**
+  * An example of a protected resource. Put your own in a folder next to this one, such as
+  * `http/accounts`.
+  */
+final class ProfileRoutes(authMiddleware: AuthMiddleware) {
+
+  val routes: ApiRoutes = authMiddleware.protect(ProfileRoutes.ReadScope)(
+    Routes(
+      Method.GET / "me" -> handler { (_: Request) =>
+        zio.ZIO.serviceWith[AccessTokenClaims](claims =>
+          Response(
+            body = Body.fromString(
+              Profile(claims.sub, claims.clientId, claims.scope).toJson
+            )
+          ).addHeader(Header.ContentType(MediaType.application.json))
+        )
+      }
+    )
+  )
+
+}
+
+object ProfileRoutes {
+
+  val ReadScopeToken: ScopeToken = ScopeToken("profile:read")
+  val ReadScope: Scope           = Scope(ReadScopeToken)
+
+}

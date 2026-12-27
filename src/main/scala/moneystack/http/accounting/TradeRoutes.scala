@@ -1,0 +1,173 @@
+package moneystack.http.accounting
+
+import java.util.UUID
+
+import zio.*
+import zio.http.*
+import zio.json.JsonEncoder
+
+import moneystack.http.{JsonBody, QueryReader}
+import moneystack.http.RouteSupport.Handled
+import moneystack.model.accounting.*
+import moneystack.model.token.AccessTokenClaims
+import moneystack.service.accounting.{CatalogService, TradeService}
+
+/**
+  * Contacts, tax rates, items and inventory, invoices and bills, receipts and bill payments, and
+  * their reports.
+  */
+final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
+
+  import AccountingJson.given
+
+  private val support = AccountingRoutes.support
+  import support.*
+
+  /**
+    * `POST .../{id}/active` with `{"active": ...}`: 200 with the row, 404 without one.
+    */
+  private def toggle[A: JsonEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
+    authed(_ =>
+      JsonBody.read[AccountingJson.ActiveBody](req).flatMap(b => set(b.active)).map(orNotFound)
+    )
+
+  private val catalogue = Routes(
+    Method.GET / "accountant" / "contacts" -> handler((req: Request) =>
+      authed(_ =>
+        QueryReader
+          .optional(req, "kind")(ContactKind.parse)
+          .flatMap(k => catalog.contacts(k))
+          .map(JsonBody.ok(_))
+      )
+    ),
+    Method.POST / "accountant" / "contacts" -> handler((req: Request) =>
+      withBody[CatalogService.NewContact, Contact](req, Status.Created)((_, b) =>
+        catalog.createContact(b)
+      )
+    ),
+    Method.POST / "accountant" / "contacts" / uuid("id") / "active" -> handler(
+      (id: UUID, req: Request) => toggle(req)(catalog.setContactActive(ContactId.assume(id), _))
+    ),
+    Method.GET / "accountant" / "tax-rates"  -> handler((_: Request) => run(_ => catalog.taxRates)),
+    Method.POST / "accountant" / "tax-rates" -> handler((req: Request) =>
+      withBody[CatalogService.NewTaxRate, TaxRate](req, Status.Created)((_, b) =>
+        catalog.createTaxRate(b)
+      )
+    ),
+    Method.POST / "accountant" / "tax-rates" / uuid("id") / "active" -> handler(
+      (id: UUID, req: Request) => toggle(req)(catalog.setTaxRateActive(TaxRateId.assume(id), _))
+    ),
+    Method.GET / "accountant" / "items"  -> handler((_: Request) => run(_ => catalog.items)),
+    Method.POST / "accountant" / "items" -> handler((req: Request) =>
+      withBody[CatalogService.NewItem, Item](req, Status.Created)((_, b) => catalog.createItem(b))
+    ),
+    Method.POST / "accountant" / "items" / uuid("id") / "active" -> handler(
+      (id: UUID, req: Request) => toggle(req)(catalog.setItemActive(ItemId.assume(id), _))
+    ),
+    Method.GET / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
+      authed(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonBody.ok(_)))
+    ),
+    Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
+      withBody[TradeService.NewAdjustment, InventoryAdjustment](req, Status.Created)((u, b) =>
+        trade.adjustStock(b, u)
+      )
+    )
+  )
+
+  /**
+    * `/accountant/invoices` or `/accountant/bills`.
+    */
+  private def documents(segment: String, kind: DocumentKind) = Routes(
+    Method.GET / "accountant" / segment -> handler((req: Request) =>
+      authed(_ =>
+        for {
+          contact <-
+            QueryReader.optional(req, "contact")(QueryReader.uuid("contact id", ContactId.assume))
+          (f, t) <- QueryReader.period(req)
+          n      <- QueryReader.limit(req)
+          ds     <- trade.documents(kind, f, t, contact, n)
+        } yield JsonBody.ok(ds)
+      )
+    ),
+    Method.POST / "accountant" / segment -> handler((req: Request) =>
+      withBody[TradeService.NewDocument, DocumentDetails](req, Status.Created)((u, b) =>
+        trade.createDocument(kind, b, u)
+      )
+    ),
+    Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
+      authed(_ =>
+        trade
+          .document(DocumentId.assume(id))
+          .map(d => orNotFound(d.filter(_.document.kind == kind)))
+      )
+    ),
+    Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[AccountingJson.DateBody, DocumentDetails](req)((u, b) =>
+          trade.voidDocument(DocumentId.assume(id), b.date, u)
+        )
+    )
+  )
+
+  /**
+    * `/accountant/receipts` or `/accountant/bill-payments`.
+    */
+  private def settlements(segment: String, kind: DocumentKind) = Routes(
+    Method.GET / "accountant" / segment -> handler((req: Request) =>
+      authed(_ =>
+        for {
+          (f, t) <- QueryReader.period(req)
+          n      <- QueryReader.limit(req)
+          ss     <- trade.settlements(kind, f, t, n)
+        } yield JsonBody.ok(ss)
+      )
+    ),
+    Method.POST / "accountant" / segment -> handler((req: Request) =>
+      withBody[TradeService.NewSettlement, SettlementDetails](req, Status.Created)((u, b) =>
+        trade.settle(kind, b, u)
+      )
+    ),
+    Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
+      authed(_ =>
+        trade
+          .settlement(SettlementId.assume(id))
+          .map(s => orNotFound(s.filter(_.settlement.kind == kind)))
+      )
+    ),
+    Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[AccountingJson.DateBody, SettlementDetails](req)((u, b) =>
+          trade.voidSettlement(SettlementId.assume(id), b.date, u)
+        )
+    )
+  )
+
+  private val reports = Routes(
+    Method.GET / "accountant" / "reports" / "ar-aging" -> handler((req: Request) =>
+      authed(_ =>
+        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Invoice, _)).map(JsonBody.ok(_))
+      )
+    ),
+    Method.GET / "accountant" / "reports" / "ap-aging" -> handler((req: Request) =>
+      authed(_ =>
+        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Bill, _)).map(JsonBody.ok(_))
+      )
+    ),
+    Method.GET / "accountant" / "reports" / "sales-tax" -> handler((req: Request) =>
+      authed(_ => QueryReader.period(req).flatMap((f, t) => reply(trade.salesTax(f, t))))
+    ),
+    Method.GET / "accountant" / "reports" / "inventory-valuation" -> handler((req: Request) =>
+      authed(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonBody.ok(_)))
+    )
+  )
+
+  val routes: Routes[AccessTokenClaims, Response] =
+    catalogue ++
+      documents("invoices", DocumentKind.Invoice) ++ documents("bills", DocumentKind.Bill) ++
+      settlements("receipts", DocumentKind.Invoice) ++ settlements(
+        "bill-payments",
+        DocumentKind.Bill
+      ) ++
+      reports
+
+}

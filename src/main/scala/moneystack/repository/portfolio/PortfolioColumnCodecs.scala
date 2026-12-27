@@ -1,0 +1,171 @@
+package moneystack.repository.portfolio
+
+import java.time.{Instant, LocalDate}
+
+import moneystack.model.jose.Subject
+import moneystack.model.money.CurrencyCode
+import moneystack.model.portfolio.*
+import moneystack.model.text.Title
+import moneystack.repository.ColumnCodecs
+import com.augustnagro.magnum.pg.SqlArrayCodec
+import com.augustnagro.magnum.DbCodec
+
+/**
+  * Magnum codecs for the portfolio tables. Rows are read by position, in the order of each class's
+  * fields; a limit and a goal are read without their accounts and funding, which live in tables of
+  * their own.
+  */
+object PortfolioColumnCodecs {
+
+  export ColumnCodecs.given
+  export com.augustnagro.magnum.pg.PgCodec.given
+
+  given accountId: DbCodec[InvestmentAccountId] =
+    ColumnCodecs.uuidOf(InvestmentAccountId.assume, _.value)
+
+  given accountIds: SqlArrayCodec[InvestmentAccountId] =
+    ColumnCodecs.uuidArrayOf(InvestmentAccountId.assume, _.value)
+
+  given assetId: DbCodec[AssetId]        = ColumnCodecs.uuidOf(AssetId.assume, _.value)
+  given assetIds: SqlArrayCodec[AssetId] = ColumnCodecs.uuidArrayOf(AssetId.assume, _.value)
+  given activityId: DbCodec[ActivityId]  = ColumnCodecs.uuidOf(ActivityId.assume, _.value)
+
+  given activityIds: SqlArrayCodec[ActivityId] =
+    ColumnCodecs.uuidArrayOf(ActivityId.assume, _.value)
+
+  given targetId: DbCodec[TargetId]       = ColumnCodecs.uuidOf(TargetId.assume, _.value)
+  given limitId: DbCodec[LimitId]         = ColumnCodecs.uuidOf(LimitId.assume, _.value)
+  given goalId: DbCodec[GoalId]           = ColumnCodecs.uuidOf(GoalId.assume, _.value)
+  given altAssetId: DbCodec[AltAssetId]   = ColumnCodecs.uuidOf(AltAssetId.assume, _.value)
+  given liabilityId: DbCodec[LiabilityId] = ColumnCodecs.uuidOf(LiabilityId.assume, _.value)
+
+  given loanPaymentId: DbCodec[LoanPaymentId] = ColumnCodecs.uuidOf(LoanPaymentId.assume, _.value)
+
+  given symbol: DbCodec[Symbol] = ColumnCodecs.checked(DbCodec[String], Symbol.either, identity)
+
+  given taxonomy: DbCodec[Taxonomy] =
+    ColumnCodecs.checked(DbCodec[String], Taxonomy.either, _.value)
+
+  given accountKind: DbCodec[AccountKind] =
+    ColumnCodecs.enumOf(AccountKind.parse, AccountKind.render)
+
+  given tracking: DbCodec[Tracking]   = ColumnCodecs.enumOf(Tracking.parse, Tracking.render)
+  given assetKind: DbCodec[AssetKind] = ColumnCodecs.enumOf(AssetKind.parse, AssetKind.render)
+
+  given activityType: DbCodec[ActivityType] =
+    ColumnCodecs.enumOf(ActivityType.parse, ActivityType.render)
+
+  given altAssetKind: DbCodec[AltAssetKind] =
+    ColumnCodecs.enumOf(AltAssetKind.parse, AltAssetKind.render)
+
+  given vehicleClass: DbCodec[VehicleClass] =
+    ColumnCodecs.enumOf(VehicleClass.parse, VehicleClass.render)
+
+  given pace: DbCodec[DepreciationPace] =
+    ColumnCodecs.enumOf(DepreciationPace.parse, DepreciationPace.render)
+
+  given liabilityKind: DbCodec[LiabilityKind] =
+    ColumnCodecs.enumOf(LiabilityKind.parse, LiabilityKind.render)
+
+  given repayment: DbCodec[Repayment] = ColumnCodecs.enumOf(Repayment.parse, Repayment.render)
+
+  given account: DbCodec[InvestmentAccount]     = DbCodec.derived
+  given snapshot: DbCodec[BalanceSnapshot]      = DbCodec.derived
+  given asset: DbCodec[Asset]                   = DbCodec.derived
+  given classification: DbCodec[Classification] = DbCodec.derived
+  given quote: DbCodec[Quote]                   = DbCodec.derived
+  given fxRate: DbCodec[FxRate]                 = DbCodec.derived
+  given activity: DbCodec[Activity]             = DbCodec.derived
+  given target: DbCodec[AllocationTarget]       = DbCodec.derived
+  given funding: DbCodec[GoalFunding]           = DbCodec.derived
+  given altAsset: DbCodec[AltAsset]             = DbCodec.derived
+  given altValuation: DbCodec[AltValuation]     = DbCodec.derived
+  given liability: DbCodec[Liability]           = DbCodec.derived
+  given statement: DbCodec[LiabilityStatement]  = DbCodec.derived
+  given loanPayment: DbCodec[LoanPayment]       = DbCodec.derived
+
+  /**
+    * A contribution limit as stored: its accounts are in `contribution_limit_accounts`.
+    */
+  final case class LimitRow(
+      id: LimitId,
+      ownerId: Subject,
+      name: Title,
+      year: Int,
+      limitAmount: BigDecimal,
+      currency: CurrencyCode,
+      startDate: Option[LocalDate],
+      endDate: Option[LocalDate]
+  ) derives DbCodec {
+
+    def toLimit(accounts: List[InvestmentAccountId]): ContributionLimit =
+      ContributionLimit(
+        id,
+        ownerId,
+        name,
+        year,
+        limitAmount,
+        currency,
+        accounts,
+        startDate,
+        endDate
+      )
+
+  }
+
+  object LimitRow {
+
+    def of(l: ContributionLimit): LimitRow =
+      LimitRow(l.id, l.ownerId, l.name, l.year, l.limitAmount, l.currency, l.startDate, l.endDate)
+
+  }
+
+  /**
+    * A goal as stored: its funding is in `goal_funding`.
+    */
+  final case class GoalRow(
+      id: GoalId,
+      ownerId: Subject,
+      name: Title,
+      targetAmount: BigDecimal,
+      currency: CurrencyCode,
+      targetDate: Option[LocalDate],
+      monthlyContribution: BigDecimal,
+      expectedAnnualReturn: BigDecimal,
+      createdAt: Instant
+  ) derives DbCodec {
+
+    def toGoal(funding: List[GoalFunding]): Goal =
+      Goal(
+        id,
+        ownerId,
+        name,
+        targetAmount,
+        currency,
+        targetDate,
+        monthlyContribution,
+        expectedAnnualReturn,
+        funding,
+        createdAt
+      )
+
+  }
+
+  object GoalRow {
+
+    def of(g: Goal): GoalRow =
+      GoalRow(
+        g.id,
+        g.ownerId,
+        g.name,
+        g.targetAmount,
+        g.currency,
+        g.targetDate,
+        g.monthlyContribution,
+        g.expectedAnnualReturn,
+        g.createdAt
+      )
+
+  }
+
+}

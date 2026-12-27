@@ -1,0 +1,415 @@
+package moneystack.http
+
+import zio.*
+import zio.test.*
+
+import com.augustnagro.magnum.*
+import moneystack.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
+import moneystack.testkit.TestHttpClient.Reply
+
+/**
+  * Portfolio, budget and accounting through the whole server: tokens, proofs, scopes and a
+  * PostgreSQL on which the server only has the rights that the deployment gives it.
+  */
+object FeatureRoutesSpec extends ZIOSpecDefault {
+
+  private val PortfolioAll  = "portfolio:read portfolio:write"
+  private val BudgetAll     = "budget:read budget:write"
+  private val AccountingAll = "accounting:read accounting:write"
+  private val Everything    = s"$PortfolioAll $BudgetAll $AccountingAll market-data:write"
+
+  private val wallet   = """{"name":"Main","kind":"checking","currency":"USD"}"""
+  private val customer = """{"kind":"customer","name":"Acme","currency":"USD"}"""
+
+  private val loan =
+    """{"kind":"personal","name":"Loan","currency":"USD","principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"}"""
+
+  private val budgetRate = """[{"from":"EUR","to":"USD","date":"2026-01-01","rate":1.1}]"""
+
+  private def field(reply: Reply, name: String): String =
+    s""""$name":"([^"]+)"""".r
+      .findFirstMatchIn(reply.body)
+      .flatMap(found => Option(found.group(1)))
+      .getOrElse("")
+
+  private def isAccountant(database: TestDatabase, user: String): UIO[Unit] =
+    database
+      .transact(sql"INSERT INTO accounting.accountant (subject) VALUES ($user)".update.run())
+      .unit
+
+  private val withBooks: RIO[Scope, (TestDatabase, TestResourceServer)] =
+    for {
+      database <- TestDatabase.scoped()
+      _        <- isAccountant(database, "accountant-1")
+      server   <- TestResourceServer.start(database = Some(database))
+    } yield (database, server)
+
+  private val access = suite("access")(
+    test("refused without a token, in every feature") {
+      for {
+        server  <- TestResourceServer.start()
+        replies <- ZIO.foreach(
+                     List("/portfolio/accounts", "/budget/wallets", "/accountant/ledger/accounts")
+                   )(TestHttpClient.send(server.port, _))
+      } yield assertTrue(replies.map(_.status) == List(401, 401, 401))
+    },
+    test("each feature needs its own scope, and reading does not allow changing") {
+      val readers = List(
+        ("/portfolio/accounts", "portfolio:read"),
+        ("/budget/wallets", "budget:read"),
+        ("/accountant/ledger/accounts", "accounting:read")
+      )
+      val changes = List(
+        ("POST", "/portfolio/liabilities", loan, "portfolio:write"),
+        ("POST", "/budget/wallets", wallet, "budget:write"),
+        ("POST", "/accountant/contacts", customer, "accounting:write")
+      )
+      for {
+        (_, server) <- withBooks
+        allowed     <- ZIO.foreach(readers)((path, scope) =>
+                     server.call("GET", path, scope, user = "accountant-1")
+                   )
+        others <- ZIO.foreach(readers)((path, scope) =>
+                    server.call(
+                      "GET",
+                      path,
+                      Everything.replace(scope, "").trim.replace("  ", " "),
+                      user = "accountant-1"
+                    )
+                  )
+        written <- ZIO.foreach(changes)((method, path, body, scope) =>
+                     server.call(method, path, scope, body, "accountant-1")
+                   )
+        onlyRead <- ZIO.foreach(changes)((method, path, body, scope) =>
+                      server.call(
+                        method,
+                        path,
+                        Everything.replace(scope, "").trim.replace("  ", " "),
+                        body,
+                        "accountant-1"
+                      )
+                    )
+      } yield assertTrue(
+        allowed.map(_.status) == List(200, 200, 200),
+        others.map(_.status) == List(403, 403, 403),
+        others.forall(_.body.contains("insufficient_scope")),
+        written.map(_.status) == List(201, 201, 201),
+        onlyRead.map(_.status) == List(403, 403, 403),
+        onlyRead.forall(_.body.contains("insufficient_scope"))
+      )
+    },
+    test("prices and rates of all users need a scope of their own") {
+      val userScopes = s"$PortfolioAll $BudgetAll"
+      for {
+        server  <- TestResourceServer.start()
+        refused <-
+          ZIO.foreach(
+            List(
+              ("/budget/fx-rates", budgetRate),
+              ("/portfolio/fx-rates", budgetRate),
+              ("/portfolio/quotes", "[]"),
+              (
+                "/portfolio/assets/00000000-0000-0000-0000-000000000001/classifications/region",
+                "[]"
+              )
+            )
+          )((path, body) => server.call("PUT", path, userScopes, body))
+        saved  <- server.call("PUT", "/budget/fx-rates", "market-data:write", budgetRate)
+        saved2 <- server.call("PUT", "/portfolio/fx-rates", "market-data:write", budgetRate)
+      } yield assertTrue(
+        refused.map(_.status) == List(403, 403, 403, 403),
+        refused.forall(_.body.contains("insufficient_scope")),
+        (saved.status, saved.body) == (200, """{"saved":1}"""),
+        (saved2.status, saved2.body) == (200, """{"saved":1}""")
+      )
+    },
+    test("the books are for accountants only, whatever the scope says, until they are removed") {
+      def removed(database: TestDatabase) = database.transact(
+        sql"DELETE FROM accounting.accountant WHERE subject = 'accountant-1'".update.run()
+      )
+      val paths = List(
+        "/accountant/ledger/accounts",
+        "/accountant/contacts",
+        "/accountant/banking/rules",
+        "/accountant/recurring"
+      )
+      for {
+        (database, server) <- withBooks
+        stranger           <- ZIO.foreach(paths)(server.call("GET", _, AccountingAll, user = "user-1"))
+        write              <- server.call("POST", "/accountant/contacts", AccountingAll, customer, "user-1")
+        accountant         <-
+          ZIO.foreach(paths)(server.call("GET", _, AccountingAll, user = "accountant-1"))
+        _     <- removed(database)
+        after <- server.call("GET", paths.head, AccountingAll, user = "accountant-1")
+        count <- database.transact(
+                   sql"SELECT count(*) FROM accounting.contacts".query[Long].run().head
+                 )
+      } yield assertTrue(
+        stranger.map(_.status).distinct == List(403),
+        stranger.forall(_.body.contains("not an accountant")),
+        write.status == 403,
+        accountant.map(_.status).distinct == List(200),
+        after.status == 403,
+        count == 0L
+      )
+    },
+    test("another user's rows are not found, and stay as they are") {
+      for {
+        server <- TestResourceServer.start()
+        mine   <- server.call("POST", "/budget/wallets", BudgetAll, wallet, "anna")
+        id      = field(mine, "id")
+        theirs <- server.call("GET", "/budget/wallets", BudgetAll, user = "ben")
+        close  <- server.call(
+                   "POST",
+                   s"/budget/wallets/$id/archive",
+                   BudgetAll,
+                   """{"archived":true}""",
+                   "ben"
+                 )
+        steal <- server.call(
+                   "POST",
+                   s"/budget/wallets/$id/shares",
+                   BudgetAll,
+                   """{"userId":"ben"}""",
+                   "ben"
+                 )
+        debt <- server.call("POST", "/portfolio/liabilities", PortfolioAll, loan, "anna")
+        pay  <- server.call(
+                 "POST",
+                 s"/portfolio/liabilities/${field(debt, "id")}/payments",
+                 PortfolioAll,
+                 """{"date":"2026-02-01","amount":112}""",
+                 "ben"
+               )
+        after <- server.call("GET", "/budget/wallets", BudgetAll, user = "anna")
+      } yield assertTrue(
+        mine.status == 201,
+        id.nonEmpty,
+        (theirs.status, theirs.body) == (200, "[]"),
+        close.status == 404,
+        steal.status == 404,
+        debt.status == 201,
+        pay.status == 404,
+        after.body.contains(""""archived":false""")
+      )
+    },
+    test("an owner in the body or the address is ignored: the owner is the user of the token") {
+      for {
+        database <- TestDatabase.scoped()
+        server   <- TestResourceServer.start(database = Some(database))
+        _        <- server.call(
+               "POST",
+               "/budget/wallets?ownerId=anna&owner_id=anna",
+               BudgetAll,
+               """{"name":"Main","kind":"checking","currency":"USD","ownerId":"anna","owner_id":"anna"}""",
+               "ben"
+             )
+        owners <- database.transact(
+                    sql"SELECT owner_id FROM budget.wallets".query[String].run().toList
+                  )
+      } yield assertTrue(owners == List("ben"))
+    }
+  )
+
+  private val answers = suite("answers")(
+    test("a portfolio: a watchlist, a loan and its payments, and the net worth") {
+      val asset = """{"symbol":"WATCHR","name":"Watched","kind":"equity","currency":"USD"}"""
+      for {
+        server <- TestResourceServer.start()
+        call    = server.call(_, _, PortfolioAll, _)
+        made   <- call("POST", "/portfolio/assets", asset)
+        twice  <- call("POST", "/portfolio/assets", asset)
+        put    <- call("PUT", s"/portfolio/watchlist/${field(made, "id")}", "")
+        seen   <- call("GET", "/portfolio/watchlist", "")
+        del    <- call("DELETE", s"/portfolio/watchlist/${field(made, "id")}", "")
+        debt   <- call("POST", "/portfolio/liabilities", loan)
+        path    = s"/portfolio/liabilities/${field(debt, "id")}/payments"
+        paid   <- call("POST", path, """{"date":"2026-02-01","amount":112}""")
+        much   <- call("POST", path, """{"date":"2026-02-01","amount":99999}""")
+        list   <- call("GET", path, "")
+        worth  <- call("GET", "/portfolio/net-worth?exclude=vehicle&exclude=real_estate", "")
+        bad    <- call("GET", "/portfolio/net-worth?exclude=boat", "")
+      } yield assertTrue(
+        (made.status, twice.status) == (201, 409),
+        (put.status, del.status) == (204, 204),
+        seen.body.contains("WATCHR"),
+        paid.status == 201,
+        much.status == 400,
+        list.body.contains(field(paid, "id")),
+        worth.status == 200,
+        bad.status == 400,
+        bad.headers.get("content-type").exists(_.startsWith("application/json"))
+      )
+    },
+    test("a budget: review, transfers, calendar, filters and the CSV export") {
+      val unknown = "00000000-0000-0000-0000-000000000001"
+      for {
+        server <- TestResourceServer.start()
+        get     = server.call("GET", _, BudgetAll)
+        review <- get("/budget/review?limit=5")
+        found  <- get("/budget/transfers/suggestions?from=2026-01-01&to=2026-12-31")
+        cal    <- get("/budget/calendar?from=2026-03-01&to=2026-03-31&currency=USD")
+        listed <- get("/budget/transactions?minAmountMinor=5&currency=USD")
+        bad    <- get("/budget/transactions?minAmountMinor=many")
+        csv    <- get("/budget/export")
+        none   <-
+          server.call("DELETE", s"/budget/transfers/rejected/$unknown/$unknown", BudgetAll)
+      } yield assertTrue(
+        review.body.contains(""""waiting":0"""),
+        found.status == 200,
+        """"date":""".r.findAllIn(cal.body).size == 31,
+        listed.status == 200,
+        bad.status == 400,
+        csv.headers.get("content-type").exists(_.startsWith("text/csv")),
+        none.status == 404
+      )
+    },
+    test("an invoice, and the quantities, rates and entries that are refused") {
+      def invoice(contact: String, account: String, quantity: String, rate: String = "") =
+        s"""{"contactId":"$contact","date":"2026-01-10"$rate,"lines":[{"description":"Work","quantity":$quantity,"unitPriceMinor":5000,"accountId":"$account"}]}"""
+      for {
+        (database, server) <- withBooks
+        call                = server.call(_, _, AccountingAll, _, "accountant-1")
+        contact            <- call("POST", "/accountant/contacts", customer).map(field(_, "id"))
+        account            <- database.transact(
+                     sql"SELECT id::text FROM accounting.ledger_accounts WHERE code = '4200'"
+                       .query[String]
+                       .run()
+                       .head
+                   )
+        made  <- call("POST", "/accountant/invoices", invoice(contact, account, "2"))
+        zero  <- call("POST", "/accountant/invoices", invoice(contact, account, "0"))
+        minus <- call("POST", "/accountant/invoices", invoice(contact, account, "-1"))
+        rate  <- call(
+                  "POST",
+                  "/accountant/invoices",
+                  invoice(contact, account, "1", ""","exchangeRate":-1""")
+                )
+        // Each number is allowed, and their product is not
+        product <- call(
+                     "POST",
+                     "/accountant/invoices",
+                     invoice(contact, account, "99999999999999", ""","exchangeRate":1000""")
+                   )
+        draft <- call("POST", "/accountant/invoices/drafts", invoice(contact, account, "3"))
+        both  <- ZIO.foreachPar(1 to 6)(_ =>
+                  call("POST", s"/accountant/drafts/${field(draft, "id")}/issue", "")
+                )
+        sheet <- call("GET", "/accountant/reports/trial-balance?asOf=2026-12-31", "")
+        count <- database.transact(
+                   sql"SELECT count(*) FROM accounting.documents".query[Long].run().head
+                 )
+      } yield assertTrue(
+        made.status == 201,
+        made.body.contains("INV-000001"),
+        made.body.contains(""""totalMinor":10000"""),
+        List(zero, minus, rate, product).map(_.status) == List(400, 400, 400, 400),
+        product.body.contains("AmountTooLarge"),
+        both.count(_.status == 201) == 1,
+        both.count(_.status == 404) == 5,
+        sheet.status == 200,
+        count == 2L
+      )
+    },
+    test("a body that is not the right JSON is refused without repeating it") {
+      for {
+        server <- TestResourceServer.start()
+        broken <- server.call("POST", "/budget/wallets", BudgetAll, "{\"name\":")
+        wrong  <-
+          server.call("POST", "/budget/wallets", BudgetAll, wallet.replace("checking", "<script>"))
+      } yield assertTrue(
+        broken.status == 400,
+        wrong.status == 400,
+        !wrong.body.contains("<script>")
+      )
+    },
+    test("numbers and periods that are expensive to calculate with are refused at once") {
+      val payment = """{"date":"2026-02-01","amount":1e1000000000}"""
+      val fire    =
+        """{"currentPortfolio":1000,"annualExpenses":100,"annualSavings":10,"currentAge":1,"horizonAge":120,"simulations":%s}"""
+      for {
+        (_, server) <- withBooks
+        call         = server.call(_, _, PortfolioAll, _)
+        debt        <- call("POST", "/portfolio/liabilities", loan)
+        started     <- Clock.nanoTime
+        huge        <-
+          call("POST", s"/portfolio/liabilities/${field(debt, "id")}/payments", payment)
+        long  <- call("GET", "/portfolio/history?from=1900-01-01&to=2200-12-31", "")
+        early <- call("GET", "/portfolio/history?from=0001-01-01", "")
+        many  <- call("POST", "/portfolio/planning/fire", fire.format("5001"))
+        most  <- call("POST", "/portfolio/planning/fire", fire.format("5000"))
+        run   <- server.call(
+                 "POST",
+                 "/accountant/recurring/run?asOf=2199-01-01",
+                 AccountingAll,
+                 user = "accountant-1"
+               )
+        ended <- Clock.nanoTime
+      } yield assertTrue(
+        huge.status == 400,
+        huge.body.contains("too large"),
+        long.status == 400,
+        early.status == 400,
+        many.status == 400,
+        most.status == 200,
+        run.status == 400,
+        ended - started < 10.seconds.toNanos
+      )
+    },
+    test("the metadata names every scope") {
+      for {
+        server <- TestResourceServer.start()
+        reply  <-
+          TestHttpClient.send(server.port, "/.well-known/oauth-protected-resource/v1")
+      } yield assertTrue(FeatureRoutes.Scopes.forall(scope => reply.body.contains(s"\"$scope\"")))
+    }
+  )
+
+  private val database = suite("database")(
+    test("the server cannot change what was posted, nor who is an accountant") {
+      for {
+        database <- TestDatabase.scoped()
+        rights   <- database.transact(
+                    sql"""SELECT t.name || ' ' || r.kind FROM unnest(ARRAY[
+                            'journal_entries', 'journal_lines', 'inventory_moves', 'accountant']) AS t(name),
+                            unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS r(kind)
+                          WHERE has_table_privilege('moneystack_api', 'accounting.' || t.name, r.kind)
+                          UNION ALL
+                          SELECT 'accountant INSERT'
+                          WHERE has_table_privilege('moneystack_api', 'accounting.accountant', 'INSERT')"""
+                      .query[String]
+                      .run()
+                      .toList
+                  )
+      } yield assertTrue(rights.isEmpty)
+    },
+    test("the server does not start without the tables of a feature") {
+      for {
+        database <- TestDatabase.scoped()
+        _        <- database.transact(sql"DROP TABLE portfolio.watchlist".update.run())
+        found    <- TestResourceServer.start(database = Some(database)).either
+      } yield assertTrue(
+        found.left.toOption.exists(failure => s"$failure".contains("portfolio.watchlist"))
+      )
+    },
+    test("the server does not start when the books are in another currency") {
+      for {
+        database <- TestDatabase.scoped()
+        _        <- ZIO.scoped(TestResourceServer.start(database = Some(database)))
+        _        <- database.transact(
+               sql"UPDATE accounting.ledger_accounts SET currency = 'EUR'".update.run()
+             )
+        found <- TestResourceServer.start(database = Some(database)).either
+      } yield assertTrue(
+        found.left.toOption.exists(failure => s"$failure".contains("kept in EUR"))
+      )
+    }
+  )
+
+  def spec = suite("portfolio, budget and accounting over HTTP")(
+    access,
+    answers,
+    database
+  ) @@ TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(3.minutes)
+
+}

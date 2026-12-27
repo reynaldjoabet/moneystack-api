@@ -1,0 +1,187 @@
+package moneystack.infra
+
+import java.sql.SQLException
+import java.util.concurrent.TimeoutException
+
+import scala.util.control.NoStackTrace
+
+import zio.*
+import zio.metrics.Metric
+
+import javax.sql.DataSource
+import com.augustnagro.magnum.{sql, DbCodec, DbCon, DbTx}
+import com.augustnagro.magnum.magzio.TransactorZIO
+import com.augustnagro.magnum.pg.PgCodec.given
+import moneystack.config.database.DatabaseConfig
+import moneystack.model.database.DatabaseTls
+import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
+
+/**
+  * A pool of connections to PostgreSQL, with a time limit on every call.
+  *
+  * A JDBC call blocks its thread and cannot be interrupted. A caller past the limit stops waiting,
+  * and PostgreSQL ends the statement at the same limit (`statement_timeout`), which gives the
+  * connection back. Callers without a connection wait as fibers and not on blocked threads.
+  */
+final class CommonDatabase private (transactor: TransactorZIO, permits: Semaphore) {
+
+  /**
+    * Each statement of the work is committed on its own.
+    */
+  def connect[A](work: DbCon ?=> A): Task[A] = limited(transactor.connect(work))
+
+  /**
+    * All statements of the work are committed together, or none.
+    */
+  def transact[A](work: DbTx ?=> A): Task[A] = limited(transactor.transact(work))
+
+  // What the features use. None of them can do anything about a database that fails, so that is a defect, logged once
+  // where the request is answered
+
+  /**
+    * [[connect]], for a caller that cannot do anything about a failure.
+    */
+  def run[A](work: DbCon ?=> A): UIO[A] = connect(work).orDie
+
+  /**
+    * [[transact]], for a caller that cannot do anything about a failure.
+    */
+  def runInTransaction[A](work: DbTx ?=> A): UIO[A] = transact(work).orDie
+
+  /**
+    * A transaction that is undone when the work answers an error, which is then the error of the
+    * effect.
+    */
+  def runOrRollback[E, A](work: DbTx ?=> Either[E, A]): IO[E, A] =
+    transact(work.fold(error => throw CommonDatabase.Rollback(error), identity)).catchAll {
+      // Only thrown one line above, so it holds an E
+      case CommonDatabase.Rollback(error) => ZIO.fail(error.asInstanceOf[E])
+      case failure                        => ZIO.die(failure)
+    }
+
+  /**
+    * Fails when one of the tables is missing, so that a server does not start before the migrations
+    * that it needs. A newer database is fine.
+    */
+  def requireTables(names: List[String]): Task[Unit] =
+    connect(
+      sql"SELECT name FROM unnest($names) AS name WHERE to_regclass(name) IS NULL"
+        .query[String]
+        .run()
+        .toList
+    ).flatMap(missing =>
+      ZIO
+        .fail(
+          IllegalStateException(
+            s"Tables are missing: ${missing.mkString(", ")}. Run the migrations"
+          )
+        )
+        .unless(missing.isEmpty)
+        .unit
+    )
+
+  private def limited[A](work: Task[A]): Task[A] =
+    CommonCallTimer.timed(CommonCallTimer.Dependency.Database)(
+      permits
+        .withPermit(work)
+        .disconnect
+        .timeoutFail(TimeoutException("The database did not answer in time"))(
+          CommonDatabase.CallTimeout
+        )
+    )
+
+}
+
+object CommonDatabase {
+
+  /**
+    * An `UPDATE` or `DELETE` by key changed some other number of rows than one: a mistake of ours.
+    */
+  final case class UnexpectedRowCount(count: Int)
+      extends RuntimeException(s"Expected to change exactly one row, changed $count")
+      with NoStackTrace
+
+  /**
+    * Leaves a transaction, which undoes it.
+    */
+  private final case class Rollback(error: Any) extends RuntimeException with NoStackTrace
+
+  /**
+    * For a statement that must change exactly one row. Any other count undoes the transaction.
+    */
+  def expectOne(count: Int): Unit = if (count != 1) throw UnexpectedRowCount(count)
+
+  private val CallTimeout: Duration = 2.seconds
+
+  private val MeasureEvery: Duration = 5.seconds
+
+  private val activeConnections =
+    Metric.gauge("database_connections_active", "Connections to the database that are in use")
+
+  private val maxConnections =
+    Metric.gauge("database_connections_max", "Connections to the database that can be open")
+
+  /**
+    * Connects at once, so that a server does not start without its database. One that cannot be
+    * reached yet is tried again for up to 2 minutes; a wrong password is not.
+    */
+  def scoped(config: DatabaseConfig): ZIO[Scope, Throwable, CommonDatabase] =
+    for {
+      dataSource <- ZIO.fromAutoCloseable(
+                      ZIO
+                        .attemptBlocking(HikariDataSource(settings(config)))
+                        .retry(CommonRetry.untilUp.whileInput[Throwable](isUnreachable))
+                    )
+      _ <- measureConnections(dataSource)
+             .schedule(Schedule.spaced(MeasureEvery))
+             .forkScoped
+      _          <- maxConnections.set(config.poolSize.toDouble)
+      transactor <- (ZLayer.succeed[DataSource](dataSource) >>> TransactorZIO.layer).build
+      permits    <- Semaphore.make(config.poolSize.toLong)
+    } yield new CommonDatabase(transactor.get, permits)
+
+  private def measureConnections(dataSource: HikariDataSource): UIO[Unit] =
+    // null until the first connection
+    ZIO.foreachDiscard(Option(dataSource.getHikariPoolMXBean))(pool =>
+      activeConnections.set(pool.getActiveConnections.toDouble)
+    )
+
+  private def settings(config: DatabaseConfig): HikariConfig = {
+    val hikari = HikariConfig()
+    hikari.setPoolName("database")
+    hikari.setJdbcUrl(s"jdbc:postgresql://${config.host}:${config.port}/${config.name}")
+    hikari.setUsername(config.user)
+    hikari.setPassword(config.password.stringValue)
+    hikari.setMaximumPoolSize(config.poolSize)
+    hikari.setConnectionTimeout(5000L)
+    hikari.addDataSourceProperty("ApplicationName", "moneystack-api")
+    // For a network that goes silent, when statement_timeout cannot be heard either
+    hikari.addDataSourceProperty("socketTimeout", "10")
+    hikari.addDataSourceProperty(
+      "options",
+      s"-c statement_timeout=${CallTimeout.toMillis} -c lock_timeout=${CallTimeout.toMillis} " +
+        "-c idle_in_transaction_session_timeout=10000"
+    )
+    config.tls match {
+      case DatabaseTls.Verified =>
+        hikari.addDataSourceProperty("sslmode", "verify-full")
+        // The certificates that the JVM trusts, and not a file in the home directory
+        hikari.addDataSourceProperty("sslfactory", "org.postgresql.ssl.DefaultJavaSSLFactory")
+      case DatabaseTls.Disabled => hikari.addDataSourceProperty("sslmode", "disable")
+    }
+    hikari
+  }
+
+  /**
+    * Class 08 is a failed connection, and 57P03 a database that is still starting.
+    */
+  private def isUnreachable(failure: Throwable): Boolean =
+    Iterator
+      .iterate(Option(failure))(_.flatMap(cause => Option(cause.getCause)))
+      .takeWhile(_.isDefined)
+      .take(10)
+      .flatten
+      .collect { case found: SQLException => Option(found.getSQLState).getOrElse("") }
+      .exists(state => state.startsWith("08") || state == "57P03")
+
+}

@@ -1,0 +1,178 @@
+package moneystack.repository.budget
+
+import zio.{Tag as _, *}
+
+import moneystack.infra.CommonDatabase
+import moneystack.model.budget.*
+import moneystack.model.jose.Subject
+import moneystack.model.money.FxQuote
+import moneystack.repository.budget.BudgetColumnCodecs.given
+import com.augustnagro.magnum.*
+
+/**
+  * Categories, payees, tags and exchange rates.
+  */
+final class CatalogRepository(database: CommonDatabase) {
+
+  private val CatCols = SqlLiteral(
+    "id, owner_id, name, kind, parent_id, colour, archived, default_tags"
+  )
+
+  private val PayeeCols = SqlLiteral("id, owner_id, name, aliases, default_category_id")
+  private val TagCols   = SqlLiteral("id, owner_id, name, target_pct")
+
+  def createCategory(c: Category): UIO[Category] =
+    database.run(
+      sql"INSERT INTO budget.categories ($CatCols) VALUES ($c) RETURNING $CatCols"
+        .returning[Category]
+        .run()
+        .head
+    )
+
+  /**
+    * Inserts those of `cs` the owner has no category of that kind and name for, in one transaction.
+    */
+  def ensureCategories(cs: List[Category]): UIO[Unit] =
+    database.runInTransaction(
+      cs.foreach(c =>
+        sql"INSERT INTO budget.categories ($CatCols) VALUES ($c) ON CONFLICT (owner_id, kind, name) DO NOTHING".update
+          .run()
+      )
+    )
+
+  def categories(owner: Subject): UIO[List[Category]] = categoriesOf(List(owner))
+
+  /**
+    * The categories of all of `owners`, in one query rather than one per owner.
+    */
+  def categoriesOf(owners: List[Subject]): UIO[List[Category]] =
+    database.run(
+      sql"SELECT $CatCols FROM budget.categories WHERE owner_id = ANY($owners) ORDER BY owner_id, kind, name"
+        .query[Category]
+        .run()
+        .toList
+    )
+
+  def setCategoryArchived(
+      owner: Subject,
+      id: CategoryId,
+      archived: Boolean
+  ): UIO[Option[Category]] =
+    database.run(
+      sql"UPDATE budget.categories SET archived = $archived WHERE id = $id AND owner_id = $owner RETURNING $CatCols"
+        .returning[Category]
+        .run()
+        .headOption
+    )
+
+  /**
+    * Sets the category's default tags; with `apply` it also adds them to `owner`'s transactions and
+    * splits in the category that lack one. Answers how many transactions changed; `None` if `owner`
+    * has no such category.
+    */
+  def setDefaultTags(
+      owner: Subject,
+      id: CategoryId,
+      tags: List[TagId],
+      apply: Boolean
+  ): UIO[Option[(Category, Int)]] =
+    database.runInTransaction {
+      sql"UPDATE budget.categories SET default_tags = $tags WHERE id = $id AND owner_id = $owner RETURNING $CatCols"
+        .returning[Category]
+        .run()
+        .headOption
+        .map { c =>
+          if (!apply || tags.isEmpty) (c, 0)
+          else {
+            val whole = sql"""UPDATE budget.transactions
+                              SET tags = tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (tags))
+                              WHERE category_id = $id AND owner_id = $owner AND NOT tags @> $tags""".update
+              .run()
+            val split = sql"""UPDATE budget.transaction_splits s
+                              SET tags = s.tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (s.tags))
+                              FROM budget.transactions t
+                              WHERE t.id = s.transaction_id AND t.owner_id = $owner AND s.category_id = $id
+                                AND NOT (s.tags || t.tags) @> $tags
+                              RETURNING s.transaction_id""".returning[TransactionId].run()
+            (c, whole + split.distinct.size)
+          }
+        }
+    }
+
+  def createPayee(p: Payee): UIO[Payee] =
+    database.run(
+      sql"INSERT INTO budget.payees ($PayeeCols) VALUES ($p) RETURNING $PayeeCols"
+        .returning[Payee]
+        .run()
+        .head
+    )
+
+  def payees(owner: Subject): UIO[List[Payee]] = payeesOf(List(owner))
+
+  def payeesOf(owners: List[Subject]): UIO[List[Payee]] =
+    database.run(
+      sql"SELECT $PayeeCols FROM budget.payees WHERE owner_id = ANY($owners) ORDER BY owner_id, name"
+        .query[Payee]
+        .run()
+        .toList
+    )
+
+  def updatePayee(p: Payee): UIO[Option[Payee]] =
+    database.run(
+      sql"""UPDATE budget.payees SET ($PayeeCols) = ($p) WHERE id = ${p.id} AND owner_id = ${p.ownerId}
+            RETURNING $PayeeCols""".returning[Payee].run().headOption
+    )
+
+  def createTag(t: Tag): UIO[Tag] =
+    database.run(
+      sql"INSERT INTO budget.tags ($TagCols) VALUES ($t) RETURNING $TagCols"
+        .returning[Tag]
+        .run()
+        .head
+    )
+
+  def tags(owner: Subject): UIO[List[Tag]] = tagsOf(List(owner))
+
+  def tagsOf(owners: List[Subject]): UIO[List[Tag]] =
+    database.run(
+      sql"SELECT $TagCols FROM budget.tags WHERE owner_id = ANY($owners) ORDER BY owner_id, name"
+        .query[Tag]
+        .run()
+        .toList
+    )
+
+  /**
+    * `None` if `owner` has no such tag.
+    */
+  def setTagTarget(owner: Subject, id: TagId, pct: Option[BigDecimal]): UIO[Option[Tag]] =
+    database.run(
+      sql"UPDATE budget.tags SET target_pct = $pct WHERE id = $id AND owner_id = $owner RETURNING $TagCols"
+        .returning[Tag]
+        .run()
+        .headOption
+    )
+
+  // In the same order every time, so that two uploads can't deadlock
+  def upsertRates(rs: List[FxQuote]): UIO[Unit] =
+    database.runInTransaction(
+      rs.sortBy(r => s"${r.from}${r.to}${r.date}")
+        .foreach(r =>
+          sql"""INSERT INTO budget.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
+              ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
+            .run()
+        )
+    )
+
+  /**
+    * Every rate: the table holds one row per pair and day, written by the rates import.
+    */
+  def rates(): UIO[List[FxQuote]] =
+    database.run(
+      sql"SELECT from_ccy, to_ccy, rate_date, rate FROM budget.fx_rates".query[FxQuote].run().toList
+    )
+
+}
+
+object CatalogRepository {
+  val layer: URLayer[CommonDatabase, CatalogRepository] = ZLayer.derive[CatalogRepository]
+}

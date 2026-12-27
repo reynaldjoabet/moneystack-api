@@ -1,0 +1,103 @@
+package moneystack
+
+import zio.*
+
+import moneystack.config.money.MoneyConfig
+import moneystack.http.accounting.AccountingRoutes
+import moneystack.http.budget.BudgetRoutes
+import moneystack.http.portfolio.PortfolioRoutes
+import moneystack.http.FeatureRoutes
+import moneystack.infra.CommonDatabase
+import moneystack.model.money.CurrencyCode
+import moneystack.repository.accounting.AccountantRepository
+import moneystack.repository.budget as budgetRepository
+import moneystack.repository.portfolio as portfolioRepository
+import moneystack.service.accounting.*
+import moneystack.service.budget.{InsightService, Loader, MoneyService, PlanService}
+import moneystack.service.portfolio.{NetWorthService, PlanningService, PortfolioService}
+
+/**
+  * Puts the parts of portfolio, budget and accounting together, over one database.
+  */
+private[moneystack] object FeatureLayers {
+
+  // The newest table of each migration that this version needs
+  private val NeededTables =
+    List("portfolio.watchlist", "budget.transfer_rejections", "accounting.reconciled_lines")
+
+  /**
+    * Fails when a migration is missing, or when the books are kept in another currency.
+    */
+  def layer(config: MoneyConfig): RLayer[CommonDatabase, FeatureRoutes] =
+    ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
+      ZLayer.makeSome[CommonDatabase, FeatureRoutes](
+        ZLayer.succeed(config.baseCurrency),
+        portfolio,
+        budget,
+        accounting,
+        ZLayer.derive[FeatureRoutes]
+      )
+
+  private val portfolio: URLayer[CommonDatabase & CurrencyCode, PortfolioRoutes] =
+    ZLayer.makeSome[CommonDatabase & CurrencyCode, PortfolioRoutes](
+      portfolioServices,
+      ZLayer.derive[PortfolioRoutes]
+    )
+
+  private val budget: URLayer[CommonDatabase & CurrencyCode, BudgetRoutes] =
+    ZLayer.makeSome[CommonDatabase & CurrencyCode, BudgetRoutes](
+      budgetServices,
+      ZLayer.derive[BudgetRoutes]
+    )
+
+  private val accounting: RLayer[CommonDatabase & CurrencyCode, AccountingRoutes] =
+    ZLayer.makeSome[CommonDatabase & CurrencyCode, AccountingRoutes](
+      AccountantRepository.layer,
+      accountingServices,
+      ZLayer.derive[AccountingRoutes]
+    )
+
+  // The tests of the services use these too
+
+  def portfolioServices
+      : URLayer[CommonDatabase, PortfolioService & PlanningService & NetWorthService] =
+    ZLayer.makeSome[CommonDatabase, PortfolioService & PlanningService & NetWorthService](
+      portfolioRepository.InvestmentAccountRepository.layer,
+      portfolioRepository.MarketRepository.layer,
+      portfolioRepository.ActivityRepository.layer,
+      portfolioRepository.PlanRepository.layer,
+      portfolioRepository.BalanceSheetRepository.layer,
+      PortfolioService.layer,
+      PlanningService.layer,
+      NetWorthService.layer
+    )
+
+  def budgetServices: URLayer[CommonDatabase, MoneyService & PlanService & InsightService] =
+    ZLayer.makeSome[CommonDatabase, MoneyService & PlanService & InsightService](
+      budgetRepository.WalletRepository.layer,
+      budgetRepository.CatalogRepository.layer,
+      budgetRepository.TransactionRepository.layer,
+      budgetRepository.PlanRepository.layer,
+      budgetRepository.ImportRepository.layer,
+      Loader.layer,
+      MoneyService.layer,
+      PlanService.layer,
+      InsightService.layer
+    )
+
+  type AccountingServices =
+    LedgerService & CatalogService & TradeService & BankingService & WorkflowService & CashService
+
+  def accountingServices: RLayer[CommonDatabase & CurrencyCode, AccountingServices] =
+    ZLayer.makeSome[CommonDatabase & CurrencyCode, AccountingServices](
+      ZLayer.derive[Posting],
+      // With the accounts that automatic entries need, before anything can use it
+      ZLayer.derive[LedgerService].tap(_.get.bootstrap),
+      ZLayer.derive[CatalogService],
+      ZLayer.derive[TradeService],
+      ZLayer.derive[BankingService],
+      ZLayer.derive[WorkflowService],
+      ZLayer.derive[CashService]
+    )
+
+}

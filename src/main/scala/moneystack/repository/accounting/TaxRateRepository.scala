@@ -1,0 +1,29 @@
+package moneystack.repository.accounting
+
+import moneystack.model.accounting.*
+import moneystack.repository.accounting.AccountingColumnCodecs.given
+import com.augustnagro.magnum.*
+
+object TaxRateRepository {
+
+  private val Cols = SqlLiteral("id, code, name, rate_bps, active, created_at")
+
+  /**
+    * `None` when the code is taken, also by a request at the same moment (the unique key decides).
+    */
+  def create(t: TaxRate)(using DbCon): Option[TaxRate] =
+    sql"INSERT INTO accounting.tax_rates ($Cols) VALUES ($t) ON CONFLICT (code) DO NOTHING RETURNING $Cols"
+      .returning[TaxRate]
+      .run()
+      .headOption
+
+  def list(using DbCon): List[TaxRate] =
+    sql"SELECT $Cols FROM accounting.tax_rates ORDER BY code".query[TaxRate].run().toList
+
+  def setActive(id: TaxRateId, active: Boolean)(using DbCon): Option[TaxRate] =
+    sql"UPDATE accounting.tax_rates SET active = $active WHERE id = $id RETURNING $Cols"
+      .returning[TaxRate]
+      .run()
+      .headOption
+
+}
