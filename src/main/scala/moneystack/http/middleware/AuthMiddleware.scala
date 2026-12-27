@@ -40,13 +40,15 @@ final class AuthMiddleware(
     ApiRoutes.checked(routes @@ requires(scope))
 
   /**
-    * For a feature whose routes read and change data: `GET` needs one scope and every other method
-    * the other one, so an app that only shows data cannot change it.
+    * For routes that read and change data: `GET` needs one scope and every other method the other
+    * one, so an app that only shows data cannot change it. A route for any method (`Method.ANY`)
+    * needs the second one too, also for `GET`.
     */
   def protect(read: OAuthScope, write: OAuthScope)(
       routes: Routes[AccessTokenClaims, Response]
   ): ApiRoutes = {
-    val (reading, writing) = routes.routes.partition(_.routePattern.method.matches(Method.GET))
+    import AuthMiddleware.given
+    val (reading, writing) = routes.routes.partition(_.routePattern.method == Method.GET)
     protect(read)(Routes(reading)) ++ protect(write)(Routes(writing))
   }
 
@@ -142,6 +144,9 @@ final class AuthMiddleware(
 }
 
 object AuthMiddleware {
+
+  // zio-http has none for its methods
+  private given CanEqual[Method, Method] = CanEqual.derived
 
   /**
     * The path that the routes see, as text. zio-http decodes it, and removes `.`, `..` and empty
