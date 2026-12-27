@@ -46,6 +46,27 @@ class BudgetCsvSuite extends munit.FunSuite {
     assert(out.contains("\"Lunch, with \"\"Ann\"\"\""))
   }
 
+  test("a text that a spreadsheet would run is exported as text, and imported as it was") {
+    val wal   = wallet()
+    val texts = List("=1+1", "+1", "-1", "@A1", "\uFF1D1", "'=1", "'plain", "a=b")
+    val out   = BudgetCsv.write(
+      texts.map(text => tx(wal, TxKind.Expense, 100, d(3, 1), title = text)),
+      Map(wal.id -> wal),
+      Map.empty,
+      Map.empty,
+      Map.empty
+    )
+    val titles = out.linesIterator.drop(1).map(_.split(",")(7)).toList
+    assertEquals(
+      titles,
+      List("'=1+1", "'+1", "'-1", "'@A1", "'\uFF1D1", "'=1", "'plain", "a=b")
+    )
+    assertEquals(
+      BudgetCsv.parse(out).rows.map(_.title: String),
+      List("=1+1", "+1", "-1", "@A1", "\uFF1D1", "=1", "'plain", "a=b")
+    )
+  }
+
   test("amounts as banks export them") {
     val cases = List(
       "1234.56"     -> Some("1234.56"),

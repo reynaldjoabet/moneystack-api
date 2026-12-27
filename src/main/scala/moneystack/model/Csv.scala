@@ -33,6 +33,24 @@ object Csv {
       "\"" + text.replace("\"", "\"\"") + "\""
     else text
 
+  /**
+    * What makes a spreadsheet read a cell as a formula, also in a file that somebody else filled.
+    */
+  private def startsFormula(text: String): Boolean =
+    text.headOption.exists(first => "=+-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20".indexOf(first.toInt) >= 0)
+
+  /**
+    * A text that people typed, for a file that is opened in a spreadsheet: with a `'` in front when
+    * it would be a formula there, which could send the other cells to a website.
+    */
+  def inert(text: String): String = if (startsFormula(text)) s"'$text" else text
+
+  /**
+    * The text that [[inert]] was given.
+    */
+  def original(text: String): String =
+    if (text.startsWith("'") && startsFormula(text.drop(1))) text.drop(1) else text
+
   def row(cells: List[String]): String = cells.map(cell).mkString(",")
 
 }

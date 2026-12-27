@@ -129,7 +129,7 @@ object BudgetCsv {
       line: Int,
       titleCol: String
   ): Either[String, CsvRow] = {
-    val m = cols.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
+    val m = cols.zip(cells.map(cell => Csv.original(cell.trim))).toMap.filter(_._2.nonEmpty)
     for {
       date <- m.get("date")
                 .toRight(s"line $line: date is required")
@@ -185,6 +185,7 @@ object BudgetCsv {
 
   /**
     * One CSV line per transaction; amounts in major units, transfers shown from the source wallet.
+    * Every text goes through `Csv.inert`, because the owner of a shared wallet chose it.
     */
   def write(
       txs: List[Transaction],
@@ -200,14 +201,14 @@ object BudgetCsv {
         List(
           t.date.toString,
           t.kind.key,
-          w.fold("")(_.name),
+          w.fold("")(w => Csv.inert(w.name)),
           major(t.amountMinor),
           w.fold("")(_.currency),
-          t.categoryId.flatMap(categories.get).fold("")(_.name),
-          t.payeeId.flatMap(payees.get).fold("")(_.name),
-          t.title,
-          t.note.getOrElse(""),
-          t.allTags.flatMap(tags.get).map(_.name).mkString(";")
+          t.categoryId.flatMap(categories.get).fold("")(c => Csv.inert(c.name)),
+          t.payeeId.flatMap(payees.get).fold("")(p => Csv.inert(p.name)),
+          Csv.inert(t.title),
+          Csv.inert(t.note.getOrElse("")),
+          Csv.inert(t.allTags.flatMap(tags.get).map(_.name).mkString(";"))
         )
       )
     }
