@@ -1,0 +1,613 @@
+package moneystack.http
+
+import zio.*
+import zio.http.{Path, Request, RoutePattern, URL}
+import zio.test.*
+
+import com.augustnagro.magnum.*
+import moneystack.config.money.MoneyConfig
+import moneystack.http.middleware.AuthMiddleware
+import moneystack.infra.CommonDatabase
+import moneystack.model.{HttpsUrl, PublicUrl}
+import moneystack.model.error.AuthError
+import moneystack.model.money.CurrencyCode
+import moneystack.service.RequestVerifier
+import moneystack.testkit.{TestDatabase, TestResourceServer}
+import moneystack.testkit.TestHttpClient.Reply
+import moneystack.FeatureLayers
+
+/**
+  * Ben has a valid token and knows the id of everything that Anna has. He sends each id to every
+  * place that takes one: he gets the answer for something that is not there, and nothing of hers
+  * changes.
+  *
+  * The routes come from the server itself, so a new one with an id in its address fails a test here
+  * until Ben has tried it.
+  */
+object OwnershipSpec extends ZIOSpecDefault {
+
+  private val Scopes =
+    "portfolio:read portfolio:write budget:read budget:write accounting:read accounting:write"
+
+  // Nobody has it
+  private val Unknown = "00000000-0000-0000-0000-00000000dead"
+
+  /**
+    * @param expected
+    *   404, unless the route answers how many of the named rows it changed: then 200 with this text
+    */
+  private final case class Attack(
+      method: String,
+      path: String,
+      body: String = "",
+      expected: Option[String] = None
+  )
+
+  private def field(reply: Reply, name: String): Task[String] =
+    ZIO
+      .fromOption(
+        s""""$name":"([^"]+)"""".r
+          .findFirstMatchIn(reply.body)
+          .flatMap(found => Option(found.group(1)))
+      )
+      .orElseFail(RuntimeException(s"No $name in ${reply.status} ${reply.body}"))
+
+  /**
+    * The ids of one of everything that a user can have.
+    */
+  private final case class Belongings(
+      account: String,
+      asset: String,
+      activity: String,
+      limit: String,
+      goal: String,
+      altAsset: String,
+      liability: String,
+      payment: String,
+      wallet: String,
+      savings: String,
+      category: String,
+      payee: String,
+      tag: String,
+      expense: String,
+      income: String,
+      trashed: String,
+      rule: String,
+      imported: String,
+      budget: String,
+      schedule: String,
+      objective: String
+  )
+
+  private val nothing = Belongings(
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown
+  )
+
+  private val usd = """"currency":"USD""""
+
+  private def transaction(wallet: String, kind: String, more: String = "") =
+    s"""{"walletId":"$wallet","kind":"$kind","amountMinor":500,"date":"2026-01-05","title":"T"$more}"""
+
+  private def make(server: TestResourceServer, user: String): Task[Belongings] = {
+    def created(path: String, body: String, name: String = "id") =
+      server.call("POST", path, Scopes, body, user).flatMap(field(_, name))
+    def activity(account: String, kind: String, rest: String) =
+      s"""{"accountId":"$account","kind":"$kind","date":"2026-01-02",$usd,$rest}"""
+    for {
+      account <- created("/portfolio/accounts", s"""{"name":"A","kind":"brokerage",$usd}""")
+      asset   <- created(
+                 "/portfolio/assets",
+                 s"""{"symbol":"${user.toUpperCase}","name":"A","kind":"equity",$usd}"""
+               )
+      activity <-
+        created("/portfolio/activities", activity(account, "deposit", """"amount":100"""))
+      limit <-
+        created(
+          "/portfolio/limits",
+          s"""{"name":"L","year":2026,"limitAmount":100,$usd,"accountIds":["$account"]}"""
+        )
+      goal <-
+        created(
+          "/portfolio/goals",
+          s"""{"name":"G","targetAmount":100,$usd,"funding":[{"accountId":"$account","shareBps":5000}]}"""
+        )
+      altAsset <-
+        created(
+          "/portfolio/alt-assets",
+          s"""{"kind":"real_estate","name":"House",$usd,"purchasePrice":1000,"purchaseDate":"2026-01-01"}"""
+        )
+      liability <- created("/portfolio/liabilities", loan())
+      payment   <- created(
+                   s"/portfolio/liabilities/$liability/payments",
+                   """{"date":"2026-02-01","amount":112}"""
+                 )
+      wallet   <- created("/budget/wallets", s"""{"name":"Main","kind":"checking",$usd}""")
+      savings  <- created("/budget/wallets", s"""{"name":"Savings","kind":"savings",$usd}""")
+      category <- created("/budget/categories", """{"name":"Secret","kind":"expense"}""")
+      payee    <- created("/budget/payees", """{"name":"Doctor"}""")
+      tag      <- created("/budget/tags", """{"name":"Private"}""")
+      expense  <- created("/budget/transactions", transaction(wallet, "expense"))
+      income   <- created("/budget/transactions", transaction(savings, "income"))
+      trashed  <- created("/budget/transactions", transaction(wallet, "expense"))
+      _        <- server.call("DELETE", s"/budget/transactions/$trashed", Scopes, user = user)
+      rule     <- created("/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}"""))
+      imported <- created(
+                    s"/budget/wallets/$wallet/import",
+                    "date,title,amount\n2026-01-03,Shop,-5",
+                    "importId"
+                  )
+      budget <-
+        created(
+          "/budget/budgets",
+          s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01"}"""
+        )
+      schedule  <- created("/budget/schedules", newSchedule(wallet))
+      objective <-
+        created("/budget/objectives", s"""{"kind":"goal","name":"O","targetMinor":100,$usd}""")
+    } yield Belongings(
+      account,
+      asset,
+      activity,
+      limit,
+      goal,
+      altAsset,
+      liability,
+      payment,
+      wallet,
+      savings,
+      category,
+      payee,
+      tag,
+      expense,
+      income,
+      trashed,
+      rule,
+      imported,
+      budget,
+      schedule,
+      objective
+    )
+  }
+
+  private def loan(more: String = "") =
+    s"""{"kind":"personal","name":"Loan",$usd,"principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"$more}"""
+
+  private def newRule(action: String) =
+    s"""{"name":"R","conditions":[{"field":"title","operator":"contains_any","values":["zzz"]}],"actions":[$action]}"""
+
+  private def newSchedule(wallet: String, more: String = "") =
+    s"""{"kind":"bill","title":"S","walletId":"$wallet","txKind":"expense","amountMinor":5,"frequency":"monthly","startDate":"2026-01-01"$more}"""
+
+  /**
+    * Hers in the address.
+    */
+  private def inTheAddress(anna: Belongings, ben: Belongings): List[Attack] = {
+    import anna.*
+    val open = """{"active":false}"""
+    val shut = """{"archived":true}"""
+    List(
+      Attack("POST", s"/portfolio/accounts/$account/active", open),
+      Attack(
+        "PUT",
+        s"/portfolio/accounts/$account/balances",
+        """{"date":"2026-01-01","balance":1}"""
+      ),
+      Attack(
+        "POST",
+        s"/portfolio/accounts/$account/import",
+        "date,type,amount,currency\n2026-01-01,deposit,5,USD"
+      ),
+      Attack(
+        "PUT",
+        s"/portfolio/activities/$activity",
+        s"""{"accountId":"${ben.account}","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+      ),
+      Attack("DELETE", s"/portfolio/activities/$activity"),
+      Attack("DELETE", s"/portfolio/limits/$limit"),
+      Attack("DELETE", s"/portfolio/goals/$goal"),
+      Attack("POST", s"/portfolio/alt-assets/$altAsset/active", open),
+      Attack(
+        "PUT",
+        s"/portfolio/alt-assets/$altAsset/valuations",
+        """{"date":"2026-01-01","value":1}"""
+      ),
+      Attack("POST", s"/portfolio/liabilities/$liability/active", open),
+      Attack(
+        "PUT",
+        s"/portfolio/liabilities/$liability/statements",
+        """{"date":"2026-01-01","balance":1}"""
+      ),
+      Attack("GET", s"/portfolio/liabilities/$liability/payments"),
+      Attack(
+        "POST",
+        s"/portfolio/liabilities/$liability/payments",
+        """{"date":"2026-02-01","amount":1}"""
+      ),
+      Attack("DELETE", s"/portfolio/liabilities/$liability/payments/$payment"),
+      Attack("DELETE", s"/portfolio/liabilities/${ben.liability}/payments/$payment"),
+      Attack("GET", s"/portfolio/liabilities/$liability/schedule"),
+      Attack("POST", s"/budget/wallets/$wallet/archive", shut),
+      Attack("POST", s"/budget/wallets/$wallet/shares", """{"userId":"ben"}"""),
+      Attack("DELETE", s"/budget/wallets/$wallet/shares/ben"),
+      Attack("DELETE", s"/budget/wallets/$wallet/shares/carl"),
+      Attack("POST", s"/budget/invitations/$wallet/accept"),
+      Attack(
+        "POST",
+        s"/budget/wallets/$wallet/import",
+        "date,title,amount\n2026-01-03,Theirs,-5"
+      ),
+      Attack("POST", s"/budget/categories/$category/archive", shut),
+      Attack("PUT", s"/budget/categories/$category/default-tags", """{"tags":[]}"""),
+      Attack("PUT", s"/budget/tags/$tag/target", """{"targetPct":5}"""),
+      Attack("PUT", s"/budget/transactions/$expense", transaction(ben.wallet, "expense")),
+      Attack("DELETE", s"/budget/transactions/$expense"),
+      Attack("DELETE", s"/budget/transfers/rejected/$expense/$income"),
+      Attack("DELETE", s"/budget/rules/$rule"),
+      Attack("POST", s"/budget/rules/$rule/run?apply=true"),
+      Attack("DELETE", s"/budget/imports/$imported"),
+      Attack("POST", s"/budget/trash/$trashed/restore"),
+      Attack("DELETE", s"/budget/budgets/$budget"),
+      Attack("PUT", s"/budget/budgets/$budget/periods/2026-01-01/note", """{"note":"x"}"""),
+      Attack(
+        "PUT",
+        s"/budget/budgets/$budget/periods/2026-01-01/rollover-reset",
+        """{"reset":true}"""
+      ),
+      Attack("GET", s"/budget/budgets/$budget/history"),
+      Attack("GET", s"/budget/budgets/$budget/averages"),
+      Attack("GET", s"/budget/budgets/$budget/transactions"),
+      Attack("POST", s"/budget/schedules/$schedule/active", open),
+      Attack("POST", s"/budget/schedules/$schedule/pay", "{}"),
+      Attack("POST", s"/budget/schedules/$schedule/skip"),
+      Attack("PUT", s"/budget/schedules/$schedule/next-date", """{"date":"2026-01-02"}"""),
+      Attack("POST", s"/budget/objectives/$objective/archive", shut)
+    )
+  }
+
+  /**
+    * Hers in the body or the query of a request about something of his own.
+    */
+  private def elsewhere(anna: Belongings, ben: Belongings): List[Attack] = {
+    import anna.*
+    def transfer(to: String) =
+      transaction(ben.wallet, "transfer", s""","toWalletId":"$to"""")
+    def plan(more: String) =
+      s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01",$more}"""
+    val none = Some("""{"updated":0}""")
+    List(
+      Attack(
+        "POST",
+        "/portfolio/activities",
+        s"""{"accountId":"$account","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+      ),
+      Attack(
+        "POST",
+        "/portfolio/activities",
+        s"""{"accountId":"${ben.account}","counterAccountId":"$account","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+      ),
+      Attack(
+        "POST",
+        "/portfolio/limits",
+        s"""{"name":"L","year":2026,"limitAmount":100,$usd,"accountIds":["${ben.account}","$account"]}"""
+      ),
+      Attack(
+        "POST",
+        "/portfolio/goals",
+        s"""{"name":"G","targetAmount":100,$usd,"funding":[{"accountId":"$account","shareBps":5000}]}"""
+      ),
+      Attack("POST", "/portfolio/liabilities", loan(s""","securedBy":"$altAsset"""")),
+      Attack("GET", s"/portfolio/holdings?account=$account"),
+      Attack("GET", s"/portfolio/history?account=${ben.account}&account=$account"),
+      Attack("GET", s"/portfolio/performance?account=$account"),
+      Attack("GET", s"/portfolio/income?account=$account"),
+      Attack("GET", s"/portfolio/realized?account=$account"),
+      Attack("GET", s"/portfolio/activities?account=$account", expected = Some("[]")),
+      Attack("POST", "/budget/transactions", transaction(wallet, "expense")),
+      Attack("POST", "/budget/transactions", transfer(wallet)),
+      Attack(
+        "POST",
+        "/budget/transactions",
+        transaction(ben.wallet, "expense", s""","categoryId":"$category"""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transactions",
+        transaction(ben.wallet, "expense", s""","payeeId":"$payee"""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transactions",
+        transaction(ben.wallet, "expense", s""","tags":["$tag"]""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transactions",
+        transaction(ben.wallet, "expense", s""","objectiveId":"$objective"""")
+      ),
+      Attack(
+        "POST",
+        "/budget/categories",
+        s"""{"name":"Child","kind":"expense","parentId":"$category"}"""
+      ),
+      Attack(
+        "POST",
+        "/budget/payees",
+        s"""{"name":"P","defaultCategoryId":"$category"}"""
+      ),
+      Attack(
+        "PUT",
+        s"/budget/categories/${ben.category}/default-tags",
+        s"""{"tags":["$tag"]}"""
+      ),
+      Attack("POST", "/budget/budgets", plan(s""""walletIds":["$wallet"]""")),
+      Attack("POST", "/budget/budgets", plan(s""""categoryIds":["$category"]""")),
+      Attack("POST", "/budget/schedules", newSchedule(wallet)),
+      Attack(
+        "POST",
+        "/budget/schedules",
+        newSchedule(ben.wallet, s""","categoryId":"$category"""")
+      ),
+      Attack("POST", "/budget/schedules", newSchedule(ben.wallet, s""","payeeId":"$payee"""")),
+      Attack("POST", "/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}""")),
+      Attack(
+        "POST",
+        "/budget/transactions/to-transfers",
+        s"""{"ids":["${ben.expense}"],"walletId":"$wallet"}"""
+      ),
+      Attack(
+        "POST",
+        "/budget/transactions/to-transfers",
+        s"""{"ids":["$expense"],"walletId":"${ben.wallet}"}""",
+        Some(""""not_found":1""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transactions/exclude-from-stats",
+        s"""{"ids":["$expense"],"excluded":true}""",
+        none
+      ),
+      Attack("POST", "/budget/review/done", s"""{"ids":["$expense"]}""", none),
+      Attack(
+        "POST",
+        "/budget/transfers/link",
+        s"""{"pairs":[{"expenseId":"$expense","incomeId":"$income"}]}""",
+        Some(""""linked":0""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transfers/link",
+        s"""{"pairs":[{"expenseId":"${ben.expense}","incomeId":"$income"}]}""",
+        Some(""""linked":0""")
+      ),
+      Attack(
+        "POST",
+        "/budget/transfers/rejected",
+        s"""{"pairs":[{"expenseId":"$expense","incomeId":"$income"}]}""",
+        none
+      ),
+      Attack(
+        "GET",
+        s"/budget/transactions?wallet=$wallet&from=2026-01-01&to=2026-12-31",
+        expected = Some("[]")
+      )
+    )
+  }
+
+  /**
+    * Every row of the two schemas in which one of the ids is, as text.
+    */
+  private def rowsWith(database: TestDatabase, ids: List[String]): UIO[List[String]] =
+    for {
+      tables <-
+        database.transact(
+          sql"""SELECT table_schema || '.' || table_name FROM information_schema.tables
+                WHERE table_schema IN ('portfolio', 'budget') ORDER BY 1"""
+            .query[String]
+            .run()
+            .toList
+        )
+      rows <- ZIO.foreach(tables)(table =>
+                database
+                  .transact {
+                    val name = SqlLiteral(table)
+                    sql"SELECT t::text FROM $name t ORDER BY 1".query[String].run().toList
+                  }
+                  .map(_.filter(row => ids.exists(row.contains)).map(row => s"$table $row"))
+              )
+    } yield rows.flatten
+
+  private def idsOf(owned: Belongings): List[String] =
+    owned.productIterator.collect { case id: String => id }.toList
+
+  /**
+    * The routes of the features as the server has them, with this verifier.
+    */
+  private def routes(database: TestDatabase, verifier: RequestVerifier) =
+    (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
+      FeatureLayers.layer(MoneyConfig(CurrencyCode.USD))).build.map(
+      _.get
+        .protectedBy(
+          AuthMiddleware(
+            verifier,
+            PublicUrl("https://api.example"),
+            HttpsUrl("https://api.example/metadata")
+          )
+        )
+        .routes
+    )
+
+  private val nobody: RequestVerifier = (_, _, _, _) => ZIO.fail(AuthError.NoCredentials)
+
+  private def fits(pattern: RoutePattern[?], attack: Attack): Boolean =
+    attack.method == pattern.method.name &&
+      pattern.decode(pattern.method, Path.decode(attack.path.takeWhile(_ != '?'))).isRight
+
+  // Not about something that one user has
+  private def isShared(path: String): Boolean =
+    path.startsWith("/accountant/") ||
+      List("/portfolio/watchlist/", "/portfolio/assets/", "/portfolio/targets/").exists(
+        path.startsWith
+      )
+
+  def spec = suite("OwnershipSpec")(
+    test("no id of somebody else works, in any route") {
+      for {
+        database    <- TestDatabase.scoped()
+        server      <- TestResourceServer.start(database = Some(database))
+        (anna, ben) <- make(server, "anna") <&> make(server, "ben")
+        attacks      = inTheAddress(anna, ben) ++ elsewhere(anna, ben)
+        before      <- rowsWith(database, idsOf(anna))
+        answers     <- ZIO.foreach(attacks)(attack =>
+                     server.call(attack.method, attack.path, Scopes, attack.body, "ben")
+                   )
+        after <- rowsWith(database, idsOf(anna))
+        wrong  = attacks.zip(answers).collect {
+                  case (attack, reply) if !(attack.expected match {
+                        case Some(text) => reply.status == 200 && reply.body.contains(text)
+                        case None       => reply.status == 404
+                      }) =>
+                    s"${attack.method} ${attack.path} ${attack.body} => ${reply.status} ${reply.body}"
+                }
+        table  <- routes(database, nobody).map(_.routes.map(_.routePattern).toList)
+        untried = table
+                    .filter(pattern => pattern.pathCodec.render.contains("{"))
+                    .filterNot(pattern => isShared(pattern.pathCodec.render))
+                    .filterNot(pattern => inTheAddress(anna, ben).exists(fits(pattern, _)))
+                    .map(_.render)
+      } yield assertTrue(
+        wrong.isEmpty,
+        // Hers are all there, and exactly as they were
+        idsOf(anna).filterNot(id => before.exists(_.contains(id))).isEmpty,
+        after == before,
+        untried.isEmpty,
+        table.size > 150
+      )
+    },
+    test("every route asks for a token, with the scope of its feature and method") {
+      def needed(pattern: RoutePattern[?]) = {
+        val path = pattern.pathCodec.render
+        if (
+          pattern.method.name == "PUT" &&
+          (path.endsWith("/fx-rates") || path.endsWith("/quotes") || path
+            .contains("/classifications/"))
+        ) "market-data:write"
+        else {
+          val feature = path.split("/")(1).replace("accountant", "accounting")
+          if (pattern.method.name == "GET") s"$feature:read" else s"$feature:write"
+        }
+      }
+      for {
+        database                  <- TestDatabase.scoped()
+        asked                     <- Ref.make(List.empty[String])
+        recording: RequestVerifier = (_, _, _, scope) =>
+                                       asked.update(scope.fold("")(_.toString) :: _) *>
+                                         ZIO.fail(AuthError.NoCredentials)
+        all     <- routes(database, recording)
+        results <- ZIO.foreach(all.routes.map(_.routePattern).toList) { pattern =>
+                     val path    = pattern.pathCodec.render.replaceAll("\\{[^}]*\\}", Unknown)
+                     val request = Request(method = pattern.method, url = URL(Path.decode(path)))
+                     asked.set(Nil) *> all
+                       .runZIO(request)
+                       .zip(asked.get)
+                       .map((response, scopes) =>
+                         (pattern.render, response.status.code, scopes, needed(pattern))
+                       )
+                   }
+        wrong =
+          results.filterNot((_, status, scopes, scope) =>
+            status == 401 && scopes == List(s"Scope(Set($scope))")
+          )
+      } yield assertTrue(wrong.isEmpty, results.size > 150)
+    },
+    test("the answer for something of somebody else is the one for something that is not there") {
+      for {
+        server      <- TestResourceServer.start()
+        (anna, ben) <- make(server, "anna") <&> make(server, "ben")
+        hers         = inTheAddress(anna, ben)
+        nobodys      = inTheAddress(
+                    nothing,
+                    ben
+                  )
+        answers <- ZIO.foreach(hers)(attack =>
+                     server.call(attack.method, attack.path, Scopes, attack.body, "ben")
+                   )
+        unknown <- ZIO.foreach(nobodys)(attack =>
+                     server.call(attack.method, attack.path, Scopes, attack.body, "ben")
+                   )
+        clean = (reply: Reply) =>
+                  (reply.status, (Unknown :: idsOf(anna)).foldLeft(reply.body)(_.replace(_, "")))
+        different = hers.zip(answers.map(clean).zip(unknown.map(clean))).filter {
+                      case (_, (found, missing)) => found != missing
+                    }
+      } yield assertTrue(different.isEmpty)
+    },
+    test("nothing of somebody else is in any list or report") {
+      val lists = List(
+        "/portfolio/accounts",
+        "/portfolio/activities?from=2026-01-01&to=2026-12-31",
+        "/portfolio/limits",
+        "/portfolio/goals",
+        "/portfolio/alt-assets",
+        "/portfolio/liabilities",
+        "/portfolio/net-worth?asOf=2026-06-01",
+        "/budget/wallets",
+        "/budget/invitations",
+        "/budget/categories",
+        "/budget/payees",
+        "/budget/tags",
+        "/budget/transactions?from=2026-01-01&to=2026-12-31",
+        "/budget/review",
+        "/budget/transfers/suggestions?from=2026-01-01&to=2026-12-31",
+        "/budget/transfers/rejected",
+        "/budget/rules",
+        "/budget/imports",
+        "/budget/trash",
+        "/budget/budgets?asOf=2026-01-10",
+        "/budget/schedules",
+        "/budget/upcoming",
+        "/budget/calendar?from=2026-01-01&to=2026-01-31",
+        "/budget/objectives",
+        "/budget/export?from=2026-01-01&to=2026-12-31",
+        "/budget/insights/categories?from=2026-01-01&to=2026-12-31",
+        "/budget/insights/tags?from=2026-01-01&to=2026-12-31",
+        "/budget/insights/unbudgeted/transactions?from=2026-01-01&to=2026-12-31",
+        "/budget/insights/balances"
+      )
+      for {
+        server <- TestResourceServer.start()
+        anna   <- make(server, "anna")
+        ids     = idsOf(anna).filterNot(_ == anna.asset)
+        seen   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "ben"))
+        hers   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "anna"))
+      } yield assertTrue(
+        seen.map(_.status).distinct == List(200),
+        seen
+          .filter(reply => ids.exists(reply.body.contains) || reply.body.contains("anna"))
+          .isEmpty,
+        // Otherwise the line above says nothing
+        hers.count(reply => ids.exists(reply.body.contains)) > 15
+      )
+    }
+  ) @@ TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(2.minutes)
+
+}
