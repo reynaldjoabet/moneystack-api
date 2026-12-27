@@ -53,6 +53,19 @@ object Transfers {
     */
   val MaxRateGapPct = 3
 
+  // Of n expenses and m incomes with the same amount on the same day, all n * m are possible transfers. A CSV file can
+  // have thousands of each, whose pairs would fill the memory of the server
+
+  /**
+    * Most pairs that are compared, the newest first.
+    */
+  private[budget] val MaxCompared = 1_000_000
+
+  /**
+    * Most pairs that are kept to choose the best from.
+    */
+  private[budget] val MaxKept = 100_000
+
   /**
     * What keeps `t` from becoming one side of a transfer; `refunded` are the purchases that have a
     * refund.
@@ -178,13 +191,17 @@ object Transfers {
     val open                                       = txs.filter(blocked(_, refunded).isEmpty)
     val incomes: Map[LocalDate, List[Transaction]] =
       open.filter(_.kind == TxKind.Income).groupBy(_.date)
-    val pairs = for {
-      e <- open if e.kind == TxKind.Expense
-      d <- (-MaxDaysApart to MaxDaysApart).toList
-      i <- incomes.getOrElse(e.date.plusDays(d.toLong), Nil)
-      if !rejected((e.id, i.id))
-      s <- score(e, i, wallets, fx) if s >= minScore
-    } yield TransferMatch(e, i, s)
+    val compared = for {
+      e <- open.filter(_.kind == TxKind.Expense).sortBy(_.date).reverseIterator
+      d <- (-MaxDaysApart to MaxDaysApart).iterator
+      i <- incomes.getOrElse(e.date.plusDays(d.toLong), Nil).iterator
+    } yield (e, i)
+    val pairs = compared
+      .take(MaxCompared)
+      .filterNot((e, i) => rejected((e.id, i.id)))
+      .flatMap((e, i) => score(e, i, wallets, fx).filter(_ >= minScore).map(TransferMatch(e, i, _)))
+      .take(MaxKept)
+      .toList
     // The id breaks ties, so that the same data always gives the same pairs.
     pairs
       .sortBy(m => (-m.score, m.expense.date, m.expense.id.value, m.income.id.value))

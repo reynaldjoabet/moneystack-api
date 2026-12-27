@@ -297,6 +297,14 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     assertEquals(suggest(List(out, later), minScore = 90), Nil)
   }
 
+  test("thousands of equal amounts on one day don't fill the memory") {
+    // 25 million possible pairs. The newest are still found
+    val many  = List.fill(5_000)(List(out, tx(savings, TxKind.Income, 5_000, d(3, 1)))).flatten
+    val found = suggest(many.map(t => t.copy(id = TransactionId.assume(java.util.UUID.randomUUID))))
+    assert(found.nonEmpty)
+    assertEquals(found.map(_.expense.id).distinct.size, found.size)
+  }
+
   test("not suggested: another amount, the same wallet, too many days apart, a rejected pair") {
     val income = tx(savings, TxKind.Income, 5_000, d(3, 1))
     assertEquals(suggest(List(out, tx(savings, TxKind.Income, 4_999, d(3, 1)))), Nil)
