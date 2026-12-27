@@ -500,15 +500,16 @@ final class PlanService(
     } yield Periods.nextDue(s.advanced)
 
   /**
-    * Records every auto-pay occurrence due on or before `asOf`; safe to run repeatedly.
+    * Records the auto-pay occurrences due on or before `asOf`, at most `MaxAutoPaid` at once; safe
+    * to run repeatedly. More than that is only due when a daily schedule starts years ago.
     */
   def processDue(owner: Subject, asOf: LocalDate): UIO[Int] =
     (plans.schedules(owner) <&> catalog.categories(owner)).flatMap { (ss, cs) =>
       ZIO
-        .foreach(ss.filter(s => s.active && s.autoPay)) { s =>
+        .foldLeft(ss.filter(s => s.active && s.autoPay))(0) { (before, s) =>
           // Pay one occurrence at a time from the latest state until nothing is due.
           def loop(cur: Schedule, n: Int): UIO[Int] =
-            Periods.nextDue(cur).filter(!_.isAfter(asOf)) match {
+            Periods.nextDue(cur).filter(due => !due.isAfter(asOf) && n < MaxAutoPaid) match {
               case None    => ZIO.succeed(n)
               case Some(_) =>
                 record(cur, None, None, cs, auto = true).foldZIO(
@@ -516,9 +517,8 @@ final class PlanService(
                   _ => loop(cur.advanced, n + 1)
                 )
             }
-          loop(s, 0)
+          loop(s, before)
         }
-        .map(_.sum)
     }
 
   def subscriptionCost(
@@ -591,6 +591,12 @@ final class PlanService(
 object PlanService {
 
   export moneystack.model.budget.PlanApi.*
+
+  /**
+    * Most payments that one call records; another call records the next ones. Each is a transaction
+    * of its own in the database, and 1000 took longer than a request may take.
+    */
+  val MaxAutoPaid = 100
 
   val layer: URLayer[
     CommonDatabase & Loader & WalletRepository & CatalogRepository & PlanRepository,

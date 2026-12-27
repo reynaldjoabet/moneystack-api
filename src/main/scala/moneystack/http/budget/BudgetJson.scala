@@ -26,6 +26,7 @@ object BudgetJson {
 
   given JsonEncoder[Wallet]                    = DeriveJsonEncoder.gen[Wallet]
   given JsonEncoder[MoneyApi.WalletView]       = DeriveJsonEncoder.gen[MoneyApi.WalletView]
+  given JsonEncoder[WalletInvitation]          = DeriveJsonEncoder.gen[WalletInvitation]
   given JsonEncoder[Category]                  = DeriveJsonEncoder.gen[Category]
   given JsonEncoder[Payee]                     = DeriveJsonEncoder.gen[Payee]
   given JsonEncoder[Tag]                       = DeriveJsonEncoder.gen[Tag]

@@ -78,6 +78,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         m    <- module
         w    <- wallet(alice, Title("Joint"))
         _    <- m.money.shareWallet(alice, w.id, bob)
+        _    <- m.money.acceptInvitation(bob, w.id)
         seen <- m.money.wallets(bob)
         err  <- m.money.addTransaction(bob, expense(w, 100, d(1, 2), Title("sneaky"))).flip
       } yield assertTrue(

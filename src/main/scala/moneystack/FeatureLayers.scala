@@ -23,7 +23,12 @@ private[moneystack] object FeatureLayers {
 
   // The newest table of each migration that this version needs
   private val NeededTables =
-    List("portfolio.watchlist", "budget.transfer_rejections", "accounting.reconciled_lines")
+    List(
+      "portfolio.watchlist",
+      "budget.transfer_rejections",
+      "accounting.reconciled_lines",
+      "budget.wallet_invitations"
+    )
 
   /**
     * Fails when a migration is missing, or when the books are kept in another currency.

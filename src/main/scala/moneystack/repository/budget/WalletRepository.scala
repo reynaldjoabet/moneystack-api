@@ -53,19 +53,63 @@ final class WalletRepository(database: CommonDatabase) {
         .headOption
     )
 
-  def share(s: WalletShare): UIO[Unit] =
+  /**
+    * Offers the wallet to a user. Nothing changes for one who has it already.
+    */
+  def invite(s: WalletShare): UIO[Unit] =
     database
       .run(
-        sql"""INSERT INTO budget.wallet_shares (wallet_id, user_id, created_at) VALUES ($s)
-            ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
+        sql"""INSERT INTO budget.wallet_invitations (wallet_id, user_id, created_at)
+              SELECT ${s.walletId}, ${s.userId}, ${s.createdAt}
+              WHERE NOT EXISTS (SELECT 1 FROM budget.wallet_shares
+                                WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId})
+              ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
       )
       .unit
 
-  def unshare(walletId: WalletId, user: Subject): UIO[Boolean] =
+  /**
+    * The newest wallets that are offered to `user`.
+    */
+  def invitations(user: Subject): UIO[List[WalletInvitation]] =
     database.run(
-      sql"DELETE FROM budget.wallet_shares WHERE wallet_id = $walletId AND user_id = $user".update
-        .run() > 0
+      sql"""SELECT w.id, w.name, w.owner_id, i.created_at FROM budget.wallet_invitations i
+            JOIN budget.wallets w ON w.id = i.wallet_id WHERE i.user_id = $user
+            ORDER BY i.created_at DESC, w.id LIMIT ${WalletRepository.InvitationLimit}"""
+        .query[WalletInvitation]
+        .run()
+        .toList
     )
+
+  /**
+    * Turns the invitation into a share. False if there is none.
+    */
+  def accept(s: WalletShare): UIO[Boolean] =
+    database.runInTransaction {
+      val invited =
+        sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId}".update
+          .run() > 0
+      if (invited) {
+        val _ =
+          sql"""INSERT INTO budget.wallet_shares (wallet_id, user_id, created_at) VALUES ($s)
+                ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
+      }
+      invited
+    }
+
+  /**
+    * Ends the share or the invitation. False if there was neither.
+    */
+  def unshare(walletId: WalletId, user: Subject): UIO[Boolean] =
+    database.runInTransaction {
+      // In this order: it waits for someone who is accepting, and then finds the new share
+      val invitations =
+        sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = $walletId AND user_id = $user".update
+          .run()
+      val shares =
+        sql"DELETE FROM budget.wallet_shares WHERE wallet_id = $walletId AND user_id = $user".update
+          .run()
+      invitations + shares > 0
+    }
 
   def shares(owner: Subject): UIO[List[WalletShare]] =
     database.run(
@@ -79,5 +123,12 @@ final class WalletRepository(database: CommonDatabase) {
 }
 
 object WalletRepository {
+
+  /**
+    * Most invitations listed.
+    */
+  val InvitationLimit = 100
+
   val layer: URLayer[CommonDatabase, WalletRepository] = ZLayer.derive[WalletRepository]
+
 }

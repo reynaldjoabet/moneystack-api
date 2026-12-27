@@ -92,16 +92,36 @@ final class MoneyService(
       .owned(owner)
       .flatMap(ws => found(ws.find(_.id == id), BudgetError.WalletNotFound(id)))
 
+  /**
+    * Offers the wallet to `member`, who sees it after [[acceptInvitation]]. Without that step,
+    * anybody could put amounts into the reports of others.
+    */
   def shareWallet(owner: Subject, id: WalletId, member: Subject): IO[BudgetError, Unit] =
     for {
       _   <- ownedWallet(owner, id)
       _   <- check(member != owner, BudgetError.Invalid("a wallet can't be shared with its owner"))
       now <- Clock.instant
-      _   <- walletRepo.share(WalletShare(id, member, now))
+      _   <- walletRepo.invite(WalletShare(id, member, now))
     } yield ()
 
-  def unshareWallet(owner: Subject, id: WalletId, member: Subject): IO[BudgetError, Unit] =
-    ownedWallet(owner, id) *> walletRepo.unshare(id, member).unit
+  /**
+    * The wallets that others offer to `user`.
+    */
+  def invitations(user: Subject): UIO[List[WalletInvitation]] = walletRepo.invitations(user)
+
+  def acceptInvitation(user: Subject, id: WalletId): IO[BudgetError, Unit] =
+    Clock.instant
+      .flatMap(now => walletRepo.accept(WalletShare(id, user, now)))
+      .flatMap(accepted => check(accepted, BudgetError.WalletNotFound(id)))
+
+  /**
+    * The owner takes the wallet or the invitation back from `member`, or `member` leaves or
+    * declines.
+    */
+  def unshareWallet(user: Subject, id: WalletId, member: Subject): IO[BudgetError, Unit] =
+    if (user == member)
+      walletRepo.unshare(id, user).flatMap(left => check(left, BudgetError.WalletNotFound(id)))
+    else ownedWallet(user, id) *> walletRepo.unshare(id, member).unit
 
   // ---- catalogue ----
 

@@ -20,7 +20,8 @@ import moneystack.model.token.AccessTokenClaims
 import moneystack.service.budget.*
 
 /**
-  * The caller's budget under `/budget`; shared wallets are readable but only their owners write.
+  * The caller's budget under `/budget`; wallets that others shared, and the caller accepted, are
+  * readable but only their owners write.
   */
 final class BudgetRoutes(
     defaultCurrency: CurrencyCode,
@@ -102,6 +103,13 @@ final class BudgetRoutes(
           .refuseLeft(Subject.either(member))
           .flatMap(other => noContent(u => money.unshareWallet(u, WalletId.assume(id), other)))
       ),
+    Method.GET / "budget" / "invitations" -> handler((_: Request) =>
+      run(u => money.invitations(u))
+    ),
+    // To decline, or to leave later: DELETE /budget/wallets/{id}/shares/{own user id}
+    Method.POST / "budget" / "invitations" / uuid("id") / "accept" -> handler(
+      (id: UUID, _: Request) => noContent(u => money.acceptInvitation(u, WalletId.assume(id)))
+    ),
     Method.POST / "budget" / "wallets" / uuid("id") / "import" -> handler(
       (id: UUID, req: Request) =>
         authed(u =>
@@ -380,10 +388,13 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "schedules" / "process" -> handler((req: Request) =>
       authed(u =>
-        QueryReader
-          .asOf(req)
-          .flatMap(d => plans.processDue(u, d))
-          .map(n => JsonBody.ok(Map("recorded" -> n)))
+        for {
+          today <- QueryReader.today
+          asOf  <- QueryReader.asOf(req)
+          _     <-
+            ZIO.fail(bad("asOf is more than a year ahead")).when(asOf.isAfter(today.plusYears(1)))
+          n <- plans.processDue(u, asOf)
+        } yield JsonBody.ok(Map("recorded" -> n))
       )
     ),
     Method.POST / "budget" / "schedules" / uuid("id") / "active" -> handler(

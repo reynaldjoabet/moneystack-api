@@ -65,6 +65,7 @@ object BudgetColumnCodecs {
 
   given wallet: DbCodec[Wallet]               = DbCodec.derived
   given share: DbCodec[WalletShare]           = DbCodec.derived
+  given invitation: DbCodec[WalletInvitation] = DbCodec.derived
   given category: DbCodec[Category]           = DbCodec.derived
   given payee: DbCodec[Payee]                 = DbCodec.derived
   given tag: DbCodec[Tag]                     = DbCodec.derived

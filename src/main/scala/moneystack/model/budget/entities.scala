@@ -53,6 +53,16 @@ final case class Wallet(
   */
 final case class WalletShare(walletId: WalletId, userId: Subject, createdAt: Instant)
 
+/**
+  * A wallet that its owner offers to a user, who sees nothing else of it before accepting.
+  */
+final case class WalletInvitation(
+    walletId: WalletId,
+    walletName: Title,
+    ownerId: Subject,
+    createdAt: Instant
+)
+
 // ---------- Categories, payees, tags ----------
 
 enum CategoryKind(val key: String) derives CanEqual {
