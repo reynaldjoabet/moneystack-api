@@ -47,7 +47,7 @@ object JsonBody {
         ZIO
           .fromEither(
             JsonReader
-              .read[Json](body)
+              .tree(body)
               .flatMap(InputLimits.document)
               .flatMap(_ => JsonReader.read[A](body))
           )
