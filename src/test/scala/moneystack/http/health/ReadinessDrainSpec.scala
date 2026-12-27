@@ -11,6 +11,21 @@ import moneystack.testkit.TestHttpClient.send
 object ReadinessDrainSpec extends ZIOSpecDefault {
 
   def spec = suite("ReadinessDrain")(
+    test("routes that nobody decided about cannot be served") {
+      for {
+        forgotten <-
+          typeCheck(
+            """moneystack.http.health.ReadinessDrain.serve(zio.Duration.Zero)(_ => zio.http.Routes.empty)"""
+          )
+        decided <-
+          typeCheck(
+            """moneystack.http.health.ReadinessDrain.serve(zio.Duration.Zero)(_ => moneystack.http.ApiRoutes.public(zio.http.Routes.empty))"""
+          )
+      } yield assertTrue(
+        forgotten.left.exists(_.contains("ApiRoutes")),
+        decided.isRight
+      )
+    },
     test("while it drains it is alive but not ready, finishes what was started, and then stops") {
       for {
         begun     <- Promise.make[Nothing, Unit]

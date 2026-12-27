@@ -194,13 +194,24 @@ with exactly this item. If an app may see less than its user, look that up too.
 
 ## Where things are
 
-Everything is in the package `moneystack`. The first folder says what a class does, and the one
+There are two modules:
+
+| Module | What is in it |
+|---|---|
+| `modules/auth` | Who may use the API: access tokens, DPoP proofs, the keys, introspection, `AuthMiddleware`, `ApiRoutes` and the metadata. Also what it needs itself: `CommonHttpClient`, `LogContext`, `SettingReader`, `JsonReader` |
+| the root folder | The server, its features and everything that uses the database |
+
+The server depends on `modules/auth`, and never the other way round: code there that uses a feature or
+the database does not compile. `UsedProofRepository` is there, and `PostgresUsedProofRepository` in the
+root folder, next to the other tables and all migrations.
+
+Both use the package `moneystack`. The first folder says what a class does, and the one
 inside it what it is about, such as `config/dpop`, `service/dpop` and `repository/dpop`.
 
 | Package | What is in it | Uses |
 |---|---|---|
 | `moneystack` | `Main`, and `ResourceServer`, which puts the parts together. `FeatureLayers` does that for the features | all |
-| `http` | `middleware` (`AuthMiddleware` and the limits), `error` (`ApiError` turns every error into its answer), the routes of the server itself (`health`, `metadata`, `metrics`), and those of the features (`profile`, `portfolio`, `budget`, `accounting`), which `FeatureRoutes` protects | `service` |
+| `http` | `middleware` (`AuthMiddleware` and the limits), `error` (`AuthErrorResponse` and `ApiError` turn every error into its answer), the routes of the server itself (`health`, `metadata`, `metrics`), and those of the features (`profile`, `portfolio`, `budget`, `accounting`), which `FeatureRoutes` protects | `service` |
 | `service` | The decisions. `RequestVerifier` says whether a request may use the API; `portfolio`, `budget` and `accounting` have the rules of the features | `repository`, `client` |
 | `repository` | The used proofs, the signing keys and the data of the features, stored or kept in memory | `client`, `infra` |
 | `client` | Calls to the authorization server | `infra` |
@@ -491,7 +502,8 @@ The slowest 1% of the requests of each route:
 ## Development
 
 ```
-sbt --client test
+sbt --client test                  # both modules
+sbt --client auth/test             # only the protection, without Docker
 sbt --client run
 sbt --client Docker/publishLocal   # the Docker image
 ```

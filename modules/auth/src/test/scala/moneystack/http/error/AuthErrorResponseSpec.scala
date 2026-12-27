@@ -6,12 +6,12 @@ import moneystack.model.{Scope, ScopeToken}
 import moneystack.model.dpop.DpopNonce
 import moneystack.model.error.{AccessTokenError, AuthError, DpopProofError}
 
-object ApiErrorSpec extends ZIOSpecDefault {
+object AuthErrorResponseSpec extends ZIOSpecDefault {
 
-  def spec = suite("ApiError")(
+  def spec = suite("AuthErrorResponse")(
     test("the answers have the status and the header that the RFCs ask for") {
       def answer(error: AuthError) =
-        (ApiError.Refused(error).status.code, ApiError.challenge(error).map(_.render))
+        (AuthErrorResponse.status(error).code, AuthErrorResponse.challenge(error).map(_.render))
       val algs = "algs=\"ES256 PS256 Ed25519 EdDSA\""
       assertTrue(
         answer(AuthError.NoCredentials) == (401, Some(s"DPoP $algs")),

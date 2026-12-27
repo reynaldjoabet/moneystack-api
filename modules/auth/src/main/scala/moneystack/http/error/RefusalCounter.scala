@@ -1,5 +1,7 @@
 package moneystack.http.error
 
+import scala.reflect.Enum
+
 import zio.metrics.Metric
 import zio.UIO
 
@@ -16,16 +18,17 @@ object RefusalCounter {
   private val refusals =
     Metric.counter("requests_refused_total", "Requests that were not answered, by the reason")
 
-  def count(error: ApiError): UIO[Unit] = {
+  def count(error: Enum): UIO[Unit] = {
     val (name, problem) = labels(error)
     refusals.tagged("error", name).tagged("problem", problem).increment
   }
 
   /**
-    * The error, and what exactly is wrong if there is more to say.
+    * The error, and what exactly is wrong if there is more to say. An `Enum`, because the features
+    * have errors of their own, and the name of a case is never something that a client sent.
     */
-  private[error] def labels(error: ApiError): (String, String) = error match {
-    case ApiError.Refused(refused) =>
+  private[error] def labels(error: Enum): (String, String) = error match {
+    case refused: AuthError =>
       val problem = refused match {
         // Only the name of the case. InvalidClaims has a text as well
         case AuthError.InvalidToken(tokenError) => tokenError.productPrefix

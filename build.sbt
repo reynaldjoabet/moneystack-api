@@ -51,7 +51,7 @@ lazy val imageSettings = Seq(
   // The files for the `COPY`s of the Dockerfile
   Docker / mappings := {
     val converter = fileConverter.value
-    val ownJar    = (Compile / packageBin).value
+    val ownJars   = Set((Compile / packageBin).value, (auth / Compile / packageBin).value)
     val crypto    = nativeCryptoOfImage.toSeq.map { case (processor, module) =>
       val classifier = module.explicitArtifacts.flatMap(_.classifier).mkString
       val jars       = update.value
@@ -63,7 +63,7 @@ lazy val imageSettings = Seq(
       }
     }
     val jars = (Universal / mappings).value.collect {
-      case (jar, path) if jar == ownJar                                                => jar -> s"app/${path.stripPrefix("lib/")}"
+      case (jar, path) if ownJars(jar)                                                 => jar -> s"app/${path.stripPrefix("lib/")}"
       case (jar, path) if path.startsWith("lib/") && !path.contains(nativeCrypto.name) =>
         jar -> s"libs/${path.stripPrefix("lib/")}"
     }
@@ -74,38 +74,52 @@ lazy val imageSettings = Seq(
   }
 )
 
-lazy val root = (project in file("."))
-  .enablePlugins(JavaAppPackaging, DockerPlugin)
+// Who may use the API: access tokens, DPoP proofs, their keys, and the check in front of the routes. Nothing here can use
+// the features or the database, because it does not depend on `root`
+lazy val auth = (project in file("modules/auth"))
   .settings(
-    imageSettings,
-    name                 := "moneystack-api",
+    testSettings,
+    name                 := "moneystack-auth",
     libraryDependencies ++= Seq(
       iron,
       ironZioJson,
-      munit % Test,
-      catsCore,
       zio,
       zioHttp,
       zioJson,
       zioCache,
+      nimbusJoseJwt,
+      nativeCrypto
+    )
+  )
+
+// The server with its features: portfolio, budget and accounting
+lazy val root = (project in file("."))
+  .enablePlugins(JavaAppPackaging, DockerPlugin)
+  // So that `testFull` and `scalafmtCheckAll` are for both
+  .aggregate(auth)
+  // Its tests use the test kit of `auth` too
+  .dependsOn(auth % "compile->compile;test->test")
+  .settings(
+    imageSettings,
+    testSettings,
+    name                 := "moneystack-api",
+    libraryDependencies ++= Seq(
+      iron,
+      ironZioJson,
+      catsCore,
+      zio,
+      zioHttp,
+      zioJson,
       zioLogging,
       zioLoggingSlf4jBridge,
       zioMetricsPrometheus,
-      nimbusJoseJwt,
       magnumZio,
       magnumPg,
       postgresql,
       hikari,
-      nativeCrypto,
-      zioTest                  % Test,
-      zioTestSbt               % Test,
       testcontainersPostgresql % Test
     ),
-    Compile / mainClass := Some("moneystack.Main"),
-    // A JVM of their own, so that Testcontainers removes its container when the tests end
-    Test / fork := true,
-    // The native crypto library. Without this, Java warns about it, and a later version will refuse it
-    Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
+    Compile / mainClass := Some("moneystack.Main")
   )
 
 // See https://www.scala-sbt.org/1.x/docs/Using-Sonatype.html for instructions on how to publish to Sonatype.

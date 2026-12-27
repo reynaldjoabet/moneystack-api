@@ -7,7 +7,12 @@ import moneystack.model.error.{AccessTokenError, AuthError, DpopProofError}
 
 object RefusalCounterSpec extends ZIOSpecDefault {
 
-  private def labels(error: AuthError) = RefusalCounter.labels(ApiError.Refused(error))
+  // As the features have them
+  private enum OtherError {
+    case Busy
+  }
+
+  private def labels(error: AuthError) = RefusalCounter.labels(error)
 
   def spec = suite("RefusalCounter")(
     test("names the error and the problem") {
@@ -17,7 +22,7 @@ object RefusalCounterSpec extends ZIOSpecDefault {
           ("InvalidProof", "AlreadyUsed"),
         labels(AuthError.Unavailable("used proofs")) == ("Unavailable", "used proofs"),
         labels(AuthError.NoCredentials) == ("NoCredentials", ""),
-        RefusalCounter.labels(ApiError.Busy) == ("Busy", "")
+        RefusalCounter.labels(OtherError.Busy) == ("Busy", "")
       )
     },
     test("leaves out texts that could have a part of what a client sent") {

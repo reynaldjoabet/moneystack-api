@@ -3,7 +3,7 @@ package moneystack.http.middleware
 import zio.*
 import zio.http.{Handler, HandlerAspect, Header, Method, Request, Response, Routes}
 
-import moneystack.http.error.{ApiError, RefusalCounter}
+import moneystack.http.error.{AuthErrorResponse, RefusalCounter}
 import moneystack.http.ApiRoutes
 import moneystack.infra.LogContext
 import moneystack.model.{HttpsUrl, PublicUrl, Scope as OAuthScope, VerifiedRequest}
@@ -99,8 +99,8 @@ final class AuthMiddleware(
       case AuthError.NonceNeeded(freshNonce) => Some(freshNonce)
       case _                                 => None
     }
-    val response = ApiError.Refused(error).response
-    val answer   = ApiError
+    val response = AuthErrorResponse.response(error)
+    val answer   = AuthErrorResponse
       .challenge(error)
       .fold(response)(challenge =>
         response.addHeader(
@@ -108,7 +108,7 @@ final class AuthMiddleware(
           challenge.copy(resourceMetadata = Some(metadataUrl)).render
         )
       )
-    log(request, error) *> RefusalCounter.count(ApiError.Refused(error)) *>
+    log(request, error) *> RefusalCounter.count(error) *>
       ZIO.fail(withNonce(answer, nonce))
   }
 
@@ -137,7 +137,7 @@ final class AuthMiddleware(
     }
     message @@ LogContext.kv(
       "method" -> request.method.name,
-      "status" -> ApiError.Refused(error).status.code
+      "status" -> AuthErrorResponse.status(error).code
     )
   }
 

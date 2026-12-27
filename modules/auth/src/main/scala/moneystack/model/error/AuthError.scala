@@ -5,7 +5,7 @@ import moneystack.model.Scope
 
 /**
   * Why a request is refused. The error inside is for the logs: the caller is only told which kind
-  * of thing was wrong. What it is told is in `http/error/ApiError`.
+  * of thing was wrong. What it is told is in `http/error/AuthErrorResponse`.
   */
 enum AuthError derives CanEqual {
 

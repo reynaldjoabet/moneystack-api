@@ -44,23 +44,9 @@ object ApiRoutesSpec extends ZIOSpecDefault {
   private def url(path: String) = URL.decode(path).left.map(_.getMessage)
 
   def spec = suite("ApiRoutes")(
-    test("routes that nobody decided about cannot be served") {
-      for {
-        forgotten <-
-          typeCheck(
-            """moneystack.http.health.ReadinessDrain.serve(zio.Duration.Zero)(_ => zio.http.Routes.empty)"""
-          )
-        added <- typeCheck(
-                   """moneystack.http.ApiRoutes.empty ++ zio.http.Routes.empty"""
-                 )
-        decided <-
-          typeCheck(
-            """moneystack.http.health.ReadinessDrain.serve(zio.Duration.Zero)(_ => moneystack.http.ApiRoutes.public(zio.http.Routes.empty))"""
-          )
-      } yield assertTrue(
-        forgotten.left.exists(_.contains("ApiRoutes")),
-        added.left.exists(_.contains("ApiRoutes")),
-        decided.isRight
+    test("routes that nobody decided about cannot be added") {
+      typeCheck("""moneystack.http.ApiRoutes.empty ++ zio.http.Routes.empty""").map(added =>
+        assertTrue(added.left.exists(_.contains("ApiRoutes")))
       )
     },
     test("a protected route is not run without a token, also when it does not read the claims") {

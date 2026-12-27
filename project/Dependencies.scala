@@ -1,4 +1,5 @@
 import sbt._
+import sbt.Keys._
 
 object Dependencies {
 
@@ -91,5 +92,14 @@ object Dependencies {
     "org.testcontainers" % "testcontainers-postgresql" % Version.testcontainers
 
   lazy val munit = "org.scalameta" %% "munit" % Version.munit
+
+  // For every module with tests
+  lazy val testSettings = Seq(
+    libraryDependencies ++= Seq(munit % Test, zioTest % Test, zioTestSbt % Test),
+    // A JVM of their own, so that Testcontainers removes its container when the tests end
+    Test / fork := true,
+    // The native crypto library. Without this, Java warns about it, and a later version will refuse it
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
+  )
 
 }

@@ -2,8 +2,6 @@ package moneystack.model
 
 import zio.json.ast.Json
 
-import moneystack.model.money.DecimalText
-
 class JsonReaderSuite extends munit.FunSuite {
 
   private def accepts(json: String): Boolean = JsonReader.read[Json](json).isRight
@@ -24,14 +22,6 @@ class JsonReaderSuite extends munit.FunSuite {
       "[1e99, 1.8E9, -2e-7, 1e007, 123456789012345678901234567890, true, false]",
       """{"a":"1e1000000000","b \" 1e999":"1e999"}"""
     ).foreach(json => assert(accepts(json), json))
-  }
-
-  test("reads decimals from outside, but none that is expensive to round") {
-    assertEquals(DecimalText.parse("-12.50"), Some(BigDecimal("-12.50")))
-    assertEquals(DecimalText.parse("1E-7"), Some(BigDecimal("0.0000001")))
-    List("1e1000000000", "1e-1000000000", "9" * 100, "", "NaN", "1,5").foreach(text =>
-      assertEquals(DecimalText.parse(text), None, text)
-    )
   }
 
   test("refuses a tree that is nested too deeply, but not brackets in a text") {
