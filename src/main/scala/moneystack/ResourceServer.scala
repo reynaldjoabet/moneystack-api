@@ -20,7 +20,8 @@ import moneystack.http.middleware.{
   RequestIdMiddleware,
   RequestLimitMiddleware,
   RequestMetricsMiddleware,
-  RouteLimitsMiddleware
+  RouteLimitsMiddleware,
+  SecurityHeadersMiddleware
 }
 import moneystack.http.profile.ProfileRoutes
 import moneystack.infra.*
@@ -121,13 +122,15 @@ object ResourceServer {
                           featureRoutes.fold(ApiRoutes.empty)(_.protectedBy(authMiddleware))
       never <- ReadinessDrain
                  .serve(Duration.fromScala(config.drainTime), onListening)(draining =>
-                   HealthRoutes.routes(draining) ++ RequestIdMiddleware.withRequestId(
-                     // Around the limits, so that what they refuse is measured too
-                     RequestMetricsMiddleware.withMetrics(
-                       RouteLimitsMiddleware.withLimits(
-                         protectedRoutes,
-                         requestLimitMiddleware,
-                         cheapRoutes = metadataRoutes.routes
+                   HealthRoutes.routes(draining) ++ SecurityHeadersMiddleware.withSecurityHeaders(
+                     RequestIdMiddleware.withRequestId(
+                       // Around the limits, so that what they refuse is measured too
+                       RequestMetricsMiddleware.withMetrics(
+                         RouteLimitsMiddleware.withLimits(
+                           protectedRoutes,
+                           requestLimitMiddleware,
+                           cheapRoutes = metadataRoutes.routes
+                         )
                        )
                      )
                    )
