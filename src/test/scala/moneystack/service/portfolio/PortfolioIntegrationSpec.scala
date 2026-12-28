@@ -409,7 +409,12 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
              )
         totalNetWorth           <- netWorth.netWorthOn(me, date(2, 1), usd)
         netWorthWithoutProperty <-
-          netWorth.netWorthOn(me, date(2, 1), usd, Set(AltAssetKind.RealEstate))
+          netWorth.netWorthOn(
+            me,
+            date(2, 1),
+            usd,
+            NetWorthApi.NetWorthExclusions(Set(AltAssetKind.RealEstate), ventures = false)
+          )
       } yield assertTrue(
         totalNetWorth.totalAssets == BigDecimal(1_000),
         netWorthWithoutProperty.totalAssets == BigDecimal(0)

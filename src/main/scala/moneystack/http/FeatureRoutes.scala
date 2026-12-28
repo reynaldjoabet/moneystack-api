@@ -3,8 +3,9 @@ package moneystack.http
 import zio.http.{Response, Routes}
 
 import moneystack.http.accounting.AccountingRoutes
-import moneystack.http.budget.BudgetRoutes
+import moneystack.http.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
 import moneystack.http.middleware.UsageLimitMiddleware
+import moneystack.http.notification.NotificationRoutes
 import moneystack.http.portfolio.PortfolioRoutes
 import resourceserver.http.middleware.{AuthMiddleware, RequestLimitMiddleware}
 import resourceserver.http.ApiRoutes
@@ -17,7 +18,10 @@ import resourceserver.model.token.AccessTokenClaims
 final class FeatureRoutes(
     portfolio: PortfolioRoutes,
     budget: BudgetRoutes,
+    attachments: AttachmentRoutes,
+    bankConnections: BankConnectionRoutes,
     accounting: AccountingRoutes,
+    notifications: NotificationRoutes,
     usageLimits: UsageLimitMiddleware,
     heavyLimit: RequestLimitMiddleware
 ) {
@@ -38,10 +42,19 @@ final class FeatureRoutes(
       limitRequests(limitStorage(portfolio.routes ++ limitHeavy(portfolio.heavyRoutes)))
     ) ++
       authMiddleware.protect(Scope(BudgetRead), Scope(BudgetWrite))(
-        limitRequests(limitStorage(budget.routes ++ limitHeavy(budget.heavyRoutes)))
+        limitRequests(
+          limitStorage(
+            budget.routes ++ attachments.routes ++ bankConnections.routes ++ limitHeavy(
+              budget.heavyRoutes
+            )
+          )
+        )
       ) ++
       authMiddleware.protect(Scope(AccountingRead), Scope(AccountingWrite))(
         limitRequests(accounting.routes)
+      ) ++
+      authMiddleware.protect(Scope(NotificationsRead), Scope(NotificationsWrite))(
+        limitRequests(notifications.routes)
       ) ++
       // Prices and rates change what every user sees, so the scope to write one's own data is not enough
       authMiddleware.protect(Scope(MarketDataWrite))(
@@ -58,6 +71,8 @@ object FeatureRoutes {
   private val BudgetWrite         = ScopeToken("budget:write")
   private val AccountingRead      = ScopeToken("accounting:read")
   private val AccountingWrite     = ScopeToken("accounting:write")
+  private val NotificationsRead   = ScopeToken("notifications:read")
+  private val NotificationsWrite  = ScopeToken("notifications:write")
   private val MarketDataWrite     = ScopeToken("market-data:write")
 
   /**
@@ -70,6 +85,8 @@ object FeatureRoutes {
     BudgetWrite,
     AccountingRead,
     AccountingWrite,
+    NotificationsRead,
+    NotificationsWrite,
     MarketDataWrite
   )
 

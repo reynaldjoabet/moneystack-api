@@ -1,6 +1,6 @@
 package moneystack.service.portfolio
 
-import java.time.{Instant, LocalDate}
+import java.time.{Instant, LocalDate, ZoneOffset}
 
 import scala.collection.immutable.SortedSet
 
@@ -14,7 +14,8 @@ import moneystack.repository.portfolio.{
   ActivityRepository,
   InvestmentAccountRepository,
   MarketRepository,
-  PortfolioPlanRepository
+  PortfolioPlanRepository,
+  PriceSourceRepository
 }
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
@@ -30,7 +31,8 @@ final class PortfolioService(
     accountRepository: InvestmentAccountRepository,
     market: MarketRepository,
     activityRepository: ActivityRepository,
-    portfolioPlanRepository: PortfolioPlanRepository
+    portfolioPlanRepository: PortfolioPlanRepository,
+    priceSources: PriceSourceRepository
 ) {
 
   import PortfolioService.*
@@ -226,6 +228,68 @@ final class PortfolioService(
         )
       _ <- market.upsertQuotes(quotes)
     } yield quotes.size
+
+  // ---- where prices are loaded from ----
+
+  /**
+    * None when the asset has none, or when `user` can't use the asset.
+    */
+  def priceSource(user: Subject, assetId: AssetId): UIO[Option[PriceSource]] =
+    market
+      .assetsById(user, List(assetId))
+      .flatMap(assets => if (assets.isEmpty) ZIO.none else priceSources.find(assetId))
+
+  /**
+    * Loads the prices of an asset that all users share every day from now on.
+    */
+  def setSharedPriceSource(
+      assetId: AssetId,
+      newPriceSource: NewPriceSource
+  ): IO[PortfolioError, PriceSource] =
+    allShared(List(assetId)) *> priceSource(assetId, newPriceSource).tap(priceSources.save)
+
+  def setOwnPriceSource(
+      owner: Subject,
+      assetId: AssetId,
+      newPriceSource: NewPriceSource
+  ): IO[PortfolioError, PriceSource] =
+    ownAsset(owner, assetId) *> priceSource(assetId, newPriceSource).tap(source =>
+      priceSources
+        .saveOwn(owner, source, MaxPriceSourcesPerUser)
+        .flatMap(check(_, PortfolioError.TooManyPriceSources))
+    )
+
+  private def priceSource(
+      assetId: AssetId,
+      newPriceSource: NewPriceSource
+  ): IO[PortfolioError, PriceSource] =
+    for {
+      now     <- Clock.instant
+      today    = now.atZone(ZoneOffset.UTC).toLocalDate
+      earliest = today.minusYears(MaxPriceYears)
+      since    = newPriceSource.since.getOrElse(today.minusYears(1))
+      _       <- check(
+             !since.isBefore(earliest) && !since.isAfter(today),
+             PortfolioError.InvalidInput(s"since should be between $earliest and $today")
+           )
+    } yield PriceSource(
+      assetId,
+      newPriceSource.provider,
+      newPriceSource.symbol,
+      since,
+      None,
+      None,
+      None
+    )
+
+  def deleteSharedPriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
+    allShared(List(assetId)) *> deletePriceSource(assetId)
+
+  def deleteOwnPriceSource(owner: Subject, assetId: AssetId): IO[PortfolioError, Unit] =
+    ownAsset(owner, assetId) *> deletePriceSource(assetId)
+
+  private def deletePriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
+    priceSources.delete(assetId).flatMap(check(_, PortfolioError.AssetNotFound(assetId)))
 
   def addFxRates(fxQuotes: List[FxQuote]): IO[PortfolioError, Int] =
     check(
@@ -807,8 +871,17 @@ object PortfolioService {
 
   export moneystack.model.portfolio.PortfolioApi.*
 
+  /**
+    * Most assets of their own that one user has the prices loaded for. Each has a request to a
+    * provider every day.
+    */
+  private val MaxPriceSourcesPerUser = 50
+
+  private val MaxPriceYears = 5L
+
   val layer: URLayer[
-    InvestmentAccountRepository & MarketRepository & ActivityRepository & PortfolioPlanRepository,
+    InvestmentAccountRepository & MarketRepository & ActivityRepository & PortfolioPlanRepository &
+      PriceSourceRepository,
     PortfolioService
   ] = ZLayer.derive[PortfolioService]
 

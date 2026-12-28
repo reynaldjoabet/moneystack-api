@@ -13,7 +13,8 @@ import resourceserver.testkit.TestDatabase
   */
 object ManyUsersSpec extends ZIOSpecDefault {
 
-  private val Scopes = "portfolio:read portfolio:write budget:read budget:write"
+  private val Scopes =
+    "portfolio:read portfolio:write budget:read budget:write notifications:read notifications:write"
 
   // Of others, in each table. PostgreSQL would read a small table as a whole, which is right
   private val Others = 20000
@@ -25,6 +26,10 @@ object ManyUsersSpec extends ZIOSpecDefault {
     "/portfolio/assets",
     "/portfolio/assets?after=A",
     "/portfolio/watchlist",
+    "/portfolio/price-alerts",
+    "/notifications",
+    "/notifications/preferences",
+    "/notifications/push-subscriptions",
     s"/portfolio/activities?$period",
     "/portfolio/holdings",
     s"/portfolio/history?$period",
@@ -38,6 +43,8 @@ object ManyUsersSpec extends ZIOSpecDefault {
     "/portfolio/liabilities",
     "/portfolio/liabilities/upcoming",
     "/portfolio/net-worth",
+    "/portfolio/venture-platforms",
+    "/portfolio/ventures",
     s"/portfolio/net-worth/history?$period",
     "/budget/accounts",
     "/budget/invitations",
@@ -63,7 +70,9 @@ object ManyUsersSpec extends ZIOSpecDefault {
     s"/budget/insights/summary?$period",
     s"/budget/insights/categories?$period",
     s"/budget/insights/tags?$period",
-    "/budget/insights/balances"
+    "/budget/insights/balances",
+    "/budget/bank-connections",
+    "/budget/attachments?transaction=00000000-0000-0000-0000-000000000001"
   )
 
   private def insertOthers(database: TestDatabase): UIO[Unit] = database.transact {
@@ -73,11 +82,15 @@ object ManyUsersSpec extends ZIOSpecDefault {
       "INSERT INTO portfolio.assets (id, symbol, name, kind, currency) SELECT id, replace(id::text, '-', ''), 'A', 'equity', 'USD' FROM others",
       "INSERT INTO portfolio.own_assets (asset_id, owner_id, symbol) SELECT id, sub, 'S' || n FROM others",
       "INSERT INTO portfolio.quotes (asset_id, quote_date, close) SELECT id, '2026-01-02', 1 FROM others",
+      "INSERT INTO portfolio.price_sources (asset_id, provider, provider_symbol, since) SELECT id, 'yahoo', 'S' || n, '2026-01-01' FROM others",
       "INSERT INTO portfolio.classifications (asset_id, taxonomy, category, weight_bps) SELECT id, 'region', 'US', 1 FROM others",
       "INSERT INTO portfolio.watchlist (owner_id, asset_id, added_at) SELECT sub, id, now() FROM others",
       "INSERT INTO portfolio.activities (id, account_id, asset_id, kind, activity_date, quantity, unit_price, currency) SELECT id, id, id, 'buy', '2026-01-02', 1, 1, 'USD' FROM others",
       "INSERT INTO portfolio.alt_assets (id, owner_id, kind, name, currency, purchase_price, purchase_date) SELECT id, sub, 'other', 'A', 'USD', 1, '2026-01-01' FROM others",
       "INSERT INTO portfolio.liabilities (id, owner_id, kind, name, currency, principal, annual_rate, term_months, start_date) SELECT id, sub, 'personal', 'L', 'USD', 1, 0, 12, '2026-01-01' FROM others",
+      "INSERT INTO portfolio.venture_platforms (id, owner_id, name, entry_fee_bps, management_fee_bps, carry_bps, hurdle_bps, created_at) SELECT id, sub, 'P', 0, 0, 0, 0, now() FROM others",
+      "INSERT INTO portfolio.venture_deals (id, owner_id, platform_id, name, structure, currency, principal, entry_fee, investment_date, management_fee_bps, carry_bps, hurdle_bps, created_at) SELECT id, sub, id, 'V', 'single_company', 'USD', 1, 0, '2026-01-01', 0, 0, 0, now() FROM others",
+      "INSERT INTO portfolio.venture_events (id, deal_id, kind, event_date, amount, created_at) SELECT id, id, 'fee', '2026-01-02', 1, now() FROM others",
       "INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) SELECT 'X' || chr(65 + n % 26) || chr(65 + n / 26 % 26), 'USD', date '1990-01-01' + n / 676, 1 FROM others",
       "INSERT INTO budget.accounts (id, owner_id, name, kind, currency) SELECT id, sub, 'W', 'cash', 'USD' FROM others",
       "INSERT INTO budget.account_invitations (account_id, user_id) SELECT id, 'user' || n + 1 FROM others",
@@ -92,6 +105,16 @@ object ManyUsersSpec extends ZIOSpecDefault {
       "INSERT INTO budget.rejected_recurring_transactions (id, owner_id, account_id, tx_kind, title, amount_minor, created_at) SELECT id, sub, id, 'expense', 'R', 1, now() FROM others",
       "INSERT INTO budget.objectives (id, owner_id, kind, name, target_minor, currency) SELECT id, sub, 'goal', 'O', 1, 'USD' FROM others",
       "INSERT INTO budget.rules (id, owner_id, name, position, conditions, actions) SELECT id, sub, 'R', 1, '[]', '[]' FROM others",
+      "INSERT INTO budget.attachments (id, owner_id, transaction_id, file_name, media_type, size_bytes, created_at, stored_at) SELECT id, sub, id, 'a.pdf', 'application/pdf', 1, now(), now() FROM others",
+      "INSERT INTO budget.bank_connections (id, owner_id, provider, name, encrypted_tokens, created_at, next_sync_at) SELECT id, sub, 'akahu', 'B', '\\x00', now(), now() + interval '1 day' FROM others",
+      "INSERT INTO budget.connected_bank_accounts (id, bank_connection_id, provider_account_id, name, currency, account_id, since, load_from) SELECT id, id, 'A', 'A', 'USD', id, '2026-01-01', now() FROM others",
+      "INSERT INTO budget.loaded_bank_transactions (connected_bank_account_id, provider_transaction_id) SELECT id, 'T' FROM others",
+      "INSERT INTO portfolio.price_alerts (id, owner_id, asset_id, direction, price, created_at) SELECT id, sub, id, 'above', 1, now() FROM others",
+      "INSERT INTO notification.notifications (id, user_id, kind, title, deduplication_key, in_app, created_at) SELECT id, sub, 'invitation', 'N', 'n', true, now() FROM others",
+      "INSERT INTO notification.preferences (user_id, kind, in_app, email, web_push) SELECT sub, 'invitation', true, true, true FROM others",
+      "INSERT INTO notification.email_addresses (user_id, email, verified_at, next_attempt_at, requested_at) SELECT sub, sub || '@example.com', now(), now(), now() FROM others",
+      "INSERT INTO notification.push_subscriptions (id, user_id, endpoint, public_key, auth_secret, label, vapid_public_key, created_at) SELECT id, sub, 'https://fcm.googleapis.com/' || sub, repeat('B', 87), repeat('A', 22), 'L', repeat('B', 87), now() FROM others",
+      "INSERT INTO notification.deliveries (notification_id, channel, next_attempt_at, delivered_at) SELECT id, 'email', now(), now() FROM others",
       "ANALYZE"
     ).foreach { statement =>
       val _ = Frag(statement.replace("$N", Others.toString), Nil, FragWriter.empty).update.run()
@@ -102,7 +125,7 @@ object ManyUsersSpec extends ZIOSpecDefault {
   private def rowsRead(database: TestDatabase): UIO[Map[String, Long]] = database.transact {
     val _ = sql"SELECT pg_stat_clear_snapshot()::text".query[Option[String]].run()
     sql"""SELECT schemaname || '.' || relname, seq_tup_read + coalesce(idx_tup_fetch, 0) FROM pg_stat_user_tables
-          WHERE schemaname IN ('portfolio', 'budget') AND n_live_tup >= $Others"""
+          WHERE schemaname IN ('portfolio', 'budget', 'notification') AND n_live_tup >= $Others"""
       .query[(String, Long)]
       .run()
       .toMap
@@ -171,7 +194,7 @@ object ManyUsersSpec extends ZIOSpecDefault {
             // The columns of the key are the first ones of some index, in any order
             sql"""SELECT c.conrelid::regclass || ' ' || c.conname FROM pg_constraint c
                   JOIN pg_namespace n ON n.oid = c.connamespace
-                  WHERE c.contype = 'f' AND n.nspname IN ('portfolio', 'budget') AND NOT EXISTS (
+                  WHERE c.contype = 'f' AND n.nspname IN ('portfolio', 'budget', 'notification') AND NOT EXISTS (
                     SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid
                       AND (i.indkey::int2[])[0:cardinality(c.conkey) - 1] @> c.conkey)"""
               .query[String]

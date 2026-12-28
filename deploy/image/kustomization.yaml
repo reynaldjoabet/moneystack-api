@@ -1,4 +1,4 @@
-# The one place that says which version runs. The API and the migrations both use it, so they always fit together.
+# The one place that says which version runs. The API and the jobs all use it, so they always fit together.
 #
 # `sbt --client Docker/publish` makes the image, see "Image" in the README. Its registry is in project/ImageBuild.scala.
 #

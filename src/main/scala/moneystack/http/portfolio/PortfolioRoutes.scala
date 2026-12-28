@@ -28,10 +28,10 @@ final class PortfolioRoutes(
     defaultCurrency: CurrencyCode,
     portfolio: PortfolioService,
     planning: GoalService,
-    netWorth: NetWorthService
+    netWorth: NetWorthService,
+    ventures: VentureService,
+    priceAlerts: PriceAlertService
 ) {
-
-  import PortfolioJson.given
 
   private val support = RouteSupport[PortfolioError](PortfolioRoutes.failed)
   import support.*
@@ -44,10 +44,12 @@ final class PortfolioRoutes(
     )
 
   /**
-    * Kinds of other assets to leave out of the net worth: `?exclude=vehicle&exclude=real_estate`.
+    * What to leave out of the net worth: `?exclude=vehicle&exclude=venture`.
     */
-  private def excludedKinds(req: Request): IO[Response, Set[AltAssetKind]] =
-    QueryReader.repeated(req, "exclude")(AltAssetKind.parse).map(_.toSet)
+  private def exclusions(req: Request): IO[Response, NetWorthService.NetWorthExclusions] =
+    QueryReader
+      .repeated(req, "exclude")(NetWorthService.NetWorthExclusions.parse)
+      .map(NetWorthService.NetWorthExclusions.all)
 
   /**
     * Repeated `account` parameters; none means every account.
@@ -109,7 +111,7 @@ final class PortfolioRoutes(
     ),
     Method.PUT / "portfolio" / "accounts" / uuid("id") / "balances" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.BalanceBody, BalanceSnapshot](req)((user, balanceBody) =>
+        withBody[BalanceBody, BalanceSnapshot](req)((user, balanceBody) =>
           portfolio.recordBalance(
             user,
             BalanceSnapshot(
@@ -148,16 +150,38 @@ final class PortfolioRoutes(
       "taxonomy"
     ) -> handler((id: UUID, taxonomyText: String, req: Request) =>
       taxonomy(taxonomyText).flatMap(taxonomy =>
-        withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)(
-          (user, categoryWeights) =>
-            portfolio.classifyOwn(
-              user,
-              AssetId.assume(id),
-              taxonomy,
-              categoryWeights.map(c => c.category -> c.weightBps)
-            )
+        withBody[List[CategoryWeight], List[Classification]](req)((user, categoryWeights) =>
+          portfolio.classifyOwn(
+            user,
+            AssetId.assume(id),
+            taxonomy,
+            categoryWeights.map(c => c.category -> c.weightBps)
+          )
         )
       )
+    ),
+    Method.GET / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        withUser(user => portfolio.priceSource(user, AssetId.assume(id)).map(orNotFound))
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[PortfolioService.NewPriceSource, PriceSource](req)((user, newPriceSource) =>
+          portfolio.setOwnPriceSource(user, AssetId.assume(id), newPriceSource)
+        )
+    ),
+    Method.DELETE / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        noContent(user => portfolio.deleteOwnPriceSource(user, AssetId.assume(id)))
+    ),
+    Method.GET / "portfolio" / "price-alerts" -> handler((_: Request) =>
+      withUser(user => priceAlerts.list(user).map(JsonBody.ok(_)))
+    ),
+    Method.POST / "portfolio" / "price-alerts" -> handler((req: Request) =>
+      withBody[PortfolioApi.NewPriceAlert, PriceAlert](req, Status.Created)(priceAlerts.create)
+    ),
+    Method.DELETE / "portfolio" / "price-alerts" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => priceAlerts.delete(user, PriceAlertId.assume(id)))
     ),
     Method.GET / "portfolio" / "watchlist" ->
       handler((_: Request) =>
@@ -185,17 +209,26 @@ final class PortfolioRoutes(
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
       handler((id: UUID, taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)(
-            (_, categoryWeights) =>
-              portfolio
-                .classifyShared(
-                  AssetId.assume(id),
-                  taxonomy,
-                  categoryWeights.map(c => c.category -> c.weightBps)
-                )
+          withBody[List[CategoryWeight], List[Classification]](req)((_, categoryWeights) =>
+            portfolio
+              .classifyShared(
+                AssetId.assume(id),
+                taxonomy,
+                categoryWeights.map(c => c.category -> c.weightBps)
+              )
           )
         )
       ),
+    Method.PUT / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[PortfolioService.NewPriceSource, PriceSource](req)((_, newPriceSource) =>
+          portfolio.setSharedPriceSource(AssetId.assume(id), newPriceSource)
+        )
+    ),
+    Method.DELETE / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        noContent(_ => portfolio.deleteSharedPriceSource(AssetId.assume(id)))
+    ),
     Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
       withBody[List[Quote], Map[String, Int]](req)((_, quotes) =>
         portfolio.addSharedQuotes(quotes).map(n => Map("saved" -> n))
@@ -280,13 +313,12 @@ final class PortfolioRoutes(
     Method.PUT / "portfolio" / "targets" / string("taxonomy") -> handler(
       (taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[List[PortfolioJson.CategoryWeight], List[AllocationTarget]](req)(
-            (user, categoryWeights) =>
-              portfolio.setTargets(
-                user,
-                taxonomy,
-                categoryWeights.map(c => c.category -> c.weightBps)
-              )
+          withBody[List[CategoryWeight], List[AllocationTarget]](req)((user, categoryWeights) =>
+            portfolio.setTargets(
+              user,
+              taxonomy,
+              categoryWeights.map(c => c.category -> c.weightBps)
+            )
           )
         )
     )
@@ -322,7 +354,7 @@ final class PortfolioRoutes(
     Method.POST / "portfolio" / "planning" / "fire" -> handler((req: Request) =>
       withUser(_ =>
         JsonBody
-          .read[PortfolioJson.FireBody](req)
+          .read[FireBody](req)
           .map(body => eitherResponse(planning.fire(body.input)))
       )
     )
@@ -350,7 +382,7 @@ final class PortfolioRoutes(
     ),
     Method.PUT / "portfolio" / "alt-assets" / uuid("id") / "valuations" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.ValuationBody, AltValuation](req)((user, valuationBody) =>
+        withBody[ValuationBody, AltValuation](req)((user, valuationBody) =>
           netWorth.addValuation(
             user,
             AltValuation(
@@ -394,7 +426,7 @@ final class PortfolioRoutes(
     ),
     Method.PUT / "portfolio" / "liabilities" / uuid("id") / "statements" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.StatementBody, LiabilityStatement](req)((user, statementBody) =>
+        withBody[StatementBody, LiabilityStatement](req)((user, statementBody) =>
           netWorth
             .addStatement(
               user,
@@ -420,6 +452,53 @@ final class PortfolioRoutes(
       ),
     Method.GET / "portfolio" / "liabilities" / uuid("id") / "schedule" -> handler(
       (id: UUID, _: Request) => respond(user => netWorth.schedule(user, LiabilityId.assume(id)))
+    )
+  )
+
+  private val ventureRoutes = Routes(
+    Method.GET / "portfolio" / "venture-platforms" ->
+      handler((_: Request) => withUser(user => ventures.platforms(user).map(JsonBody.ok(_)))),
+    Method.POST / "portfolio" / "venture-platforms" -> handler((req: Request) =>
+      withBody[VentureService.NewVenturePlatform, VenturePlatform](req, Status.Created)(
+        (user, newVenturePlatform) => ventures.createPlatform(user, newVenturePlatform)
+      )
+    ),
+    Method.DELETE / "portfolio" / "venture-platforms" / uuid("id") -> handler(
+      (id: UUID, _: Request) =>
+        noContent(user => ventures.deletePlatform(user, VenturePlatformId.assume(id)))
+    ),
+    Method.GET / "portfolio" / "ventures" -> handler((req: Request) =>
+      withUser(user =>
+        QueryReader.asOf(req).flatMap(day => ventures.deals(user, day).map(JsonBody.ok(_)))
+      )
+    ),
+    Method.POST / "portfolio" / "ventures" -> handler((req: Request) =>
+      withBody[VentureService.NewVentureDeal, VentureDeal](req, Status.Created)(
+        (user, newVentureDeal) => ventures.createDeal(user, newVentureDeal)
+      )
+    ),
+    Method.GET / "portfolio" / "ventures" / uuid("id") -> handler((id: UUID, req: Request) =>
+      withUser(user =>
+        QueryReader
+          .asOf(req)
+          .flatMap(day => responseOf(ventures.deal(user, VentureDealId.assume(id), day)))
+      )
+    ),
+    Method.DELETE / "portfolio" / "ventures" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => ventures.deleteDeal(user, VentureDealId.assume(id)))
+    ),
+    Method.POST / "portfolio" / "ventures" / uuid("id") / "events" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[VentureService.NewVentureEvent, VentureEvent](req, Status.Created)(
+          (user, newVentureEvent) =>
+            ventures.addEvent(user, VentureDealId.assume(id), newVentureEvent)
+        )
+    ),
+    Method.DELETE / "portfolio" / "ventures" / uuid("id") / "events" / uuid("event") -> handler(
+      (id: UUID, event: UUID, _: Request) =>
+        noContent(user =>
+          ventures.deleteEvent(user, VentureDealId.assume(id), VentureEventId.assume(event))
+        )
     )
   )
 
@@ -484,9 +563,8 @@ final class PortfolioRoutes(
     ),
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       withUser(user =>
-        (QueryReader.asOf(req) <*> currency(req) <*> excludedKinds(req)).flatMap(
-          (day, ccy, kinds) =>
-            netWorth.netWorthOn(user, day, ccy, kinds).mapBoth(errorResponse, JsonBody.ok(_))
+        (QueryReader.asOf(req) <*> currency(req) <*> exclusions(req)).flatMap((day, ccy, without) =>
+          netWorth.netWorthOn(user, day, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     ),
@@ -495,9 +573,9 @@ final class PortfolioRoutes(
         for {
           (from, to) <- QueryReader.period(req)
           ccy        <- currency(req)
-          kinds      <- excludedKinds(req)
+          without    <- exclusions(req)
           out        <-
-            netWorth.history(user, from, to, ccy, kinds).mapBoth(errorResponse, JsonBody.ok(_))
+            netWorth.history(user, from, to, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
         } yield out
       )
     )
@@ -507,7 +585,7 @@ final class PortfolioRoutes(
     * The others, without `heavyRoutes` and `sharedRoutes`.
     */
   val routes: Routes[AccessTokenClaims, Response] =
-    accounts ++ catalogue ++ activityList ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes
+    accounts ++ catalogue ++ activityList ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes ++ ventureRoutes
 
 }
 
@@ -521,9 +599,12 @@ object PortfolioRoutes {
     import PortfolioError.*
     portfolioError match {
       case AccountNotFound(_) | AssetNotFound(_) | ActivityNotFound(_) | GoalNotFound(_) |
-          LimitNotFound(_) | AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) =>
+          LimitNotFound(_) | AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) |
+          VenturePlatformNotFound(_) | VentureDealNotFound(_) | VentureEventNotFound(_) |
+          PriceAlertNotFound(_) =>
         ApiError.Missing(portfolioError.toString)
-      case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) | TooManyAssets =>
+      case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) | TooManyAssets |
+          TooManyPriceSources | TooManyPriceAlerts | ImpossibleVentureEvents(_) =>
         ApiError.Conflict(portfolioError.toString)
       case ImportFailed(errors) => ApiError.Invalid(errors.mkString("; "))
       case InvalidActivity(_) | CurrencyMismatch(_, _) | MissingFxRate(_, _) | WrongTracking(_, _) |

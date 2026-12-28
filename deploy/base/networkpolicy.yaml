@@ -54,7 +54,8 @@ spec:
     - ports:
         - port: 5432
           protocol: TCP
-    # The authorization server. If it has fixed addresses, use them here
+    # The authorization server, the bucket for files and the providers of bank transactions. If they have fixed addresses,
+    # use them here
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0

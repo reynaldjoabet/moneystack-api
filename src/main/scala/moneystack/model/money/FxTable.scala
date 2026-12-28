@@ -23,8 +23,9 @@ object FxQuote {
 }
 
 /**
-  * Exchange rates by pair and date. A pair converts directly or through its inverse; a date uses
-  * the latest rate on or before it, and the earliest rate after it when history starts later.
+  * Exchange rates by pair and date. A pair converts directly, through its inverse, or, when neither
+  * is there, through the euro: the European Central Bank only publishes rates of the euro. A date
+  * uses the latest rate on or before it, and the earliest rate after it when history starts later.
   */
 final class FxTable private (
     rates: Map[(CurrencyCode, CurrencyCode), TreeMap[LocalDate, BigDecimal]],
@@ -38,14 +39,29 @@ final class FxTable private (
   ): Option[BigDecimal] =
     if (fromCurrency == toCurrency || unit) Some(BigDecimal(1))
     else
-      FxTable
-        .at(rates.get((fromCurrency, toCurrency)), date)
-        .orElse(
-          FxTable
-            .at(rates.get((toCurrency, fromCurrency)), date)
-            .filter(_.signum != 0)
-            .map(BigDecimal(1) / _)
-        )
+      ofPair(fromCurrency, toCurrency, date).orElse(
+        for {
+          ofFrom <- ofPair(CurrencyCode.EUR, fromCurrency, date).filter(_.signum != 0)
+          ofTo   <- ofPair(CurrencyCode.EUR, toCurrency, date)
+        } yield ofTo / ofFrom
+      )
+
+  /**
+    * Without the way through the euro.
+    */
+  private def ofPair(
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
+      date: LocalDate
+  ): Option[BigDecimal] =
+    FxTable
+      .at(rates.get((fromCurrency, toCurrency)), date)
+      .orElse(
+        FxTable
+          .at(rates.get((toCurrency, fromCurrency)), date)
+          .filter(_.signum != 0)
+          .map(BigDecimal(1) / _)
+      )
 
   /**
     * The rate on `first`, and each day until `last` on which it changes. Empty without a rate.
@@ -56,9 +72,14 @@ final class FxTable private (
       first: LocalDate,
       last: LocalDate
   ): List[(LocalDate, BigDecimal)] = {
-    val changes = List((fromCurrency, toCurrency), (toCurrency, fromCurrency))
-      .flatMap(rates.get)
-      .flatMap(_.keysIterator)
+    def changesOf(oneCurrency: CurrencyCode, otherCurrency: CurrencyCode) =
+      List((oneCurrency, otherCurrency), (otherCurrency, oneCurrency))
+        .flatMap(rates.get)
+        .flatMap(_.keysIterator)
+    val ofPair  = changesOf(fromCurrency, toCurrency)
+    val changes =
+      if (ofPair.nonEmpty) ofPair
+      else changesOf(CurrencyCode.EUR, fromCurrency) ++ changesOf(CurrencyCode.EUR, toCurrency)
     // From a day that is not after any date asked for
     (first :: changes.filter(day => day.isAfter(first) && !day.isAfter(last))).distinct.sorted
       .flatMap(day => rate(fromCurrency, toCurrency, day).map(day -> _))

@@ -1,9 +1,13 @@
 package moneystack.repository.budget
 
+import java.time.ZoneOffset
+
 import zio.*
 
 import moneystack.model.budget.*
+import moneystack.model.notification.{NewNotification, NotificationKind}
 import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.notification.NotificationRepository
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -45,6 +49,17 @@ final class BudgetAccountRepository(database: CommonDatabase) {
             WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
     )
 
+  /**
+    * The accounts that became part of this one.
+    */
+  def mergedInto(budgetAccountId: BudgetAccountId): UIO[List[BudgetAccountId]] =
+    database.connect(
+      sql"SELECT merged_id FROM budget.merged_accounts WHERE account_id = $budgetAccountId ORDER BY merged_id LIMIT ${MergeRepository.MaxMerged}"
+        .query[BudgetAccountId]
+        .run()
+        .toList
+    )
+
   def setArchived(
       owner: Subject,
       budgetAccountId: BudgetAccountId,
@@ -80,11 +95,17 @@ final class BudgetAccountRepository(database: CommonDatabase) {
           .run()
           .contains(true)
       if (allowed) {
-        val _ = sql"""INSERT INTO budget.account_invitations (account_id, user_id, created_at)
+        val added = sql"""INSERT INTO budget.account_invitations (account_id, user_id, created_at)
               SELECT ${budgetAccountShare.budgetAccountId}, ${budgetAccountShare.userId}, ${budgetAccountShare.createdAt}
               WHERE NOT EXISTS (SELECT 1 FROM budget.account_shares
                                 WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId})
               ON CONFLICT (account_id, user_id) DO NOTHING""".update.run()
+        if (added == 1) {
+          val _ = NotificationRepository.add(
+            List(BudgetAccountRepository.invitationNotification(owner, budgetAccountShare)),
+            budgetAccountShare.createdAt
+          )
+        }
       }
       allowed
     }
@@ -159,6 +180,25 @@ final class BudgetAccountRepository(database: CommonDatabase) {
 }
 
 object BudgetAccountRepository {
+
+  /**
+    * Without the name of the account: its owner could write anything there, and we would send it to
+    * a stranger by email. One for each owner and day is enough.
+    */
+  private def invitationNotification(
+      owner: Subject,
+      budgetAccountShare: BudgetAccountShare
+  ): NewNotification = {
+    val day = budgetAccountShare.createdAt.atZone(ZoneOffset.UTC).toLocalDate
+    NewNotification(
+      budgetAccountShare.userId,
+      NotificationKind.Invitation,
+      "Somebody wants to share an account with you",
+      Some("You can see who it is, and accept or decline, in the list of your invitations."),
+      Some(budgetAccountShare.budgetAccountId.value),
+      s"invitation:$day:$owner"
+    )
+  }
 
   /**
     * Most invitations listed.

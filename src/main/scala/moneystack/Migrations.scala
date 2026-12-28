@@ -48,6 +48,8 @@ object Migrations {
       .connectRetries(3)
       .locations("classpath:db/migration")
       .target(target)
+      // afterMigrate.sql gives the rights on the newest tables
+      .skipDefaultCallbacks(target ne MigrationVersion.LATEST)
       .placeholders(Map[String, String]("api_user" -> database.user).asJava)
     // Its lock would otherwise be an open transaction, which CREATE INDEX CONCURRENTLY waits for
     settings

@@ -92,6 +92,30 @@ spec:
                   name: moneystack-api
                   key: dpop-nonce-previous-key
                   optional: true
+            # Browsers need it to get push messages. The same as in ../notifications. Leave it out without push messages
+            # - name: VAPID_PUBLIC_KEY
+            #   value: <public key>
+            # Where the files of transactions go. Without these, transactions have no files
+            # - name: ATTACHMENTS_S3_ENDPOINT
+            #   value: https://s3.example.com
+            # - name: ATTACHMENTS_S3_BUCKET
+            #   value: moneystack-attachments
+            # - name: ATTACHMENTS_S3_ACCESS_KEY_ID
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: moneystack-api
+            #       key: attachments-access-key-id
+            # - name: ATTACHMENTS_S3_SECRET_ACCESS_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: moneystack-api
+            #       key: attachments-secret-access-key
+            # Encrypts the tokens of users' banks. Without it nobody can connect a bank
+            # - name: BANK_TOKENS_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: moneystack-api
+            #       key: bank-tokens-key
             # The real name of the database, because its certificate is checked against it
             - name: DATABASE_HOST
               value: db.internal.example.com

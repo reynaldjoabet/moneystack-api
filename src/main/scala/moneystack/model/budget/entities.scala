@@ -244,6 +244,30 @@ final case class Transaction(
 }
 
 /**
+  * What a transaction that is recorded often starts from. Without `amountMinor` it is asked for
+  * each time.
+  */
+final case class TransactionTemplate(
+    id: TransactionTemplateId,
+    ownerId: Subject,
+    name: Title,
+    budgetAccountId: BudgetAccountId,
+    kind: TransactionKind,
+    amountMinor: Option[Long],
+    title: Title,
+    note: Option[FreeText],
+    categoryId: Option[CategoryId],
+    payeeId: Option[PayeeId],
+    tags: List[TagId],
+    toBudgetAccountId: Option[BudgetAccountId],
+    createdAt: Instant
+)
+
+object TransactionTemplate {
+  val MaxPerOwner = 200
+}
+
+/**
   * A deleted transaction, restorable until it is [[TrashedTransaction.KeepDays]] days old.
   */
 final case class TrashedTransaction(transaction: Transaction, deletedAt: Instant)
@@ -440,6 +464,7 @@ enum BudgetError derives CanEqual {
   case RejectedRecurringTransactionNotFound(id: RejectedRecurringTransactionId)
   case ObjectiveNotFound(id: ObjectiveId)
   case RuleNotFound(id: RuleId)
+  case TransactionTemplateNotFound(id: TransactionTemplateId)
   case ReadOnlyBudgetAccount(id: BudgetAccountId)
   case Invalid(reason: String)
   case MissingFxRate(from: CurrencyCode, to: CurrencyCode)
@@ -447,6 +472,11 @@ enum BudgetError derives CanEqual {
   case AlreadyRecorded(id: RecurringTransactionId, due: LocalDate)
   case ImportFailed(errors: List[String])
   case ImportNotFound(id: ImportId)
+
+  /**
+    * Two accounts have transfers between them, which merging the accounts would delete.
+    */
+  case TransfersBetween(count: Int)
 
   /**
     * A trashed transaction can't come back: one with its id, import key or recurring transaction

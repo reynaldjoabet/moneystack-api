@@ -11,7 +11,7 @@ import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
-  * CSV import history: what each import added, so it can be undone.
+  * Import history: what each file or bank connection added, so it can be undone.
   */
 final class ImportRepository(database: CommonDatabase) {
 
@@ -28,21 +28,9 @@ final class ImportRepository(database: CommonDatabase) {
       transactions: List[Transaction],
       at: Instant
   ): UIO[Option[ImportRecord]] =
-    database.transact {
-      val addedTransactions = transactions.flatMap(TransactionRepository.insertIfNew)
-      Option.when(addedTransactions.nonEmpty) {
-        val duplicates = rows - addedTransactions.size
-        val imported   = addedTransactions.size
-        val _          =
-          sql"""INSERT INTO budget.imports (id, owner_id, account_id, rows, imported, duplicates, created_at)
-                      VALUES ($importId, $owner, $budgetAccountId, $rows, $imported, $duplicates, $at)""".update
-            .run()
-        val ids = addedTransactions.map(_.id)
-        val _   = sql"""INSERT INTO budget.import_transactions (import_id, transaction_id)
-                      SELECT $importId, unnest($ids)""".update.run()
-        ImportRecord(importId, budgetAccountId, rows, imported, duplicates, imported, at)
-      }
-    }
+    database.transact(
+      ImportRepository.record(importId, owner, budgetAccountId, rows, transactions, at)
+    )
 
   def list(owner: Subject): UIO[List[ImportRecord]] =
     database.connect(
@@ -86,6 +74,32 @@ object ImportRepository {
     * Most imports listed.
     */
   val ListLimit = 200
+
+  /**
+    * As [[ImportRepository.record]], within a transaction of the caller.
+    */
+  def record(
+      importId: ImportId,
+      owner: Subject,
+      budgetAccountId: BudgetAccountId,
+      rows: Int,
+      transactions: List[Transaction],
+      at: Instant
+  )(using DbTx): Option[ImportRecord] = {
+    val addedTransactions = transactions.flatMap(TransactionRepository.insertIfNew)
+    Option.when(addedTransactions.nonEmpty) {
+      val duplicates = rows - addedTransactions.size
+      val imported   = addedTransactions.size
+      val _          =
+        sql"""INSERT INTO budget.imports (id, owner_id, account_id, rows, imported, duplicates, created_at)
+              VALUES ($importId, $owner, $budgetAccountId, $rows, $imported, $duplicates, $at)""".update
+          .run()
+      val ids = addedTransactions.map(_.id)
+      val _   = sql"""INSERT INTO budget.import_transactions (import_id, transaction_id)
+                      SELECT $importId, unnest($ids)""".update.run()
+      ImportRecord(importId, budgetAccountId, rows, imported, duplicates, imported, at)
+    }
+  }
 
   val layer: URLayer[CommonDatabase, ImportRepository] = ZLayer.derive[ImportRepository]
 

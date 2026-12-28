@@ -55,6 +55,46 @@ final class EntryRepository(database: CommonDatabase) {
     }
 
   /**
+    * The entries of `categoryKind` by what `line` and `column` ask for; without one of them they
+    * are not kept apart by it. `None` when there are more sums than a table can have.
+    */
+  def pivotSums(
+      budgetAccountIds: List[BudgetAccountId],
+      period: Period,
+      categoryKind: CategoryKind,
+      currency: CurrencyCode,
+      line: Option[PivotDimension],
+      column: Option[PivotDimension]
+  ): UIO[Option[List[PivotSum]]] =
+    if (budgetAccountIds.isEmpty) ZIO.some(Nil)
+    else {
+      val tagged =
+        if (List(line, column).flatten.contains(PivotDimension.Tag))
+          SqlLiteral(
+            "LEFT JOIN LATERAL (SELECT DISTINCT unnest(e.tags) AS tag_id) AS tagged ON true"
+          )
+        else SqlLiteral("")
+      database
+        .connect(
+          sql"""SELECT line_key, column_key, currency, rate_day, single, sum(amount)::int8, count(*)::int8
+                FROM (SELECT ${pivotKey(line)} AS line_key, ${pivotKey(
+              column
+            )} AS column_key, e.currency, e.amount,
+                             CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day,
+                             CASE WHEN e.currency <> $currency THEN e.amount END AS single
+                      FROM (${entries(budgetAccountIds, period)}) AS e
+                      LEFT JOIN budget.categories c ON c.id = e.category_id $tagged
+                      WHERE e.kind = $categoryKind) AS keyed
+                GROUP BY line_key, column_key, currency, rate_day, single
+                ORDER BY line_key, column_key, currency, rate_day, single LIMIT ${MaxPivotSums + 1}"""
+            .query[PivotSum]
+            .run()
+            .toList
+        )
+        .map(pivotSums => Option.when(pivotSums.sizeIs <= MaxPivotSums)(pivotSums))
+    }
+
+  /**
     * How many transactions are behind the entries of each day.
     */
   def transactionCounts(
@@ -158,6 +198,19 @@ final class EntryRepository(database: CommonDatabase) {
 
 object EntryRepository {
 
+  // An amount in another currency is a sum of its own, so there can be more than cells in the table
+  private val MaxPivotSums = 100_000
+
+  private def pivotKey(pivotDimension: Option[PivotDimension]): SqlLiteral =
+    SqlLiteral(pivotDimension.fold("NULL::text") {
+      case PivotDimension.Category       => "e.category_id::text"
+      case PivotDimension.ParentCategory => "coalesce(c.parent_id, e.category_id)::text"
+      case PivotDimension.Payee          => "e.payee_id::text"
+      case PivotDimension.Tag            => "tagged.tag_id::text"
+      case PivotDimension.BudgetAccount  => "e.account_id::text"
+      case PivotDimension.Month          => "to_char(e.tx_date, 'YYYY-MM')"
+    })
+
   /**
     * One row for each entry: a transaction, or each split of one. Income that gives a purchase back
     * is negative spending in the purchase's category. A purchase left out of the reports takes its
@@ -170,7 +223,8 @@ object EntryRepository {
                  coalesce(s.category_id, t.category_id, purchase.category_id) AS category_id,
                  CASE WHEN t.refund_of IS NOT NULL OR s.refund_of IS NOT NULL THEN -1 ELSE 1 END
                    * coalesce(s.amount_minor, t.amount_minor) AS amount,
-                 t.tags || coalesce(s.tags, '{}') AS tags
+                 t.tags || coalesce(s.tags, '{}') AS tags,
+                 coalesce(t.payee_id, purchase.payee_id, split_purchase.payee_id) AS payee_id
           FROM budget.transactions t
           JOIN budget.accounts a ON a.id = t.account_id
           LEFT JOIN budget.transactions purchase

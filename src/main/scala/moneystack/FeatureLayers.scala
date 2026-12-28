@@ -2,20 +2,40 @@ package moneystack
 
 import zio.*
 
+import moneystack.attachments.AttachmentStorage
 import moneystack.config.ApplicationConfig.{MoneyConfig, UsageConfig}
 import moneystack.http.accounting.AccountingRoutes
-import moneystack.http.budget.BudgetRoutes
+import moneystack.http.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
 import moneystack.http.middleware.UsageLimitMiddleware
+import moneystack.http.notification.NotificationRoutes
 import moneystack.http.portfolio.PortfolioRoutes
 import moneystack.http.FeatureRoutes
 import moneystack.model.money.CurrencyCode
+import moneystack.model.notification.VapidPublicKey
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
+import moneystack.repository.notification.NotificationRepository
 import moneystack.repository.portfolio as portfolioRepository
 import moneystack.repository.usage.UsageRepository
 import moneystack.service.accounting.*
-import moneystack.service.budget.{BudgetDataLoader, BudgetPlanService, InsightService, MoneyService}
-import moneystack.service.portfolio.{GoalService, NetWorthService, PortfolioService}
+import moneystack.service.budget.{
+  AttachmentService,
+  BankConnectionService,
+  BudgetDataLoader,
+  BudgetPlanService,
+  InsightService,
+  MergeService,
+  MoneyService,
+  TransactionTemplateService
+}
+import moneystack.service.notification.NotificationService
+import moneystack.service.portfolio.{
+  GoalService,
+  NetWorthService,
+  PortfolioService,
+  PriceAlertService,
+  VentureService
+}
 import resourceserver.http.middleware.RequestLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
@@ -35,7 +55,14 @@ private[moneystack] object FeatureLayers {
       "portfolio.own_assets",
       "budget.recurring_transactions",
       "budget.rejected_recurring_transactions",
-      "budget.account_invitations"
+      "budget.account_invitations",
+      "budget.merged_accounts",
+      "budget.transaction_templates",
+      "portfolio.venture_events",
+      "portfolio.price_sources",
+      "notification.deliveries",
+      "budget.attachments",
+      "budget.bank_connections"
     )
 
   /**
@@ -43,7 +70,10 @@ private[moneystack] object FeatureLayers {
     */
   def layer(
       moneyConfig: MoneyConfig,
-      usageConfig: UsageConfig
+      usageConfig: UsageConfig,
+      vapidPublicKey: Option[VapidPublicKey],
+      attachmentStorage: Option[AttachmentStorage],
+      bankAccess: Option[BankConnectionService.BankAccess]
   ): RLayer[CommonDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[CommonDatabase, FeatureRoutes](
@@ -55,6 +85,16 @@ private[moneystack] object FeatureLayers {
         portfolio,
         budget,
         accounting,
+        budgetRepository.AttachmentRepository.layer,
+        AttachmentService.layer(attachmentStorage),
+        AttachmentRoutes.layer,
+        budgetServices,
+        budgetRepository.BankConnectionRepository.layer,
+        BankConnectionService.layer(bankAccess),
+        BankConnectionRoutes.layer,
+        NotificationRepository.layer,
+        NotificationService.layer(vapidPublicKey),
+        ZLayer.derive[NotificationRoutes],
         ZLayer.derive[FeatureRoutes]
       )
 
@@ -64,17 +104,22 @@ private[moneystack] object FeatureLayers {
   def api(
       moneyConfig: MoneyConfig,
       usageConfig: UsageConfig,
+      vapidPublicKey: Option[VapidPublicKey],
+      attachmentStorage: Option[AttachmentStorage],
+      bankAccess: Option[BankConnectionService.BankAccess],
       database: Option[CommonDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
-      layer(moneyConfig, usageConfig).build.provideSomeEnvironment[Scope](_.add(found)).map {
-        built =>
+      layer(moneyConfig, usageConfig, vapidPublicKey, attachmentStorage, bankAccess).build
+        .provideSomeEnvironment[Scope](_.add(found))
+        .map { built =>
           val features = built.get[FeatureRoutes]
           ApiDefinition(
             ProfileRoutes.api.scopes ++ FeatureRoutes.Scopes,
-            auth => ProfileRoutes.api.routes(auth) ++ features.protectedBy(auth)
+            auth => ProfileRoutes.api.routes(auth) ++ features.protectedBy(auth),
+            Some(AttachmentRoutes.largeBodies)
           )
-      }
+        }
     case None =>
       ZIO
         .logWarning(
@@ -106,31 +151,54 @@ private[moneystack] object FeatureLayers {
 
   // The tests of the services use these too
 
-  def portfolioServices: URLayer[CommonDatabase, PortfolioService & GoalService & NetWorthService] =
-    ZLayer.makeSome[CommonDatabase, PortfolioService & GoalService & NetWorthService](
+  def portfolioServices: URLayer[
+    CommonDatabase,
+    PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
+  ] =
+    ZLayer.makeSome[
+      CommonDatabase,
+      PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
+    ](
       portfolioRepository.InvestmentAccountRepository.layer,
       portfolioRepository.MarketRepository.layer,
       portfolioRepository.ActivityRepository.layer,
       portfolioRepository.PortfolioPlanRepository.layer,
       portfolioRepository.BalanceSheetRepository.layer,
+      portfolioRepository.VentureRepository.layer,
+      portfolioRepository.PriceSourceRepository.layer,
       PortfolioService.layer,
       GoalService.layer,
-      NetWorthService.layer
+      NetWorthService.layer,
+      VentureService.layer,
+      portfolioRepository.PriceAlertRepository.layer,
+      PriceAlertService.layer
     )
 
-  def budgetServices: URLayer[CommonDatabase, MoneyService & BudgetPlanService & InsightService] =
-    ZLayer.makeSome[CommonDatabase, MoneyService & BudgetPlanService & InsightService](
-      budgetRepository.BudgetAccountRepository.layer,
-      budgetRepository.CatalogRepository.layer,
-      budgetRepository.TransactionRepository.layer,
-      budgetRepository.EntryRepository.layer,
-      budgetRepository.BudgetPlanRepository.layer,
-      budgetRepository.ImportRepository.layer,
-      BudgetDataLoader.layer,
-      MoneyService.layer,
-      BudgetPlanService.layer,
-      InsightService.layer
-    )
+  def budgetServices: URLayer[
+    CommonDatabase,
+    MoneyService & BudgetPlanService & InsightService & MergeService & TransactionTemplateService
+  ] =
+    ZLayer
+      .makeSome[
+        CommonDatabase,
+        MoneyService & BudgetPlanService & InsightService & MergeService &
+          TransactionTemplateService
+      ](
+        budgetRepository.BudgetAccountRepository.layer,
+        budgetRepository.CatalogRepository.layer,
+        budgetRepository.TransactionRepository.layer,
+        budgetRepository.EntryRepository.layer,
+        budgetRepository.BudgetPlanRepository.layer,
+        budgetRepository.ImportRepository.layer,
+        budgetRepository.MergeRepository.layer,
+        budgetRepository.TransactionTemplateRepository.layer,
+        BudgetDataLoader.layer,
+        MoneyService.layer,
+        BudgetPlanService.layer,
+        InsightService.layer,
+        MergeService.layer,
+        TransactionTemplateService.layer
+      )
 
   type AccountingServices =
     LedgerService & CatalogService & TradeService & BankingService & WorkflowService & CashService

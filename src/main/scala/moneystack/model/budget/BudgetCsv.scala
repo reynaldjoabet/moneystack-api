@@ -1,43 +1,10 @@
 package moneystack.model.budget
 
-import java.nio.charset.StandardCharsets.UTF_8
-import java.security.MessageDigest
 import java.time.LocalDate
 
 import moneystack.model.{Csv, InputLimits}
 import moneystack.model.money.DecimalText
 import moneystack.model.text.{FreeText, Title}
-
-/**
-  * A parsed import row; `category` and `payee` are names, resolved by the service.
-  */
-final case class BudgetCsvRow(
-    line: Int,
-    date: LocalDate,
-    kind: TransactionKind,
-    amountMinor: Long,
-    title: Title,
-    category: Option[String],
-    payee: Option[String],
-    note: Option[FreeText]
-) {
-
-  /**
-    * Stable per account, so re-importing a statement adds nothing.
-    */
-  def key(budgetAccountId: BudgetAccountId): String = {
-    val raw =
-      List(
-        budgetAccountId.value.toString,
-        date.toString,
-        kind.key,
-        amountMinor.toString,
-        title.trim.toLowerCase
-      ).mkString("|")
-    MessageDigest.getInstance("SHA-256").digest(raw.getBytes(UTF_8)).map("%02x".format(_)).mkString
-  }
-
-}
 
 /**
   * Transaction CSV. Import needs `date`, `amount` and `title` (or `description`); `type` is
@@ -46,22 +13,20 @@ final case class BudgetCsvRow(
   */
 object BudgetCsv {
 
-  final case class ParsedBudgetCsv(rows: List[BudgetCsvRow], errors: List[String])
-
-  def parse(csv: String): ParsedBudgetCsv =
+  def parse(csv: String): ParsedStatement =
     csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList match {
-      case Nil                 => ParsedBudgetCsv(Nil, List("the file is empty"))
+      case Nil                 => ParsedStatement(Nil, List("the file is empty"))
       case (header, _) :: body =>
         val columns  = Csv.splitLine(header).map(_.trim.toLowerCase.replace(' ', '_'))
         val titleCol = if (columns.contains("title")) "title" else "description"
         val missing  = List("date", "amount", titleCol).filterNot(columns.contains)
         if (missing.nonEmpty)
-          ParsedBudgetCsv(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
+          ParsedStatement(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
         else {
           val results = body.map { case (text, idx) =>
             row(columns, Csv.splitLine(text), idx + 1, titleCol)
           }
-          ParsedBudgetCsv(
+          ParsedStatement(
             results.collect { case Right(r) => r },
             results.collect { case Left(e) => e }
           )
@@ -132,7 +97,7 @@ object BudgetCsv {
       cells: List[String],
       line: Int,
       titleCol: String
-  ): Either[String, BudgetCsvRow] = {
+  ): Either[String, StatementRow] = {
     val cellOf =
       columns.zip(cells.map(cell => Csv.unescapeFormula(cell.trim))).toMap.filter(_._2.nonEmpty)
     for {
@@ -172,7 +137,7 @@ object BudgetCsv {
                  .get(titleCol)
                  .toRight(s"line $line: $titleCol is required")
                  .flatMap(t => Title.either(t.take(200)).left.map(e => s"line $line: $e"))
-    } yield BudgetCsvRow(
+    } yield StatementRow(
       line,
       date,
       transactionKind,

@@ -58,7 +58,27 @@ object PortfolioApi {
   /**
     * A price of an asset that the request already names.
     */
-  final case class ClosePrice(date: LocalDate, close: BigDecimal)
+  final case class ClosePrice(date: LocalDate, close: BigDecimal) derives CanEqual
+
+  /**
+    * @param since
+    *   the first day to load. None for the last year
+    */
+  final case class NewPriceSource(
+      provider: PriceProvider,
+      symbol: ProviderSymbol,
+      since: Option[LocalDate]
+  )
+
+  /**
+    * @param price
+    *   in the currency of the asset
+    */
+  final case class NewPriceAlert(
+      assetId: AssetId,
+      direction: PriceAlertDirection,
+      price: BigDecimal
+  )
 
   /**
     * `symbol` may stand in for `assetId`; an unknown symbol is an error (create the asset first).

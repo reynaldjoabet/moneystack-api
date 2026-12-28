@@ -1,0 +1,13 @@
+# Sends emails and push messages, and looks for payments that are due soon and prices that were reached. Optional:
+# without it, users only see invitations, and only in the app.
+#
+#   kubectl apply -k deploy/notifications
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moneystack-api-notifications
+resources:
+  - namespace.yaml
+  - deployment.yaml
+  - networkpolicy.yaml
+components:
+  - ../image

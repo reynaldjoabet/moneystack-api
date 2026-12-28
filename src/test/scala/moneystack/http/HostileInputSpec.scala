@@ -4,7 +4,7 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.testkit.TestApiServer
+import moneystack.testkit.{TestApiServer, TestBankAccess, TestPushKeys}
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 
 /**
@@ -14,7 +14,7 @@ import resourceserver.testkit.{TestDatabase, TestResourceServer}
 object HostileInputSpec extends ZIOSpecDefault {
 
   private val Scopes =
-    "portfolio:read portfolio:write budget:read budget:write accounting:read accounting:write market-data:write"
+    "portfolio:read portfolio:write budget:read budget:write accounting:read accounting:write market-data:write notifications:read notifications:write"
 
   /**
     * A path and the fields of a valid body for it, as JSON.
@@ -71,11 +71,21 @@ object HostileInputSpec extends ZIOSpecDefault {
   private val day  = "\"2026-01-01\""
   private val end  = "\"2026-12-31\""
 
-  private def portfolio(account: String, asset: String) = List(
+  private def portfolio(account: String, asset: String, ventureDealId: String) = List(
     Valid(
       "POST",
       "/portfolio/shared-assets",
       List("symbol" -> "\"SHARED\"", "name" -> text, "kind" -> "\"etf\"", "currency" -> usd)
+    ),
+    Valid(
+      "PUT",
+      s"/portfolio/own-assets/$asset/price-source",
+      List("provider" -> "\"yahoo\"", "symbol" -> "\"ABC\"")
+    ),
+    Valid(
+      "POST",
+      "/portfolio/price-alerts",
+      List("assetId" -> s"\"$asset\"", "direction" -> "\"above\"", "price" -> "10")
     ),
     Valid(
       "PUT",
@@ -178,6 +188,47 @@ object HostileInputSpec extends ZIOSpecDefault {
         "startDate"           -> day,
         "extraMonthlyPayment" -> "5"
       )
+    ),
+    Valid(
+      "POST",
+      "/portfolio/venture-platforms",
+      List(
+        "name"             -> text,
+        "entryFeeBps"      -> "500",
+        "managementFeeBps" -> "200",
+        "carryBps"         -> "2000",
+        "hurdleBps"        -> "800",
+        "notes"            -> text
+      )
+    ),
+    Valid(
+      "POST",
+      "/portfolio/ventures",
+      List(
+        "name"           -> text,
+        "structure"      -> "\"single_company\"",
+        "targetCompany"  -> text,
+        "currency"       -> usd,
+        "principal"      -> "1000",
+        "entryFeeBps"    -> "500",
+        "investmentDate" -> day,
+        "expectedExit"   -> "\"2030-01-01\"",
+        "carryBps"       -> "2000",
+        "hurdleBps"      -> "800",
+        "notes"          -> text
+      )
+    ),
+    Valid(
+      "POST",
+      s"/portfolio/ventures/$ventureDealId/events",
+      List(
+        "kind"        -> "\"exit\"",
+        "date"        -> day,
+        "amount"      -> "1000",
+        "valueAfter"  -> "5",
+        "manualCarry" -> "10",
+        "notes"       -> text
+      )
     )
   )
 
@@ -266,6 +317,47 @@ object HostileInputSpec extends ZIOSpecDefault {
     )
   )
 
+  private val notifications = List(
+    Valid(
+      "PUT",
+      "/notifications/preferences",
+      List(
+        "kind"    -> "\"price_alert\"",
+        "inApp"   -> "true",
+        "email"   -> "false",
+        "webPush" -> "true"
+      )
+    ),
+    Valid("PUT", "/notifications/email", List("email" -> "\"a@example.com\"")),
+    Valid(
+      "POST",
+      "/notifications/push-subscriptions",
+      List(
+        "endpoint" -> "\"https://fcm.googleapis.com/a\"",
+        "keys"     -> s"""{"p256dh":"${TestPushKeys.browserKey}","auth":"${TestPushKeys.authSecret}"}""",
+        "label"    -> text
+      )
+    )
+  )
+
+  private def banks(bankConnection: String, bankAccount: String, budgetAccount: String) = List(
+    Valid(
+      "PUT",
+      s"/budget/bank-connections/$bankConnection/accounts/$bankAccount",
+      List("budgetAccountId" -> s"\"$budgetAccount\"", "since" -> day)
+    ),
+    Valid(
+      "PUT",
+      s"/budget/bank-connections/$bankConnection/tokens",
+      List("token" -> "\"T\"")
+    ),
+    Valid(
+      "POST",
+      "/budget/bank-connections",
+      List("provider" -> "\"akahu\"", "name" -> text, "token" -> "\"T\"", "appToken" -> "\"A\"")
+    )
+  )
+
   private def accounting(contact: String, account: String) = List(
     Valid(
       "POST",
@@ -339,6 +431,14 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/portfolio/alt-assets",
     "/portfolio/net-worth",
     "/portfolio/net-worth/history",
+    "/portfolio/venture-platforms",
+    "/portfolio/price-alerts",
+    "/notifications",
+    "/notifications/preferences",
+    "/notifications/email",
+    "/notifications/push-subscriptions",
+    "/portfolio/ventures",
+    "/portfolio/ventures?asOf=2200-01-01",
     "/budget/accounts",
     "/budget/transactions",
     "/budget/export",
@@ -352,6 +452,7 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/budget/subscriptions/cost",
     "/budget/subscriptions/cost?loans=true",
     "/budget/objectives",
+    "/budget/bank-connections",
     "/budget/insights/summary",
     "/budget/insights/categories",
     "/budget/insights/trend",
@@ -379,6 +480,8 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/portfolio/liabilities/upcoming?days=-2147483648",
     "/portfolio/liabilities/upcoming?days=2147483647",
     "/budget/calendar?loans=maybe",
+    "/budget/attachments?transaction=%00",
+    "/budget/attachments",
     "/accountant/ledger/rates/%00",
     "/portfolio/targets/%00/drift",
     "/accountant/contacts?kind=%00"
@@ -414,7 +517,8 @@ object HostileInputSpec extends ZIOSpecDefault {
       _        <- database.transact(
              sql"INSERT INTO accounting.accountant (subject) VALUES ('user-1')".update.run()
            )
-      server <- TestApiServer.start(database = Some(database))
+      access <- TestBankAccess.make
+      server <- TestApiServer.start(Some(database), bankAccess = Some(access.bankAccess))
       bodies <- valid(server, database)
       honest <-
         ZIO.foreach(bodies)(one => server.call(one.method, one.path, Scopes, one.body(one.fields)))
@@ -446,7 +550,15 @@ object HostileInputSpec extends ZIOSpecDefault {
                      Scopes,
                      """{"symbol":"OWN","name":"Own","kind":"equity","currency":"USD"}"""
                    )
-        } yield rates("/portfolio/fx-rates") :: portfolio(id(account.body), id(asset.body))
+          venture <-
+            server.call(
+              "POST",
+              "/portfolio/ventures",
+              Scopes,
+              """{"name":"V","structure":"single_company","currency":"USD","principal":10,"investmentDate":"1900-01-01"}"""
+            )
+        } yield rates("/portfolio/fx-rates") ::
+          portfolio(id(account.body), id(asset.body), id(venture.body))
     ),
     refusedOrStored(
       "budget",
@@ -477,6 +589,32 @@ object HostileInputSpec extends ZIOSpecDefault {
                          .head
                      )
         } yield accounting(id(contact.body), account)
+    ),
+    refusedOrStored("notifications", (_, _) => ZIO.succeed(notifications)),
+    refusedOrStored(
+      "banks",
+      (server, database) =>
+        for {
+          connected <- server.call(
+                         "POST",
+                         "/budget/bank-connections",
+                         Scopes,
+                         """{"provider":"simplefin","token":"T"}"""
+                       )
+          budgetAccount <- server.call(
+                             "POST",
+                             "/budget/accounts",
+                             Scopes,
+                             """{"name":"A","kind":"checking","currency":"USD"}"""
+                           )
+          bankAccount <-
+            database.transact(
+              sql"SELECT id::text FROM budget.connected_bank_accounts WHERE currency = 'USD'"
+                .query[String]
+                .run()
+                .head
+            )
+        } yield banks(id(connected.body), bankAccount, id(budgetAccount.body))
     ),
     test("CSV files") {
       val columns = "date,type,symbol,quantity,unit_price,amount,currency,title,note"

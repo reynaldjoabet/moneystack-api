@@ -1,4 +1,4 @@
--- Makes the database and its two users. Once, by an administrator, who is asked for the two new passwords:
+-- Makes the database and its five users. Once, by an administrator, who is asked for the five new passwords:
 --
 --   psql -h db.internal.example.com -U postgres -f deploy/database/setup.sql
 \set ON_ERROR_STOP on
@@ -12,9 +12,23 @@ CREATE ROLE moneystack_api_owner LOGIN;
 CREATE ROLE moneystack_api LOGIN CONNECTION LIMIT 48;
 \password moneystack_api
 
+-- The job that loads exchange rates. It can change nothing else, so whoever breaks into it finds no customer data.
+-- afterMigrate.sql gives it its rights, and expects this name: that of the user of the API and `_rates`
+CREATE ROLE moneystack_api_rates LOGIN CONNECTION LIMIT 2;
+\password moneystack_api_rates
+
+-- The job that loads prices, in the same way. `_prices` is what afterMigrate.sql expects
+CREATE ROLE moneystack_api_prices LOGIN CONNECTION LIMIT 2;
+\password moneystack_api_prices
+
+-- The worker that sends notifications. `_notifications` is what afterMigrate.sql expects
+CREATE ROLE moneystack_api_notifications LOGIN CONNECTION LIMIT 6;
+\password moneystack_api_notifications
+
 CREATE DATABASE moneystack_api OWNER moneystack_api_owner;
 REVOKE ALL ON DATABASE moneystack_api FROM PUBLIC;
-GRANT CONNECT ON DATABASE moneystack_api TO moneystack_api;
+GRANT CONNECT ON DATABASE moneystack_api TO moneystack_api, moneystack_api_rates, moneystack_api_prices,
+  moneystack_api_notifications;
 
 \connect moneystack_api
 ALTER SCHEMA public OWNER TO moneystack_api_owner;

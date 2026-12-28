@@ -2,7 +2,7 @@ package moneystack.service.portfolio
 
 import java.time.{LocalDate, YearMonth}
 
-import scala.collection.immutable.SortedSet
+import scala.collection.immutable.{SortedSet, TreeMap}
 
 import zio.*
 
@@ -12,20 +12,22 @@ import moneystack.model.portfolio.PortfolioApi.money
 import moneystack.repository.portfolio.{
   BalanceSheetRepository,
   InvestmentAccountRepository,
-  MarketRepository
+  MarketRepository,
+  VentureRepository
 }
 import resourceserver.model.jose.Subject
 import PortfolioChecks.*
 
 /**
   * Everything owned less everything owed: investment accounts, property, vehicles and other assets
-  * (at the owner's share), and amortising loans.
+  * (at the owner's share), venture deals, and amortising loans.
   */
 final class NetWorthService(
     portfolio: PortfolioService,
     accounts: InvestmentAccountRepository,
     market: MarketRepository,
-    balanceSheet: BalanceSheetRepository
+    balanceSheet: BalanceSheetRepository,
+    ventureRepository: VentureRepository
 ) {
 
   import NetWorthService.*
@@ -277,31 +279,66 @@ final class NetWorthService(
       liabilities: List[Liability],
       statements: Map[LiabilityId, List[LiabilityStatement]],
       payments: Map[LiabilityId, List[LoanPayment]],
+      ventures: List[VentureValues],
       fx: FxTable
   )
 
   /**
-    * Leaves out assets of the kinds in `without`.
+    * @param values
+    *   what the deal is worth from each of these days on
     */
+  private final case class VentureValues(
+      ventureDeal: VentureDeal,
+      values: TreeMap[LocalDate, BigDecimal]
+  ) {
+
+    def on(date: LocalDate): BigDecimal =
+      values.rangeTo(date).lastOption.fold(BigDecimal(0))(_._2)
+
+  }
+
+  private def ventures(owner: Subject): UIO[List[VentureValues]] =
+    (ventureRepository.deals(owner) <&> ventureRepository.events(owner)).map {
+      (ventureDeals, ventureEvents) =>
+        val eventsOf = ventureEvents.groupBy(_.dealId)
+        ventureDeals.map { ventureDeal =>
+          val positions = VenturePosition.opening(ventureDeal) ::
+            VenturePosition
+              .afterEach(ventureDeal, eventsOf.getOrElse(ventureDeal.id, Nil))
+              .map(_.position)
+          // The last one of a day stays
+          VentureValues(
+            ventureDeal,
+            TreeMap.from(positions.map(position => position.date -> position.value))
+          )
+        }
+    }
+
   private def parts(
       owner: Subject,
       base: CurrencyCode,
-      without: Set[AltAssetKind]
+      without: NetWorthExclusions
   ): UIO[BalanceSheetParts] =
     (balanceSheet.assets(owner) <&> balanceSheet.valuations(owner) <&> balanceSheet.liabilities(
       owner
     ) <&>
-      balanceSheet.statements(owner) <&> balanceSheet.payments(owner)).flatMap(
-      (altAssets, valuations, liabilities, statements, payments) =>
+      balanceSheet.statements(owner) <&> balanceSheet.payments(owner) <&>
+      (if (without.ventures) ZIO.succeed(Nil) else ventures(owner))).flatMap(
+      (altAssets, valuations, liabilities, statements, payments, ventures) =>
         market
-          .fxRates(base, altAssets.map(_.currency) ++ liabilities.map(_.currency))
+          .fxRates(
+            base,
+            altAssets.map(_.currency) ++ liabilities.map(_.currency) ++
+              ventures.map(_.ventureDeal.currency)
+          )
           .map(fxQuotes =>
             BalanceSheetParts(
-              altAssets.filter(asset => asset.active && !without(asset.kind)),
+              altAssets.filter(asset => asset.active && !without.altAssetKinds(asset.kind)),
               valuations.groupBy(_.assetId),
               liabilities.filter(_.active),
               statements.groupBy(_.liabilityId),
               payments.groupBy(_.liabilityId),
+              ventures,
               FxTable(fxQuotes)
             )
           )
@@ -330,6 +367,19 @@ final class NetWorthService(
                         )
                       )
                     )
+      ventureLines <- ZIO.foreach(parts.ventures)(venture =>
+                        fromEither(
+                          parts.fx
+                            .convert(venture.on(date), venture.ventureDeal.currency, base, date)
+                        ).map(value =>
+                          NetWorthLine(
+                            venture.ventureDeal.id.value,
+                            venture.ventureDeal.name,
+                            NetWorthExclusions.Venture,
+                            money(value)
+                          )
+                        )
+                      )
       owed <- ZIO.foreach(parts.liabilities)(loan =>
                 fromEither(
                   parts.fx.convert(
@@ -346,16 +396,16 @@ final class NetWorthService(
                 )
                   .map(value => NetWorthLine(loan.id.value, loan.name, loan.kind.key, money(value)))
               )
-    } yield (ownedLines.filter(_.value != 0), owed.filter(_.value != 0))
+    } yield ((ownedLines ++ ventureLines).filter(_.value != 0), owed.filter(_.value != 0))
 
   /**
-    * Without the other assets of the kinds in `without`; the loans that paid for them stay.
+    * Without what is in `without`; the loans that paid for it stay.
     */
   def netWorthOn(
       owner: Subject,
       asOf: LocalDate,
       base: CurrencyCode,
-      without: Set[AltAssetKind] = Set.empty
+      without: NetWorthExclusions = NetWorthExclusions.none
   ): IO[PortfolioError, NetWorth] =
     for {
       values              <- portfolio.accountValues(owner, asOf, base)
@@ -395,7 +445,7 @@ final class NetWorthService(
       from: LocalDate,
       to: LocalDate,
       base: CurrencyCode,
-      without: Set[AltAssetKind] = Set.empty
+      without: NetWorthExclusions = NetWorthExclusions.none
   ): IO[PortfolioError, List[NetWorthPoint]] =
     for {
       _    <- check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
@@ -431,7 +481,8 @@ object NetWorthService {
   export moneystack.model.portfolio.NetWorthApi.*
 
   val layer: URLayer[
-    PortfolioService & InvestmentAccountRepository & MarketRepository & BalanceSheetRepository,
+    PortfolioService & InvestmentAccountRepository & MarketRepository & BalanceSheetRepository &
+      VentureRepository,
     NetWorthService
   ] = ZLayer.derive[NetWorthService]
 

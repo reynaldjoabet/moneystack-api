@@ -1,0 +1,11 @@
+# Of its own, because this worker reaches the internet: whoever breaks into it finds here only the keys to send with and
+# the login of a database user that sees no transactions, and not the secrets of the API or of the migrations.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moneystack-api-notifications
+  labels:
+    # Without gateway-access, so that no route from outside can lead here
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

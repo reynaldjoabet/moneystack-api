@@ -1,6 +1,6 @@
 package moneystack.service.budget
 
-import java.time.LocalDate
+import java.time.{Instant, LocalDate}
 
 import zio.{Tag as _, *}
 
@@ -399,7 +399,7 @@ final class MoneyService(
       budgets.map(_.id).toSet
     )
 
-  def addTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
+  private def draft(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
     for {
       id            <- newId
       now           <- Clock.instant
@@ -409,8 +409,16 @@ final class MoneyService(
           TransactionDrafts
             .transaction(owner, TransactionId.assume(id), newTransaction, ownedEntities, now, None)
         )
-      savedTransaction <- transactionRepository.insert(transaction)
-    } yield savedTransaction
+    } yield transaction
+
+  /**
+    * Fails when [[addTransaction]] would, and records nothing.
+    */
+  def checkTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Unit] =
+    draft(owner, newTransaction).unit
+
+  def addTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
+    draft(owner, newTransaction).flatMap(transactionRepository.insert)
 
   private def findOwned(
       owner: Subject,
@@ -831,26 +839,32 @@ final class MoneyService(
              .when(apply)
     } yield RuleRun(matched.size, changedTransactions.size, apply, changedTransactions)
 
-  // ---- CSV ----
+  // ---- files ----
 
-  def importCsv(
+  /**
+    * Records what is new in the file of a bank. `dateOrder` is only for QIF, see [[QifStatement]].
+    */
+  def importStatement(
       owner: Subject,
       budgetAccountId: BudgetAccountId,
-      csv: String,
-      dryRun: Boolean
-  ): IO[BudgetError, TransactionImportReport] = {
-    val parsedBudgetCsv = BudgetCsv.parse(csv)
+      statement: String,
+      dryRun: Boolean,
+      statementFormat: StatementFormat = StatementFormat.Csv,
+      dateOrder: Option[DateOrder] = None
+  ): IO[BudgetError, TransactionImportReport] =
     for {
       targetBudgetAccount <- ownedBudgetAccount(owner, budgetAccountId)
-      _                   <- check(parsedBudgetCsv.errors.isEmpty, BudgetError.ImportFailed(parsedBudgetCsv.errors))
-      known               <- transactionRepository.importKeys(targetBudgetAccount.id)
-      freshBudgetCsvRows   =
-        parsedBudgetCsv.rows
-          .distinctBy(_.key(targetBudgetAccount.id))
-          .filterNot(r => known(r.key(targetBudgetAccount.id)))
-      categories <- catalog.categories(owner)
-      wanted      =
-        freshBudgetCsvRows
+      parsedStatement      = statementFormat match {
+                          case StatementFormat.Csv => BudgetCsv.parse(statement)
+                          case StatementFormat.Ofx =>
+                            OfxStatement.parse(statement, targetBudgetAccount.currency)
+                          case StatementFormat.Qif => QifStatement.parse(statement, dateOrder)
+                        }
+      _                  <- check(parsedStatement.errors.isEmpty, BudgetError.ImportFailed(parsedStatement.errors))
+      freshStatementRows <- notImported(targetBudgetAccount, parsedStatement.rows)
+      categories         <- catalog.categories(owner)
+      wanted              =
+        freshStatementRows
           .flatMap(r =>
             r.category.map(
               _ -> (if (r.kind == TransactionKind.Income) CategoryKind.Income
@@ -861,19 +875,9 @@ final class MoneyService(
       missing = wanted.filterNot { case (n, k) =>
                   categories.exists(c => c.name.equalsIgnoreCase(n) && c.kind == k)
                 }
-      _             <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
-      ownedEntities <- ownedBy(owner, None)
-      now           <- Clock.instant
-      ids           <- ZIO.foreach(freshBudgetCsvRows)(r => newId.map(TransactionId.assume(_) -> r))
-      // In parts, so that a file that takes too long can be given up between them
-      transactions <-
-        ZIO
-          .foreach(ids.grouped(ImportedAtOnce).toList)(part =>
-            ZIO.succeed(
-              TransactionDrafts.imported(owner, targetBudgetAccount, part, ownedEntities, now)
-            )
-          )
-          .map(_.flatten)
+      _                    <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
+      now                  <- Clock.instant
+      transactions         <- importedTransactions(owner, targetBudgetAccount, freshStatementRows, now)
       recordedImportRecord <-
         if (dryRun) ZIO.none
         else
@@ -882,21 +886,65 @@ final class MoneyService(
               ImportId.assume(id),
               owner,
               targetBudgetAccount.id,
-              parsedBudgetCsv.rows.size,
+              parsedStatement.rows.size,
               transactions,
               now
             )
           )
       inserted = if (dryRun) transactions.size else recordedImportRecord.fold(0)(_.imported)
     } yield TransactionImportReport(
-      parsedBudgetCsv.rows.size,
+      parsedStatement.rows.size,
       inserted,
-      parsedBudgetCsv.rows.size - inserted,
+      parsedStatement.rows.size - inserted,
       missing.map(_._1),
       Nil,
       recordedImportRecord.map(_.id)
     )
-  }
+
+  /**
+    * What a bank handed out, as transactions that wait for review. Without those that are there
+    * already.
+    */
+  def bankTransactions(
+      owner: Subject,
+      budgetAccountId: BudgetAccountId,
+      statementRows: List[StatementRow]
+  ): IO[BudgetError, List[Transaction]] =
+    for {
+      targetBudgetAccount <- ownedBudgetAccount(owner, budgetAccountId)
+      freshStatementRows  <- notImported(targetBudgetAccount, statementRows)
+      now                 <- Clock.instant
+      transactions        <- importedTransactions(owner, targetBudgetAccount, freshStatementRows, now)
+    } yield transactions
+
+  private def notImported(
+      budgetAccount: BudgetAccount,
+      statementRows: List[StatementRow]
+  ): UIO[List[StatementRow]] =
+    for {
+      known <- transactionRepository.importKeys(budgetAccount.id)
+      // What was imported into an account that is now part of this one has a key with its id
+      keyAccountIds <-
+        budgetAccountRepository.mergedInto(budgetAccount.id).map(budgetAccount.id :: _)
+    } yield statementRows
+      .distinctBy(_.key(budgetAccount.id))
+      .filterNot(r => keyAccountIds.exists(id => known(r.key(id))))
+
+  private def importedTransactions(
+      owner: Subject,
+      budgetAccount: BudgetAccount,
+      statementRows: List[StatementRow],
+      now: Instant
+  ): UIO[List[Transaction]] =
+    for {
+      ownedEntities <- ownedBy(owner, None)
+      ids           <- ZIO.foreach(statementRows)(r => newId.map(TransactionId.assume(_) -> r))
+      // In parts, so that a file that takes too long can be given up between them
+      transactions <-
+        ZIO.foreach(ids.grouped(ImportedAtOnce).toList)(part =>
+          ZIO.succeed(TransactionDrafts.imported(owner, budgetAccount, part, ownedEntities, now))
+        )
+    } yield transactions.flatten
 
   /**
     * The transactions of all accounts that `user` can see, at most `MaxExport`. Of the categories,

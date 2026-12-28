@@ -42,7 +42,35 @@ object PortfolioColumnCodecs {
 
   given loanPaymentId: DbCodec[LoanPaymentId] = ColumnCodecs.uuidOf(LoanPaymentId.assume, _.value)
 
+  given venturePlatformId: DbCodec[VenturePlatformId] =
+    ColumnCodecs.uuidOf(VenturePlatformId.assume, _.value)
+
+  given ventureDealId: DbCodec[VentureDealId] = ColumnCodecs.uuidOf(VentureDealId.assume, _.value)
+
+  given ventureEventId: DbCodec[VentureEventId] =
+    ColumnCodecs.uuidOf(VentureEventId.assume, _.value)
+
   given symbol: DbCodec[Symbol] = ColumnCodecs.checked(DbCodec[String], Symbol.either, identity)
+
+  given providerSymbol: DbCodec[ProviderSymbol] =
+    ColumnCodecs.checked(DbCodec[String], ProviderSymbol.either, identity)
+
+  given priceProvider: DbCodec[PriceProvider] =
+    ColumnCodecs.enumOf(PriceProvider.parse, PriceProvider.render)
+
+  given priceProblem: DbCodec[PriceProblem] =
+    ColumnCodecs.enumOf(PriceProblem.parse, PriceProblem.render)
+
+  given priceAlertId: DbCodec[PriceAlertId] = ColumnCodecs.uuidOf(PriceAlertId.assume, _.value)
+
+  given priceAlertDirection: DbCodec[PriceAlertDirection] =
+    ColumnCodecs.enumOf(PriceAlertDirection.parse, PriceAlertDirection.render)
+
+  given priceAlert: DbCodec[PriceAlert]     = DbCodec.derived
+  given reachedPrice: DbCodec[ReachedPrice] = DbCodec.derived
+
+  given priceSource: DbCodec[PriceSource]   = DbCodec.derived
+  given priceRequest: DbCodec[PriceRequest] = DbCodec.derived
 
   given taxonomy: DbCodec[Taxonomy] =
     ColumnCodecs.checked(DbCodec[String], Taxonomy.either, _.value)
@@ -70,20 +98,29 @@ object PortfolioColumnCodecs {
 
   given repayment: DbCodec[Repayment] = ColumnCodecs.enumOf(Repayment.parse, Repayment.render)
 
-  given account: DbCodec[InvestmentAccount]     = DbCodec.derived
-  given snapshot: DbCodec[BalanceSnapshot]      = DbCodec.derived
-  given asset: DbCodec[Asset]                   = DbCodec.derived
-  given classification: DbCodec[Classification] = DbCodec.derived
-  given quote: DbCodec[Quote]                   = DbCodec.derived
-  given fxQuote: DbCodec[FxQuote]               = DbCodec.derived
-  given activity: DbCodec[Activity]             = DbCodec.derived
-  given target: DbCodec[AllocationTarget]       = DbCodec.derived
-  given funding: DbCodec[GoalFunding]           = DbCodec.derived
-  given altAsset: DbCodec[AltAsset]             = DbCodec.derived
-  given altValuation: DbCodec[AltValuation]     = DbCodec.derived
-  given liability: DbCodec[Liability]           = DbCodec.derived
-  given statement: DbCodec[LiabilityStatement]  = DbCodec.derived
-  given loanPayment: DbCodec[LoanPayment]       = DbCodec.derived
+  given ventureStructure: DbCodec[VentureStructure] =
+    ColumnCodecs.enumOf(VentureStructure.parse, VentureStructure.render)
+
+  given ventureEventKind: DbCodec[VentureEventKind] =
+    ColumnCodecs.enumOf(VentureEventKind.parse, VentureEventKind.render)
+
+  given account: DbCodec[InvestmentAccount]       = DbCodec.derived
+  given snapshot: DbCodec[BalanceSnapshot]        = DbCodec.derived
+  given asset: DbCodec[Asset]                     = DbCodec.derived
+  given classification: DbCodec[Classification]   = DbCodec.derived
+  given quote: DbCodec[Quote]                     = DbCodec.derived
+  given fxQuote: DbCodec[FxQuote]                 = DbCodec.derived
+  given activity: DbCodec[Activity]               = DbCodec.derived
+  given target: DbCodec[AllocationTarget]         = DbCodec.derived
+  given funding: DbCodec[GoalFunding]             = DbCodec.derived
+  given altAsset: DbCodec[AltAsset]               = DbCodec.derived
+  given altValuation: DbCodec[AltValuation]       = DbCodec.derived
+  given liability: DbCodec[Liability]             = DbCodec.derived
+  given statement: DbCodec[LiabilityStatement]    = DbCodec.derived
+  given loanPayment: DbCodec[LoanPayment]         = DbCodec.derived
+  given venturePlatform: DbCodec[VenturePlatform] = DbCodec.derived
+  given ventureDeal: DbCodec[VentureDeal]         = DbCodec.derived
+  given ventureEvent: DbCodec[VentureEvent]       = DbCodec.derived
 
   /**
     * A contribution limit as stored: its accounts are in `contribution_limit_accounts`.

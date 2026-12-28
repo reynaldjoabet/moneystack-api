@@ -275,9 +275,9 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         budgetServices         <- module
         mainBudgetAccount      <- budgetAccount(me, Title("Main"))
         firstTransactionReport <-
-          budgetServices.money.importCsv(me, mainBudgetAccount.id, csv, dryRun = false)
+          budgetServices.money.importStatement(me, mainBudgetAccount.id, csv, dryRun = false)
         secondTransactionReport <-
-          budgetServices.money.importCsv(me, mainBudgetAccount.id, csv, dryRun = false)
+          budgetServices.money.importStatement(me, mainBudgetAccount.id, csv, dryRun = false)
         undone                <- budgetServices.money.undoImport(me, firstTransactionReport.importId.get)
         remainingTransactions <- budgetServices.money.transactions(
                                    me,
@@ -297,7 +297,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       for {
         budgetServices    <- module
         mainBudgetAccount <- budgetAccount(alice, Title("Main"))
-        csvImportReport   <- budgetServices.money.importCsv(
+        csvImportReport   <- budgetServices.money.importStatement(
                              alice,
                              mainBudgetAccount.id,
                              "date,description,amount\n2026-08-01,Coffee,-3.50\n",
@@ -316,8 +316,8 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         budgetServices       <- module
         checking             <- budgetAccount(me, Title("Checking"), opening = 10_000)
         savings              <- budgetAccount(me, Title("Savings"))
-        _                    <- budgetServices.money.importCsv(me, checking.id, outCsv, dryRun = false)
-        _                    <- budgetServices.money.importCsv(me, savings.id, inCsv, dryRun = false)
+        _                    <- budgetServices.money.importStatement(me, checking.id, outCsv, dryRun = false)
+        _                    <- budgetServices.money.importStatement(me, savings.id, inCsv, dryRun = false)
         review               <- budgetServices.money.review(me, 10)
         hidden               <- budgetServices.money.review(other, 10)
         foundTransferMatches <-
@@ -328,8 +328,8 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         linkedTransfers      <-
           ZIO.foreachPar(1 to 8)(_ => budgetServices.money.linkTransfers(me, List(pair)))
         repeatedImportReport <-
-          budgetServices.money.importCsv(me, checking.id, outCsv, dryRun = false)
-        again2           <- budgetServices.money.importCsv(me, savings.id, inCsv, dryRun = false)
+          budgetServices.money.importStatement(me, checking.id, outCsv, dryRun = false)
+        again2           <- budgetServices.money.importStatement(me, savings.id, inCsv, dryRun = false)
         transactions     <- budgetServices.money.transactions(me, all)
         balance          <- budgetServices.insights.balances(me, date(12, 31), usd)
         coffeeTransaction = transactions.find(_.title == "Coffee").get
@@ -393,9 +393,10 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         checking           <- budgetAccount(me, Title("Checking"), opening = 10_000)
         savings            <- budgetAccount(me, Title("Savings"))
         theirBudgetAccount <- budgetAccount(other, Title("Theirs"))
-        importReport       <- budgetServices.money.importCsv(me, savings.id, statement, dryRun = false)
-        incomeTransaction  <- budgetServices.money.transactions(me, all).map(_.head)
-        existingTransfer   <-
+        importReport       <-
+          budgetServices.money.importStatement(me, savings.id, statement, dryRun = false)
+        incomeTransaction <- budgetServices.money.transactions(me, all).map(_.head)
+        existingTransfer  <-
           budgetServices.money.addTransaction(
             me,
             expense(checking, 100, date(3, 3), Title("T"))
@@ -415,7 +416,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         afterTransaction <-
           budgetServices.money.transactions(me, all).map(_.find(_.id == incomeTransaction.id).get)
         repeatedImportReport <-
-          budgetServices.money.importCsv(me, savings.id, statement, dryRun = false)
+          budgetServices.money.importStatement(me, savings.id, statement, dryRun = false)
         undone <- budgetServices.money.undoImport(me, importReport.importId.get)
       } yield assertTrue(
         refusedBudgetError == BudgetError.BudgetAccountNotFound(theirBudgetAccount.id),

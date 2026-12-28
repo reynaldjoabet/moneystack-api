@@ -57,3 +57,25 @@ spec:
             severity: warning
           annotations:
             summary: A server was started again
+        # From kube-state-metrics. Three days, so that one bad evening is not an alert
+        - alert: ReferenceRatesOld
+          expr: time() - kube_cronjob_status_last_successful_time{cronjob="moneystack-api-reference-rates"} > 259200
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: The exchange rates were not loaded for 3 days. The logs of the job have the cause
+        - alert: PricesOld
+          expr: time() - kube_cronjob_status_last_successful_time{cronjob="moneystack-api-prices"} > 259200
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: No price provider worked for 3 days, or one never does. The logs of the job have the cause
+        - alert: NotificationsNotSent
+          expr: kube_deployment_status_replicas_available{deployment="moneystack-api-notifications"} == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: No worker sends notifications. They wait, and are given up after 2 days

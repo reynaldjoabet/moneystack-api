@@ -1,0 +1,14 @@
+# Loads the prices of all assets that have a price source every day. Optional: without it, a program with the scope
+# `market-data:write` can send prices to the API.
+#
+#   kubectl apply -k deploy/prices
+#   kubectl create job first-run -n moneystack-api-prices --from=cronjob/moneystack-api-prices
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: moneystack-api-prices
+resources:
+  - namespace.yaml
+  - cronjob.yaml
+  - networkpolicy.yaml
+components:
+  - ../image

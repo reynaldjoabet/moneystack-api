@@ -40,8 +40,12 @@ object BudgetColumnCodecs {
     ColumnCodecs.uuidOf(RejectedRecurringTransactionId.assume, _.value)
 
   given objectiveId: DbCodec[ObjectiveId] = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
-  given ruleId: DbCodec[RuleId]           = ColumnCodecs.uuidOf(RuleId.assume, _.value)
-  given importId: DbCodec[ImportId]       = ColumnCodecs.uuidOf(ImportId.assume, _.value)
+
+  given transactionTemplateId: DbCodec[TransactionTemplateId] =
+    ColumnCodecs.uuidOf(TransactionTemplateId.assume, _.value)
+
+  given ruleId: DbCodec[RuleId]     = ColumnCodecs.uuidOf(RuleId.assume, _.value)
+  given importId: DbCodec[ImportId] = ColumnCodecs.uuidOf(ImportId.assume, _.value)
 
   given budgetAccountIds: SqlArrayCodec[BudgetAccountId] =
     ColumnCodecs.uuidArrayOf(BudgetAccountId.assume, _.value)
@@ -72,6 +76,33 @@ object BudgetColumnCodecs {
 
   given recurrence: DbCodec[Recurrence] = ColumnCodecs.enumOf(Recurrence.parse, Recurrence.render)
 
+  // Encrypted tokens. Otherwise Magnum takes the bytes for a list of numbers
+  given bytes: DbCodec[Array[Byte]] = DbCodec.ByteArrayCodec
+
+  given bankConnectionId: DbCodec[BankConnectionId] =
+    ColumnCodecs.uuidOf(BankConnectionId.assume, _.value)
+
+  given bankConnectionIds: SqlArrayCodec[BankConnectionId] =
+    ColumnCodecs.uuidArrayOf(BankConnectionId.assume, _.value)
+
+  given connectedBankAccountId: DbCodec[ConnectedBankAccountId] =
+    ColumnCodecs.uuidOf(ConnectedBankAccountId.assume, _.value)
+
+  given providerAccountId: DbCodec[ProviderAccountId] =
+    ColumnCodecs.checked(DbCodec[String], ProviderAccountId.either, _.value)
+
+  given providerTransactionId: DbCodec[ProviderTransactionId] =
+    ColumnCodecs.checked(DbCodec[String], ProviderTransactionId.either, _.value)
+
+  given bankProvider: DbCodec[BankProvider] =
+    ColumnCodecs.enumOf(BankProvider.parse, BankProvider.render)
+
+  given bankConnectionProblem: DbCodec[BankConnectionProblem] =
+    ColumnCodecs.enumOf(BankConnectionProblem.parse, BankConnectionProblem.render)
+
+  given bankConnection: DbCodec[BankConnection]             = DbCodec.derived
+  given connectedBankAccount: DbCodec[ConnectedBankAccount] = DbCodec.derived
+
   given recurringTransactionKind: DbCodec[RecurringTransactionKind] =
     ColumnCodecs.enumOf(RecurringTransactionKind.parse, RecurringTransactionKind.render)
 
@@ -80,9 +111,21 @@ object BudgetColumnCodecs {
   given objectiveKind: DbCodec[ObjectiveKind] =
     ColumnCodecs.enumOf(ObjectiveKind.parse, ObjectiveKind.render)
 
+  given attachmentId: DbCodec[AttachmentId] =
+    ColumnCodecs.uuidOf(AttachmentId.assume, _.value)
+
+  given fileName: DbCodec[FileName] =
+    ColumnCodecs.checked(DbCodec[String], FileName.either, identity)
+
+  given attachmentMediaType: DbCodec[AttachmentMediaType] =
+    ColumnCodecs.enumOf(AttachmentMediaType.parse, AttachmentMediaType.render)
+
+  given attachment: DbCodec[Attachment] = DbCodec.derived
+
   given entrySum: DbCodec[EntrySum]                                 = DbCodec.derived
   given objectiveSum: DbCodec[ObjectiveSum]                         = DbCodec.derived
   given repeatedTransactionGroup: DbCodec[RepeatedTransactionGroup] = DbCodec.derived
+  given pivotSum: DbCodec[PivotSum]                                 = DbCodec.derived
   given largestExpense: DbCodec[LargestExpense]                     = DbCodec.derived
 
   given budgetAccount: DbCodec[BudgetAccount]                               = DbCodec.derived
@@ -98,6 +141,7 @@ object BudgetColumnCodecs {
   given rejectedRecurringTransaction: DbCodec[RejectedRecurringTransaction] = DbCodec.derived
   given objective: DbCodec[Objective]                                       = DbCodec.derived
   given fxQuote: DbCodec[FxQuote]                                           = DbCodec.derived
+  given transactionTemplate: DbCodec[TransactionTemplate]                   = DbCodec.derived
   given importRecord: DbCodec[ImportRecord]                                 = DbCodec.derived
 
   /**
@@ -111,12 +155,17 @@ object BudgetColumnCodecs {
       value => codec.encoder.encodeJson(value, None).toString
     )
 
-  given rule: DbCodec[Rule] = {
+  given ruleConditions: DbCodec[List[RuleCondition]] = {
     import RuleJson.given
-    given conditions: DbCodec[List[RuleCondition]] = json(JsonCodec[List[RuleCondition]])
-    given actions: DbCodec[List[Action]]           = json(JsonCodec[List[Action]])
-    DbCodec.derived
+    json(JsonCodec[List[RuleCondition]])
   }
+
+  given ruleActions: DbCodec[List[Action]] = {
+    import RuleJson.given
+    json(JsonCodec[List[Action]])
+  }
+
+  given rule: DbCodec[Rule] = DbCodec.derived
 
   /**
     * A whole transaction as JSON text; queries cast it to and from `jsonb`.

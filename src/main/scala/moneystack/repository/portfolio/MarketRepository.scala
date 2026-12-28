@@ -229,19 +229,26 @@ final class MarketRepository(database: CommonDatabase) {
     }
 
   /**
-    * The rates between `base` and each of `others`, in both directions.
+    * The rates between `base` and each of `others`, in both directions, and those between each of
+    * them and the euro, through which [[FxTable]] converts a pair without a rate of its own.
     */
   def fxRates(base: CurrencyCode, others: List[CurrencyCode]): UIO[List[FxQuote]] = {
     val foreign = others.distinct.map(c => c: String).filterNot(_ == (base: String))
     if (foreign.isEmpty) ZIO.succeed(Nil)
-    else
+    else {
+      val baseAndEuro = List[String](base, CurrencyCode.EUR).distinct
+      val all         = (baseAndEuro ++ foreign).distinct
       database.connect(
         sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
-              WHERE from_ccy = $base AND to_ccy = ANY($foreign)
+              WHERE from_ccy = ANY($baseAndEuro) AND to_ccy = ANY($all)
               UNION ALL
               SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
-              WHERE from_ccy = ANY($foreign) AND to_ccy = $base""".query[FxQuote].run().toList
+              WHERE from_ccy = ANY($foreign) AND from_ccy <> ALL($baseAndEuro) AND to_ccy = ANY($baseAndEuro)"""
+          .query[FxQuote]
+          .run()
+          .toList
       )
+    }
   }
 
 }

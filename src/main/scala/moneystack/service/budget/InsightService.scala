@@ -1,6 +1,7 @@
 package moneystack.service.budget
 
 import java.time.{LocalDate, YearMonth}
+import java.util.UUID
 
 import zio.*
 
@@ -8,6 +9,7 @@ import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
+import BudgetChecks.check
 
 /**
   * Analysis over the accounts a user can see: totals, category breakdowns, trends, period
@@ -68,6 +70,64 @@ final class InsightService(loader: BudgetDataLoader) {
       (budgetSnapshot, foundEntries) =>
         Reports.byCategory(foundEntries, period, categoryKind, budgetSnapshot.categories)
     )
+
+  /**
+    * A table of what is spent or earned by `lineDimension` and `columnDimension`.
+    */
+  def pivot(
+      user: Subject,
+      lineDimension: PivotDimension,
+      columnDimension: PivotDimension,
+      period: Period,
+      categoryKind: CategoryKind,
+      currency: CurrencyCode,
+      budgetAccountIds: Option[List[BudgetAccountId]]
+  ): IO[BudgetError, PivotTable] =
+    for {
+      _ <- check(
+             lineDimension != columnDimension,
+             BudgetError.Invalid("the lines and the columns must be different")
+           )
+      budgetSnapshot <- loader.loadSnapshot(user, List(currency))
+      amounts         = (line: Option[PivotDimension], column: Option[PivotDimension]) =>
+                  loader.pivotAmounts(
+                    budgetSnapshot,
+                    period,
+                    categoryKind,
+                    currency,
+                    line,
+                    column,
+                    budgetAccountIds
+                  )
+      inside    <- amounts(Some(lineDimension), Some(columnDimension))
+      ofLines   <- amounts(Some(lineDimension), None)
+      ofColumns <- amounts(None, Some(columnDimension))
+      ofAll     <- amounts(None, None)
+      ids        = (pivotDimension: PivotDimension) =>
+              (Option.when(lineDimension == pivotDimension)(ofLines.flatMap(_.lineKey)).toList ++
+                Option
+                  .when(columnDimension == pivotDimension)(ofColumns.flatMap(_.columnKey))
+                  .toList).flatten.distinct
+                .map(UUID.fromString)
+      names <- loader.namesOf(
+                 budgetSnapshot,
+                 ids(PivotDimension.Payee).map(PayeeId.assume(_)),
+                 ids(PivotDimension.Tag).map(TagId.assume(_))
+               )
+      ownNames =
+        budgetSnapshot.categories.map(c => c.id.value.toString -> (c.name: String)) ++
+          budgetSnapshot.budgetAccounts.map(a => a.id.value.toString -> (a.name: String))
+      pivotTable <- ZIO.fromEither(
+                      Pivots.table(
+                        lineDimension,
+                        columnDimension,
+                        period,
+                        currency,
+                        PivotAmounts(inside, ofLines, ofColumns, ofAll),
+                        names ++ ownNames
+                      )
+                    )
+    } yield pivotTable
 
   def trend(
       user: Subject,

@@ -7,7 +7,7 @@ import zio.test.*
 import com.augustnagro.magnum.*
 import moneystack.config.ApplicationConfig.MoneyConfig
 import moneystack.model.money.CurrencyCode
-import moneystack.testkit.TestApiServer
+import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestBankAccess, TestPushKeys}
 import moneystack.FeatureLayers
 import resourceserver.http.error.RefusalLog
 import resourceserver.http.middleware.AuthMiddleware
@@ -29,7 +29,7 @@ import resourceserver.testkit.TestHttpClient.Reply
 object OwnershipSpec extends ZIOSpecDefault {
 
   private val Scopes =
-    "portfolio:read portfolio:write budget:read budget:write accounting:read accounting:write"
+    "portfolio:read portfolio:write budget:read budget:write accounting:read accounting:write notifications:read notifications:write"
 
   // Nobody has it
   private val Unknown = "00000000-0000-0000-0000-00000000dead"
@@ -79,10 +79,30 @@ object OwnershipSpec extends ZIOSpecDefault {
       budget: String,
       recurringTransaction: String,
       rejectedRecurringTransaction: String,
-      objective: String
+      objective: String,
+      template: String,
+      venturePlatform: String,
+      venture: String,
+      ventureEvent: String,
+      priceAlert: String,
+      notification: String,
+      pushSubscription: String,
+      attachment: String,
+      bankConnection: String,
+      bankAccount: String
   )
 
   private val nothing = Belongings(
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
+    Unknown,
     Unknown,
     Unknown,
     Unknown,
@@ -112,7 +132,20 @@ object OwnershipSpec extends ZIOSpecDefault {
   private def transaction(budgetAccount: String, kind: String, more: String = "") =
     s"""{"budgetAccountId":"$budgetAccount","kind":"$kind","amountMinor":500,"date":"2026-01-05","title":"T"$more}"""
 
-  private def make(server: TestResourceServer, user: String): Task[Belongings] = {
+  private def start(database: TestDatabase) =
+    (TestAttachmentStorage.scoped <*> TestBankAccess.make).flatMap((storage, banks) =>
+      TestApiServer.start(
+        Some(database),
+        attachmentStorage = Some(storage),
+        bankAccess = Some(banks.bankAccess)
+      )
+    )
+
+  private def make(
+      server: TestResourceServer,
+      database: TestDatabase,
+      user: String
+  ): Task[Belongings] = {
     def created(path: String, body: String, name: String = "id") =
       server.call("POST", path, Scopes, body, user).flatMap(field(_, name))
     def activity(account: String, kind: String, rest: String) =
@@ -174,6 +207,31 @@ object OwnershipSpec extends ZIOSpecDefault {
         )
       objective <-
         created("/budget/objectives", s"""{"kind":"goal","name":"O","targetMinor":100,$usd}""")
+      template        <- created("/budget/templates", newTemplate(budgetAccount))
+      venturePlatform <- created("/portfolio/venture-platforms", """{"name":"V"}""")
+      venture         <- created("/portfolio/ventures", newVenture(venturePlatform))
+      ventureEvent    <- created(s"/portfolio/ventures/$venture/events", ventureFee)
+      priceAlert      <- created("/portfolio/price-alerts", newPriceAlert(asset))
+      _               <-
+        database.transact(
+          sql"""INSERT INTO notification.notifications (id, user_id, kind, title, deduplication_key, in_app, created_at)
+                   VALUES (uuidv7(), $user, 'invitation', 'N', 'n', true, now())""".update.run()
+        )
+      notification <-
+        server.call("GET", "/notifications", Scopes, user = user).flatMap(field(_, "id"))
+      pushSubscription <- created("/notifications/push-subscriptions", newPushSubscription(user))
+      attachment       <- created(s"/budget/transactions/$expense/attachments", "%PDF-1")
+      bankConnection   <-
+        created("/budget/bank-connections", """{"provider":"simplefin","token":"T"}""")
+      bankAccount <- database.transact(
+                       sql"""SELECT a.id::text FROM budget.connected_bank_accounts a
+                             JOIN budget.bank_connections c ON c.id = a.bank_connection_id
+                             WHERE c.owner_id = $user AND a.currency = 'USD' ORDER BY a.name"""
+                         .query[String]
+                         .run()
+                         .headOption
+                         .getOrElse("")
+                     )
     } yield Belongings(
       account,
       asset,
@@ -196,12 +254,36 @@ object OwnershipSpec extends ZIOSpecDefault {
       budget,
       recurringTransaction,
       rejectedRecurringTransaction,
-      objective
+      objective,
+      template,
+      venturePlatform,
+      venture,
+      ventureEvent,
+      priceAlert,
+      notification,
+      pushSubscription,
+      attachment,
+      bankConnection,
+      bankAccount
     )
   }
 
   private def loan(more: String = "") =
     s"""{"kind":"personal","name":"Loan",$usd,"principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"$more}"""
+
+  private def newVenture(venturePlatform: String) =
+    s"""{"platformId":"$venturePlatform","name":"V","structure":"single_company",$usd,"principal":10,"investmentDate":"2026-01-01"}"""
+
+  private val ventureFee = """{"kind":"fee","date":"2026-02-01","amount":1}"""
+
+  private def newPriceAlert(asset: String) =
+    s"""{"assetId":"$asset","direction":"above","price":1}"""
+
+  private def newPushSubscription(user: String) =
+    s"""{"endpoint":"https://fcm.googleapis.com/$user","keys":{"p256dh":"${TestPushKeys.browserKey}","auth":"${TestPushKeys.authSecret}"}}"""
+
+  private def newTemplate(budgetAccount: String, more: String = "") =
+    s"""{"name":"Usual","budgetAccountId":"$budgetAccount","kind":"expense","amountMinor":5,"title":"T"$more}"""
 
   private def newRule(action: String) =
     s"""{"name":"R","conditions":[{"field":"title","operator":"contains_any","values":["zzz"]}],"actions":[$action]}"""
@@ -243,6 +325,13 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("DELETE", s"/portfolio/limits/$limit"),
       Attack("PUT", s"/portfolio/watchlist/$asset"),
       Attack("DELETE", s"/portfolio/watchlist/$asset"),
+      Attack("GET", s"/portfolio/assets/$asset/price-source"),
+      Attack(
+        "PUT",
+        s"/portfolio/own-assets/$asset/price-source",
+        """{"provider":"yahoo","symbol":"X"}"""
+      ),
+      Attack("DELETE", s"/portfolio/own-assets/$asset/price-source"),
       Attack(
         "PUT",
         s"/portfolio/own-assets/$asset/quotes",
@@ -275,6 +364,16 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("DELETE", s"/portfolio/liabilities/$liability/payments/$payment"),
       Attack("DELETE", s"/portfolio/liabilities/${bensBelongings.liability}/payments/$payment"),
       Attack("GET", s"/portfolio/liabilities/$liability/schedule"),
+      Attack("DELETE", s"/portfolio/venture-platforms/$venturePlatform"),
+      Attack("GET", s"/portfolio/ventures/$venture"),
+      Attack("DELETE", s"/portfolio/ventures/$venture"),
+      Attack("POST", s"/portfolio/ventures/$venture/events", ventureFee),
+      Attack("DELETE", s"/portfolio/ventures/$venture/events/$ventureEvent"),
+      Attack("DELETE", s"/portfolio/ventures/${bensBelongings.venture}/events/$ventureEvent"),
+      Attack("DELETE", s"/portfolio/price-alerts/$priceAlert"),
+      Attack("POST", s"/notifications/$notification/read"),
+      Attack("DELETE", s"/notifications/$notification"),
+      Attack("DELETE", s"/notifications/push-subscriptions/$pushSubscription"),
       Attack("POST", s"/budget/accounts/$budgetAccount/archive", shut),
       Attack("POST", s"/budget/accounts/$budgetAccount/shares", """{"userId":"ben"}"""),
       Attack("DELETE", s"/budget/accounts/$budgetAccount/shares/ben"),
@@ -289,11 +388,35 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("PUT", s"/budget/categories/$category/default-tags", """{"tags":[]}"""),
       Attack("PUT", s"/budget/tags/$tag/target", """{"targetPct":5}"""),
       Attack(
+        "POST",
+        s"/budget/accounts/$budgetAccount/merge",
+        s"""{"into":"${bensBelongings.budgetAccount}","deleteTransfersBetween":true}"""
+      ),
+      Attack(
+        "POST",
+        s"/budget/categories/$category/merge",
+        s"""{"into":"${bensBelongings.category}"}"""
+      ),
+      Attack("POST", s"/budget/payees/$payee/merge", s"""{"into":"${bensBelongings.payee}"}"""),
+      Attack("POST", s"/budget/tags/$tag/merge", s"""{"into":"${bensBelongings.tag}"}"""),
+      Attack(
         "PUT",
         s"/budget/transactions/$expense",
         transaction(bensBelongings.budgetAccount, "expense")
       ),
       Attack("DELETE", s"/budget/transactions/$expense"),
+      Attack("POST", s"/budget/transactions/$expense/attachments", "%PDF-1"),
+      Attack("GET", s"/budget/attachments/$attachment"),
+      Attack("DELETE", s"/budget/attachments/$attachment"),
+      Attack("DELETE", s"/budget/bank-connections/$bankConnection"),
+      Attack("PUT", s"/budget/bank-connections/$bankConnection/tokens", """{"token":"other"}"""),
+      Attack("POST", s"/budget/bank-connections/$bankConnection/refresh"),
+      Attack("POST", s"/budget/bank-connections/$bankConnection/sync"),
+      Attack(
+        "PUT",
+        s"/budget/bank-connections/$bankConnection/accounts/$bankAccount",
+        s"""{"budgetAccountId":"${bensBelongings.budgetAccount}"}"""
+      ),
       Attack("GET", s"/budget/transactions/$expense/refund-suggestions"),
       Attack("DELETE", s"/budget/transfers/rejected/$expense/$income"),
       Attack("DELETE", s"/budget/rules/$rule"),
@@ -322,7 +445,9 @@ object OwnershipSpec extends ZIOSpecDefault {
         "DELETE",
         s"/budget/recurring-transactions/rejected/$rejectedRecurringTransaction"
       ),
-      Attack("POST", s"/budget/objectives/$objective/archive", shut)
+      Attack("POST", s"/budget/objectives/$objective/archive", shut),
+      Attack("POST", s"/budget/templates/$template/use", "{}"),
+      Attack("DELETE", s"/budget/templates/$template")
     )
   }
 
@@ -363,6 +488,8 @@ object OwnershipSpec extends ZIOSpecDefault {
         s"""{"name":"G","targetAmount":100,$usd,"funding":[{"accountId":"$account","shareBps":5000}]}"""
       ),
       Attack("POST", "/portfolio/liabilities", loan(s""","securedBy":"$altAsset"""")),
+      Attack("POST", "/portfolio/ventures", newVenture(venturePlatform)),
+      Attack("POST", "/portfolio/price-alerts", newPriceAlert(asset)),
       Attack("GET", s"/portfolio/holdings?account=$account"),
       Attack("GET", s"/portfolio/history?account=${bensBelongings.account}&account=$account"),
       Attack("GET", s"/portfolio/performance?account=$account"),
@@ -405,6 +532,40 @@ object OwnershipSpec extends ZIOSpecDefault {
         "PUT",
         s"/budget/categories/${bensBelongings.category}/default-tags",
         s"""{"tags":["$tag"]}"""
+      ),
+      Attack(
+        "POST",
+        s"/budget/accounts/${bensBelongings.budgetAccount}/merge",
+        s"""{"into":"$budgetAccount","deleteTransfersBetween":true}"""
+      ),
+      Attack(
+        "POST",
+        s"/budget/categories/${bensBelongings.category}/merge",
+        s"""{"into":"$category"}"""
+      ),
+      Attack("POST", s"/budget/payees/${bensBelongings.payee}/merge", s"""{"into":"$payee"}"""),
+      Attack("POST", s"/budget/tags/${bensBelongings.tag}/merge", s"""{"into":"$tag"}"""),
+      Attack("GET", s"/budget/attachments?transaction=$expense", expected = Some("[]")),
+      Attack(
+        "PUT",
+        s"/budget/bank-connections/${bensBelongings.bankConnection}/accounts/$bankAccount",
+        s"""{"budgetAccountId":"${bensBelongings.budgetAccount}"}"""
+      ),
+      Attack(
+        "PUT",
+        s"/budget/bank-connections/${bensBelongings.bankConnection}/accounts/${bensBelongings.bankAccount}",
+        s"""{"budgetAccountId":"$budgetAccount"}"""
+      ),
+      Attack("POST", "/budget/templates", newTemplate(budgetAccount)),
+      Attack(
+        "POST",
+        "/budget/templates",
+        newTemplate(bensBelongings.budgetAccount, s""","categoryId":"$category"""")
+      ),
+      Attack(
+        "POST",
+        "/budget/templates",
+        newTemplate(bensBelongings.budgetAccount, s""","tags":["$tag"]""")
       ),
       Attack("POST", "/budget/budgets", plan(s""""budgetAccountIds":["$budgetAccount"]""")),
       Attack("POST", "/budget/budgets", plan(s""""categoryIds":["$category"]""")),
@@ -490,7 +651,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       tables <-
         database.transact(
           sql"""SELECT table_schema || '.' || table_name FROM information_schema.tables
-                WHERE table_schema IN ('portfolio', 'budget') ORDER BY 1"""
+                WHERE table_schema IN ('portfolio', 'budget', 'notification') ORDER BY 1"""
             .query[String]
             .run()
             .toList
@@ -514,8 +675,15 @@ object OwnershipSpec extends ZIOSpecDefault {
   private def routes(database: TestDatabase, verifier: RequestVerifier) =
     for {
       refusalLog <- RefusalLog.make
-      features   <- (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
-                    FeatureLayers.layer(MoneyConfig(CurrencyCode.USD), TestApiServer.Usage)).build
+      features   <-
+        (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
+          FeatureLayers.layer(
+            MoneyConfig(CurrencyCode.USD),
+            TestApiServer.Usage,
+            None,
+            None,
+            None
+          )).build
     } yield features.get
       .protectedBy(
         AuthMiddleware(
@@ -545,9 +713,10 @@ object OwnershipSpec extends ZIOSpecDefault {
     test("no id of somebody else works, in any route") {
       for {
         database                          <- TestDatabase.scoped()
-        server                            <- TestApiServer.start(database = Some(database))
-        (annasBelongings, bensBelongings) <- make(server, "anna") <&> make(server, "ben")
-        attacks                            = inTheAddress(annasBelongings, bensBelongings) ++ elsewhere(
+        server                            <- start(database)
+        (annasBelongings, bensBelongings) <-
+          make(server, database, "anna") <&> make(server, database, "ben")
+        attacks = inTheAddress(annasBelongings, bensBelongings) ++ elsewhere(
                     annasBelongings,
                     bensBelongings
                   )
@@ -586,7 +755,10 @@ object OwnershipSpec extends ZIOSpecDefault {
         if (
           path.endsWith("/fx-rates") || path == "/portfolio/quotes" ||
           path == "/portfolio/shared-assets" ||
-          (path.startsWith("/portfolio/assets/") && path.contains("/classifications/"))
+          (path.startsWith("/portfolio/assets/") &&
+            (path
+              .contains("/classifications/") || path
+              .endsWith("/price-source") && pattern.method.name != "GET"))
         ) "market-data:write"
         else {
           val feature = path.split("/")(1).replace("accountant", "accounting")
@@ -618,10 +790,12 @@ object OwnershipSpec extends ZIOSpecDefault {
     },
     test("the answer for something of somebody else is the one for something that is not there") {
       for {
-        server                            <- TestApiServer.start()
-        (annasBelongings, bensBelongings) <- make(server, "anna") <&> make(server, "ben")
-        hers                               = inTheAddress(annasBelongings, bensBelongings)
-        nobodys                            = inTheAddress(
+        database                          <- TestDatabase.scoped()
+        server                            <- start(database)
+        (annasBelongings, bensBelongings) <-
+          make(server, database, "anna") <&> make(server, database, "ben")
+        hers    = inTheAddress(annasBelongings, bensBelongings)
+        nobodys = inTheAddress(
                     nothing,
                     bensBelongings
                   )
@@ -653,6 +827,8 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/portfolio/liabilities",
         "/portfolio/liabilities/upcoming?days=366",
         "/portfolio/net-worth?asOf=2026-06-01",
+        "/portfolio/venture-platforms",
+        "/portfolio/ventures?asOf=2026-06-01",
         "/budget/accounts",
         "/budget/invitations",
         "/budget/categories",
@@ -678,11 +854,19 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/budget/insights/categories?from=2026-01-01&to=2026-12-31",
         "/budget/insights/tags?from=2026-01-01&to=2026-12-31",
         "/budget/insights/unbudgeted/transactions?from=2026-01-01&to=2026-12-31",
-        "/budget/insights/balances"
+        "/budget/insights/balances",
+        "/budget/insights/pivot?lines=payee&columns=tag&from=2026-01-01&to=2026-12-31",
+        "/budget/insights/pivot?lines=category&columns=account&from=2026-01-01&to=2026-12-31",
+        "/budget/templates",
+        "/budget/bank-connections",
+        "/portfolio/price-alerts",
+        "/notifications",
+        "/notifications/push-subscriptions"
       )
       for {
-        server          <- TestApiServer.start()
-        annasBelongings <- make(server, "anna")
+        database        <- TestDatabase.scoped()
+        server          <- start(database)
+        annasBelongings <- make(server, database, "anna")
         _               <- server.call(
                "PUT",
                s"/portfolio/watchlist/${annasBelongings.asset}",

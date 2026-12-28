@@ -32,10 +32,11 @@ final class BudgetRoutes(
     money: MoneyService,
     plans: BudgetPlanService,
     insights: InsightService,
-    netWorth: NetWorthService
+    netWorth: NetWorthService,
+    merges: MergeService,
+    templates: TransactionTemplateService
 ) {
 
-  import BudgetJson.given
   private val support = RouteSupport[BudgetError](BudgetRoutes.failed)
   import support.*
 
@@ -115,7 +116,7 @@ final class BudgetRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[BudgetJson.ArchiveBody](req)
+            .read[ArchiveBody](req)
             .flatMap(archiveBody =>
               money
                 .setBudgetAccountArchived(user, BudgetAccountId.assume(id), archiveBody.archived)
@@ -127,7 +128,7 @@ final class BudgetRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[BudgetJson.ShareBody](req)
+            .read[ShareBody](req)
             .flatMap(shareBody =>
               money
                 .shareBudgetAccount(user, BudgetAccountId.assume(id), shareBody.userId)
@@ -166,7 +167,7 @@ final class BudgetRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[BudgetJson.ArchiveBody](req)
+            .read[ArchiveBody](req)
             .flatMap(archiveBody =>
               money
                 .setCategoryArchived(user, CategoryId.assume(id), archiveBody.archived)
@@ -176,14 +177,13 @@ final class BudgetRoutes(
     ),
     Method.PUT / "budget" / "categories" / uuid("id") / "default-tags" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BudgetJson.DefaultTagsBody, MoneyService.DefaultTags](req)(
-          (user, defaultTagsBody) =>
-            money.setDefaultTags(
-              user,
-              CategoryId.assume(id),
-              defaultTagsBody.tags,
-              defaultTagsBody.applyToExisting.getOrElse(false)
-            )
+        withBody[DefaultTagsBody, MoneyService.DefaultTags](req)((user, defaultTagsBody) =>
+          money.setDefaultTags(
+            user,
+            CategoryId.assume(id),
+            defaultTagsBody.tags,
+            defaultTagsBody.applyToExisting.getOrElse(false)
+          )
         )
     ),
     Method.GET / "budget" / "payees" -> handler((_: Request) =>
@@ -196,13 +196,64 @@ final class BudgetRoutes(
     ),
     Method.GET / "budget" / "tags"  -> handler((_: Request) => respond(user => money.tags(user))),
     Method.POST / "budget" / "tags" -> handler((req: Request) =>
-      withBody[BudgetJson.TagBody, Tag](req, Status.Created)((user, tagBody) =>
+      withBody[TagBody, Tag](req, Status.Created)((user, tagBody) =>
         money.createTag(user, tagBody.name)
       )
     ),
     Method.PUT / "budget" / "tags" / uuid("id") / "target" -> handler((id: UUID, req: Request) =>
-      withBody[BudgetJson.TagTargetBody, Tag](req)((user, tagTargetBody) =>
+      withBody[TagTargetBody, Tag](req)((user, tagTargetBody) =>
         money.setTagTarget(user, TagId.assume(id), tagTargetBody.targetPct)
+      )
+    )
+  )
+
+  private val merging = Routes(
+    Method.POST / "budget" / "categories" / uuid("id") / "merge" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[MergeCategoryBody, MoneyApi.MergeReport](req)((user, mergeBody) =>
+          merges.mergeCategories(user, CategoryId.assume(id), mergeBody.into)
+        )
+    ),
+    Method.POST / "budget" / "payees" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
+      withBody[MergePayeeBody, MoneyApi.MergeReport](req)((user, mergeBody) =>
+        merges.mergePayees(user, PayeeId.assume(id), mergeBody.into)
+      )
+    ),
+    Method.POST / "budget" / "tags" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
+      withBody[MergeTagBody, MoneyApi.MergeReport](req)((user, mergeBody) =>
+        merges.mergeTags(user, TagId.assume(id), mergeBody.into)
+      )
+    ),
+    Method.POST / "budget" / "accounts" / uuid("id") / "merge" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[MergeBudgetAccountBody, MoneyApi.MergeReport](req)((user, mergeBody) =>
+          merges.mergeBudgetAccounts(
+            user,
+            BudgetAccountId.assume(id),
+            mergeBody.into,
+            mergeBody.deleteTransfersBetween.getOrElse(false)
+          )
+        )
+    )
+  )
+
+  private val transactionTemplates = Routes(
+    Method.GET / "budget" / "templates" -> handler((_: Request) =>
+      respond(user => templates.list(user))
+    ),
+    Method.POST / "budget" / "templates" -> handler((req: Request) =>
+      withBody[MoneyApi.NewTransactionTemplate, TransactionTemplate](req, Status.Created)(
+        (user, newTransactionTemplate) => templates.create(user, newTransactionTemplate)
+      )
+    ),
+    Method.DELETE / "budget" / "templates" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => templates.delete(user, TransactionTemplateId.assume(id)))
+    ),
+    Method.POST / "budget" / "templates" / uuid("id") / "use" -> handler((id: UUID, req: Request) =>
+      withBody[MoneyApi.TemplateUse, Transaction](req, Status.Created)((user, templateUse) =>
+        QueryReader.today.flatMap(
+          templates.use(user, TransactionTemplateId.assume(id), templateUse, _)
+        )
       )
     )
   )
@@ -281,11 +332,10 @@ final class BudgetRoutes(
     ),
     // Bulk: excludes the listed transactions from reports and budgets, or brings them back.
     Method.POST / "budget" / "transactions" / "exclude-from-stats" -> handler((req: Request) =>
-      withBody[BudgetJson.ExcludeFromStatsBody, Map[String, Int]](req)(
-        (user, excludeFromStatsBody) =>
-          money
-            .setExcludeFromStats(user, excludeFromStatsBody.ids, excludeFromStatsBody.excluded)
-            .map(n => Map("updated" -> n))
+      withBody[ExcludeFromStatsBody, Map[String, Int]](req)((user, excludeFromStatsBody) =>
+        money
+          .setExcludeFromStats(user, excludeFromStatsBody.ids, excludeFromStatsBody.excluded)
+          .map(n => Map("updated" -> n))
       )
     ),
     Method.DELETE / "budget" / "transactions" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -302,32 +352,31 @@ final class BudgetRoutes(
       )
     ),
     Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
-      withBody[BudgetJson.ReviewedBody, Map[String, Int]](req)((user, reviewedBody) =>
+      withBody[ReviewedBody, Map[String, Int]](req)((user, reviewedBody) =>
         money.markReviewed(user, reviewedBody.ids).map(updatedCount)
       )
     ),
     // Bulk: makes the listed expenses transfers to an account, and the listed income transfers from it.
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
-      withBody[BudgetJson.ToTransfersBody, MoneyService.BulkTransfer](req)(
-        (user, toTransfersBody) =>
-          money.convertToTransfers(
-            user,
-            toTransfersBody.ids,
-            toTransfersBody.budgetAccountId,
-            toTransfersBody.dryRun.getOrElse(false)
-          )
+      withBody[ToTransfersBody, MoneyService.BulkTransfer](req)((user, toTransfersBody) =>
+        money.convertToTransfers(
+          user,
+          toTransfersBody.ids,
+          toTransfersBody.budgetAccountId,
+          toTransfersBody.dryRun.getOrElse(false)
+        )
       )
     ),
     Method.POST / "budget" / "transfers" / "link" -> handler((req: Request) =>
-      withBody[BudgetJson.TransferPairsBody, MoneyService.LinkedTransfers](req)(
-        (user, transferPairsBody) => money.linkTransfers(user, transferPairsBody.pairs)
+      withBody[TransferPairsBody, MoneyService.LinkedTransfers](req)((user, transferPairsBody) =>
+        money.linkTransfers(user, transferPairsBody.pairs)
       )
     ),
     Method.GET / "budget" / "transfers" / "rejected" -> handler((_: Request) =>
       respond(user => money.rejectedTransfers(user))
     ),
     Method.POST / "budget" / "transfers" / "rejected" -> handler((req: Request) =>
-      withBody[BudgetJson.TransferPairsBody, Map[String, Int]](req)((user, transferPairsBody) =>
+      withBody[TransferPairsBody, Map[String, Int]](req)((user, transferPairsBody) =>
         money.rejectTransfers(user, transferPairsBody.pairs).map(updatedCount)
       )
     ),
@@ -392,7 +441,7 @@ final class BudgetRoutes(
     Method.PUT / "budget" / "budgets" / uuid("id") / "periods" / string("start") / "note" ->
       handler((id: UUID, start: String, req: Request) =>
         periodStart(start).flatMap(day =>
-          withBody[BudgetJson.PeriodNoteBody, BudgetPeriodMark](req)((user, periodNoteBody) =>
+          withBody[PeriodNoteBody, BudgetPeriodMark](req)((user, periodNoteBody) =>
             plans.setPeriodNote(user, BudgetId.assume(id), day, periodNoteBody.note)
           )
         )
@@ -402,7 +451,7 @@ final class BudgetRoutes(
     ) / "rollover-reset" ->
       handler((id: UUID, start: String, req: Request) =>
         periodStart(start).flatMap(day =>
-          withBody[BudgetJson.RolloverResetBody, BudgetPeriodMark](req)((user, rolloverResetBody) =>
+          withBody[RolloverResetBody, BudgetPeriodMark](req)((user, rolloverResetBody) =>
             plans.setRolloverReset(user, BudgetId.assume(id), day, rolloverResetBody.reset)
           )
         )
@@ -491,7 +540,7 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "recurring-transactions" / uuid("id") / "pay" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BudgetJson.PayBody, Transaction](req, Status.Created)((user, payBody) =>
+        withBody[PayBody, Transaction](req, Status.Created)((user, payBody) =>
           plans.pay(user, RecurringTransactionId.assume(id), payBody.date, payBody.amountMinor)
         )
     ),
@@ -503,7 +552,7 @@ final class BudgetRoutes(
     ),
     Method.PUT / "budget" / "recurring-transactions" / uuid("id") / "next-date" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BudgetJson.NextDateBody, RecurringTransaction](req)((user, nextDateBody) =>
+        withBody[NextDateBody, RecurringTransaction](req)((user, nextDateBody) =>
           plans.moveNext(user, RecurringTransactionId.assume(id), nextDateBody.date)
         )
     ),
@@ -561,7 +610,7 @@ final class BudgetRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[BudgetJson.ArchiveBody](req)
+            .read[ArchiveBody](req)
             .flatMap(archiveBody =>
               plans
                 .setObjectiveArchived(user, ObjectiveId.assume(id), archiveBody.archived)
@@ -674,14 +723,46 @@ final class BudgetRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           for {
-            dry   <- optionalBoolean(req, "dryRun")
-            body  <- bodyText(req)
-            found <-
+            dry             <- optionalBoolean(req, "dryRun")
+            statementFormat <-
+              QueryReader.withDefault(req, "format", StatementFormat.Csv)(StatementFormat.parse)
+            dateOrder <- QueryReader.optional(req, "dateOrder")(DateOrder.parse)
+            body      <- bodyText(req)
+            found     <-
               money
-                .importCsv(user, BudgetAccountId.assume(id), body, dry)
+                .importStatement(
+                  user,
+                  BudgetAccountId.assume(id),
+                  body,
+                  dry,
+                  statementFormat,
+                  dateOrder
+                )
                 .mapBoth(errorResponse, JsonBody.ok(_))
           } yield found
         )
+    ),
+    Method.GET / "budget" / "insights" / "pivot" -> handler((req: Request) =>
+      for {
+        lineDimension <-
+          QueryReader.withDefault(req, "lines", PivotDimension.Category)(PivotDimension.parse)
+        columnDimension <-
+          QueryReader.withDefault(req, "columns", PivotDimension.Month)(PivotDimension.parse)
+        categoryKind <-
+          QueryReader.withDefault(req, "kind", CategoryKind.Expense)(CategoryKind.parse)
+        found <- insight(req)((user, period, ccy, budgetAccountIds) =>
+                   insights
+                     .pivot(
+                       user,
+                       lineDimension,
+                       columnDimension,
+                       period,
+                       categoryKind,
+                       ccy,
+                       budgetAccountIds
+                     )
+                 )
+      } yield found
     ),
     Method.GET / "budget" / "export" -> handler((req: Request) =>
       withUser(user =>
@@ -747,7 +828,7 @@ final class BudgetRoutes(
     * The others, without `heavyRoutes` and `sharedRoutes`.
     */
   val routes: Routes[AccessTokenClaims, Response] =
-    budgetAccounts ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ recurringTransactions ++ objectives ++
+    budgetAccounts ++ catalogue ++ merging ++ transactionTemplates ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ recurringTransactions ++ objectives ++
       insightRoutes
 
 }
@@ -766,11 +847,11 @@ object BudgetRoutes {
       case BudgetAccountNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) |
           TransactionNotFound(_) | BudgetNotFound(_) | RecurringTransactionNotFound(_) |
           RejectedRecurringTransactionNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) |
-          ImportNotFound(_) =>
+          TransactionTemplateNotFound(_) | ImportNotFound(_) =>
         ApiError.Missing(budgetError.toString)
       case ReadOnlyBudgetAccount(_) => ApiError.Forbidden(budgetError.toString)
       case RecurringTransactionFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) |
-          TooManyInvitations | TooManySharedBudgetAccounts =>
+          TransfersBetween(_) | TooManyInvitations | TooManySharedBudgetAccounts =>
         ApiError.Conflict(budgetError.toString)
       case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
       case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(budgetError.toString)

@@ -2,7 +2,9 @@ package moneystack.config
 
 import zio.Config
 
+import moneystack.banks.BankTokenCipher
 import moneystack.model.money.CurrencyCode
+import moneystack.model.notification.VapidPublicKey
 import moneystack.model.usage.StorageUnits
 import resourceserver.config.{ServerConfig, SettingReader}
 import resourceserver.model.database.DatabaseUser
@@ -11,6 +13,13 @@ import resourceserver.model.ConcurrentRequestLimit
 /**
   * The settings of the server and our own.
   *
+  * @param vapidPublicKey
+  *   what browsers need to subscribe to push messages, which `NotificationWorker` signs with the
+  *   private key of the same pair. None when push messages are not set up
+  * @param attachments
+  *   None when transactions can have no files
+  * @param bankTokenCipher
+  *   None when users can't connect their banks
   * @param migration
   *   None unless the server brings the tables up to date itself, in development
   */
@@ -18,6 +27,9 @@ final case class ApplicationConfig(
     server: ServerConfig,
     money: ApplicationConfig.MoneyConfig,
     usage: ApplicationConfig.UsageConfig,
+    vapidPublicKey: Option[VapidPublicKey],
+    attachments: Option[AttachmentConfig],
+    bankTokenCipher: Option[BankTokenCipher],
     migration: Option[ApplicationConfig.MigrationConfig]
 )
 
@@ -40,10 +52,13 @@ object ApplicationConfig {
         .number("MAX_HEAVY_REQUESTS")(ConcurrentRequestLimit.either)
         .withDefault(ConcurrentRequestLimit(8))).map(UsageConfig(_, _, _))
 
-  // After the two above, because an object sets its values from top to bottom
+  private val vapidPublicKey: Config[Option[VapidPublicKey]] =
+    SettingReader.text("VAPID_PUBLIC_KEY")(VapidPublicKey.either).optional
+
+  // After those above, because an object sets its values from top to bottom
   val config: Config[ApplicationConfig] =
-    (ServerConfig.config ++ money ++ usage ++ MigrationConfig.config)
-      .map(ApplicationConfig(_, _, _, _))
+    (ServerConfig.config ++ money ++ usage ++ vapidPublicKey ++ AttachmentConfig.config ++ BankConfig.config ++ MigrationConfig.config)
+      .map(ApplicationConfig(_, _, _, _, _, _, _))
 
   /**
     * @param baseCurrency

@@ -4,8 +4,14 @@ import zio.*
 
 import moneystack.model.money.CurrencyCode
 import moneystack.service.accounting.*
-import moneystack.service.budget.{BudgetPlanService, InsightService, MoneyService}
-import moneystack.service.portfolio.{NetWorthService, PortfolioService}
+import moneystack.service.budget.{
+  BudgetPlanService,
+  InsightService,
+  MergeService,
+  MoneyService,
+  TransactionTemplateService
+}
+import moneystack.service.portfolio.{NetWorthService, PortfolioService, VentureService}
 import moneystack.FeatureLayers
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.database.PoolSize
@@ -17,12 +23,18 @@ import resourceserver.testkit.TestDatabase
   */
 object TestServices {
 
-  final case class PortfolioServices(portfolio: PortfolioService, netWorth: NetWorthService)
+  final case class PortfolioServices(
+      portfolio: PortfolioService,
+      netWorth: NetWorthService,
+      ventures: VentureService
+  )
 
   final case class BudgetServices(
       money: MoneyService,
       plans: BudgetPlanService,
-      insights: InsightService
+      insights: InsightService,
+      merges: MergeService,
+      templates: TransactionTemplateService
   )
 
   final case class AccountingServices(

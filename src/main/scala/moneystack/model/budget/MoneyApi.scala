@@ -21,6 +21,33 @@ object MoneyApi {
       openingBalanceMinor: Option[Long]
   )
 
+  /**
+    * How many transactions changed, and how many transfers between two merged accounts are gone.
+    */
+  final case class MergeReport(transactions: Int, deletedTransfers: Int)
+
+  final case class NewTransactionTemplate(
+      name: Title,
+      budgetAccountId: BudgetAccountId,
+      kind: TransactionKind,
+      amountMinor: Option[Long],
+      title: Title,
+      note: Option[FreeText],
+      categoryId: Option[CategoryId],
+      payeeId: Option[PayeeId],
+      tags: Option[List[TagId]],
+      toBudgetAccountId: Option[BudgetAccountId]
+  )
+
+  /**
+    * What is different this time. `toAmountMinor` is needed for transfers between currencies.
+    */
+  final case class TemplateUse(
+      date: Option[LocalDate],
+      amountMinor: Option[Long],
+      toAmountMinor: Option[Long]
+  )
+
   final case class NewCategory(
       name: Title,
       kind: CategoryKind,

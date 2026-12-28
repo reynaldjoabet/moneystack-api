@@ -110,6 +110,48 @@ final class BudgetDataLoader(
     budgetSnapshot.budgetAccounts.map(_.id).filter(id => only.forall(_.contains(id)))
 
   /**
+    * As [[EntryRepository.pivotSums]], converted.
+    */
+  def pivotAmounts(
+      budgetSnapshot: BudgetSnapshot,
+      period: Period,
+      categoryKind: CategoryKind,
+      currency: CurrencyCode,
+      line: Option[PivotDimension],
+      column: Option[PivotDimension],
+      only: Option[List[BudgetAccountId]]
+  ): IO[BudgetError, List[PivotAmount]] =
+    reports
+      .pivotSums(
+        chosenBudgetAccountIds(budgetSnapshot, only),
+        period,
+        categoryKind,
+        currency,
+        line,
+        column
+      )
+      .someOrFail(Pivots.tooLarge)
+      .flatMap(pivotSums =>
+        ZIO.fromEither(pivotSums.traverse(_.convertedTo(currency, budgetSnapshot.fx)))
+      )
+
+  /**
+    * The names of these payees and tags, if somebody made them whose account the user sees.
+    */
+  def namesOf(
+      budgetSnapshot: BudgetSnapshot,
+      payeeIds: List[PayeeId],
+      tagIds: List[TagId]
+  ): UIO[Map[String, String]] = {
+    val owners = budgetSnapshot.budgetAccounts.map(_.ownerId).distinct
+    for {
+      payees <- ZIO.when(payeeIds.nonEmpty)(catalog.payeesAmong(owners, payeeIds))
+      tags   <- ZIO.when(tagIds.nonEmpty)(catalog.tagsAmong(owners, tagIds))
+    } yield (payees.toList.flatten.map(payee => payee.id.value.toString -> (payee.name: String)) ++
+      tags.toList.flatten.map(tag => tag.id.value.toString -> (tag.name: String))).toMap
+  }
+
+  /**
     * How many transactions are behind the entries of each day.
     */
   def transactionCounts(

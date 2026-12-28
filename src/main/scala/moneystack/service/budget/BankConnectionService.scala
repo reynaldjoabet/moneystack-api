@@ -1,0 +1,563 @@
+package moneystack.service.budget
+
+import java.time.{Instant, LocalDate, ZoneOffset}
+import java.util.UUID
+
+import zio.*
+
+import moneystack.banks.{BankClient, BankTokenCipher, BankTokens}
+import moneystack.banks.BankClient.{AccountStatement, Failure, WantedAccount}
+import moneystack.config.ApplicationConfig.UsageConfig
+import moneystack.model.budget.*
+import moneystack.model.text.Title
+import moneystack.repository.budget.BankConnectionRepository
+import moneystack.repository.usage.UsageRepository
+import resourceserver.infra.LogContext
+import resourceserver.model.jose.Subject
+
+/**
+  * Loads the transactions of users' banks, twice a day, into the budget accounts that they chose.
+  *
+  * No connection to the database is held while a provider is asked.
+  */
+final class BankConnectionService(
+    bankConnectionRepository: BankConnectionRepository,
+    moneyService: MoneyService,
+    usageRepository: UsageRepository,
+    usageConfig: UsageConfig,
+    bankAccess: Option[BankConnectionService.BankAccess]
+) {
+
+  import BankConnectionService.*
+
+  def list(owner: Subject): UIO[List[BankConnectionView]] = bankConnectionRepository.list(owner)
+
+  /**
+    * Stores the tokens as soon as the provider has taken them: some can be used only once.
+    */
+  def connect(
+      owner: Subject,
+      provider: BankProvider,
+      name: Option[Title],
+      bankTokens: BankTokens
+  ): IO[BankConnectionError, BankConnectionView] =
+    for {
+      access <- accessOrFail
+      room   <- bankConnectionRepository.hasRoom(owner)
+      _      <- ZIO.fail(BankConnectionError.TooManyBankConnections).unless(room)
+      client  = access.clients(provider)
+      id     <- ZIO.succeed(BankConnectionId(UUID.randomUUID()))
+      // From the answer of the provider until it is stored nothing can interrupt it
+      connected <- ZIO.uninterruptibleMask(restore =>
+                     for {
+                       connected <-
+                         restore(client.connect(bankTokens)).mapError(refusal(provider, _))
+                       now       <- Clock.instant
+                       encrypted <- access.cipher.encrypt(id, connected.bankTokens)
+                       created   <- bankConnectionRepository.create(
+                                    owner,
+                                    BankConnection(
+                                      id,
+                                      provider,
+                                      name.getOrElse(defaultName(provider)),
+                                      now,
+                                      None,
+                                      now.plus(client.pause),
+                                      None,
+                                      None
+                                    ),
+                                    encrypted
+                                  )
+                       _ <- ZIO.fail(BankConnectionError.TooManyBankConnections).unless(created)
+                     } yield connected
+                   )
+      _                  <- saveAccounts(id, provider, client, connected)
+      bankConnectionView <- found(owner, id)
+    } yield bankConnectionView
+
+  /**
+    * New tokens for a connection whose old ones don't work any more.
+    */
+  def replaceTokens(
+      owner: Subject,
+      bankConnectionId: BankConnectionId,
+      bankTokens: BankTokens
+  ): IO[BankConnectionError, BankConnectionView] =
+    for {
+      access        <- accessOrFail
+      (provider, _) <- storedTokens(owner, bankConnectionId)
+      client         = access.clients(provider)
+      connected     <-
+        ZIO.uninterruptibleMask(restore =>
+          for {
+            connected <- restore(client.connect(bankTokens)).mapError(refusal(provider, _))
+            encrypted <- access.cipher.encrypt(bankConnectionId, connected.bankTokens)
+            now       <- Clock.instant
+            replaced  <- bankConnectionRepository
+                          .replaceTokens(owner, bankConnectionId, encrypted, now.plus(client.pause))
+            _ <- notFound(bankConnectionId).unless(replaced)
+          } yield connected
+        )
+      _                  <- saveAccounts(bankConnectionId, provider, client, connected)
+      bankConnectionView <- found(owner, bankConnectionId)
+    } yield bankConnectionView
+
+  // What could not be asked for now, the user can ask for with `refresh`
+  private def saveAccounts(
+      bankConnectionId: BankConnectionId,
+      provider: BankProvider,
+      client: BankClient,
+      connected: BankClient.Connected
+  ): UIO[Unit] =
+    ZIO
+      .fromOption(connected.accounts)
+      .orElse(client.accounts(connected.bankTokens))
+      .foldZIO(
+        failure => logFailure("The accounts of a bank connection are missing", provider, failure),
+        providerAccounts =>
+          Clock.instant.flatMap(
+            bankConnectionRepository.saveAccounts(bankConnectionId, providerAccounts, _)
+          )
+      )
+
+  /**
+    * Asks the provider which accounts there are, and for their balances.
+    */
+  def refresh(
+      owner: Subject,
+      bankConnectionId: BankConnectionId
+  ): IO[BankConnectionError, BankConnectionView] =
+    for {
+      access                <- accessOrFail
+      (provider, encrypted) <- storedTokens(owner, bankConnectionId)
+      bankTokens            <- ZIO
+                      .fromOption(access.cipher.decrypt(bankConnectionId, encrypted))
+                      .orElseFail(BankConnectionError.TokensRefused(provider))
+      providerAccounts <-
+        access.clients(provider).accounts(bankTokens).mapError(refusal(provider, _))
+      now                <- Clock.instant
+      _                  <- bankConnectionRepository.saveAccounts(bankConnectionId, providerAccounts, now)
+      bankConnectionView <- found(owner, bankConnectionId)
+    } yield bankConnectionView
+
+  /**
+    * Chooses where the transactions of a bank account go.
+    */
+  def link(
+      owner: Subject,
+      bankConnectionId: BankConnectionId,
+      connectedBankAccountId: ConnectedBankAccountId,
+      bankAccountLink: BankAccountLink
+  ): IO[BankConnectionError, BankConnectionView] =
+    for {
+      access        <- accessOrFail
+      (provider, _) <- storedTokens(owner, bankConnectionId)
+      now           <- Clock.instant
+      today          = now.atZone(ZoneOffset.UTC).toLocalDate
+      since          = bankAccountLink.since
+                .filter(_.isAfter(today.minusDays(OldestDays)))
+                .getOrElse(
+                  if (bankAccountLink.since.isDefined) today.minusDays(OldestDays)
+                  else today.minusDays(FirstDays)
+                )
+      _ <- bankConnectionRepository.link(
+             owner,
+             bankConnectionId,
+             connectedBankAccountId,
+             bankAccountLink.budgetAccountId,
+             since,
+             Ordering[Instant].min(startOf(since), now),
+             now.plus(access.clients(provider).pause)
+           )
+      bankConnectionView <- found(owner, bankConnectionId)
+    } yield bankConnectionView
+
+  def delete(owner: Subject, bankConnectionId: BankConnectionId): IO[BankConnectionError, Unit] =
+    bankConnectionRepository
+      .delete(owner, bankConnectionId)
+      .flatMap(deleted => notFound(bankConnectionId).unless(deleted).unit)
+
+  /**
+    * Loads what is new soon, without waiting for the usual time.
+    */
+  def requestSync(
+      owner: Subject,
+      bankConnectionId: BankConnectionId
+  ): IO[BankConnectionError, Unit] =
+    for {
+      _         <- accessOrFail
+      _         <- storedTokens(owner, bankConnectionId)
+      now       <- Clock.instant
+      requested <- bankConnectionRepository.requestSync(owner, bankConnectionId, now)
+      _         <- ZIO.fail(BankConnectionError.SyncedJustNow).unless(requested)
+    } yield ()
+
+  /**
+    * Loads one part for each connection whose turn it is, for a few at once.
+    *
+    * @return
+    *   how many there were
+    */
+  val syncDue: UIO[Int] =
+    ZIO.foreach(bankAccess)(syncDue(_)).map(_.getOrElse(0))
+
+  private def syncDue(access: BankAccess): UIO[Int] =
+    for {
+      now               <- Clock.instant
+      dueBankConnection <- bankConnectionRepository.reserve(AtOnce, now)
+      _                 <- ZIO.foreachParDiscard(dueBankConnection)(due =>
+             // One that fails stays reserved for a while, and the others go on
+             step(access, due).catchAllCause(cause =>
+               ZIO.logErrorCause("A bank connection was not synchronized", cause) @@
+                 LogContext.details("bankConnectionId" -> due.id.value)
+             )
+           )
+    } yield dueBankConnection.size
+
+  private def step(access: BankAccess, dueBankConnection: DueBankConnection): UIO[Unit] = {
+    val client = access.clients(dueBankConnection.provider)
+    for {
+      now  <- Clock.instant
+      full <- storageFull(dueBankConnection.ownerId)
+      _    <-
+        if (dueBankConnection.accounts.isEmpty)
+          bankConnectionRepository.endStep(dueBankConnection, None, None, client.pause, now)
+        else if (full) endFull(dueBankConnection, now)
+        else
+          access.cipher.decrypt(dueBankConnection.id, dueBankConnection.encryptedTokens) match {
+            case None =>
+              // Our key was changed
+              refused(dueBankConnection, now)
+            case Some(bankTokens) =>
+              client
+                .transactions(
+                  bankTokens,
+                  dueBankConnection.accounts
+                    .map(account => WantedAccount(account.providerAccountId, account.loadFrom)),
+                  now
+                )
+                .foldZIO(
+                  failed(dueBankConnection, _),
+                  statements => loaded(dueBankConnection, client, statements, now)
+                )
+          }
+    } yield ()
+  }
+
+  private def loaded(
+      dueBankConnection: DueBankConnection,
+      client: BankClient,
+      statements: BankClient.Statements,
+      startedAt: Instant
+  ): UIO[Unit] = {
+    val statementsOfAccounts = for {
+      accountStatement <- statements.accountStatements
+      dueBankAccount   <-
+        dueBankConnection.accounts.find(_.providerAccountId == accountStatement.id)
+    } yield (dueBankAccount, accountStatement)
+    val problem =
+      if (statements.bankLoginNeeded) Some(BankConnectionProblem.BankLoginNeeded)
+      else statements.detail.map(_ => BankConnectionProblem.Unavailable)
+    for {
+      full <- ZIO.foldLeft(statementsOfAccounts)(false) {
+                case (true, _)                            => ZIO.succeed(true)
+                case (false, (account, accountStatement)) =>
+                  recordStatement(dueBankConnection, account, accountStatement, startedAt)
+                    .map(complete => !complete)
+              }
+      now <- Clock.instant
+      _   <-
+        if (full) endFull(dueBankConnection, now)
+        else if (statementsOfAccounts.isEmpty)
+          bankConnectionRepository.endRound(
+            dueBankConnection,
+            problem.getOrElse(BankConnectionProblem.Unavailable),
+            statements.detail,
+            now.plus(BankConnectionRepository.Interval),
+            now
+          )
+        else
+          bankConnectionRepository
+            .endStep(dueBankConnection, problem, statements.detail, client.pause, now)
+    } yield ()
+  }
+
+  /**
+    * In parts, so that no transaction in the database is long, and nobody gets much more than they
+    * may store.
+    *
+    * @return
+    *   false if the user has stored as much as they may
+    */
+  private def recordStatement(
+      dueBankConnection: DueBankConnection,
+      dueBankAccount: DueBankAccount,
+      accountStatement: AccountStatement,
+      startedAt: Instant
+  ): UIO[Boolean] = {
+    val wanted = accountStatement.transactions
+      .filterNot(_.date.isBefore(dueBankAccount.since))
+      .distinctBy(_.id)
+    for {
+      fresh <- bankConnectionRepository
+                 .notLoaded(dueBankAccount.id, wanted.map(_.id))
+                 .map(ids => wanted.filter(transaction => ids(transaction.id)).sortBy(_.date))
+      complete <- ZIO.foldLeft(fresh.grouped(StoredAtOnce).toList)(true) {
+                    case (false, _)   => ZIO.succeed(false)
+                    case (true, part) =>
+                      storageFull(dueBankConnection.ownerId).flatMap(full =>
+                        if (full) ZIO.succeed(false)
+                        else recordPart(dueBankConnection, dueBankAccount, part).as(true)
+                      )
+                  }
+      done     = !accountStatement.until.isBefore(startedAt)
+      loadFrom =
+        // Banks hand out some of them days late
+        if (done)
+          Ordering[Instant].max(
+            accountStatement.until.minus(Overlap),
+            Ordering[Instant].min(startOf(dueBankAccount.since), accountStatement.until)
+          )
+        else accountStatement.until
+      _ <- bankConnectionRepository.recordLoaded(dueBankAccount, loadFrom, done).when(complete)
+    } yield complete
+  }
+
+  private def recordPart(
+      dueBankConnection: DueBankConnection,
+      dueBankAccount: DueBankAccount,
+      providerTransactions: List[ProviderTransaction]
+  ): UIO[Unit] = {
+    val statementRows = providerTransactions.zipWithIndex.map((providerTransaction, index) =>
+      providerTransaction.id ->
+        statementRow(dueBankConnection.provider, dueBankAccount, providerTransaction, index + 1)
+    )
+    moneyService
+      .bankTransactions(
+        dueBankConnection.ownerId,
+        dueBankAccount.budgetAccountId,
+        statementRows.flatMap((_, row) => row.toOption)
+      )
+      .foldZIO(
+        // The budget account was deleted meanwhile, and the link with it
+        _ => ZIO.unit,
+        transactions => {
+          val byKey = transactions.flatMap(t => t.importKey.map(_ -> t)).toMap
+          for {
+            now   <- Clock.instant
+            count <-
+              bankConnectionRepository.record(
+                dueBankConnection.ownerId,
+                dueBankAccount,
+                statementRows.map((id, row) =>
+                  id -> row.toOption.flatMap(r => byKey.get(r.key(dueBankAccount.budgetAccountId)))
+                ),
+                now
+              )
+            _ <- ZIO.logInfo("Bank transactions loaded") @@
+                   LogContext.details(
+                     "provider"         -> dueBankConnection.provider.key,
+                     "bankConnectionId" -> dueBankConnection.id.value,
+                     "count"            -> count.getOrElse(0)
+                   )
+          } yield ()
+        }
+      )
+  }
+
+  private def failed(dueBankConnection: DueBankConnection, failure: Failure): UIO[Unit] =
+    logFailure("A bank connection was not synchronized", dueBankConnection.provider, failure) *>
+      Clock.instant.flatMap(now =>
+        failure match {
+          case Failure.TokensRefused               => refused(dueBankConnection, now)
+          case Failure.TooManyRequests(retryAfter) =>
+            unavailable(
+              dueBankConnection,
+              retryAfter.fold(RetryAfter)(_.max(RetryAfter).min(1.day)),
+              now
+            )
+          case Failure.Unreachable(_) | Failure.Refused(_) | Failure.Malformed(_) =>
+            unavailable(dueBankConnection, RetryAfter, now)
+        }
+      )
+
+  private def refused(dueBankConnection: DueBankConnection, now: Instant): UIO[Unit] =
+    bankConnectionRepository.recordRefusal(dueBankConnection, now.plus(RetryAfter), now)
+
+  private def unavailable(
+      dueBankConnection: DueBankConnection,
+      wait: Duration,
+      now: Instant
+  ): UIO[Unit] =
+    bankConnectionRepository.endRound(
+      dueBankConnection,
+      BankConnectionProblem.Unavailable,
+      None,
+      now.plus(wait),
+      now
+    )
+
+  private def endFull(dueBankConnection: DueBankConnection, now: Instant): UIO[Unit] =
+    bankConnectionRepository.endRound(
+      dueBankConnection,
+      BankConnectionProblem.StorageFull,
+      None,
+      now.plus(BankConnectionRepository.Interval),
+      now
+    )
+
+  private def storageFull(user: Subject): UIO[Boolean] =
+    usageRepository.storedBy(user).map(_.reaches(usageConfig.maxStored))
+
+  private val accessOrFail: IO[BankConnectionError, BankAccess] =
+    ZIO.fromOption(bankAccess).orElseFail(BankConnectionError.NotSetUp)
+
+  private def storedTokens(
+      owner: Subject,
+      bankConnectionId: BankConnectionId
+  ): IO[BankConnectionError, (BankProvider, Array[Byte])] =
+    bankConnectionRepository
+      .tokens(owner, bankConnectionId)
+      .someOrElseZIO(notFound(bankConnectionId))
+
+  private def found(
+      owner: Subject,
+      bankConnectionId: BankConnectionId
+  ): IO[BankConnectionError, BankConnectionView] =
+    bankConnectionRepository
+      .list(owner)
+      .map(_.find(_.bankConnection.id == bankConnectionId))
+      .someOrElseZIO(notFound(bankConnectionId))
+
+  private def notFound(bankConnectionId: BankConnectionId): IO[BankConnectionError, Nothing] =
+    ZIO.fail(BankConnectionError.BankConnectionNotFound(bankConnectionId))
+
+  private def refusal(provider: BankProvider, failure: Failure): BankConnectionError =
+    failure match {
+      case Failure.TokensRefused                                              => BankConnectionError.TokensRefused(provider)
+      case Failure.TooManyRequests(_)                                         => BankConnectionError.TooManyRequests
+      case Failure.Unreachable(_) | Failure.Refused(_) | Failure.Malformed(_) =>
+        BankConnectionError.ProviderUnavailable
+    }
+
+}
+
+object BankConnectionService {
+
+  /**
+    * What is needed to talk to the providers.
+    *
+    * @param pause
+    *   between two looks for connections whose turn it is
+    */
+  final case class BankAccess(
+      cipher: BankTokenCipher,
+      clients: BankProvider => BankClient,
+      pause: Duration = 15.seconds
+  )
+
+  // How far back the first time goes, and how far a user may choose
+  private val FirstDays  = 180L
+  private val OldestDays = 730L
+
+  private val Overlap      = 14.days
+  private val RetryAfter   = 1.hour
+  private val AtOnce       = 4
+  private val StoredAtOnce = 500
+
+  // A day earlier, because of the time zones
+  private def startOf(date: LocalDate): Instant =
+    date.minusDays(1L).atStartOfDay(ZoneOffset.UTC).toInstant
+
+  private def defaultName(provider: BankProvider): Title = provider match {
+    case BankProvider.SimpleFin => Title("SimpleFIN")
+    case BankProvider.LunchFlow => Title("Lunch Flow")
+    case BankProvider.Monobank  => Title("Monobank")
+    case BankProvider.Akahu     => Title("Akahu")
+  }
+
+  /**
+    * Left for one that no transaction can hold, such as one over nothing.
+    */
+  private def statementRow(
+      provider: BankProvider,
+      dueBankAccount: DueBankAccount,
+      providerTransaction: ProviderTransaction,
+      line: Int
+  ): Either[String, StatementRow] = {
+    val merchant    = providerTransaction.merchant.map(BankClient.cleaned).filter(_.nonEmpty)
+    val description = BankClient.cleaned(providerTransaction.description)
+    StatementRow
+      .of(
+        line,
+        providerTransaction.date,
+        providerTransaction.amount,
+        List(description, merchant.getOrElse("")).find(_.nonEmpty).getOrElse("Bank transaction"),
+        None,
+        providerTransaction.note.map(BankClient.cleaned),
+        // With the account: the same id can be in another one that goes into the same budget account
+        Some(
+          s"${provider.key}|${dueBankAccount.providerAccountId.value}|${providerTransaction.id.value}"
+        )
+      )
+      .map(_.copy(payee = merchant))
+  }
+
+  private def logFailure(message: String, provider: BankProvider, failure: Failure): UIO[Unit] = {
+    val (reason, cause) = failure match {
+      case Failure.TokensRefused      => ("tokens refused", None)
+      case Failure.TooManyRequests(_) => ("too many requests", None)
+      case Failure.Unreachable(cause) => (s"unreachable: ${kindOf(cause)}", None)
+      case Failure.Refused(status)    => (s"status $status", None)
+      case Failure.Malformed(problem) => ("unexpected answer", Some(problem))
+    }
+    ZIO.logWarning(message) @@ LogContext.details(
+      (List("provider" -> provider.key, "reason" -> reason) ++ cause.map("problem" -> _))*
+    )
+  }
+
+  // Not the exception itself, whose message can have the address that a user gave us
+  private def kindOf(cause: resourceserver.infra.CommonHttpClient.Failure): String = {
+    import resourceserver.infra.CommonHttpClient.Failure.*
+    cause match {
+      case NoAnswer(exception) => exception.getClass.getSimpleName
+      case TimedOut            => "timed out"
+      case TooLarge            => "answer too large"
+    }
+  }
+
+  /**
+    * Also loads what is due, for as long as the server runs. Several servers share the work.
+    */
+  def layer(
+      bankAccess: Option[BankAccess]
+  ): URLayer[
+    BankConnectionRepository & MoneyService & UsageRepository & UsageConfig,
+    BankConnectionService
+  ] =
+    ZLayer.scoped(
+      for {
+        bankConnectionRepository <- ZIO.service[BankConnectionRepository]
+        moneyService             <- ZIO.service[MoneyService]
+        usageRepository          <- ZIO.service[UsageRepository]
+        usageConfig              <- ZIO.service[UsageConfig]
+        bankConnectionService     = BankConnectionService(
+                                  bankConnectionRepository,
+                                  moneyService,
+                                  usageRepository,
+                                  usageConfig,
+                                  bankAccess
+                                )
+        _ <- ZIO.foreachDiscard(bankAccess)(access =>
+               bankConnectionService.syncDue
+                 .catchAllCause(cause =>
+                   ZIO.logErrorCause("Bank connections not synchronized", cause).as(0)
+                 )
+                 .flatMap(count => ZIO.sleep(if (count >= AtOnce) 1.second else access.pause))
+                 .forever
+                 .forkScoped
+             )
+      } yield bankConnectionService
+    )
+
+}

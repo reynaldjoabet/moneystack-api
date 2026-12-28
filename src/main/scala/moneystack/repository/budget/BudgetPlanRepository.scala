@@ -5,6 +5,7 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.model.budget.*
+import moneystack.model.money.CurrencyCode
 import moneystack.repository.budget.BudgetColumnCodecs.{given, *}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -388,6 +389,26 @@ final class BudgetPlanRepository(database: CommonDatabase) {
 }
 
 object BudgetPlanRepository {
+
+  /**
+    * Of all owners, in the order of their ids, each with the currency of its account. For the
+    * worker that reminds of payments.
+    *
+    * @param after
+    *   the last one of the page before
+    */
+  def activeRecurringTransactions(
+      after: Option[RecurringTransactionId],
+      limit: Int
+  )(using DbCon): List[(RecurringTransaction, CurrencyCode)] = {
+    val following =
+      after.fold(sql"")(recurringTransactionId => sql"AND id > $recurringTransactionId")
+    sql"""SELECT $RecurringTransactionColumns, (SELECT currency FROM budget.accounts WHERE id = account_id)
+          FROM budget.recurring_transactions WHERE active $following ORDER BY id LIMIT $limit"""
+      .query[(RecurringTransaction, CurrencyCode)]
+      .run()
+      .toList
+  }
 
   /**
     * A transaction that may become a payment of a new recurring transaction.

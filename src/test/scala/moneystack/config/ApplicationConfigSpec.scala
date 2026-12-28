@@ -114,6 +114,61 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
         empty.toSet == owner.keySet
       )
     },
+    test("reads where files go: nowhere, a folder or a bucket, and never half of a bucket") {
+      val bucket = Map(
+        "ATTACHMENTS_S3_ENDPOINT"          -> "https://s3.example.com",
+        "ATTACHMENTS_S3_BUCKET"            -> "receipts",
+        "ATTACHMENTS_S3_ACCESS_KEY_ID"     -> "AKID",
+        "ATTACHMENTS_S3_SECRET_ACCESS_KEY" -> "hidden"
+      )
+      for {
+        nowhere  <- load(valid)
+        folder   <- load(valid + ("ATTACHMENTS_DIR" -> "/data"))
+        inBucket <- load(valid ++ bucket)
+        halves   <-
+          ZIO.foreach(bucket.keys.toList)(name => refused(valid ++ bucket - name).map(name -> _))
+        both     <- refused(valid ++ bucket + ("ATTACHMENTS_DIR" -> "/data"))
+        relative <- refused(valid + ("ATTACHMENTS_DIR" -> "data"))
+        wrong    <- ZIO.foreach(
+                   List(
+                     "ATTACHMENTS_S3_ENDPOINT" -> "http://s3.example.com",
+                     "ATTACHMENTS_S3_ENDPOINT" -> "https://s3.example.com/",
+                     "ATTACHMENTS_S3_BUCKET"   -> "../other",
+                     "ATTACHMENTS_S3_REGION"   -> "a/b"
+                   )
+                 )((name, value) => refused(valid ++ bucket + (name -> value)).map(name -> _))
+      } yield assertTrue(
+        nowhere.attachments.isEmpty,
+        folder.attachments.exists {
+          case AttachmentConfig.InDirectory(directory) => directory.toString == "/data"
+          case AttachmentConfig.InBucket(_)            => false
+        },
+        inBucket.attachments.exists {
+          case AttachmentConfig.InDirectory(_)     => false
+          case AttachmentConfig.InBucket(s3Config) => s3Config.bucket == "receipts"
+        },
+        !inBucket.toString.contains("hidden"),
+        halves.forall((name, found) => found == List(name)),
+        both == List("ATTACHMENTS_DIR"),
+        relative == List("ATTACHMENTS_DIR"),
+        wrong.forall((name, found) => found == List(name))
+      )
+    },
+    test("reads the key for the tokens of banks, and refuses one that is not random") {
+      val key = Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 5).toByte))
+      for {
+        none  <- load(valid)
+        some  <- load(valid + ("BANK_TOKENS_KEY" -> key))
+        wrong <- ZIO.foreach(List("", "x", "A" * 43 + "="))(value =>
+                   refused(valid + ("BANK_TOKENS_KEY" -> value))
+                 )
+      } yield assertTrue(
+        none.bankTokenCipher.isEmpty,
+        some.bankTokenCipher.isDefined,
+        !some.toString.contains(key),
+        wrong.forall(_ == List("BANK_TOKENS_KEY"))
+      )
+    },
     test("reports mistakes in our settings and in those of the server at once") {
       refused(valid - "ISSUER" ++ Map("PORT" -> "x", "BASE_CURRENCY" -> "x") ++ owner).map(found =>
         assertTrue(found.toSet == Set("ISSUER", "PORT", "BASE_CURRENCY") ++ owner.keySet)

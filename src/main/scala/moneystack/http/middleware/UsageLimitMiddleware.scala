@@ -118,8 +118,16 @@ object UsageLimitMiddleware {
       for {
         usageRepository <- ZIO.service[UsageRepository]
         usageConfig     <- ZIO.service[UsageConfig]
-        active          <- Ref.make(Map.empty[Subject, Int])
-      } yield new UsageLimitMiddleware(active, usageRepository, usageConfig)
+        made            <- make(usageRepository, usageConfig)
+      } yield made
     )
+
+  /**
+    * One that counts by itself.
+    */
+  def make(usageRepository: UsageRepository, usageConfig: UsageConfig): UIO[UsageLimitMiddleware] =
+    Ref
+      .make(Map.empty[Subject, Int])
+      .map(new UsageLimitMiddleware(_, usageRepository, usageConfig))
 
 }

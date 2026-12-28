@@ -6,6 +6,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON used_proof TO "${api_user}";
 GRANT USAGE ON SCHEMA portfolio, budget TO "${api_user}";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA portfolio, budget TO "${api_user}";
 
+-- What users are told, with the outbox that the worker (deploy/notifications) sends
+GRANT USAGE ON SCHEMA notification TO "${api_user}";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA notification TO "${api_user}";
+
 -- The books: the API can read everything, but it can't change or delete what was posted, nor decide who is an accountant
 GRANT USAGE ON SCHEMA accounting TO "${api_user}";
 GRANT SELECT ON ALL TABLES IN SCHEMA accounting TO "${api_user}";
@@ -42,3 +46,39 @@ GRANT UPDATE (voided_on) ON accounting.documents, accounting.settlements TO "${a
 GRANT UPDATE ON accounting.ledger_lock, accounting.document_sequences TO "${api_user}";
 GRANT INSERT, UPDATE, DELETE ON accounting.document_drafts TO "${api_user}";
 GRANT INSERT, DELETE ON accounting.reconciled_lines TO "${api_user}";
+
+-- The job that loads exchange rates (deploy/reference-rates), if its user was made: only the rates, and it can't move a
+-- rate to another day or currency, nor delete one
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_rates') THEN
+    GRANT USAGE ON SCHEMA portfolio, budget TO "${api_user}_rates";
+    GRANT SELECT, INSERT, UPDATE (rate) ON portfolio.fx_rates, budget.fx_rates TO "${api_user}_rates";
+  END IF;
+  -- The job that loads prices (deploy/prices): not the name of an asset, nor who has it
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_prices') THEN
+    GRANT USAGE ON SCHEMA portfolio TO "${api_user}_prices";
+    GRANT SELECT (id, currency) ON portfolio.assets TO "${api_user}_prices";
+    GRANT SELECT, INSERT, UPDATE (close) ON portfolio.quotes TO "${api_user}_prices";
+    GRANT SELECT, UPDATE (checked_at, loaded_until, problem) ON portfolio.price_sources TO "${api_user}_prices";
+  END IF;
+  -- The worker that sends notifications (deploy/notifications): it sees what is due soon and where to send, but no
+  -- transaction, and can't change where a user's messages go
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_notifications') THEN
+    GRANT USAGE ON SCHEMA notification, portfolio, budget TO "${api_user}_notifications";
+    GRANT SELECT, INSERT, DELETE ON notification.notifications TO "${api_user}_notifications";
+    GRANT SELECT ON notification.preferences TO "${api_user}_notifications";
+    GRANT SELECT, UPDATE (send_attempts, next_attempt_at, code_sent_at) ON notification.email_addresses
+      TO "${api_user}_notifications";
+    GRANT SELECT, UPDATE (rejections), DELETE ON notification.push_subscriptions TO "${api_user}_notifications";
+    GRANT SELECT, INSERT, UPDATE (attempts, next_attempt_at, delivered_at, failed_at, last_error)
+      ON notification.deliveries TO "${api_user}_notifications";
+    GRANT SELECT ON budget.recurring_transactions TO "${api_user}_notifications";
+    GRANT SELECT (id, currency) ON budget.accounts TO "${api_user}_notifications";
+    GRANT SELECT, UPDATE (triggered_at) ON portfolio.price_alerts TO "${api_user}_notifications";
+    GRANT SELECT ON portfolio.quotes TO "${api_user}_notifications";
+    GRANT SELECT (id, symbol, currency) ON portfolio.assets TO "${api_user}_notifications";
+    GRANT SELECT (asset_id, symbol) ON portfolio.own_assets TO "${api_user}_notifications";
+  END IF;
+END
+$$;

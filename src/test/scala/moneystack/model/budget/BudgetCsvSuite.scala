@@ -7,42 +7,42 @@ import Fixtures.*
 class BudgetCsvSuite extends munit.FunSuite {
 
   test("signed amounts pick the kind; explicit types win; descriptions stand in for titles") {
-    val parsedBudgetCsv = BudgetCsv.parse(
+    val parsedStatement = BudgetCsv.parse(
       """Date,Description,Amount,Category
         |2026-03-01,Salary,"2,500.00",Salary
         |2026-03-02,Coffee,-4.5,Dining
         |2026-03-03,Refund,12.00,
         |""".stripMargin
     )
-    assertEquals(parsedBudgetCsv.errors, Nil)
+    assertEquals(parsedStatement.errors, Nil)
     assertEquals(
-      parsedBudgetCsv.rows.map(r => (r.kind, r.amountMinor)),
+      parsedStatement.rows.map(r => (r.kind, r.amountMinor)),
       List(
         TransactionKind.Income  -> 250_000L,
         TransactionKind.Expense -> 450L,
         TransactionKind.Income  -> 1_200L
       )
     )
-    assertEquals(parsedBudgetCsv.rows.map(_.category), List(Some("Salary"), Some("Dining"), None))
+    assertEquals(parsedStatement.rows.map(_.category), List(Some("Salary"), Some("Dining"), None))
     val typed = BudgetCsv.parse("date,title,amount,type\n2026-03-01,Gift,10,expense")
     assertEquals(typed.rows.head.kind, TransactionKind.Expense)
   }
 
   test("errors name the line; transfers and zero amounts are refused") {
-    val parsedBudgetCsv =
+    val parsedStatement =
       BudgetCsv.parse("date,title,amount,type\n2026-02-30,a,1,\n2026-03-01,b,0,\n2026-03-01,c,5,transfer\n2026-03-01,,5,")
-    assertEquals(parsedBudgetCsv.errors.size, 4)
-    assert(parsedBudgetCsv.errors.forall(_.startsWith("line ")))
+    assertEquals(parsedStatement.errors.size, 4)
+    assert(parsedStatement.errors.forall(_.startsWith("line ")))
     assertEquals(BudgetCsv.parse("date,amount\n").errors, List("missing columns: description"))
   }
 
   test("keys ignore title case and spacing; export quotes awkward cells") {
     val budgetAccountId   = BudgetAccountId.assume(UUID.randomUUID())
-    val firstBudgetCsvRow =
+    val firstStatementRow =
       BudgetCsv.parse("date,title,amount\n2026-03-01,Coffee Shop,-4.50").rows.head
-    val secondBudgetCsvRow =
+    val secondStatementRow =
       BudgetCsv.parse("date,title,amount\n2026-03-01, coffee shop ,-4.5").rows.head
-    assertEquals(firstBudgetCsvRow.key(budgetAccountId), secondBudgetCsvRow.key(budgetAccountId))
+    assertEquals(firstStatementRow.key(budgetAccountId), secondStatementRow.key(budgetAccountId))
 
     val checking = budgetAccount()
     val lunch    =

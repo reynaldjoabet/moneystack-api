@@ -23,6 +23,7 @@ If the keys, the authorization server or the database cannot be reached, request
 
 | Address | What it is for | Scopes | Whose data |
 |---|---|---|---|
+| `/notifications` | What the user should know, and where to send it | `notifications:read`, `notifications:write` | The user's |
 | `/me` | Who the token is for | `profile:read` | The user's |
 | `/portfolio/...` | Accounts, trades, holdings, performance, goals, loans, net worth | `portfolio:read`, `portfolio:write` | The user's |
 | `/budget/...` | Accounts, transactions, budgets, recurring transactions, insights | `budget:read`, `budget:write` | The user's, and accounts of others that they accepted, to read |
@@ -33,6 +34,29 @@ If the keys, the authorization server or the database cannot be reached, request
   Changing them needs `market-data:write`, so give that scope only to the program that loads them. It
   is for `POST` on `/portfolio/shared-assets`, and for `PUT` on `/portfolio/quotes`, `/portfolio/fx-rates`, `/portfolio/assets/{id}/classifications/{taxonomy}` and
   `/budget/fx-rates`.
+- A job can load the euro's rates of the European Central Bank every day instead, about 30 currencies: see
+  [Exchange rates](#exchange-rates). A pair without a rate of its own is converted through the euro.
+- The prices of an asset are loaded every day once it has a source: `PUT /portfolio/own-assets/{id}/price-source` with
+  `{"provider": "yahoo", "symbol": "AAPL"}` for one's own, or `PUT /portfolio/assets/{id}/price-source` with
+  `market-data:write` for a shared one. The other provider is `coingecko`, with its id of the coin, such as `bitcoin`.
+  - `since` is the first day to load, at most 5 years back. Without it, it is a year ago.
+  - `GET /portfolio/assets/{id}/price-source` says until when prices were loaded, and the `problem` of the last try:
+    `unknown_symbol`, `other_currency` (nothing is converted, so the asset must have the currency of the provider) or
+    `no_answer`.
+  - One user can have the prices of 50 assets loaded. See [Prices](#prices) for the job that does it.
+- `/notifications` tells users of payments that are due soon (`remindDaysBefore` of the recurring transaction), of
+  invitations, and of prices that were reached (`POST /portfolio/price-alerts` with `assetId`, `direction` `above` or
+  `below`, and `price`; at most 100).
+  - `GET /notifications` answers the newest 50. They can be read (`POST /notifications/{id}/read`, or `/notifications/read`
+    for all) or removed, and are deleted after 90 days.
+  - `PUT /notifications/preferences` with `kind`, `inApp`, `email` and `webPush` says how a user wants to hear of one kind.
+    At first everything is on.
+  - Emails go to the address of `PUT /notifications/email` once the user has sent back the code that arrives there, to
+    `POST /notifications/email/verification`. One code a minute and 5 a day.
+  - For push messages, the page subscribes in the browser with the key of `GET /notifications/push-key`, and sends the
+    `PushSubscription` to `POST /notifications/push-subscriptions`. The message is JSON with `id`, `kind`, `title`, `body`
+    and `subjectId`. One user can have 10 browsers.
+  - All but invitations need the worker, and emails and push messages too: see [Notifications](#notifications).
 - The scope is not enough for the books: the `sub` of the user must also be in `accounting.accountant`.
   The server can only read that table, so an administrator adds people, and everyone else gets 403:
 
@@ -42,7 +66,7 @@ If the keys, the authorization server or the database cannot be reached, request
 - Nothing that was posted to the ledger can be changed or deleted, also not by the server's database
   user. The database also refuses lines that are added to an entry later, and entries that don't
   balance. A mistake is corrected with a reversal.
-- A body has at most 64 KB, also a CSV file. Numbers must be below 100,000,000,000,000 and dates from
+- A body has at most 64 KB, also a CSV file, except an [attachment](#attachments). Numbers must be below 100,000,000,000,000 and dates from
   1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.readTree`).
 - Sharing an account only invites the other user. Nothing changes for them before they accept:
 
@@ -79,6 +103,28 @@ If the keys, the authorization server or the database cannot be reached, request
   gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
 - `POST /budget/recurring-transactions/process` records at most 100 payments, so call it again until `recorded` is
   0. `asOf` can be at most a year ahead.
+- `/portfolio/ventures` keeps private investments without a market price, such as a share in a fund or a startup, and
+  `/portfolio/venture-platforms` whom they were made through. A new deal starts with the fees of its platform.
+  - A deal starts with its principal and entry fee. What happens later goes to `POST /portfolio/ventures/{id}/events`,
+    with `kind` and `date`:
+
+    | `kind` | What it is | Also needs |
+    |---|---|---|
+    | `capital_call`, `fee` | Money that was paid in | `amount` |
+    | `capital_refund` | Money that came back because it was not needed | `amount` |
+    | `distribution` | Money that was paid out | `amount`, before the manager's part |
+    | `exit` | A sale, of everything if `valueAfter` is 0 | `amount`, `valueAfter` |
+    | `valuation`, `writedown` | What it is worth now. Written off if 0 | `valueAfter` |
+
+  - The manager's part (`carry`) of a payout is worked out: `carryBps` of the profit, once everything that was paid in
+    has come back, and with it `hurdleBps` a year on what had not come back yet. `manualCarry` replaces it, for a
+    statement that says something else.
+  - Before the first valuation a deal is worth what it cost. After one, later calls, refunds and payouts change the value.
+  - Events can't be changed, only deleted and added again. One that makes the others impossible, such as a refund of
+    more than was paid in, gets 409.
+  - Deals count in the net worth. `exclude=venture` leaves them out.
+  - They are not connected to the transactions of the budget: exclude the payment there from the statistics, or it counts
+    as spending.
 - `GET /portfolio/liabilities/upcoming` answers the loan payments of the next 30 days, or up to 366
   with `days`. A recorded payment settles the due date it is nearest to.
 - `loans=true` on `GET /budget/calendar` and `GET /budget/subscriptions/cost` adds those payments. The
@@ -88,6 +134,52 @@ If the keys, the authorization server or the database cannot be reached, request
 - `GET /budget/transactions/{id}/refund-suggestions` answers, for income, the purchases of the six
   months before it that it may give back, and for an expense the income of the six months after it. The
   same amount comes first, then the same payee, then the closest day.
+- Two categories, payees, tags or accounts become one with `POST /budget/{categories|payees|tags|accounts}/{id}/merge`
+  and `{"into": "<the other id>"}`. Everything that refers to the one in the address then refers to the other one. It
+  can't be undone.
+  - Limits of categories and balances of accounts are added up. A budget that counted or left out one of the two counts
+    or leaves out all of the merged one; if it did both, it counts it.
+  - Transfers between two merged accounts are deleted, so that needs `"deleteTransfersBetween": true`. Without it the
+    answer is 409. The balance stays the same.
+  - People who share the account that stays see the transactions of the other one too. Those who shared only the other
+    one see nothing any more.
+  - At most 20 accounts can become part of one.
+- `POST /budget/accounts/{id}/import` reads `?format=csv` (the default), `ofx` (also QFX) and `qif`. OFX uses the bank's
+  own ids, so equal purchases on one day stay apart. When the dates of a QIF file can be read in two ways, it asks for
+  `dateOrder=dmy` or `dateOrder=mdy`. The same purchase from a CSV file and from an OFX file is recorded twice.
+- `POST /budget/transactions/{id}/attachments?name=receipt.pdf` adds a file to a transaction: JPEG, PNG, WebP or PDF, at
+  most 10 MB. The body is the file itself. A transaction can have 10 files, and a user 1 GB.
+  - `GET /budget/attachments?transaction={id}` lists them, for up to 500 transactions (repeat `transaction`).
+    `GET /budget/attachments/{id}` answers the file, always as a download, and `DELETE` removes it.
+  - Whoever sees the transaction sees its files, only its owner changes them. A transaction in the trash keeps them.
+  - One user can send or load 2 files at once, and all users together 8 on each server.
+  - Without a place for files the answer is 409: see [Attachments](#attachments).
+- `/budget/bank-connections` loads transactions from banks twice a day, through a provider where the user has an account:
+
+  | `provider` | Banks | What the user enters |
+  |---|---|---|
+  | `simplefin` | USA, Canada | `token`: a setup token of the SimpleFIN Bridge. It works once |
+  | `lunch_flow` | Many countries | `token`: an API key |
+  | `monobank` | Monobank, Ukraine | `token`: a personal token of api.monobank.ua |
+  | `akahu` | New Zealand | `token`: the user token, and `appToken`: that of the personal app |
+
+  - `POST` connects and answers the bank accounts. `PUT .../{id}/accounts/{accountId}` with `budgetAccountId` and `since`
+    says where the transactions of one go: 180 days back without `since`, at most 2 years. The currencies have to be the
+    same. `"budgetAccountId": null` stops it.
+  - What was loaded waits for review, and is one import in `GET /budget/imports`, which can be undone. A transaction that
+    the user deletes doesn't come back.
+  - A purchase that is there already, from a file or typed in, is recorded a second time. Choose `since` after it.
+  - `POST .../{id}/sync` loads now, at most once an hour, and `POST .../{id}/refresh` asks for accounts and balances.
+  - `problem` says why something is missing: `tokens_refused` (send new ones to `PUT .../{id}/tokens`),
+    `bank_login_needed` (at the provider), `storage_full` or `unavailable` (it is tried again). The user is told of the
+    first three.
+  - A user can have 10 connections. Without a key for the tokens the answer is 409: see
+    [Bank connections](#bank-connections).
+- `/budget/templates` keeps up to 200 transactions to start new ones from. `POST /budget/templates/{id}/use` records one;
+  `date`, `amountMinor` and `toAmountMinor` in the body are for what is different this time.
+- `GET /budget/insights/pivot?lines=category&columns=month` answers a table of spending, or of income with `kind=income`.
+  Lines and columns can be `category`, `parent_category`, `payee`, `tag`, `account` or `month`. What has two tags is in
+  the lines of both, but only once in the total.
 - `GET /budget/recurring-transactions/suggestions` answers payments and income that came back at least 3 times in the
   last 25 months, on steady days and for about the same amount, and that are no recurring transaction yet. One
   payment in between that was missed or made twice doesn't matter, nor do dates and long numbers in the title. Two
@@ -256,11 +348,16 @@ what it is about, such as `http/budget`, `service/budget` and `repository/budget
 
 | Package | What is in it | Uses |
 |---|---|---|
-| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `FeatureLayers` puts the parts of the features together | all |
-| `http` | The routes of `portfolio`, `budget` and `accounting`, which `FeatureRoutes` protects | `service` |
-| `service` | The rules of the features | `repository` |
+| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications, each in a process of its own (`JobApp`). `FeatureLayers` puts the parts of the features together | all |
+| `http` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects | `service` |
+| `service` | The rules of the features | `repository`, and the packages of other systems below |
 | `repository` | The data of the features, in PostgreSQL | `model` |
-| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig` and `MigrationConfig`, inside it), read and checked at startup | `model` |
+| `europeancentralbank` | Loads the exchange rates of the European Central Bank | `model` |
+| `yahoofinance`, `coingecko` | Load prices. Both are a `PriceClient` of `prices` | `prices`, `model` |
+| `simplefin`, `lunchflow`, `monobank`, `akahu` | Load transactions of banks. All are a `BankClient` of `banks`, which also encrypts the tokens | `banks`, `model` |
+| `attachments`, `s3` | Keep files, in a folder or in a bucket | `model` |
+| `resend`, `webpush` | Send emails, and encrypted messages to browsers | `model` |
+| `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of those programs. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig` and `MigrationConfig`, inside it, `AttachmentConfig` and `BankConfig`), read and checked at startup | `model` |
 | `model` | The values, documents and errors of the features, without any effects | |
 
 A package can also use what is below it in the table, but never what is above it.
@@ -310,6 +407,11 @@ mistake by name, and stops with status 1.
 | `DATABASE_POOL_SIZE` | `8` | Connections of each server. Not measured |
 | `DATABASE_OWNER`, `DATABASE_OWNER_PASSWORD` | none | The user that owns the tables. With both, the server runs the migrations when it starts. Only with `ENVIRONMENT=development`: in production the server refuses to start with them |
 | `BASE_CURRENCY` | `USD` | What the books are kept in, and what amounts are shown in unless a request names a currency. The server does not start when the books are kept in another one |
+| `VAPID_PUBLIC_KEY` | none | What browsers need to get push messages, the same as in `deploy/notifications`. Without it they can't subscribe |
+| `ATTACHMENTS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | none | The bucket for files of transactions. All four, or none. The endpoint is an https address without a slash at the end |
+| `ATTACHMENTS_S3_REGION` | `auto` | The region of the bucket. `auto` is what Cloudflare R2 has |
+| `ATTACHMENTS_DIR` | none | Instead of a bucket, the whole path of a folder. For development, or for a single server whose disk stays |
+| `BANK_TOKENS_KEY` | none | `openssl rand -base64 32`. Encrypts the tokens of users' banks. The same on every server. Without it nobody can connect a bank |
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
@@ -437,9 +539,12 @@ Use one of them.
 | Folder | What is in it |
 |---|---|
 | `deploy` | The API and its route, for Envoy: 3 Pods, a limit for each client address, `/health` hidden from outside |
-| `deploy/image` | Which version runs. The API and the migrations both use it |
+| `deploy/image` | Which version runs. The API and the jobs all use it |
 | `deploy/migrations` | A job that brings the tables up to date, with a database user and a namespace of its own |
-| `deploy/database` | `setup.sql` makes the database and its two users |
+| `deploy/reference-rates` | Optional: a job that loads exchange rates every day, see [Exchange rates](#exchange-rates) |
+| `deploy/prices` | Optional: a job that loads prices every day, see [Prices](#prices) |
+| `deploy/notifications` | Optional: a worker that sends emails and push messages, see [Notifications](#notifications) |
+| `deploy/database` | `setup.sql` makes the database and its users |
 | `deploy/monitoring` | For the Prometheus Operator: where the metrics are, and alerts |
 | `deploy/platform` | The shared Envoy Gateway. Once for each cluster, for all apps |
 | `deploy/haproxy` | The same API behind HAProxy, with its own `platform` folder. The rest is shared |
@@ -449,10 +554,10 @@ Change these before the first time:
 1. The host: `api.example.com` in the `httproute.yaml` of your gateway, and `PUBLIC_URL` and `AUDIENCE` in
    `deploy/base/deployment.yaml`.
 2. The addresses of the authorization server and the database in `deploy/base/deployment.yaml`, and that
-   of the database in `deploy/migrations/job.yaml` too.
+   of the database in the folders of the jobs and the worker too.
 3. The image in `deploy/image/kustomization.yaml`, and the registry in `dockerRepository` of `project/ImageBuild.scala`. See
    [Image](#image). If the registry is private, the Pods need an `imagePullSecret`,
-   in both namespaces.
+   in every namespace.
 4. `numTrustedHops` in `deploy/platform/clienttraffic.yaml`: how many proxies are in front of Envoy. Too
    high, and clients can choose the address that their limit counts for. HAProxy needs the PROXY protocol
    instead: `deploy/haproxy/platform/values.yaml`.
@@ -496,6 +601,126 @@ kubectl rollout status -n moneystack-api deployment/moneystack-api
   (`-Djavax.net.ssl.trustStore=...`), and for the job in `JAVA_ARGS`.
 - Between the gateway and the Pods requests are not encrypted: see [What is encrypted](#what-is-encrypted).
 - Each Pod opens up to `DATABASE_POOL_SIZE` connections, and `setup.sql` allows 48 together.
+
+### Exchange rates
+
+`moneystack.ReferenceRateJob` copies the reference rates of the
+[European Central Bank](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
+to the budget and the portfolio. They are free and need no account. After `setup.sql` and the migrations:
+
+```
+kubectl apply -f deploy/reference-rates/namespace.yaml
+kubectl create secret generic moneystack-api-reference-rates -n moneystack-api-reference-rates \
+  --from-literal=database-password=<password of moneystack_api_rates>
+kubectl apply -k deploy/reference-rates
+kubectl create job first-run -n moneystack-api-reference-rates --from=cronjob/moneystack-api-reference-rates
+```
+
+- A database that was made before this job does not have its user yet. Add it, and then run the job with the
+  migrations again, which gives it its rights:
+
+  ```sql
+  CREATE ROLE moneystack_api_rates LOGIN CONNECTION LIMIT 2;
+  \password moneystack_api_rates
+  GRANT CONNECT ON DATABASE moneystack_api TO moneystack_api_rates;
+  ```
+- Each run loads the last 90 days, so a day that failed is made up for by the next run. Amounts before the first rate
+  are converted with that first rate. For older transactions, set `RATES_SINCE` to a date such as `2020-01-01` for one
+  run. It then loads that day and all later ones, from a file of 8 MB with the rates since 1999. Not earlier than you
+  need: a report reads every day of its currencies.
+- It is a job and not a part of the server, so the server needs no way to the internet for it. Its database user can
+  only read, add and correct exchange rates.
+- It replaces a rate of the euro that you sent for the same day. A rate of the pair itself, such as pounds to dollars,
+  is always used before the way through the euro, also when it is older. So use either the job or a program of your own.
+- The bank publishes the rates for information, not for payments. The books of the company do not use them: there an
+  accountant enters each rate.
+- A run fails, with status 1 and the cause in the log, when the file has a mistake or was not updated for 10 days. Then
+  nothing is changed. The alert `ReferenceRatesOld` needs kube-state-metrics.
+
+### Prices
+
+`moneystack.PriceJob` loads the prices of all assets that have a source, from Yahoo Finance (shares, funds, metals,
+indexes) and CoinGecko (crypto currencies). Neither needs an account. It is set up like the job with the
+[exchange rates](#exchange-rates): the folder is `deploy/prices`, the namespace and its secret are
+`moneystack-api-prices`, and the database user is `moneystack_api_prices`.
+
+- **Yahoo has no official interface and gives no permission for this in writing.** It can change or refuse at any time.
+  If that is not good enough for you, set `YAHOO_FINANCE_ENABLED` to `false` and send prices with a program of your own.
+- `COINGECKO_API_KEY` is a key of CoinGecko's free plan. Without one, it answers fewer requests a minute, so a run with
+  many coins takes longer. It has the last 365 days only.
+- A price is the one that was paid on that day, not adjusted for later splits: those are activities here. Yahoo adjusts
+  its prices, and the job undoes that.
+- Prices in pence (London), cents (Johannesburg) and agorot (Tel Aviv) become pounds, rand and shekels.
+- Each run loads what is missing since the last one. An asset with a problem doesn't stop the others. When nothing at
+  all works with one provider, the run fails, and after 3 days the alert `PricesOld` says so.
+- Its database user can read the currency of an asset, but not its name or whose it is.
+
+### Notifications
+
+`moneystack.NotificationWorker` runs all the time. Every 10 seconds it sends what is waiting, and every 15 minutes it looks
+for payments that are due soon and prices that were reached. Emails go through [Resend](https://resend.com), which needs
+an account and a domain that was verified there. Push messages go directly to the push services of Apple, Google,
+Microsoft and Mozilla, and need a pair of keys, but no account:
+
+```
+openssl ecparam -genkey -name prime256v1 -noout -out vapid.pem
+openssl ec -in vapid.pem -pubout -outform DER | tail -c 65 | base64 | tr '/+' '_-' | tr -d '=\n'            # public
+openssl ec -in vapid.pem -outform DER | tail -c +8 | head -c 32 | base64 | tr '/+' '_-' | tr -d '=\n'      # private
+kubectl apply -f deploy/notifications/namespace.yaml
+kubectl create secret generic moneystack-api-notifications -n moneystack-api-notifications \
+  --from-literal=database-password=<password of moneystack_api_notifications> \
+  --from-literal=resend-api-key=<key of Resend> \
+  --from-literal=vapid-private-key=<private key>
+kubectl apply -k deploy/notifications
+```
+
+- Put the public key into `deploy/notifications/deployment.yaml` and `deploy/base/deployment.yaml`. Keep the pair: with
+  a new one, every user has to turn push messages on again.
+- Emails and push messages can each be left out, with all of their settings.
+- The database user is `moneystack_api_notifications`. If the database is older, add it as for the
+  [exchange rates](#exchange-rates).
+- A message is written down in the transaction of the change that it is about (`notification.deliveries`), so none is
+  lost. When sending fails, it is tried 8 times within about a day. When the worker stops between sending and writing
+  that down, a message can come twice; Resend and the browsers leave the second one out in most cases.
+- An invitation doesn't show the name of the account, which a stranger could use to write to our users.
+- Browsers can only be on the push services that `PushEndpoint` lists, and the worker connects to no address inside
+  the network: otherwise a user could make it call our own servers.
+
+### Attachments
+
+The files of transactions go into a bucket of any provider with the interface of Amazon S3. Set the four settings
+`ATTACHMENTS_S3_...`: the commented lines in `deploy/base/deployment.yaml`, and the two keys in the secret
+`moneystack-api` as `attachments-access-key-id` and `attachments-secret-access-key`.
+
+- The bucket must be private. The keys need only to read, write and delete objects under `attachments/`.
+- The endpoint is called with the bucket in the path (`https://endpoint/bucket/attachments/<id>`).
+- The bucket has nothing but ids and contents. Whose they are and what they are called is in the database, so back up
+  both.
+- The server looks at the first bytes of a file to see what it is, but not for viruses.
+- Files that nobody needs any more, also those of uploads that broke off, are deleted every hour.
+- It was tested with a server that answers like S3 and with the examples for signatures in Amazon's documentation, but
+  not yet with a real bucket.
+
+### Bank connections
+
+The server loads the transactions itself, also when there are several: each takes connections whose turn it is. There is
+nothing more to deploy, only a key:
+
+```
+kubectl patch secret moneystack-api -n moneystack-api \
+  -p "{\"stringData\":{\"bank-tokens-key\":\"$(openssl rand -base64 32)\"}}"
+```
+
+Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yaml`.
+
+- With a token, somebody can read the accounts of a user, but move no money. The tokens are encrypted with AES-256-GCM
+  before they are stored, each for its own connection, and are in no answer and no log.
+- Keep the key as you keep the database: with another one, every user has to enter their tokens again. Whoever has both
+  the key and the database can read the tokens.
+- The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
+- A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
+  goes in parts: Monobank answers one request a minute, and one account for a month at a time.
+- The providers were not tried with real accounts. The tests use answers in the form that their documentation shows.
 
 ### What is encrypted
 
@@ -546,9 +771,9 @@ With the files in `deploy`, everything that leaves the cluster is encrypted. Ins
 | 3 | Metrics, no tokens | No | The network policy lets in only the namespace of Prometheus |
 | 4 | Health checks, no secrets | No | Stays on one machine |
 | 5 | Names of hosts | No | 6, 7 and 8 check certificates, so a false answer cannot impersonate those servers |
-| 6 | Tokens to check, signing keys | Yes | The certificate is checked |
+| 6 | Tokens to check, signing keys | Yes | The certificate is checked. The bucket for [attachments](#attachments) and the providers of [bank connections](#bank-connections) are called in the same way |
 | 7 | Used proofs, database password | Yes | The certificate is checked, unless `DATABASE_TLS` is `disabled` |
-| 8 | Tables, password of their owner | Yes | The certificate is checked |
+| 8 | Tables, password of their owner | Yes | The certificate is checked. The job with the [exchange rates](#exchange-rates) connects to the database in the same way, and to the bank over HTTPS. So do those with the [prices](#prices) and the [notifications](#notifications) |
 
 Someone who can read 2 sees customer data. A stolen token alone is of little use, because each new request
 needs a proof signed with the client's key. Someone who can also change the traffic could alter bodies and
@@ -610,7 +835,7 @@ sbt --client Docker/publishLocal   # the Docker image
 
 The tests need Docker, for PostgreSQL.
 
-For `run`, make a database once. The script asks for a new password for each of the two users:
+For `run`, make a database once. The script asks for a new password for each of the three users:
 
 ```
 docker run -d --name moneystack-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=<a password> \

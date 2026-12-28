@@ -19,6 +19,12 @@ object AssetId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 
+type PriceAlertId = PriceAlertId.T
+object PriceAlertId extends RefinedType[UUID, Pure] {
+
+  given CanEqual[T, T] = CanEqual.derived
+}
+
 type ActivityId = ActivityId.T
 object ActivityId extends RefinedType[UUID, Pure] {
 
@@ -61,6 +67,24 @@ object LoanPaymentId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 
+type VenturePlatformId = VenturePlatformId.T
+object VenturePlatformId extends RefinedType[UUID, Pure] {
+
+  given CanEqual[T, T] = CanEqual.derived
+}
+
+type VentureDealId = VentureDealId.T
+object VentureDealId extends RefinedType[UUID, Pure] {
+
+  given CanEqual[T, T] = CanEqual.derived
+}
+
+type VentureEventId = VentureEventId.T
+object VentureEventId extends RefinedType[UUID, Pure] {
+
+  given CanEqual[T, T] = CanEqual.derived
+}
+
 // ---------- Scalars ----------
 
 /**
@@ -69,6 +93,17 @@ object LoanPaymentId extends RefinedType[UUID, Pure] {
 type SymbolConstraint = Match["^[A-Za-z0-9.\\-:^=_/]{1,32}$"]
 type Symbol           = Symbol.T
 object Symbol extends RefinedSubtype[String, SymbolConstraint] {
+
+  given CanEqual[T, T] = CanEqual.derived
+}
+
+/**
+  * What a [[PriceProvider]] calls an asset: `VOD.L`, `^GSPC`, or `bitcoin`. It becomes part of an
+  * address, so it can't have a slash or start with a dot.
+  */
+type ProviderSymbolConstraint = Match["^[A-Za-z0-9^][A-Za-z0-9.\\-:^=_]{0,99}$"]
+type ProviderSymbol           = ProviderSymbol.T
+object ProviderSymbol extends RefinedSubtype[String, ProviderSymbolConstraint] {
 
   given CanEqual[T, T] = CanEqual.derived
 }
