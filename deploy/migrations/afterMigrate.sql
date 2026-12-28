@@ -19,7 +19,9 @@ GRANT INSERT ON
   accounting.document_events,
   accounting.settlement_allocations,
   accounting.recurring_runs,
-  accounting.bank_rule_conditions
+  accounting.bank_rule_conditions,
+  accounting.documents,
+  accounting.settlements
 TO "${api_user}";
 GRANT INSERT, UPDATE ON
   accounting.ledger_accounts,
@@ -28,13 +30,14 @@ GRANT INSERT, UPDATE ON
   accounting.tax_rates,
   accounting.items,
   accounting.item_stock,
-  accounting.documents,
-  accounting.settlements,
   accounting.bank_rules,
   accounting.bank_transactions,
   accounting.recurring_documents,
   accounting.reconciliations
 TO "${api_user}";
+-- An invoice or a payment can be voided, but its amounts never change. Earlier versions of this file gave the whole right
+REVOKE UPDATE ON accounting.documents, accounting.settlements FROM "${api_user}";
+GRANT UPDATE (voided_on) ON accounting.documents, accounting.settlements TO "${api_user}";
 -- One row each, or one row for each series, made by the migration
 GRANT UPDATE ON accounting.ledger_lock, accounting.document_sequences TO "${api_user}";
 GRANT INSERT, UPDATE, DELETE ON accounting.document_drafts TO "${api_user}";

@@ -144,6 +144,15 @@ object OfficeRepository {
       .run()
       .headOption
 
+  /**
+    * Locked, so that no line is ticked off or back on while somebody closes it.
+    */
+  def reconciliationForUpdate(id: ReconciliationId)(using DbTx): Option[Reconciliation] =
+    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $id FOR NO KEY UPDATE"
+      .query[Reconciliation]
+      .run()
+      .headOption
+
   def reconciliations(account: AccountId)(using DbCon): List[Reconciliation] =
     sql"SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $account ORDER BY period_end DESC"
       .query[Reconciliation]

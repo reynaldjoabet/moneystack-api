@@ -229,9 +229,12 @@ final class CashService(database: CommonDatabase, posting: Posting) {
     }
 
   private def open(id: ReconciliationId)(using DbTx): R[Reconciliation] =
-    find(id).flatMap(r =>
-      check(r.status == ReconciliationStatus.Open, LedgerError.ReconciliationClosed).as(r)
-    )
+    OfficeRepository
+      .reconciliationForUpdate(id)
+      .toRight(LedgerError.ReconciliationNotFound(id))
+      .flatMap(r =>
+        check(r.status == ReconciliationStatus.Open, LedgerError.ReconciliationClosed).as(r)
+      )
 
 }
 
