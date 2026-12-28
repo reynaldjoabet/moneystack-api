@@ -10,7 +10,7 @@ class BankRulesSuite extends munit.FunSuite {
   private val bank    = AccountId.assume(UUID.randomUUID())
   private val expense = AccountId.assume(UUID.randomUUID())
 
-  private def tx(description: String, amount: Long): BankTransaction =
+  private def transaction(description: String, amount: Long): BankTransaction =
     BankTransaction(
       BankTransactionId.assume(UUID.randomUUID()),
       bank,
@@ -49,22 +49,28 @@ class BankRulesSuite extends munit.FunSuite {
       createdAt
     )
 
-  private def cond(field: RuleField, op: RuleOperator, value: String) =
-    RuleCondition(field, op, value)
+  private def condition(field: RuleField, operator: RuleOperator, value: String) =
+    RuleCondition(field, operator, value)
 
   test("validation rejects empty, blank and mismatched conditions") {
     assert(BankRules.validate(Nil).isLeft)
     assert(
-      BankRules.validate(List(cond(RuleField.Description, RuleOperator.Contains, "  "))).isLeft
+      BankRules.validate(List(condition(RuleField.Description, RuleOperator.Contains, "  "))).isLeft
     )
-    assert(BankRules.validate(List(cond(RuleField.Amount, RuleOperator.Contains, "10"))).isLeft)
-    assert(BankRules.validate(List(cond(RuleField.Amount, RuleOperator.GreaterThan, "ten"))).isLeft)
-    assert(BankRules.validate(List(cond(RuleField.Description, RuleOperator.LessThan, "x"))).isLeft)
+    assert(
+      BankRules.validate(List(condition(RuleField.Amount, RuleOperator.Contains, "10"))).isLeft
+    )
+    assert(
+      BankRules.validate(List(condition(RuleField.Amount, RuleOperator.GreaterThan, "ten"))).isLeft
+    )
+    assert(
+      BankRules.validate(List(condition(RuleField.Description, RuleOperator.LessThan, "x"))).isLeft
+    )
     assertEquals(
       BankRules.validate(
         List(
-          cond(RuleField.Amount, RuleOperator.GreaterThan, "1000"),
-          cond(RuleField.Description, RuleOperator.StartsWith, "AWS")
+          condition(RuleField.Amount, RuleOperator.GreaterThan, "1000"),
+          condition(RuleField.Description, RuleOperator.StartsWith, "AWS")
         )
       ),
       Right(())
@@ -72,61 +78,66 @@ class BankRulesSuite extends munit.FunSuite {
   }
 
   test("description matching is case-insensitive") {
-    val aws = rule(List(cond(RuleField.Description, RuleOperator.Contains, "amazon web")))
-    assert(BankRules.matches(aws, tx("AMAZON WEB SERVICES EMEA", -12_000)))
-    assert(!BankRules.matches(aws, tx("Amazon Marketplace", -12_000)))
+    val aws = rule(List(condition(RuleField.Description, RuleOperator.Contains, "amazon web")))
+    assert(BankRules.matches(aws, transaction("AMAZON WEB SERVICES EMEA", -12_000)))
+    assert(!BankRules.matches(aws, transaction("Amazon Marketplace", -12_000)))
     assert(
       BankRules.matches(
-        rule(List(cond(RuleField.Description, RuleOperator.EndsWith, "emea"))),
-        tx("AWS EMEA", -1)
+        rule(List(condition(RuleField.Description, RuleOperator.EndsWith, "emea"))),
+        transaction("AWS EMEA", -1)
       )
     )
     assert(
       BankRules.matches(
-        rule(List(cond(RuleField.Description, RuleOperator.Equals, "rent"))),
-        tx("RENT", -1)
+        rule(List(condition(RuleField.Description, RuleOperator.Equals, "rent"))),
+        transaction("RENT", -1)
       )
     )
   }
 
   test("amount conditions compare the absolute amount, direction is separate") {
     val big = rule(
-      List(cond(RuleField.Amount, RuleOperator.GreaterThan, "10000")),
+      List(condition(RuleField.Amount, RuleOperator.GreaterThan, "10000")),
       applyTo = RuleApplyTo.Withdrawals
     )
-    assert(BankRules.matches(big, tx("x", -15_000)))
-    assert(!BankRules.matches(big, tx("x", 15_000)))
-    assert(!BankRules.matches(big, tx("x", -10_000)))
+    assert(BankRules.matches(big, transaction("x", -15_000)))
+    assert(!BankRules.matches(big, transaction("x", 15_000)))
+    assert(!BankRules.matches(big, transaction("x", -10_000)))
     assert(
       BankRules.matches(
-        rule(List(cond(RuleField.Amount, RuleOperator.Equals, "500"))),
-        tx("x", 500)
+        rule(List(condition(RuleField.Amount, RuleOperator.Equals, "500"))),
+        transaction("x", 500)
       )
     )
   }
 
   test("all vs any") {
     val conds = List(
-      cond(RuleField.Description, RuleOperator.Contains, "stripe"),
-      cond(RuleField.Amount, RuleOperator.LessThan, "100")
+      condition(RuleField.Description, RuleOperator.Contains, "stripe"),
+      condition(RuleField.Amount, RuleOperator.LessThan, "100")
     )
-    assert(!BankRules.matches(rule(conds), tx("STRIPE PAYOUT", 5_000)))
+    assert(!BankRules.matches(rule(conds), transaction("STRIPE PAYOUT", 5_000)))
     assert(
-      BankRules.matches(rule(conds, conjunction = Conjunction.Any), tx("STRIPE PAYOUT", 5_000))
+      BankRules.matches(
+        rule(conds, conjunction = Conjunction.Any),
+        transaction("STRIPE PAYOUT", 5_000)
+      )
     )
   }
 
   test("first match honours priority, then age, and skips inactive rules") {
-    val c       = List(cond(RuleField.Description, RuleOperator.Contains, "uber"))
-    val older   = rule(c, priority = 10, createdAt = Instant.EPOCH)
-    val newer   = rule(c, priority = 10, createdAt = Instant.EPOCH.plusSeconds(5))
-    val urgent  = rule(c, priority = 1, active = false)
-    val generic = rule(c, priority = 50)
+    val conditions = List(condition(RuleField.Description, RuleOperator.Contains, "uber"))
+    val older      = rule(conditions, priority = 10, createdAt = Instant.EPOCH)
+    val newer      = rule(conditions, priority = 10, createdAt = Instant.EPOCH.plusSeconds(5))
+    val urgent     = rule(conditions, priority = 1, active = false)
+    val generic    = rule(conditions, priority = 50)
     assertEquals(
-      BankRules.firstMatch(List(generic, newer, urgent, older), tx("UBER TRIP", -2_300)).map(_.id),
+      BankRules
+        .firstMatch(List(generic, newer, urgent, older), transaction("UBER TRIP", -2_300))
+        .map(_.id),
       Some(older.id)
     )
-    assertEquals(BankRules.firstMatch(List(generic), tx("LYFT", -2_300)), None)
+    assertEquals(BankRules.firstMatch(List(generic), transaction("LYFT", -2_300)), None)
   }
 
 }

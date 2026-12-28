@@ -45,7 +45,7 @@ class ValuationSuite extends munit.FunSuite {
       kind: ActivityType,
       i: Int,
       asset: Option[Asset],
-      qty: String | Null,
+      quantity: String | Null,
       price: String | Null,
       amount: String | Null
   ) =
@@ -55,7 +55,7 @@ class ValuationSuite extends munit.FunSuite {
       asset.map(_.id),
       kind,
       day(i),
-      Option(qty).map(BigDecimal(_)),
+      Option(quantity).map(BigDecimal(_)),
       Option(price).map(BigDecimal(_)),
       Option(amount).map(BigDecimal(_)),
       BigDecimal(0),
@@ -87,19 +87,19 @@ class ValuationSuite extends munit.FunSuite {
     )
   )
 
-  private val ctx = Engine.Context(
+  private val context = Engine.Context(
     Map(aapl.id -> aapl),
     PriceTable((0 to 40 by 3).toList.map(i => Quote(aapl.id, day(i), BigDecimal(100 + i)))),
     FxTable.empty,
     usd
   )
 
-  private val whole = Valuation.series(scope, ctx, day(0), day(30)).toOption.get
+  private val whole = Valuation.series(scope, context, day(0), day(30)).toOption.get
 
   test("a series that starts late equals the same days of a full one") {
     (1 to 30).foreach { start =>
       assertEquals(
-        Valuation.series(scope, ctx, day(start), day(30)),
+        Valuation.series(scope, context, day(start), day(30)),
         Right(whole.drop(start)),
         s"from day $start"
       )
@@ -107,7 +107,7 @@ class ValuationSuite extends munit.FunSuite {
   }
 
   test("a single day carries what was contributed before it") {
-    val only = Valuation.series(scope, ctx, day(30), day(30)).toOption.get
+    val only = Valuation.series(scope, context, day(30), day(30)).toOption.get
     assertEquals(only, List(whole.last))
     assert(only.head.netContribution > 0)
   }

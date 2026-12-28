@@ -12,11 +12,11 @@ import resourceserver.model.jose.Subject
   */
 object Fixtures {
 
-  val owner: Subject                                = Subject.assume(UUID.randomUUID().toString)
-  def d(m: Int, day: Int, y: Int = 2026): LocalDate = LocalDate.of(y, m, day)
+  val owner: Subject                                          = Subject.assume(UUID.randomUUID().toString)
+  def date(month: Int, day: Int, year: Int = 2026): LocalDate = LocalDate.of(year, month, day)
 
   def wallet(
-      ccy: CurrencyCode = CurrencyCode.USD,
+      currency: CurrencyCode = CurrencyCode.USD,
       opening: Long = 0L,
       kind: WalletKind = WalletKind.Checking
   ): Wallet =
@@ -25,7 +25,7 @@ object Fixtures {
       owner,
       Title("Wallet"),
       kind,
-      ccy,
+      currency,
       opening,
       archived = false,
       Instant.EPOCH
@@ -46,12 +46,12 @@ object Fixtures {
       archived = false
     )
 
-  def tx(
-      w: Wallet,
+  def transaction(
+      wallet: Wallet,
       kind: TxKind,
       amount: Long,
       date: LocalDate,
-      cat: Option[Category] = None,
+      category: Option[Category] = None,
       title: String = "tx",
       splits: List[Split] = Nil,
       to: Option[Wallet] = None,
@@ -62,14 +62,14 @@ object Fixtures {
     Transaction(
       TransactionId.assume(UUID.randomUUID()),
       owner,
-      w.id,
+      wallet.id,
       kind,
       amount,
       date,
       Title.assume(title),
       None,
-      cat.map(_.id),
-      if (cat.isDefined) CategorySource.Manual else CategorySource.Unset,
+      category.map(_.id),
+      if (category.isDefined) CategorySource.Manual else CategorySource.Unset,
       None,
       Nil,
       splits,

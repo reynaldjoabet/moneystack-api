@@ -9,14 +9,14 @@ import resourceserver.model.jose.Subject
 
 class AnalyticsSuite extends munit.FunSuite {
 
-  private def holding(kind: AssetKind, ccy: CurrencyCode, value: Int) = {
+  private def holding(kind: AssetKind, currency: CurrencyCode, value: Int) = {
     val id = AssetId.assume(UUID.randomUUID())
     HoldingView(
       id,
       Symbol("X"),
       Title("X"),
       kind,
-      ccy,
+      currency,
       BigDecimal(1),
       BigDecimal(1),
       BigDecimal(value),
@@ -33,17 +33,17 @@ class AnalyticsSuite extends munit.FunSuite {
 
   private val owner = Subject.assume(UUID.randomUUID().toString)
 
-  private def target(cat: String, bps: Int) =
+  private def target(category: String, bps: Int) =
     AllocationTarget(
       TargetId.assume(UUID.randomUUID()),
       owner,
       Taxonomy("asset_class"),
-      Title.assume(cat),
+      Title.assume(category),
       Bps.assume(bps)
     )
 
   test("allocation by asset kind includes cash") {
-    val s = Analytics.allocation(
+    val slices = Analytics.allocation(
       List(
         holding(AssetKind.Etf, CurrencyCode.USD, 600),
         holding(AssetKind.Bond, CurrencyCode.EUR, 300)
@@ -53,20 +53,20 @@ class AnalyticsSuite extends munit.FunSuite {
       Nil
     )
     assertEquals(
-      s.map(x => x.category -> x.pct.toInt),
+      slices.map(x => x.category -> x.pct.toInt),
       List("etf" -> 60, "bond" -> 30, "Cash" -> 10)
     )
   }
 
   test("weighted classifications split a holding; the remainder is unclassified") {
-    val etf = holding(AssetKind.Etf, CurrencyCode.USD, 1000)
-    val cs  = List(
+    val etf             = holding(AssetKind.Etf, CurrencyCode.USD, 1000)
+    val classifications = List(
       Classification(etf.assetId, Taxonomy.Region, Title("US"), Bps.assume(6000)),
       Classification(etf.assetId, Taxonomy.Region, Title("Europe"), Bps.assume(3000))
     )
-    val s = Analytics.allocation(List(etf), BigDecimal(0), "region", cs)
+    val slices = Analytics.allocation(List(etf), BigDecimal(0), "region", classifications)
     assertEquals(
-      s.map(x => x.category -> x.value.toInt).toSet,
+      slices.map(x => x.category -> x.value.toInt).toSet,
       Set("US" -> 600, "Europe" -> 300, "Unclassified" -> 100)
     )
   }
@@ -100,16 +100,16 @@ class AnalyticsSuite extends munit.FunSuite {
   }
 
   test("contribution limits count deposits and external transfers in the window") {
-    val acct = InvestmentAccountId.assume(UUID.randomUUID())
+    val account = InvestmentAccountId.assume(UUID.randomUUID())
     def flow(
-        m: Int,
+        month: Int,
         amount: Int,
         transfer: Boolean = false,
         counter: Option[InvestmentAccountId] = None
     ) =
-      Flow(LocalDate.of(2026, m, 1), BigDecimal(amount), transfer, counter)
+      Flow(LocalDate.of(2026, month, 1), BigDecimal(amount), transfer, counter)
     val book = Book
-      .empty(acct)
+      .empty(account)
       .copy(flows =
         Vector(
           flow(1, 3000),
@@ -130,13 +130,14 @@ class AnalyticsSuite extends munit.FunSuite {
       2026,
       BigDecimal(20000),
       CurrencyCode.USD,
-      List(acct),
+      List(account),
       None,
       None
     )
-    val p = Analytics.limitProgress(limit, List(book), FxTable.empty, CurrencyCode.USD).toOption.get
-    assertEquals(p.contributed, BigDecimal("4000.00"))
-    assertEquals(p.remaining, BigDecimal("16000.00"))
+    val progress =
+      Analytics.limitProgress(limit, List(book), FxTable.empty, CurrencyCode.USD).toOption.get
+    assertEquals(progress.contributed, BigDecimal("4000.00"))
+    assertEquals(progress.remaining, BigDecimal("16000.00"))
   }
 
 }

@@ -15,128 +15,131 @@ class ReportsSuite extends munit.FunSuite {
   private val euros    = wallet(eur)
   private val card     = wallet(kind = WalletKind.CreditCard)
 
-  private val food      = category("Food")
-  private val groceries = category("Groceries", parent = Some(food))
-  private val dining    = category("Dining", parent = Some(food))
-  private val rent      = category("Rent")
-  private val salary    = category("Salary", CategoryKind.Income)
-  private val cats      = List(food, groceries, dining, rent, salary)
+  private val food       = category("Food")
+  private val groceries  = category("Groceries", parent = Some(food))
+  private val dining     = category("Dining", parent = Some(food))
+  private val rent       = category("Rent")
+  private val salary     = category("Salary", CategoryKind.Income)
+  private val categories = List(food, groceries, dining, rent, salary)
 
-  private val fx      = FxTable(List(FxQuote(eur, usd, d(1, 1), BigDecimal("1.10"))))
+  private val fx      = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal("1.10"))))
   private val wallets = List(checking, euros, card).map(w => w.id -> w).toMap
 
-  private val shop = tx(checking, TxKind.Expense, 10_000, d(3, 3), Some(groceries))
+  private val shop = transaction(checking, TxKind.Expense, 10_000, date(3, 3), Some(groceries))
 
-  private val txs = List(
-    tx(checking, TxKind.Income, 300_000, d(3, 1), Some(salary)),
+  private val transactions = List(
+    transaction(checking, TxKind.Income, 300_000, date(3, 1), Some(salary)),
     shop,
-    tx(checking, TxKind.Expense, 120_000, d(3, 5), Some(rent)),
-    tx(euros, TxKind.Expense, 5_000, d(3, 6), Some(dining)), // 55.00 USD
-    tx(
+    transaction(checking, TxKind.Expense, 120_000, date(3, 5), Some(rent)),
+    transaction(euros, TxKind.Expense, 5_000, date(3, 6), Some(dining)), // 55.00 USD
+    transaction(
       checking,
       TxKind.Expense,
       8_000,
-      d(3, 7),
+      date(3, 7),
       splits = List(Split(groceries.id, 6_000, None), Split(dining.id, 2_000, None))
     ),
-    tx(checking, TxKind.Income, 2_500, d(3, 8), refundOf = Some(shop)), // refund lowers groceries
-    tx(checking, TxKind.Transfer, 50_000, d(3, 9), to = Some(card)),
-    tx(checking, TxKind.Expense, 9_000, d(2, 10), Some(groceries))
+    transaction(checking, TxKind.Income, 2_500, date(3, 8), refundOf = Some(shop)), // refund lowers groceries
+    transaction(checking, TxKind.Transfer, 50_000, date(3, 9), to = Some(card)),
+    transaction(checking, TxKind.Expense, 9_000, date(2, 10), Some(groceries))
   )
 
-  private val march = Period(d(3, 1), d(3, 31))
-  private val pairs = InMemoryReports.entries(txs, wallets, fx, usd).toOption.get
-  private val es    = pairs.map(_._2)
+  private val march   = Period(date(3, 1), date(3, 31))
+  private val pairs   = InMemoryReports.entries(transactions, wallets, fx, usd).toOption.get
+  private val entries = pairs.map(_._2)
 
   test(
     "entries: splits, refunds as negative spending, foreign wallets converted, transfers left out"
   ) {
     assertEquals(
-      es.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
+      entries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
       10_000L + 120_000 + 5_500 + 8_000 - 2_500 + 9_000
     )
-    assertEquals(pairs.count(_._1 == txs(4).id), 2)
+    assertEquals(pairs.count(_._1 == transactions(4).id), 2)
     assertEquals(
-      pairs.find(_._1 == txs(5).id).map((_, e) => (e.kind, e.categoryId, e.amountMinor)),
+      pairs.find(_._1 == transactions(5).id).map((_, e) => (e.kind, e.categoryId, e.amountMinor)),
       Some((CategoryKind.Expense, Some(groceries.id), -2_500L))
     )
   }
 
   test("summary and savings rate") {
-    val s = Reports.summary(es, march, usd, 6)
-    assertEquals(s.incomeMinor, 300_000L)
-    assertEquals(s.expenseMinor, 141_000L)
-    assertEquals(s.netMinor, 159_000L)
-    assertEquals(s.savingsRatePct, Some(BigDecimal("53.00")))
+    val summary = Reports.summary(entries, march, usd, 6)
+    assertEquals(summary.incomeMinor, 300_000L)
+    assertEquals(summary.expenseMinor, 141_000L)
+    assertEquals(summary.netMinor, 159_000L)
+    assertEquals(summary.savingsRatePct, Some(BigDecimal("53.00")))
   }
 
   test("categories roll subcategories into their parent") {
-    val bc = Reports.byCategory(es, march, CategoryKind.Expense, cats)
-    assertEquals(bc.map(c => (c.name, c.amountMinor)), List("Rent" -> 120_000L, "Food" -> 21_000L))
+    val byCategory = Reports.byCategory(entries, march, CategoryKind.Expense, categories)
     assertEquals(
-      bc(1).subcategories.map(c => (c.name, c.amountMinor)),
+      byCategory.map(c => (c.name, c.amountMinor)),
+      List("Rent" -> 120_000L, "Food" -> 21_000L)
+    )
+    assertEquals(
+      byCategory(1).subcategories.map(c => (c.name, c.amountMinor)),
       List("Groceries" -> 13_500L, "Dining" -> 7_500L)
     )
   }
 
   test("trend buckets include empty ones; comparison is against the previous period") {
-    val t = Reports.trend(es, Period(d(2, 1), d(4, 30)), Bucket.Month)
-    assertEquals(t.map(_.expenseMinor), List(9_000L, 141_000L, 0L))
-    val cmp = Reports.compare(es, Period(d(3, 1), d(3, 28)), cats)
-    assert(cmp.exists(c => c.name == "Food" && c.previousMinor == 9_000L))
+    val trend = Reports.trend(entries, Period(date(2, 1), date(4, 30)), Bucket.Month)
+    assertEquals(trend.map(_.expenseMinor), List(9_000L, 141_000L, 0L))
+    val changes = Reports.compare(entries, Period(date(3, 1), date(3, 28)), categories)
+    assert(changes.exists(c => c.name == "Food" && c.previousMinor == 9_000L))
   }
 
   test("cash flow links income through to spending and savings") {
-    val links = Reports.cashflow(es, march, cats)
+    val links = Reports.cashflow(entries, march, categories)
     assert(links.contains(FlowLink("Salary", "Income", 300_000L)))
     assert(links.contains(FlowLink("Income", "Savings", 159_000L)))
     assertEquals(links.filter(_.source == "Income").map(_.valueMinor).sum, 300_000L)
   }
 
   test("balances apply opening balances, transfers and currency") {
-    val bs = Reports
-      .balances(List(checking, euros, card), txs, d(3, 31), fx, usd)
+    val balances = Reports
+      .balances(List(checking, euros, card), transactions, date(3, 31), fx, usd)
       .toOption
       .get
       .map(b => b.walletId -> b)
       .toMap
     assertEquals(
-      bs(checking.id).balanceMinor,
+      balances(checking.id).balanceMinor,
       100_000L + 300_000 - 10_000 - 120_000 - 8_000 + 2_500 - 50_000 - 9_000
     )
-    assertEquals(bs(card.id).balanceMinor, 50_000L)
-    assertEquals(bs(euros.id).baseMinor, -5_500L)
-    assert(Reports.balances(List(euros), txs, d(3, 31), FxTable.empty, usd).isLeft)
+    assertEquals(balances(card.id).balanceMinor, 50_000L)
+    assertEquals(balances(euros.id).baseMinor, -5_500L)
+    assert(Reports.balances(List(euros), transactions, date(3, 31), FxTable.empty, usd).isLeft)
   }
 
   test("budget status with filters, limits and rollover") {
-    val b = budget(Recurrence.Monthly, d(1, 1), amount = 30_000).copy(
+    val monthly = budget(Recurrence.Monthly, date(1, 1), amount = 30_000).copy(
       categoryIds = List(food.id),
       rollover = true,
       categoryLimits = List(CategoryLimit(food.id, 25_000))
     )
-    val st = Reports.status(b, es, cats, d(3, 16)).get
-    assertEquals(st.period, march)
-    assertEquals(st.spentMinor, 21_000L)    // food incl. subcategories, net of the refund
-    assertEquals(st.rolloverMinor, 21_000L) // February: 30,000 - 9,000
-    assertEquals(st.availableMinor, 51_000L)
-    assertEquals(st.remainingMinor, 30_000L)
-    assertEquals(st.daysLeft, 16L)
-    assertEquals(st.dailyAllowanceMinor, 1_875L)
+    val status = Reports.status(monthly, entries, categories, date(3, 16)).get
+    assertEquals(status.period, march)
+    assertEquals(status.spentMinor, 21_000L)    // food incl. subcategories, net of the refund
+    assertEquals(status.rolloverMinor, 21_000L) // February: 30,000 - 9,000
+    assertEquals(status.availableMinor, 51_000L)
+    assertEquals(status.remainingMinor, 30_000L)
+    assertEquals(status.daysLeft, 16L)
+    assertEquals(status.dailyAllowanceMinor, 1_875L)
     assertEquals(
-      st.categories.map(c => (c.name, c.limitMinor, c.spentMinor)),
+      status.categories.map(c => (c.name, c.limitMinor, c.spentMinor)),
       List(("Food", Some(25_000L), 21_000L))
     )
-    val excludedRent = budget(Recurrence.Monthly, d(1, 1))
+    val excludedRent = budget(Recurrence.Monthly, date(1, 1))
       .copy(excludedCategoryIds = List(rent.id), walletIds = List(checking.id))
     assertEquals(
-      Reports.status(excludedRent, es, cats, d(3, 16)).get.spentMinor,
+      Reports.status(excludedRent, entries, categories, date(3, 16)).get.spentMinor,
       10_000L + 8_000 - 2_500
     )
   }
 
   test("objectives: goals add contributions, loans track what is outstanding") {
-    def obj(kind: ObjectiveKind) =
+    def objective(kind: ObjectiveKind) =
       Objective(
         ObjectiveId.assume(UUID.randomUUID()),
         owner,
@@ -151,7 +154,7 @@ class ReportsSuite extends munit.FunSuite {
       )
     val goal =
       Reports.objective(
-        obj(ObjectiveKind.Goal),
+        objective(ObjectiveKind.Goal),
         List(TxKind.Expense -> 30_000L, TxKind.Transfer -> 20_000L, TxKind.Income -> 5_000L),
         3
       )
@@ -160,7 +163,7 @@ class ReportsSuite extends munit.FunSuite {
       (45_000L, 55_000L, BigDecimal("45.00"))
     )
     val lent = Reports.objective(
-      obj(ObjectiveKind.Lent),
+      objective(ObjectiveKind.Lent),
       List(TxKind.Expense -> 40_000L, TxKind.Income -> 10_000L),
       2
     )
@@ -169,7 +172,7 @@ class ReportsSuite extends munit.FunSuite {
       (40_000L, 10_000L, 30_000L, BigDecimal("25.00"))
     )
     val borrowed = Reports.objective(
-      obj(ObjectiveKind.Borrowed),
+      objective(ObjectiveKind.Borrowed),
       List(TxKind.Income -> 40_000L, TxKind.Expense -> 40_000L),
       2
     )
@@ -177,12 +180,14 @@ class ReportsSuite extends munit.FunSuite {
   }
 
   test("streaks and monthly recap") {
-    val s = Reports.streak(Set(d(3, 1), d(3, 2), d(3, 3), d(3, 5), d(3, 6)), d(3, 7))
-    assertEquals(s, Streak(2, 3, loggedToday = false))
-    val r = Reports.recap(es, YearMonth.of(2026, 3), cats, usd, 6, Some(txs(2).id))
-    assertEquals(r.previousExpenseMinor, 9_000L)
-    assertEquals((r.summary.transactions, r.largestExpense), (6, Some(txs(2).id)))
-    assertEquals(r.topCategories.head.name, "Rent")
+    val streak =
+      Reports.streak(Set(date(3, 1), date(3, 2), date(3, 3), date(3, 5), date(3, 6)), date(3, 7))
+    assertEquals(streak, Streak(2, 3, loggedToday = false))
+    val recap =
+      Reports.recap(entries, YearMonth.of(2026, 3), categories, usd, 6, Some(transactions(2).id))
+    assertEquals(recap.previousExpenseMinor, 9_000L)
+    assertEquals((recap.summary.transactions, recap.largestExpense), (6, Some(transactions(2).id)))
+    assertEquals(recap.topCategories.head.name, "Rent")
   }
 
 }

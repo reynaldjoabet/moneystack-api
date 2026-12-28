@@ -8,18 +8,18 @@ import moneystack.model.text.Title
 
 class EngineSuite extends munit.FunSuite {
 
-  private val usd   = CurrencyCode.USD
-  private val eur   = CurrencyCode.EUR
-  private val acct  = InvestmentAccountId.assume(UUID.randomUUID())
-  private val other = InvestmentAccountId.assume(UUID.randomUUID())
+  private val usd       = CurrencyCode.USD
+  private val eur       = CurrencyCode.EUR
+  private val accountId = InvestmentAccountId.assume(UUID.randomUUID())
+  private val other     = InvestmentAccountId.assume(UUID.randomUUID())
 
-  private def asset(sym: String, ccy: CurrencyCode) =
+  private def asset(symbol: String, currency: CurrencyCode) =
     Asset(
       AssetId.assume(UUID.randomUUID()),
-      Symbol.assume(sym),
-      Title.assume(sym),
+      Symbol.assume(symbol),
+      Title.assume(symbol),
       AssetKind.Equity,
-      ccy,
+      currency,
       Instant.EPOCH,
       shared = true
     )
@@ -27,35 +27,35 @@ class EngineSuite extends munit.FunSuite {
   private val aapl = asset("AAPL", usd)
   private val sap  = asset("SAP.DE", eur)
 
-  private def ctx(fx: List[FxRate] = Nil, quotes: List[Quote] = Nil) =
+  private def context(fx: List[FxRate] = Nil, quotes: List[Quote] = Nil) =
     Engine.Context(List(aapl, sap).map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(fx), usd)
 
   private var seq = 0L
 
-  private def act(
+  private def activity(
       kind: ActivityType,
       day: Int,
       asset: Option[Asset] = None,
-      qty: String | Null = null,
+      quantity: String | Null = null,
       price: String | Null = null,
       amount: String | Null = null,
       fee: String = "0",
-      ccy: CurrencyCode = usd,
+      currency: CurrencyCode = usd,
       external: Boolean = false,
       counter: Option[InvestmentAccountId] = None
   ): Activity = {
     seq += 1
     Activity(
       ActivityId.assume(UUID.randomUUID()),
-      acct,
+      accountId,
       asset.map(_.id),
       kind,
       LocalDate.of(2026, 1, day),
-      Option(qty).map(BigDecimal(_)),
+      Option(quantity).map(BigDecimal(_)),
       Option(price).map(BigDecimal(_)),
       Option(amount).map(BigDecimal(_)),
       BigDecimal(fee),
-      asset.fold(ccy)(_.currency),
+      asset.fold(currency)(_.currency),
       external,
       counter,
       None,
@@ -64,15 +64,15 @@ class EngineSuite extends munit.FunSuite {
     )
   }
 
-  private def replay(as: Activity*)(using c: Engine.Context = ctx()) =
-    Engine.replay(acct, as.toList, c)
+  private def replay(activities: Activity*)(using context: Engine.Context = context()) =
+    Engine.replay(accountId, activities.toList, context)
 
   test("buys include fees in cost; sells are FIFO with fees netted from proceeds") {
     val book = replay(
-      act(ActivityType.Deposit, 1, amount = "10000"),
-      act(ActivityType.Buy, 2, Some(aapl), "10", "100", fee = "5"),
-      act(ActivityType.Buy, 3, Some(aapl), "10", "120"),
-      act(ActivityType.Sell, 4, Some(aapl), "15", "150", fee = "3")
+      activity(ActivityType.Deposit, 1, amount = "10000"),
+      activity(ActivityType.Buy, 2, Some(aapl), "10", "100", fee = "5"),
+      activity(ActivityType.Buy, 3, Some(aapl), "10", "120"),
+      activity(ActivityType.Sell, 4, Some(aapl), "15", "150", fee = "3")
     ).toOption.get
 
     val pos = book.positions(aapl.id)
@@ -86,13 +86,13 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("overselling is rejected with the symbol and the held quantity") {
-    val res = replay(
-      act(ActivityType.Buy, 2, Some(aapl), "3", "100"),
-      act(ActivityType.Sell, 3, Some(aapl), "4", "100")
+    val result = replay(
+      activity(ActivityType.Buy, 2, Some(aapl), "3", "100"),
+      activity(ActivityType.Sell, 3, Some(aapl), "4", "100")
     )
-    res match {
-      case Left(PortfolioError.InsufficientQuantity(sym, held, req, _)) =>
-        assertEquals(sym: String, "AAPL"); assertEquals(held, BigDecimal(3));
+    result match {
+      case Left(PortfolioError.InsufficientQuantity(symbol, held, req, _)) =>
+        assertEquals(symbol: String, "AAPL"); assertEquals(held, BigDecimal(3));
         assertEquals(req, BigDecimal(4))
       case other => fail(s"unexpected $other")
     }
@@ -100,8 +100,8 @@ class EngineSuite extends munit.FunSuite {
 
   test("splits multiply quantity and keep cost") {
     val book = replay(
-      act(ActivityType.Buy, 2, Some(aapl), "10", "100"),
-      act(ActivityType.Split, 3, Some(aapl), amount = "4")
+      activity(ActivityType.Buy, 2, Some(aapl), "10", "100"),
+      activity(ActivityType.Split, 3, Some(aapl), amount = "4")
     ).toOption.get
     assertEquals(book.positions(aapl.id).quantity, BigDecimal(40))
     assertEquals(book.positions(aapl.id).cost, BigDecimal(1000))
@@ -109,38 +109,38 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("foreign lots carry base cost at the acquisition-date rate") {
-    given Engine.Context = ctx(fx =
+    given Engine.Context = context(fx =
       List(
         FxRate(eur, usd, LocalDate.of(2026, 1, 1), BigDecimal("1.10")),
         FxRate(eur, usd, LocalDate.of(2026, 1, 10), BigDecimal("1.20"))
       )
     )
     val book = replay(
-      act(ActivityType.Buy, 5, Some(sap), "10", "100"),
-      act(ActivityType.Sell, 15, Some(sap), "10", "100")
+      activity(ActivityType.Buy, 5, Some(sap), "10", "100"),
+      activity(ActivityType.Sell, 15, Some(sap), "10", "100")
     ).toOption.get
-    val d = book.disposals.head
-    assertEquals(d.costBase, BigDecimal(1100))
-    assertEquals(d.proceedsBase, BigDecimal(1200))
-    assertEquals(d.realized, BigDecimal(0))
-    assertEquals(d.realizedBase, BigDecimal(100)) // a pure currency gain
+    val disposal = book.disposals.head
+    assertEquals(disposal.costBase, BigDecimal(1100))
+    assertEquals(disposal.proceedsBase, BigDecimal(1200))
+    assertEquals(disposal.realized, BigDecimal(0))
+    assertEquals(disposal.realizedBase, BigDecimal(100)) // a pure currency gain
   }
 
   test("a missing FX rate is an error, not a silent zero") {
     assertEquals(
-      replay(act(ActivityType.Buy, 2, Some(sap), "1", "100")),
+      replay(activity(ActivityType.Buy, 2, Some(sap), "1", "100")),
       Left(PortfolioError.MissingFxRate(eur, usd))
     )
   }
 
   test("income, fees and taxes move cash; only dividends and interest are income") {
     val book = replay(
-      act(ActivityType.Deposit, 1, amount = "1000"),
-      act(ActivityType.Dividend, 2, Some(aapl), amount = "30"),
-      act(ActivityType.Interest, 3, amount = "5"),
-      act(ActivityType.Fee, 4, amount = "2"),
-      act(ActivityType.Tax, 5, amount = "4"),
-      act(ActivityType.Credit, 6, amount = "10")
+      activity(ActivityType.Deposit, 1, amount = "1000"),
+      activity(ActivityType.Dividend, 2, Some(aapl), amount = "30"),
+      activity(ActivityType.Interest, 3, amount = "5"),
+      activity(ActivityType.Fee, 4, amount = "2"),
+      activity(ActivityType.Tax, 5, amount = "4"),
+      activity(ActivityType.Credit, 6, amount = "10")
     ).toOption.get
     assertEquals(book.cash(usd), BigDecimal(1000 + 30 + 5 - 2 - 4 + 10))
     assertEquals(book.income.map(_.amount).sum, BigDecimal(35))
@@ -149,9 +149,9 @@ class EngineSuite extends munit.FunSuite {
 
   test("transfers to a known account are internal; external ones are contributions") {
     val book = replay(
-      act(ActivityType.TransferIn, 1, amount = "500", counter = Some(other)),
-      act(ActivityType.TransferIn, 2, amount = "300", external = true),
-      act(ActivityType.TransferIn, 3, Some(aapl), "2", "100", counter = Some(other))
+      activity(ActivityType.TransferIn, 1, amount = "500", counter = Some(other)),
+      activity(ActivityType.TransferIn, 2, amount = "300", external = true),
+      activity(ActivityType.TransferIn, 3, Some(aapl), "2", "100", counter = Some(other))
     ).toOption.get
     assertEquals(book.netContribution, BigDecimal(300))
     assertEquals(book.flows.size, 3)
@@ -161,17 +161,17 @@ class EngineSuite extends munit.FunSuite {
 
   test("negative adjustments dispose at zero proceeds, booking the cost as a loss") {
     val book = replay(
-      act(ActivityType.Buy, 2, Some(aapl), "5", "10"),
-      act(ActivityType.Adjustment, 3, Some(aapl), "-5")
+      activity(ActivityType.Buy, 2, Some(aapl), "5", "10"),
+      activity(ActivityType.Adjustment, 3, Some(aapl), "-5")
     ).toOption.get
     assertEquals(book.positions(aapl.id).quantity, BigDecimal(0))
     assertEquals(book.disposals.map(_.realized).sum, BigDecimal(-50))
   }
 
   test("validation names what is missing") {
-    assert(replay(act(ActivityType.Buy, 2, None, "1", "1")).isLeft)
-    assert(replay(act(ActivityType.Deposit, 2)).isLeft)
-    val wrongCcy = act(ActivityType.Buy, 2, Some(aapl), "1", "1").copy(currency = eur)
+    assert(replay(activity(ActivityType.Buy, 2, None, "1", "1")).isLeft)
+    assert(replay(activity(ActivityType.Deposit, 2)).isLeft)
+    val wrongCcy = activity(ActivityType.Buy, 2, Some(aapl), "1", "1").copy(currency = eur)
     assertEquals(
       Engine.validate(wrongCcy, Map(aapl.id -> aapl)),
       Left(PortfolioError.CurrencyMismatch(usd, eur))
@@ -179,14 +179,14 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("an open position is split at most a hundred times, and a new one starts again") {
-    val bought = act(ActivityType.Buy, 1, Some(aapl), qty = "10", price = "1")
-    val split  = act(ActivityType.Split, 2, Some(aapl), amount = "1")
-    val sold   = act(ActivityType.Sell, 3, Some(aapl), qty = "10", price = "1")
-    val again  = act(ActivityType.Buy, 4, Some(aapl), qty = "10", price = "1")
-    val later  = act(ActivityType.Split, 5, Some(aapl), amount = "1")
+    val bought = activity(ActivityType.Buy, 1, Some(aapl), quantity = "10", price = "1")
+    val split  = activity(ActivityType.Split, 2, Some(aapl), amount = "1")
+    val sold   = activity(ActivityType.Sell, 3, Some(aapl), quantity = "10", price = "1")
+    val again  = activity(ActivityType.Buy, 4, Some(aapl), quantity = "10", price = "1")
+    val later  = activity(ActivityType.Split, 5, Some(aapl), amount = "1")
 
     def replayed(activities: List[Activity]) =
-      Engine.replay(acct, activities, ctx())
+      Engine.replay(accountId, activities, context())
 
     assert(replayed(bought :: List.fill(100)(split)).isRight)
     assertEquals(

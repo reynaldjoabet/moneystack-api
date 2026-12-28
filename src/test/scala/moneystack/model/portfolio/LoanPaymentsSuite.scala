@@ -13,7 +13,7 @@ import resourceserver.model.jose.Subject
   */
 class LoanPaymentsSuite extends munit.FunSuite {
 
-  private def d(m: Int, day: Int) = LocalDate.of(2026, m, day)
+  private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
 
   private val loan = Liability(
     LiabilityId.assume(UUID.randomUUID()),
@@ -24,7 +24,7 @@ class LoanPaymentsSuite extends munit.FunSuite {
     BigDecimal(12_000),
     BigDecimal("0.12"),
     12,
-    d(1, 1),
+    date(1, 1),
     BigDecimal(0),
     None,
     active = true,
@@ -68,31 +68,40 @@ class LoanPaymentsSuite extends munit.FunSuite {
   }
 
   test("recorded payments lower the balance by their principal only, instead of the schedule") {
-    val ps = List(payment(d(2, 1), 500, 120), payment(d(3, 1), 700, 115))
+    val payments = List(payment(date(2, 1), 500, 120), payment(date(3, 1), 700, 115))
     assertEquals(
-      List(d(1, 15), d(2, 1), d(2, 28), d(3, 1), d(12, 1))
-        .map(Amortization.balanceOn(loan, Nil, _, ps)),
+      List(date(1, 15), date(2, 1), date(2, 28), date(3, 1), date(12, 1))
+        .map(Amortization.balanceOn(loan, Nil, _, payments)),
       List("12000.00", "11500.00", "11500.00", "10800.00", "10800.00").map(BigDecimal(_))
     )
   }
 
   test("a statement resets the balance; payments up to its day are already in it") {
-    val ps        = List(payment(d(2, 1), 500), payment(d(6, 1), 900))
-    val statement = List(LiabilityStatement(loan.id, d(3, 1), BigDecimal(8_000)))
-    assertEquals(Amortization.balanceOn(loan, statement, d(2, 15), ps), BigDecimal("11500.00"))
-    assertEquals(Amortization.balanceOn(loan, statement, d(5, 1), ps), BigDecimal("8000.00"))
-    assertEquals(Amortization.balanceOn(loan, statement, d(6, 1), ps), BigDecimal("7100.00"))
-  }
-
-  test("a payment is made against what was owed before it, not the projection for that day") {
-    val statement = List(LiabilityStatement(loan.id, d(3, 1), BigDecimal(8_000)))
-    assertEquals(Amortization.owedBefore(loan, Nil, d(2, 1), Nil), BigDecimal("12000.00"))
+    val payments  = List(payment(date(2, 1), 500), payment(date(6, 1), 900))
+    val statement = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
     assertEquals(
-      Amortization.owedBefore(loan, Nil, d(3, 1), List(payment(d(2, 1), 500))),
+      Amortization.balanceOn(loan, statement, date(2, 15), payments),
       BigDecimal("11500.00")
     )
     assertEquals(
-      Amortization.owedBefore(loan, statement, d(4, 1), List(payment(d(2, 1), 500))),
+      Amortization.balanceOn(loan, statement, date(5, 1), payments),
+      BigDecimal("8000.00")
+    )
+    assertEquals(
+      Amortization.balanceOn(loan, statement, date(6, 1), payments),
+      BigDecimal("7100.00")
+    )
+  }
+
+  test("a payment is made against what was owed before it, not the projection for that day") {
+    val statement = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
+    assertEquals(Amortization.owedBefore(loan, Nil, date(2, 1), Nil), BigDecimal("12000.00"))
+    assertEquals(
+      Amortization.owedBefore(loan, Nil, date(3, 1), List(payment(date(2, 1), 500))),
+      BigDecimal("11500.00")
+    )
+    assertEquals(
+      Amortization.owedBefore(loan, statement, date(4, 1), List(payment(date(2, 1), 500))),
       BigDecimal("8000.00")
     )
   }
@@ -130,7 +139,7 @@ class LoanPaymentsSuite extends munit.FunSuite {
   }
 
   test("a watched asset shows its latest price and the change since the quote before") {
-    val a = Asset(
+    val asset = Asset(
       AssetId.assume(UUID.randomUUID()),
       Symbol("ACME"),
       Title("Acme"),
@@ -139,13 +148,13 @@ class LoanPaymentsSuite extends munit.FunSuite {
       Instant.EPOCH,
       shared = true
     )
-    def q(day: Int, c: Int) = Quote(a.id, d(1, day), BigDecimal(c))
-    val w                   = PortfolioApi.watched(a, Instant.EPOCH, List(q(2, 100), q(5, 110)))
+    def quote(day: Int, price: Int) = Quote(asset.id, date(1, day), BigDecimal(price))
+    val watched                     = PortfolioApi.watched(asset, Instant.EPOCH, List(quote(2, 100), quote(5, 110)))
     assertEquals(
-      (w.price, w.priceDate, w.changePct),
-      (Some(BigDecimal(110)), Some(d(1, 5)), Some(BigDecimal("10.00")))
+      (watched.price, watched.priceDate, watched.changePct),
+      (Some(BigDecimal(110)), Some(date(1, 5)), Some(BigDecimal("10.00")))
     )
-    assertEquals(PortfolioApi.watched(a, Instant.EPOCH, Nil).price, None)
+    assertEquals(PortfolioApi.watched(asset, Instant.EPOCH, Nil).price, None)
   }
 
 }

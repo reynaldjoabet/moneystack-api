@@ -24,11 +24,11 @@ class TradeReportsSuite extends munit.FunSuite {
       Instant.EPOCH
     )
 
-  private def open(c: Contact, number: String, due: LocalDate, total: Long, paid: Long) =
+  private def open(contact: Contact, number: String, due: LocalDate, total: Long, paid: Long) =
     OpenItem(
       DocumentId.assume(UUID.randomUUID()),
       number,
-      c.id,
+      contact.id,
       due.minusDays(30),
       due,
       usd,
@@ -51,16 +51,22 @@ class TradeReportsSuite extends munit.FunSuite {
     )
     val report = TradeReports.aging(DocumentKind.Invoice, asOf, usd, List(zed, acme), items)
 
-    def v(a: AmountMinor): Long = a.value
+    def minor(amount: AmountMinor): Long = amount.value
     assertEquals(report.rows.map(_.name: String), List("Acme", "Zed"))
-    val t = report.totals
+    val totals = report.totals
     assertEquals(
-      List(t.currentMinor, t.days1To30Minor, t.days31To60Minor, t.days61To90Minor, t.over90Minor)
-        .map(v),
+      List(
+        totals.currentMinor,
+        totals.days1To30Minor,
+        totals.days31To60Minor,
+        totals.days61To90Minor,
+        totals.over90Minor
+      )
+        .map(minor),
       List(1_000L, 1_500L, 3_000L, 4_000L, 5_000L)
     )
-    assertEquals(v(t.totalMinor), 14_500L)
-    assertEquals(v(report.rows.head.buckets.totalMinor), 5_500L)
+    assertEquals(minor(totals.totalMinor), 14_500L)
+    assertEquals(minor(report.rows.head.buckets.totalMinor), 5_500L)
     assertEquals(report.documents.map(_.number).head, "INV-5")
     assert(!report.documents.exists(_.number == "INV-6"))
   }

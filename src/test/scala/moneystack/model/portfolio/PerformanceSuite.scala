@@ -17,17 +17,17 @@ class PerformanceSuite extends munit.FunSuite {
       BigDecimal(flow)
     )
 
-  private def close(a: BigDecimal, b: Double, tol: Double = 1e-4) =
-    assert(math.abs(a.toDouble - b) < tol, s"$a vs $b")
+  private def close(a: BigDecimal, b: Double, tolerance: Double = 1e-4) =
+    assert(math.abs(a.toDouble - b) < tolerance, s"$a vs $b")
 
   test("time-weighted return ignores contributions") {
     // +10%, then a 100 deposit, then +10% on the new base
-    val series = List(day(0, 100), day(1, 110), day(2, 210, flow = 100), day(3, 231))
-    val r      = Performance.measure(series).get
-    close(r.twr, 0.21)
-    assertEquals(r.netFlows, BigDecimal(100))
-    assertEquals(r.gain, BigDecimal(31))
-    assertEquals(r.twrAnnualized, None) // under 30 days
+    val series   = List(day(0, 100), day(1, 110), day(2, 210, flow = 100), day(3, 231))
+    val measured = Performance.measure(series).get
+    close(measured.twr, 0.21)
+    assertEquals(measured.netFlows, BigDecimal(100))
+    assertEquals(measured.gain, BigDecimal(31))
+    assertEquals(measured.twrAnnualized, None) // under 30 days
   }
 
   test("a deposit into an empty account is not a return") {
@@ -36,9 +36,9 @@ class PerformanceSuite extends munit.FunSuite {
   }
 
   test("xirr of a 10% year") {
-    val r =
+    val measured =
       Performance.xirr(List(d0 -> BigDecimal(-1000), d0.plusDays(365) -> BigDecimal(1100))).get
-    close(r, 0.10, 2e-3)
+    close(measured, 0.10, 2e-3)
     assertEquals(Performance.xirr(List(d0 -> BigDecimal(5))), None)
   }
 
@@ -49,8 +49,11 @@ class PerformanceSuite extends munit.FunSuite {
       else if (i == 30) day(i, 1130, flow = 1000)
       else day(i, 1130 - (i - 30) * 5)
     }
-    val r = Performance.measure(series).get
-    assert(r.mwr.get < r.twrAnnualized.get, s"mwr ${r.mwr} twr ${r.twrAnnualized}")
+    val measured = Performance.measure(series).get
+    assert(
+      measured.mwr.get < measured.twrAnnualized.get,
+      s"mwr ${measured.mwr} twr ${measured.twrAnnualized}"
+    )
   }
 
   test("max drawdown and annualisation") {
@@ -73,10 +76,10 @@ class PerformanceSuite extends munit.FunSuite {
     val series = day(0, 1) :: (1 to 32).toList.map(i =>
       if (i > 8) day(i, 1) else if (i % 2 == 1) day(i, high) else day(i, 1, flow = 1 - high)
     )
-    val r = Performance.measure(series).get
-    assertEquals(r.twr, BigDecimal(high).pow(4) - 1)
-    assertEquals(r.twrAnnualized, None)
-    assert(r.volatility.isDefined)
+    val measured = Performance.measure(series).get
+    assertEquals(measured.twr, BigDecimal(high).pow(4) - 1)
+    assertEquals(measured.twrAnnualized, None)
+    assert(measured.volatility.isDefined)
     assertEquals(Performance.annualize(BigDecimal("1e30"), 30), None)
     assert(Performance.annualize(BigDecimal("1e30"), 3650).isDefined)
     assertEquals(Performance.annualize(BigDecimal("1e400"), 3650), None)

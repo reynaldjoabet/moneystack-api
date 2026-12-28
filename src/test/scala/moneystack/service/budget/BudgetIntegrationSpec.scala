@@ -23,9 +23,9 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
 
   given CanEqual[LocalDate, LocalDate] = CanEqual.derived
 
-  private val usd                 = CurrencyCode.USD
-  private def d(m: Int, day: Int) = LocalDate.of(2026, m, day)
-  private def newUser             = Subject.assume(UUID.randomUUID().toString)
+  private val usd                        = CurrencyCode.USD
+  private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
+  private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
   private val module = ZIO.service[TestServices.Budget]
 
@@ -34,9 +34,9 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       _.money.createWallet(owner, NewWallet(name, WalletKind.Checking, usd, Some(opening)))
     )
 
-  private def expense(w: Wallet, amount: Long, date: LocalDate, title: Title) =
+  private def expense(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
     NewTransaction(
-      w.id,
+      wallet.id,
       TxKind.Expense,
       amount,
       date,
@@ -53,10 +53,10 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       None
     )
 
-  private def all = Filter(None, None, None, d(1, 1), d(12, 31), 100)
+  private def all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
 
-  private def income(w: Wallet, amount: Long, date: LocalDate, title: Title) =
-    expense(w, amount, date, title).copy(kind = TxKind.Income)
+  private def income(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
+    expense(wallet, amount, date, title).copy(kind = TxKind.Income)
 
   private def csv(rows: String*) = ("date,description,amount" +: rows).mkString("", "\n", "\n")
 
@@ -67,112 +67,126 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     test("a new wallet comes with the default categories") {
       val me = newUser
       for {
-        _    <- wallet(me, Title("Main"))
-        m    <- module
-        cats <- m.money.categories(me)
-      } yield assertTrue(cats.nonEmpty, cats.forall(_.ownerId == me))
+        _          <- wallet(me, Title("Main"))
+        services   <- module
+        categories <- services.money.categories(me)
+      } yield assertTrue(categories.nonEmpty, categories.forall(_.ownerId == me))
     },
     test("refused: writing to a wallet shared read-only") {
       val (alice, bob) = (newUser, newUser)
       for {
-        m    <- module
-        w    <- wallet(alice, Title("Joint"))
-        _    <- m.money.shareWallet(alice, w.id, bob)
-        _    <- m.money.acceptInvitation(bob, w.id)
-        seen <- m.money.wallets(bob)
-        err  <- m.money.addTransaction(bob, expense(w, 100, d(1, 2), Title("sneaky"))).flip
+        services <- module
+        joint    <- wallet(alice, Title("Joint"))
+        _        <- services.money.shareWallet(alice, joint.id, bob)
+        _        <- services.money.acceptInvitation(bob, joint.id)
+        seen     <- services.money.wallets(bob)
+        err      <-
+          services.money.addTransaction(bob, expense(joint, 100, date(1, 2), Title("sneaky"))).flip
       } yield assertTrue(
-        seen.exists(v => v.wallet.id == w.id && v.shared),
-        err == BudgetError.WalletNotFound(w.id)
+        seen.exists(v => v.wallet.id == joint.id && v.shared),
+        err == BudgetError.WalletNotFound(joint.id)
       )
     },
     test("refused: another user's transaction can't be changed or deleted") {
       val (alice, bob) = (newUser, newUser)
       for {
-        m   <- module
-        w   <- wallet(alice, Title("Main"))
-        t   <- m.money.addTransaction(alice, expense(w, 500, d(2, 1), Title("Lunch")))
-        upd <- m.money.updateTransaction(bob, t.id, expense(w, 1, d(2, 1), Title("Lunch"))).flip
-        del <- m.money.deleteTransaction(bob, t.id).flip
+        services    <- module
+        mainWallet  <- wallet(alice, Title("Main"))
+        transaction <-
+          services.money.addTransaction(alice, expense(mainWallet, 500, date(2, 1), Title("Lunch")))
+        refused <-
+          services.money
+            .updateTransaction(
+              bob,
+              transaction.id,
+              expense(mainWallet, 1, date(2, 1), Title("Lunch"))
+            )
+            .flip
+        del <- services.money.deleteTransaction(bob, transaction.id).flip
       } yield assertTrue(
-        upd == BudgetError.TransactionNotFound(t.id),
-        del == BudgetError.TransactionNotFound(t.id)
+        refused == BudgetError.TransactionNotFound(transaction.id),
+        del == BudgetError.TransactionNotFound(transaction.id)
       )
     },
     test("balances follow transactions and transfers") {
       val me = newUser
       for {
-        m <- module
-        a <- wallet(me, Title("Checking"), opening = 100_000)
-        b <- wallet(me, Title("Savings"))
-        _ <- m.money.addTransaction(me, expense(a, 2_500, d(3, 1), Title("Groceries")))
+        services <- module
+        checking <- wallet(me, Title("Checking"), opening = 100_000)
+        savings  <- wallet(me, Title("Savings"))
+        _        <- services.money.addTransaction(
+               me,
+               expense(checking, 2_500, date(3, 1), Title("Groceries"))
+             )
         _ <-
-          m.money.addTransaction(
+          services.money.addTransaction(
             me,
-            expense(a, 10_000, d(3, 2), Title("To savings"))
-              .copy(kind = TxKind.Transfer, toWalletId = Some(b.id))
+            expense(checking, 10_000, date(3, 2), Title("To savings"))
+              .copy(kind = TxKind.Transfer, toWalletId = Some(savings.id))
           )
-        balance <- m.insights.balances(me, d(3, 31), usd)
+        balance <- services.insights.balances(me, date(3, 31), usd)
       } yield assertTrue(
-        balance.wallets.find(_.walletId == a.id).map(_.balanceMinor).contains(87_500L),
-        balance.wallets.find(_.walletId == b.id).map(_.balanceMinor).contains(10_000L),
+        balance.wallets.find(_.walletId == checking.id).map(_.balanceMinor).contains(87_500L),
+        balance.wallets.find(_.walletId == savings.id).map(_.balanceMinor).contains(10_000L),
         balance.netWorthMinor == 97_500L
       )
     },
     test("a deleted transaction can be restored once") {
       val me = newUser
       for {
-        m      <- module
-        w      <- wallet(me, Title("Main"))
-        t      <- m.money.addTransaction(me, expense(w, 700, d(4, 1), Title("Book")))
-        _      <- m.money.deleteTransaction(me, t.id)
-        trash  <- m.money.trash(me)
-        back   <- m.money.restoreTransaction(me, t.id)
-        again  <- m.money.restoreTransaction(me, t.id).flip
-        listed <- m.money.transactions(
+        services    <- module
+        mainWallet  <- wallet(me, Title("Main"))
+        transaction <-
+          services.money.addTransaction(me, expense(mainWallet, 700, date(4, 1), Title("Book")))
+        _      <- services.money.deleteTransaction(me, transaction.id)
+        trash  <- services.money.trash(me)
+        back   <- services.money.restoreTransaction(me, transaction.id)
+        again  <- services.money.restoreTransaction(me, transaction.id).flip
+        listed <- services.money.transactions(
                     me,
                     moneystack.service.budget.MoneyService
-                      .Filter(None, None, None, d(1, 1), d(12, 31), 100)
+                      .Filter(None, None, None, date(1, 1), date(12, 31), 100)
                   )
       } yield assertTrue(
-        trash.map(_.transaction.id) == List(t.id),
-        back.id == t.id,
-        again == BudgetError.TransactionNotFound(t.id),
-        listed.map(_.id) == List(t.id)
+        trash.map(_.transaction.id) == List(transaction.id),
+        back.id == transaction.id,
+        again == BudgetError.TransactionNotFound(transaction.id),
+        listed.map(_.id) == List(transaction.id)
       )
     },
     test("refused: recording one schedule occurrence twice, from many requests at once") {
       val me = newUser
       for {
-        m <- module
-        w <- wallet(me, Title("Main"))
-        s <- m.plans.createSchedule(
-               me,
-               NewSchedule(
-                 ScheduleKind.Bill,
-                 Title("Rent"),
-                 w.id,
-                 TxKind.Expense,
-                 120_000,
-                 None,
-                 None,
-                 None,
-                 Frequency.Monthly,
-                 None,
-                 d(1, 1),
-                 None,
-                 None,
-                 None,
-                 None
-               )
-             )
-        results <- ZIO.foreachPar(1 to 8)(_ => m.plans.pay(me, s.id, None, None).either)
-        txs     <- m.money.transactions(
-                 me,
-                 moneystack.service.budget.MoneyService
-                   .Filter(None, None, None, d(1, 1), d(12, 31), 100)
-               )
-        paid = txs.filter(_.scheduleId.contains(s.id)).flatMap(_.dueDate)
+        services   <- module
+        mainWallet <- wallet(me, Title("Main"))
+        schedule   <- services.plans.createSchedule(
+                      me,
+                      NewSchedule(
+                        ScheduleKind.Bill,
+                        Title("Rent"),
+                        mainWallet.id,
+                        TxKind.Expense,
+                        120_000,
+                        None,
+                        None,
+                        None,
+                        Frequency.Monthly,
+                        None,
+                        date(1, 1),
+                        None,
+                        None,
+                        None,
+                        None
+                      )
+                    )
+        results <-
+          ZIO.foreachPar(1 to 8)(_ => services.plans.pay(me, schedule.id, None, None).either)
+        transactions <- services.money.transactions(
+                          me,
+                          moneystack.service.budget.MoneyService
+                            .Filter(None, None, None, date(1, 1), date(12, 31), 100)
+                        )
+        paid = transactions.filter(_.scheduleId.contains(schedule.id)).flatMap(_.dueDate)
         // A request that reads the schedule after another one paid pays the next month, as it should; what must
         // not happen is one month recorded twice, or a success that recorded nothing.
       } yield assertTrue(
@@ -180,7 +194,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         paid.distinct == paid,
         results.count(_.isRight) == paid.size,
         results.collect { case Left(e) => e }.forall {
-          case BudgetError.AlreadyRecorded(id, _) => id == s.id
+          case BudgetError.AlreadyRecorded(id, _) => id == schedule.id
           case _                                  => false
         }
       )
@@ -189,15 +203,15 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       val me  = newUser
       val csv = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
       for {
-        m      <- module
-        w      <- wallet(me, Title("Main"))
-        first  <- m.money.importCsv(me, w.id, csv, dryRun = false)
-        second <- m.money.importCsv(me, w.id, csv, dryRun = false)
-        undone <- m.money.undoImport(me, first.importId.get)
-        left   <- m.money.transactions(
+        services   <- module
+        mainWallet <- wallet(me, Title("Main"))
+        first      <- services.money.importCsv(me, mainWallet.id, csv, dryRun = false)
+        second     <- services.money.importCsv(me, mainWallet.id, csv, dryRun = false)
+        undone     <- services.money.undoImport(me, first.importId.get)
+        left       <- services.money.transactions(
                   me,
                   moneystack.service.budget.MoneyService
-                    .Filter(None, None, None, d(1, 1), d(12, 31), 100)
+                    .Filter(None, None, None, date(1, 1), date(12, 31), 100)
                 )
       } yield assertTrue(
         first.imported == 2,
@@ -210,16 +224,16 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     test("refused: undoing another user's import") {
       val (alice, bob) = (newUser, newUser)
       for {
-        m   <- module
-        w   <- wallet(alice, Title("Main"))
-        imp <- m.money.importCsv(
-                 alice,
-                 w.id,
-                 "date,description,amount\n2026-08-01,Coffee,-3.50\n",
-                 dryRun = false
-               )
-        err <- m.money.undoImport(bob, imp.importId.get).flip
-      } yield assertTrue(err == BudgetError.ImportNotFound(imp.importId.get))
+        services   <- module
+        mainWallet <- wallet(alice, Title("Main"))
+        imported   <- services.money.importCsv(
+                      alice,
+                      mainWallet.id,
+                      "date,description,amount\n2026-08-01,Coffee,-3.50\n",
+                      dryRun = false
+                    )
+        err <- services.money.undoImport(bob, imported.importId.get).flip
+      } yield assertTrue(err == BudgetError.ImportNotFound(imported.importId.get))
     },
     test(
       "imports wait for review, and two sides linked by many requests at once become one transfer"
@@ -228,26 +242,26 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       val outCsv      = csv("2026-03-01,To savings,-50.00", "2026-03-02,Coffee,-3.50")
       val inCsv       = csv("2026-03-02,From checking,50.00")
       for {
-        m      <- module
-        a      <- wallet(me, Title("Checking"), opening = 10_000)
-        b      <- wallet(me, Title("Savings"))
-        _      <- m.money.importCsv(me, a.id, outCsv, dryRun = false)
-        _      <- m.money.importCsv(me, b.id, inCsv, dryRun = false)
-        review <- m.money.review(me, 10)
-        hidden <- m.money.review(other, 10)
-        found  <- m.money.transferSuggestions(me, Period(d(1, 1), d(12, 31)), 0, 10)
-        pair    = TransferPair(found.head.expense.id, found.head.income.id)
-        theirs <- m.money.linkTransfers(other, List(pair))
-        links  <- ZIO.foreachPar(1 to 8)(_ => m.money.linkTransfers(me, List(pair)))
-        again  <- m.money.importCsv(me, a.id, outCsv, dryRun = false)
-        again2 <- m.money.importCsv(me, b.id, inCsv, dryRun = false)
-        txs    <- m.money.transactions(me, all)
-        bal    <- m.insights.balances(me, d(12, 31), usd)
-        coffee  = txs.find(_.title == "Coffee").get
-        stolen <- m.money.markReviewed(other, List(coffee.id)).either
-        done   <- m.money.markReviewed(me, List(coffee.id))
-        twice  <- m.money.markReviewed(me, List(coffee.id))
-        left   <- m.money.review(me, 10)
+        services     <- module
+        checking     <- wallet(me, Title("Checking"), opening = 10_000)
+        savings      <- wallet(me, Title("Savings"))
+        _            <- services.money.importCsv(me, checking.id, outCsv, dryRun = false)
+        _            <- services.money.importCsv(me, savings.id, inCsv, dryRun = false)
+        review       <- services.money.review(me, 10)
+        hidden       <- services.money.review(other, 10)
+        found        <- services.money.transferSuggestions(me, Period(date(1, 1), date(12, 31)), 0, 10)
+        pair          = TransferPair(found.head.expense.id, found.head.income.id)
+        theirs       <- services.money.linkTransfers(other, List(pair))
+        links        <- ZIO.foreachPar(1 to 8)(_ => services.money.linkTransfers(me, List(pair)))
+        again        <- services.money.importCsv(me, checking.id, outCsv, dryRun = false)
+        again2       <- services.money.importCsv(me, savings.id, inCsv, dryRun = false)
+        transactions <- services.money.transactions(me, all)
+        balance      <- services.insights.balances(me, date(12, 31), usd)
+        coffee        = transactions.find(_.title == "Coffee").get
+        stolen       <- services.money.markReviewed(other, List(coffee.id)).either
+        done         <- services.money.markReviewed(me, List(coffee.id))
+        twice        <- services.money.markReviewed(me, List(coffee.id))
+        left         <- services.money.review(me, 10)
       } yield assertTrue(
         (review.waiting, review.items.count(_.transfer.isDefined)) == (3, 2),
         (hidden.waiting, hidden.items.size) == (0, 0),
@@ -255,10 +269,10 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         theirs.linked == 0,
         links.map(_.linked).sum == 1,
         (again.imported, again2.imported) == (0, 0),
-        txs.size == 2,
-        bal.wallets.map(w => w.walletId -> w.balanceMinor).toMap == Map(
-          a.id -> 4_650L,
-          b.id -> 5_000L
+        transactions.size == 2,
+        balance.wallets.map(w => w.walletId -> w.balanceMinor).toMap == Map(
+          checking.id -> 4_650L,
+          savings.id  -> 5_000L
         ),
         stolen.forall(_ == 0),
         (done, twice, left.waiting) == (1, 0, 0)
@@ -266,22 +280,22 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     },
     test("a rejected pair isn't suggested until it is restored, and only its owner can say so") {
       val (me, other) = (newUser, newUser)
-      val year        = Period(d(1, 1), d(12, 31))
+      val year        = Period(date(1, 1), date(12, 31))
       for {
-        m        <- module
-        a        <- wallet(me, Title("Checking"))
-        b        <- wallet(me, Title("Savings"))
-        out      <- m.money.addTransaction(me, expense(a, 900, d(3, 1), Title("Out")))
-        in       <- m.money.addTransaction(me, income(b, 900, d(3, 1), Title("In")))
+        services <- module
+        checking <- wallet(me, Title("Checking"))
+        savings  <- wallet(me, Title("Savings"))
+        out      <- services.money.addTransaction(me, expense(checking, 900, date(3, 1), Title("Out")))
+        in       <- services.money.addTransaction(me, income(savings, 900, date(3, 1), Title("In")))
         pair      = TransferPair(out.id, in.id)
-        foreign  <- m.money.rejectTransfers(other, List(pair))
-        first    <- m.money.rejectTransfers(me, List(pair))
-        second   <- m.money.rejectTransfers(me, List(pair))
-        none     <- m.money.transferSuggestions(me, year, 0, 10)
-        listed   <- m.money.rejectedTransfers(me)
-        restored <- m.money.restoreRejected(other, pair).either
-        _        <- m.money.restoreRejected(me, pair)
-        one      <- m.money.transferSuggestions(me, year, 0, 10)
+        foreign  <- services.money.rejectTransfers(other, List(pair))
+        first    <- services.money.rejectTransfers(me, List(pair))
+        second   <- services.money.rejectTransfers(me, List(pair))
+        none     <- services.money.transferSuggestions(me, year, 0, 10)
+        listed   <- services.money.rejectedTransfers(me)
+        restored <- services.money.restoreRejected(other, pair).either
+        _        <- services.money.restoreRejected(me, pair)
+        one      <- services.money.transferSuggestions(me, year, 0, 10)
       } yield assertTrue(
         (foreign, first, second) == (0, 1, 0),
         none.isEmpty,
@@ -294,31 +308,39 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       val (me, other) = (newUser, newUser)
       val statement   = csv("2026-03-02,From checking,50.00")
       for {
-        m       <- module
-        a       <- wallet(me, Title("Checking"), opening = 10_000)
-        b       <- wallet(me, Title("Savings"))
-        theirs  <- wallet(other, Title("Theirs"))
-        report  <- m.money.importCsv(me, b.id, statement, dryRun = false)
-        in      <- m.money.transactions(me, all).map(_.head)
-        already <- m.money.addTransaction(
+        services <- module
+        checking <- wallet(me, Title("Checking"), opening = 10_000)
+        savings  <- wallet(me, Title("Savings"))
+        theirs   <- wallet(other, Title("Theirs"))
+        report   <- services.money.importCsv(me, savings.id, statement, dryRun = false)
+        in       <- services.money.transactions(me, all).map(_.head)
+        already  <- services.money.addTransaction(
                      me,
-                     expense(a, 100, d(3, 3), Title("T"))
-                       .copy(kind = TxKind.Transfer, toWalletId = Some(b.id))
+                     expense(checking, 100, date(3, 3), Title("T"))
+                       .copy(kind = TxKind.Transfer, toWalletId = Some(savings.id))
                    )
         ids      = List(in.id, already.id)
-        refused <- m.money.toTransfers(me, ids, theirs.id, dryRun = false).flip
-        dry     <- m.money.toTransfers(me, ids, a.id, dryRun = true)
-        same    <- m.money.transactions(me, all).map(_.find(_.id == in.id).get)
-        done    <- m.money.toTransfers(me, ids, a.id, dryRun = false)
-        after   <- m.money.transactions(me, all).map(_.find(_.id == in.id).get)
-        again   <- m.money.importCsv(me, b.id, statement, dryRun = false)
-        undone  <- m.money.undoImport(me, report.importId.get)
+        refused <- services.money.toTransfers(me, ids, theirs.id, dryRun = false).flip
+        preview <- services.money.toTransfers(me, ids, checking.id, dryRun = true)
+        same    <- services.money.transactions(me, all).map(_.find(_.id == in.id).get)
+        done    <- services.money.toTransfers(me, ids, checking.id, dryRun = false)
+        after   <- services.money.transactions(me, all).map(_.find(_.id == in.id).get)
+        again   <- services.money.importCsv(me, savings.id, statement, dryRun = false)
+        undone  <- services.money.undoImport(me, report.importId.get)
       } yield assertTrue(
         refused == BudgetError.WalletNotFound(theirs.id),
-        (dry.converted, dry.skipped, dry.applied) == (1, Map("already_transfer" -> 1), false),
+        (preview.converted, preview.skipped, preview.applied) == (
+          1,
+          Map("already_transfer" -> 1),
+          false
+        ),
         same.kind == TxKind.Income,
         (done.converted, done.applied) == (1, true),
-        (after.kind, after.walletId, after.toWalletId) == (TxKind.Transfer, a.id, Some(b.id)),
+        (after.kind, after.walletId, after.toWalletId) == (
+          TxKind.Transfer,
+          checking.id,
+          Some(savings.id)
+        ),
         again.imported == 0,
         undone == 1
       )
@@ -326,37 +348,39 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     test("default tags, split tags and split refunds are stored; tags filter transactions") {
       val (me, other) = (newUser, newUser)
       for {
-        m      <- module
-        w      <- wallet(me, Title("Main"))
-        food   <- category(me, "Groceries")
-        pay    <- category(me, "Salary")
-        work   <- m.money.createTag(me, Title("work"))
-        trip   <- m.money.createTag(me, Title("trip"))
-        theirs <- m.money.createTag(other, Title("theirs"))
-        before <- m.money.addTransaction(
-                    me,
-                    expense(w, 1_000, d(2, 1), Title("Before")).copy(categoryId = Some(food.id))
-                  )
-        foreign <- m.money.setDefaultTags(me, food.id, List(theirs.id), apply = false).flip
-        notMine <- m.money.setDefaultTags(other, food.id, Nil, apply = true).flip
-        set     <- m.money.setDefaultTags(me, food.id, List(work.id), apply = true)
-        again   <- m.money.setDefaultTags(me, food.id, List(work.id), apply = true)
-        after   <- m.money.addTransaction(
-                   me,
-                   expense(w, 2_000, d(2, 2), Title("After")).copy(categoryId = Some(food.id))
-                 )
+        services   <- module
+        mainWallet <- wallet(me, Title("Main"))
+        food       <- category(me, "Groceries")
+        pay        <- category(me, "Salary")
+        work       <- services.money.createTag(me, Title("work"))
+        trip       <- services.money.createTag(me, Title("trip"))
+        theirs     <- services.money.createTag(other, Title("theirs"))
+        before     <-
+          services.money.addTransaction(
+            me,
+            expense(mainWallet, 1_000, date(2, 1), Title("Before")).copy(categoryId = Some(food.id))
+          )
+        foreign <- services.money.setDefaultTags(me, food.id, List(theirs.id), apply = false).flip
+        notMine <- services.money.setDefaultTags(other, food.id, Nil, apply = true).flip
+        set     <- services.money.setDefaultTags(me, food.id, List(work.id), apply = true)
+        again   <- services.money.setDefaultTags(me, food.id, List(work.id), apply = true)
+        after   <-
+          services.money.addTransaction(
+            me,
+            expense(mainWallet, 2_000, date(2, 2), Title("After")).copy(categoryId = Some(food.id))
+          )
         parts = List(
                   Split(food.id, 300, None, List(trip.id), Some(before.id)),
                   Split(pay.id, 200, None, Nil, None)
                 )
-        refund <- m.money.addTransaction(
+        refund <- services.money.addTransaction(
                     me,
-                    income(w, 500, d(2, 3), Title("Refund")).copy(splits = Some(parts))
+                    income(mainWallet, 500, date(2, 3), Title("Refund")).copy(splits = Some(parts))
                   )
-        tagged <- m.money.transactions(me, all.copy(tags = List(trip.id)))
-        rest   <- m.money.transactions(me, all.copy(excludedTags = List(trip.id)))
-        _      <- m.money.deleteTransaction(me, refund.id)
-        back   <- m.money.restoreTransaction(me, refund.id)
+        tagged <- services.money.transactions(me, all.copy(tags = List(trip.id)))
+        rest   <- services.money.transactions(me, all.copy(excludedTags = List(trip.id)))
+        _      <- services.money.deleteTransaction(me, refund.id)
+        back   <- services.money.restoreTransaction(me, refund.id)
       } yield assertTrue(
         foreign == BudgetError.TagNotFound(theirs.id),
         notMine == BudgetError.CategoryNotFound(food.id),
@@ -373,59 +397,60 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     test("refused: a new transaction in an archived category") {
       val me = newUser
       for {
-        m    <- module
-        w    <- wallet(me, Title("Main"))
-        food <- category(me, "Groceries")
-        _    <- m.money.setCategoryArchived(me, food.id, archived = true)
-        err  <- m.money
-                 .addTransaction(
-                   me,
-                   expense(w, 1, d(2, 1), Title("After")).copy(categoryId = Some(food.id))
-                 )
-                 .flip
+        services   <- module
+        mainWallet <- wallet(me, Title("Main"))
+        food       <- category(me, "Groceries")
+        _          <- services.money.setCategoryArchived(me, food.id, archived = true)
+        err        <-
+          services.money
+            .addTransaction(
+              me,
+              expense(mainWallet, 1, date(2, 1), Title("After")).copy(categoryId = Some(food.id))
+            )
+            .flip
       } yield assertTrue(err == BudgetError.Invalid("category Groceries is archived"))
     },
     test("a moved payment is paid once on its new day, the next one keeps its own, and the calendar shows it") {
       val (me, other) = (newUser, newUser)
       for {
-        m <- module
-        w <- wallet(me, Title("Main"), opening = 10_000)
-        s <- m.plans.createSchedule(
-               me,
-               NewSchedule(
-                 ScheduleKind.Bill,
-                 Title("Rent"),
-                 w.id,
-                 TxKind.Expense,
-                 6_000,
-                 None,
-                 None,
-                 None,
-                 Frequency.Monthly,
-                 None,
-                 d(1, 31),
-                 None,
-                 None,
-                 Some(true),
-                 None,
-                 Some(true)
-               )
-             )
-        notMine <- m.plans.moveNext(other, s.id, Some(d(1, 28))).flip
-        tooFar  <- m.plans.moveNext(me, s.id, Some(d(2, 28))).either
-        _       <- m.plans.moveNext(me, s.id, Some(d(1, 28)))
-        cal     <- m.plans.calendar(me, Period(d(1, 1), d(2, 28)), d(1, 5), usd)
-        runs    <- ZIO.foreachPar(1 to 4)(_ => m.plans.processDue(me, d(1, 28)))
-        txs     <- m.money.transactions(me, all)
-        left    <- m.plans.schedules(me)
-        waiting <- m.money.review(me, 10)
+        services   <- module
+        mainWallet <- wallet(me, Title("Main"), opening = 10_000)
+        schedule   <- services.plans.createSchedule(
+                      me,
+                      NewSchedule(
+                        ScheduleKind.Bill,
+                        Title("Rent"),
+                        mainWallet.id,
+                        TxKind.Expense,
+                        6_000,
+                        None,
+                        None,
+                        None,
+                        Frequency.Monthly,
+                        None,
+                        date(1, 31),
+                        None,
+                        None,
+                        Some(true),
+                        None,
+                        Some(true)
+                      )
+                    )
+        notMine      <- services.plans.moveNext(other, schedule.id, Some(date(1, 28))).flip
+        tooFar       <- services.plans.moveNext(me, schedule.id, Some(date(2, 28))).either
+        _            <- services.plans.moveNext(me, schedule.id, Some(date(1, 28)))
+        cal          <- services.plans.calendar(me, Period(date(1, 1), date(2, 28)), date(1, 5), usd)
+        runs         <- ZIO.foreachPar(1 to 4)(_ => services.plans.processDue(me, date(1, 28)))
+        transactions <- services.money.transactions(me, all)
+        left         <- services.plans.schedules(me)
+        waiting      <- services.money.review(me, 10)
       } yield assertTrue(
-        notMine == BudgetError.ScheduleNotFound(s.id),
+        notMine == BudgetError.ScheduleNotFound(schedule.id),
         tooFar.isLeft,
-        cal.lowBalances.map(l => (l.date, l.balanceMinor)) == List((d(2, 28), -2_000L)),
+        cal.lowBalances.map(l => (l.date, l.balanceMinor)) == List((date(2, 28), -2_000L)),
         runs.sum == 1,
-        txs.map(x => (x.date, x.dueDate)) == List((d(1, 28), Some(d(1, 31)))),
-        left.map(v => (v.nextDue, v.schedule.movedTo)) == List((Some(d(2, 28)), None)),
+        transactions.map(x => (x.date, x.dueDate)) == List((date(1, 28), Some(date(1, 31)))),
+        left.map(v => (v.nextDue, v.schedule.movedTo)) == List((Some(date(2, 28)), None)),
         waiting.waiting == 1
       )
     }

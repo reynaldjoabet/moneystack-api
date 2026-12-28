@@ -11,53 +11,84 @@ import cats.syntax.all.*
 object InMemoryReports {
 
   def entries(
-      txs: List[Transaction],
+      transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
       fx: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] = {
-    val byId = txs.map(t => t.id -> t).toMap
+    val byId = transactions.map(t => t.id -> t).toMap
     // A refund of an excluded purchase is left out too, so the category's spending can't go negative.
     def ofExcluded(purchase: Option[TransactionId]) =
       purchase.flatMap(byId.get).exists(_.excludeFromStats)
-    def excluded(t: Transaction) = t.excludeFromStats || ofExcluded(t.refundOf)
-    txs
+    def excluded(transaction: Transaction) =
+      transaction.excludeFromStats || ofExcluded(transaction.refundOf)
+    transactions
       .filter(t => t.kind != TxKind.Transfer && !excluded(t))
-      .foldLeft[Either[BudgetError, List[(TransactionId, Entry)]]](Right(Nil)) { (acc, t) =>
-        val ccy           = wallets.get(t.walletId).map(_.currency).getOrElse(currency)
-        def conv(x: Long) = Reports.convert(fx, x, ccy, currency, t.date)
-        acc.flatMap { list =>
-          (t.kind, t.refundOf) match {
-            case (TxKind.Income, Some(orig)) =>
-              conv(-t.amountMinor).map(a =>
-                t.id -> Entry(
-                  t.date,
-                  t.walletId,
-                  CategoryKind.Expense,
-                  t.categoryId.orElse(byId.get(orig).flatMap(_.categoryId)),
-                  a,
-                  t.excludedBudgets,
-                  t.tags
-                ) :: list
-              )
-            case (kind, _) =>
-              val ck =
-                if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
-              def entry(k: CategoryKind, cat: Option[CategoryId], amt: Long, tags: List[TagId]) =
-                conv(amt)
-                  .map(a => t.id -> Entry(t.date, t.walletId, k, cat, a, t.excludedBudgets, tags))
-              val parts =
-                if (t.splits.isEmpty) List(entry(ck, t.categoryId, t.amountMinor, t.tags))
-                else
-                  t.splits.filterNot(s => ofExcluded(s.refundOf)).map { s =>
-                    val tags = (t.tags ++ s.tags).distinct
-                    if (s.refundOf.isDefined)
-                      entry(CategoryKind.Expense, Some(s.categoryId), -s.amountMinor, tags)
-                    else entry(ck, Some(s.categoryId), s.amountMinor, tags)
-                  }
-              parts.sequence.map(_.reverse ++ list)
+      .foldLeft[Either[BudgetError, List[(TransactionId, Entry)]]](Right(Nil)) {
+        (collected, transaction) =>
+          val walletCurrency         = wallets.get(transaction.walletId).map(_.currency).getOrElse(currency)
+          def converted(minor: Long) =
+            Reports.convert(fx, minor, walletCurrency, currency, transaction.date)
+          collected.flatMap { list =>
+            (transaction.kind, transaction.refundOf) match {
+              case (TxKind.Income, Some(original)) =>
+                converted(-transaction.amountMinor).map(a =>
+                  transaction.id -> Entry(
+                    transaction.date,
+                    transaction.walletId,
+                    CategoryKind.Expense,
+                    transaction.categoryId.orElse(byId.get(original).flatMap(_.categoryId)),
+                    a,
+                    transaction.excludedBudgets,
+                    transaction.tags
+                  ) :: list
+                )
+              case (kind, _) =>
+                val categoryKind =
+                  if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
+                def entry(
+                    kind: CategoryKind,
+                    category: Option[CategoryId],
+                    amount: Long,
+                    tags: List[TagId]
+                ) =
+                  converted(amount)
+                    .map(a =>
+                      transaction.id -> Entry(
+                        transaction.date,
+                        transaction.walletId,
+                        kind,
+                        category,
+                        a,
+                        transaction.excludedBudgets,
+                        tags
+                      )
+                    )
+                val parts =
+                  if (transaction.splits.isEmpty)
+                    List(
+                      entry(
+                        categoryKind,
+                        transaction.categoryId,
+                        transaction.amountMinor,
+                        transaction.tags
+                      )
+                    )
+                  else
+                    transaction.splits.filterNot(split => ofExcluded(split.refundOf)).map { split =>
+                      val tags = (transaction.tags ++ split.tags).distinct
+                      if (split.refundOf.isDefined)
+                        entry(
+                          CategoryKind.Expense,
+                          Some(split.categoryId),
+                          -split.amountMinor,
+                          tags
+                        )
+                      else entry(categoryKind, Some(split.categoryId), split.amountMinor, tags)
+                    }
+                parts.sequence.map(_.reverse ++ list)
+            }
           }
-        }
       }
       .map(_.reverse)
   }
@@ -68,67 +99,73 @@ object InMemoryReports {
     * them counts once.
     */
   def transferEntries(
-      txs: List[Transaction],
+      transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
       fx: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] =
-    txs
+    transactions
       .filter(t => t.kind == TxKind.Transfer && t.tags.nonEmpty && !t.excludeFromStats)
       .flatMap(t => wallets.get(t.walletId).map(t -> _))
-      .traverse { case (t, w) =>
+      .traverse { case (transaction, wallet) =>
         Reports
-          .convert(fx, t.amountMinor, w.currency, currency, t.date)
+          .convert(fx, transaction.amountMinor, wallet.currency, currency, transaction.date)
           .map(a =>
-            t.id -> Entry(
-              t.date,
-              t.walletId,
+            transaction.id -> Entry(
+              transaction.date,
+              transaction.walletId,
               CategoryKind.Expense,
               None,
               a,
-              t.excludedBudgets,
-              t.tags
+              transaction.excludedBudgets,
+              transaction.tags
             )
           )
       }
 
   /**
-    * Those of `txs` that `f` lets through, newest first, at most its limit.
+    * Those of `transactions` that `filter` lets through, newest first, at most its limit.
     */
   def select(
-      f: Filter,
-      txs: List[Transaction],
+      filter: Filter,
+      transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
       fx: FxTable
   ): Either[BudgetError, List[Transaction]] = {
-    import f.*
+    import filter.*
     val text        = search.map(_.trim.toLowerCase).filter(_.nonEmpty)
     val searchMinor = text.flatMap(BudgetCsv.amount).map(_.abs * 100)
 
-    def found(t: Transaction) = text.forall(q =>
-      t.title.toLowerCase.contains(q) || t.note.exists(_.toLowerCase.contains(q)) ||
+    def found(transaction: Transaction) = text.forall(q =>
+      transaction.title.toLowerCase.contains(q) || transaction.note.exists(
+        _.toLowerCase.contains(q)
+      ) ||
         searchMinor.exists(a =>
-          (t.amountMinor :: t.toAmountMinor.toList).exists(m => a == BigDecimal(m))
+          (transaction.amountMinor :: transaction.toAmountMinor.toList).exists(m =>
+            a == BigDecimal(m)
+          )
         )
     )
-    def tagged(t: Transaction) = {
-      val has = t.allTags
+    def tagged(transaction: Transaction) = {
+      val has = transaction.allTags
       (tags.isEmpty || has.exists(tags.contains)) && !has.exists(excludedTags.contains)
     }
-    def inRange(t: Transaction): Either[BudgetError, Boolean] =
+    def inRange(transaction: Transaction): Either[BudgetError, Boolean] =
       if (minAmountMinor.isEmpty && maxAmountMinor.isEmpty) Right(true)
       else {
-        val own = wallets.get(t.walletId).map(_.currency)
+        val own = wallets.get(transaction.walletId).map(_.currency)
         (own, currency)
-          .mapN((from, to) => Reports.convert(fx, t.amountMinor, from, to, t.date))
-          .getOrElse(Right(t.amountMinor))
+          .mapN((from, to) =>
+            Reports.convert(fx, transaction.amountMinor, from, to, transaction.date)
+          )
+          .getOrElse(Right(transaction.amountMinor))
           .map(a => minAmountMinor.forall(a >= _) && maxAmountMinor.forall(a <= _))
       }
-    txs
-      .filter(t =>
+    transactions
+      .filter(transaction =>
         category.forall(c =>
-          t.categoryId.contains(c) || t.splits.exists(_.categoryId == c)
-        ) && tagged(t) && found(t)
+          transaction.categoryId.contains(c) || transaction.splits.exists(_.categoryId == c)
+        ) && tagged(transaction) && found(transaction)
       )
       .filterA(inRange)
       .map(_.sortBy(t => (t.date, t.createdAt)).reverse.take(limit))

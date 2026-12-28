@@ -18,15 +18,15 @@ import resourceserver.model.jose.Subject
   */
 object BankingIntegrationSpec extends ZIOSpecDefault {
 
-  private def d(m: Int, day: Int) = LocalDate.of(2026, m, day)
-  private val bank                = SystemAccounts.Bank
-  private val farFuture           = LocalDate.of(2030, 1, 1)
-  private val accountant          = Subject.assume(UUID.randomUUID().toString)
+  private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
+  private val bank                       = SystemAccounts.Bank
+  private val farFuture                  = LocalDate.of(2030, 1, 1)
+  private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
   private val books = ZIO.service[TestServices.Accounting]
 
-  private def row(day: Int, description: Title, amount: Long, ext: String) =
-    NewTransaction(d(7, day), description, amount, Some(ext))
+  private def row(day: Int, description: Title, amount: Long, externalId: String) =
+    NewTransaction(date(7, day), description, amount, Some(externalId))
 
   private def rule(
       name: Title,
@@ -46,10 +46,10 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       auto
     )
 
-  private def byExt(ext: String) =
+  private def byExt(externalId: String) =
     books
       .flatMap(_.banking.transactions(Some(bank.id), None, 100))
-      .map(_.find(_.externalId.contains(ext)))
+      .map(_.find(_.externalId.contains(externalId)))
       .someOrFailException
 
   private val bankBalance =
@@ -88,94 +88,100 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     test("refused: a rule without conditions, and one on an unknown account") {
       val unknown = AccountId.assume(UUID.randomUUID())
       for {
-        m     <- books
-        empty <-
-          m.banking
+        services <- books
+        empty    <-
+          services.banking
             .createRule(rule(Title("empty"), 1, auto = false, SystemAccounts.GeneralExpenses.id))
             .flip
-        unk <- m.banking
-                 .createRule(
-                   rule(
-                     Title("bad"),
-                     1,
-                     auto = false,
-                     unknown,
-                     RuleCondition(RuleField.Description, RuleOperator.Contains, "x")
-                   )
-                 )
-                 .flip
+        refused <- services.banking
+                     .createRule(
+                       rule(
+                         Title("bad"),
+                         1,
+                         auto = false,
+                         unknown,
+                         RuleCondition(RuleField.Description, RuleOperator.Contains, "x")
+                       )
+                     )
+                     .flip
       } yield assertTrue(
         empty match {
           case LedgerError.InvalidRule(_) => true
           case _                          => false
         },
-        unk == LedgerError.UnknownAccount(unknown)
+        refused == LedgerError.UnknownAccount(unknown)
       )
     },
     test("import de-duplicates, auto-categorises matching rules and tags suggestions") {
       for {
-        m      <- books
-        _      <- m.banking.createRule(aws)
-        _      <- m.banking.createRule(stripe)
-        r1     <- m.banking.importTransactions(bank.id, rows, accountant)
-        r2     <- m.banking.importTransactions(bank.id, rows.take(1), accountant)
-        awsTx  <- byExt("tx-1")
-        payout <- byExt("tx-2")
-        coffee <- byExt("tx-3")
-        bal    <- bankBalance
+        services <- books
+        _        <- services.banking.createRule(aws)
+        _        <- services.banking.createRule(stripe)
+        first    <- services.banking.importTransactions(bank.id, rows, accountant)
+        second   <- services.banking.importTransactions(bank.id, rows.take(1), accountant)
+        awsTx    <- byExt("tx-1")
+        payout   <- byExt("tx-2")
+        coffee   <- byExt("tx-3")
+        balance  <- bankBalance
       } yield assertTrue(
-        (r1.imported, r1.duplicates, r1.matched, r1.categorized) == (3, 0, 2, 1),
-        (r2.imported, r2.duplicates) == (0, 1),
+        (first.imported, first.duplicates, first.matched, first.categorized) == (3, 0, 2, 1),
+        (second.imported, second.duplicates) == (0, 1),
         awsTx.status == BankTxStatus.Categorized,
         awsTx.categoryAccountId.contains(SystemAccounts.GeneralExpenses.id),
         payout.status == BankTxStatus.Uncategorized,
         payout.ruleId.isDefined,
         coffee.ruleId.isEmpty,
-        bal == -12_000L
+        balance == -12_000L
       )
     },
     test("refused: the same rows imported by requests at the same moment are kept once") {
       for {
-        m       <- books
-        results <-
-          ZIO.foreachPar(1 to 4)(_ => m.banking.importTransactions(bank.id, rows, accountant))
-        feed <- m.banking.transactions(Some(bank.id), None, 100)
+        services <- books
+        results  <-
+          ZIO.foreachPar(1 to 4)(_ =>
+            services.banking.importTransactions(bank.id, rows, accountant)
+          )
+        feed <- services.banking.transactions(Some(bank.id), None, 100)
       } yield assertTrue(results.map(_.imported).sum == 3, feed.size == 3)
     },
     test("manual categorise, uncategorise, exclude and restore") {
       for {
-        m       <- books
-        _       <- m.banking.importTransactions(bank.id, rows, accountant)
-        payout  <- byExt("tx-2")
-        coffee  <- byExt("tx-3")
-        cat     <- m.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant)
-        twice   <- m.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant).flip
-        bal1    <- bankBalance
-        unc     <- m.banking.uncategorize(payout.id, accountant)
-        bal2    <- bankBalance
-        exc     <- m.banking.exclude(coffee.id)
-        exclCat <-
-          m.banking.categorize(coffee.id, SystemAccounts.GeneralExpenses.id, None, accountant).flip
-        res   <- m.banking.restore(coffee.id)
-        again <- m.banking.restore(coffee.id).flip
+        services    <- books
+        _           <- services.banking.importTransactions(bank.id, rows, accountant)
+        payout      <- byExt("tx-2")
+        coffee      <- byExt("tx-3")
+        categorized <-
+          services.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant)
+        twice <-
+          services.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant).flip
+        before        <- bankBalance
+        uncategorized <- services.banking.uncategorize(payout.id, accountant)
+        after         <- bankBalance
+        excluded      <- services.banking.exclude(coffee.id)
+        exclCat       <-
+          services.banking
+            .categorize(coffee.id, SystemAccounts.GeneralExpenses.id, None, accountant)
+            .flip
+        restored <- services.banking.restore(coffee.id)
+        again    <- services.banking.restore(coffee.id).flip
       } yield assertTrue(
-        cat.status == BankTxStatus.Categorized,
+        categorized.status == BankTxStatus.Categorized,
         twice == LedgerError.InvalidTransactionState("categorized", "categorize"),
-        bal1 == 50_000L,
-        unc.status == BankTxStatus.Uncategorized,
-        unc.entryId.isEmpty,
-        bal2 == 0L,
-        exc.status == BankTxStatus.Excluded,
+        before == 50_000L,
+        uncategorized.status == BankTxStatus.Uncategorized,
+        uncategorized.entryId.isEmpty,
+        after == 0L,
+        excluded.status == BankTxStatus.Excluded,
         exclCat == LedgerError.InvalidTransactionState("excluded", "categorize"),
-        res.status == BankTxStatus.Uncategorized,
+        restored.status == BankTxStatus.Uncategorized,
         again == LedgerError.InvalidTransactionState("uncategorized", "restore")
       )
     },
     test("running rules again picks up newly created rules") {
       for {
-        m <- books
-        _ <- m.banking.importTransactions(bank.id, rows, accountant)
-        _ <- m.banking.createRule(
+        services <- books
+        _        <- services.banking.importTransactions(bank.id, rows, accountant)
+        _        <- services.banking.createRule(
                rule(
                  Title("Coffee"),
                  5,
@@ -184,9 +190,9 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
                )
              )
-        res <- m.banking.runRules(accountant)
-        cof <- byExt("tx-3")
-      } yield assertTrue(res.categorized == 1, cof.status == BankTxStatus.Categorized)
+        ran    <- services.banking.runRules(accountant)
+        coffee <- byExt("tx-3")
+      } yield assertTrue(ran.categorized == 1, coffee.status == BankTxStatus.Categorized)
     },
     test("refused: a bank feed into an account that doesn't hold money") {
       books
@@ -198,9 +204,9 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     },
     test("a categorisation in a locked period is reported, not lost") {
       for {
-        m   <- books
-        now <- Clock.instant
-        _   <- m.banking.createRule(
+        services <- books
+        now      <- Clock.instant
+        _        <- services.banking.createRule(
                rule(
                  Title("Coffee"),
                  5,
@@ -209,19 +215,19 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
                )
              )
-        _ <- m.ledger.setLock(
-               LedgerLock(d(7, 31), None, None, FreeText("July close"), accountant, now)
+        _ <- services.ledger.setLock(
+               LedgerLock(date(7, 31), None, None, FreeText("July close"), accountant, now)
              )
-        res <- m.banking.importTransactions(
-                 bank.id,
-                 List(row(20, Title("COFFEE"), -300, "tx-20")),
-                 accountant
-               )
-        tx <- byExt("tx-20")
+        imported <- services.banking.importTransactions(
+                      bank.id,
+                      List(row(20, Title("COFFEE"), -300, "tx-20")),
+                      accountant
+                    )
+        transaction <- byExt("tx-20")
       } yield assertTrue(
-        (res.matched, res.categorized, res.failed.size) == (1, 0, 1),
-        res.failed.head._2.contains("PeriodLocked"),
-        tx.status == BankTxStatus.Uncategorized
+        (imported.matched, imported.categorized, imported.failed.size) == (1, 0, 1),
+        imported.failed.head._2.contains("PeriodLocked"),
+        transaction.status == BankTxStatus.Uncategorized
       )
     }
   ).provideLayer(TestServices.accounting) @@ TestAspect.timeout(3.minutes)

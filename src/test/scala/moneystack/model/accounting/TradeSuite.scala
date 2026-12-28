@@ -9,13 +9,13 @@ class TradeSuite extends munit.FunSuite {
 
   private def id[A](f: UUID => A): A = f(UUID.randomUUID())
 
-  private val customer = id(ContactId.assume)
-  private val ar       = id(AccountId.assume)
-  private val tax      = id(AccountId.assume)
-  private val sales    = id(AccountId.assume)
-  private val services = id(AccountId.assume)
-  private val vat20    = id(TaxRateId.assume)
-  private val vat5     = id(TaxRateId.assume)
+  private val customer    = id(ContactId.assume)
+  private val receivables = id(AccountId.assume)
+  private val tax         = id(AccountId.assume)
+  private val sales       = id(AccountId.assume)
+  private val services    = id(AccountId.assume)
+  private val vat20       = id(TaxRateId.assume)
+  private val vat5        = id(TaxRateId.assume)
 
   private def line(
       no: Int,
@@ -54,11 +54,16 @@ class TradeSuite extends munit.FunSuite {
       line(3, sales, 2_000, Some(vat5 -> 500)),
       line(4, sales, 0, None)
     )
-    val posted = Trade.postingLines(DocumentKind.Invoice, customer, lines, ar, tax)
+    val posted = Trade.postingLines(DocumentKind.Invoice, customer, lines, receivables, tax)
 
     assertEquals(
       posted.head,
-      JournalLine(ar, Side.Debit, PriceMinor.assume(17_000L + 3_000L + 100L), Some(customer))
+      JournalLine(
+        receivables,
+        Side.Debit,
+        PriceMinor.assume(17_000L + 3_000L + 100L),
+        Some(customer)
+      )
     )
     assertEquals(posted.count(_.accountId == tax), 2) // one per rate
     assertEquals(
@@ -74,7 +79,7 @@ class TradeSuite extends munit.FunSuite {
       DocumentKind.Bill,
       customer,
       List(line(1, services, 4_000, Some(vat20 -> 2_000))),
-      ar,
+      receivables,
       tax
     )
     assertEquals(posted.map(_.side), List(Side.Credit, Side.Debit, Side.Debit))
@@ -83,13 +88,13 @@ class TradeSuite extends munit.FunSuite {
 
   test("line bases come back from the posted entry in line order, skipping zero lines") {
     val lines  = List(line(1, sales, 300, None), line(2, sales, 0, None), line(3, sales, 700, None))
-    val jl     = Trade.postingLines(DocumentKind.Bill, customer, lines, ar, tax)
-    val posted = Ledger.toBase(jl, ExchangeRate.assume(BigDecimal("1.5")))
+    val entry  = Trade.postingLines(DocumentKind.Bill, customer, lines, receivables, tax)
+    val posted = Ledger.toBase(entry, ExchangeRate.assume(BigDecimal("1.5")))
     assertEquals(Trade.lineBases(posted, lines), Map(1 -> 450L, 3 -> 1_050L))
   }
 
   test("the allocation completing payment clears the booked base exactly") {
-    val doc = Document(
+    val document = Document(
       id(DocumentId.assume),
       DocumentKind.Invoice,
       "INV-000001",
@@ -109,24 +114,30 @@ class TradeSuite extends munit.FunSuite {
       None,
       Instant.EPOCH
     )
-    val first  = Trade.documentBase(doc, 0L, 0L, 333L)      // round(333 * 1.0833) = 361
-    val second = Trade.documentBase(doc, 333L, first, 333L) // 361
-    val last   = Trade.documentBase(doc, 666L, first + second, 334L)
+    val first  = Trade.documentBase(document, 0L, 0L, 333L)      // round(333 * 1.0833) = 361
+    val second = Trade.documentBase(document, 333L, first, 333L) // 361
+    val last   = Trade.documentBase(document, 666L, first + second, 334L)
     assertEquals(first + second + last, 1_083L)
   }
 
   test("fx difference: receipts gain on a stronger rate, payments lose") {
     val fx   = id(AccountId.assume)
-    val gain = Trade.fxLines(DocumentKind.Invoice, customer, 25L, ar, fx)
-    assertEquals(gain.map(l => (l.accountId, l.side)), List(ar -> Side.Debit, fx -> Side.Credit))
-    val loss = Trade.fxLines(DocumentKind.Bill, customer, 25L, ar, fx)
-    assertEquals(loss.map(l => (l.accountId, l.side)), List(ar -> Side.Credit, fx -> Side.Debit))
-    val negative = Trade.fxLines(DocumentKind.Invoice, customer, -25L, ar, fx)
+    val gain = Trade.fxLines(DocumentKind.Invoice, customer, 25L, receivables, fx)
+    assertEquals(
+      gain.map(l => (l.accountId, l.side)),
+      List(receivables -> Side.Debit, fx -> Side.Credit)
+    )
+    val loss = Trade.fxLines(DocumentKind.Bill, customer, 25L, receivables, fx)
+    assertEquals(
+      loss.map(l => (l.accountId, l.side)),
+      List(receivables -> Side.Credit, fx -> Side.Debit)
+    )
+    val negative = Trade.fxLines(DocumentKind.Invoice, customer, -25L, receivables, fx)
     assertEquals(
       negative.map(l => (l.accountId, l.side)),
-      List(ar -> Side.Credit, fx -> Side.Debit)
+      List(receivables -> Side.Credit, fx -> Side.Debit)
     )
-    assert(Trade.fxLines(DocumentKind.Invoice, customer, 0L, ar, fx).isEmpty)
+    assert(Trade.fxLines(DocumentKind.Invoice, customer, 0L, receivables, fx).isEmpty)
   }
 
   test("moving average issue takes the remainder exactly when emptying stock") {
@@ -137,7 +148,7 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("status follows payments and voids") {
-    val doc = Document(
+    val document = Document(
       id(DocumentId.assume),
       DocumentKind.Bill,
       "BILL-000001",
@@ -157,11 +168,11 @@ class TradeSuite extends munit.FunSuite {
       None,
       Instant.EPOCH
     )
-    assertEquals(Trade.status(doc, 0L), DocumentStatus.Open)
-    assertEquals(Trade.status(doc, 200L), DocumentStatus.PartiallyPaid)
-    assertEquals(Trade.status(doc, 500L), DocumentStatus.Paid)
+    assertEquals(Trade.status(document, 0L), DocumentStatus.Open)
+    assertEquals(Trade.status(document, 200L), DocumentStatus.PartiallyPaid)
+    assertEquals(Trade.status(document, 500L), DocumentStatus.Paid)
     assertEquals(
-      Trade.status(doc.copy(voidedOn = Some(LocalDate.of(2026, 1, 2))), 0L),
+      Trade.status(document.copy(voidedOn = Some(LocalDate.of(2026, 1, 2))), 0L),
       DocumentStatus.Void
     )
   }

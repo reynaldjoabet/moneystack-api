@@ -14,7 +14,7 @@ class LedgerSuite extends munit.FunSuite {
 
   private def account(
       code: String,
-      t: AccountType,
+      accountType: AccountType,
       currency: CurrencyCode = usd,
       active: Boolean = true
   ): Account =
@@ -22,15 +22,15 @@ class LedgerSuite extends munit.FunSuite {
       AccountId.assume(UUID.randomUUID()),
       AccountCode.assume(code),
       Title.assume(s"acct $code"),
-      t,
+      accountType,
       currency,
       None,
       active,
       Instant.EPOCH
     )
 
-  private def line(a: Account, side: Side, minor: Long): JournalLine =
-    JournalLine(a.id, side, PriceMinor.assume(minor), None)
+  private def line(account: Account, side: Side, minor: Long): JournalLine =
+    JournalLine(account.id, side, PriceMinor.assume(minor), None)
 
   private val cash    = account("1000", AccountType.Cash)
   private val revenue = account("4000", AccountType.Income)
@@ -135,9 +135,9 @@ class LedgerSuite extends munit.FunSuite {
       line(revenue, Side.Credit, 563),
       line(revenue, Side.Credit, 1)
     )
-    rates.foreach { r =>
-      val posted = Ledger.toBase(lines, r)
-      assertEquals(base(posted, Side.Debit), base(posted, Side.Credit), s"rate $r")
+    rates.foreach { rate =>
+      val posted = Ledger.toBase(lines, rate)
+      assertEquals(base(posted, Side.Debit), base(posted, Side.Credit), s"rate $rate")
     }
   }
 

@@ -19,14 +19,14 @@ import resourceserver.model.jose.Subject
   */
 object LedgerIntegrationSpec extends ZIOSpecDefault {
 
-  private def d(m: Int, day: Int) = LocalDate.of(2026, m, day)
-  private def amt(l: Long)        = PriceMinor.assume(l)
+  private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
+  private def price(value: Long)         = PriceMinor.assume(value)
 
-  private def dr(a: LedgerService.SystemAccount, l: Long) =
-    JournalLine(a.id, Side.Debit, amt(l), None)
+  private def debit(account: LedgerService.SystemAccount, amount: Long) =
+    JournalLine(account.id, Side.Debit, price(amount), None)
 
-  private def cr(a: LedgerService.SystemAccount, l: Long) =
-    JournalLine(a.id, Side.Credit, amt(l), None)
+  private def credit(account: LedgerService.SystemAccount, amount: Long) =
+    JournalLine(account.id, Side.Credit, price(amount), None)
 
   private def draft(date: LocalDate, lines: JournalLine*) =
     LedgerService.Draft(date, None, None, CurrencyCode.USD, None, lines.toList)
@@ -39,99 +39,115 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
   private val ledger = ZIO.serviceWith[TestServices.Accounting](_.ledger)
 
   private def capital(on: LocalDate, minor: Long) =
-    draft(on, dr(SystemAccounts.Cash, minor), cr(SystemAccounts.OwnersEquity, minor))
+    draft(on, debit(SystemAccounts.Cash, minor), credit(SystemAccounts.OwnersEquity, minor))
 
   def spec = suite("accounting ledger, over Postgres")(
     test("bootstrap creates the system chart and is idempotent") {
       for {
-        l     <- ledger
-        _     <- l.bootstrap
-        accts <- l.accounts
+        ledger   <- ledger
+        _        <- ledger.bootstrap
+        accounts <- ledger.accounts
       } yield assertTrue(
-        accts.map(_.id).toSet == SystemAccounts.all.map(_.id).toSet,
-        accts.size == SystemAccounts.all.size
+        accounts.map(_.id).toSet == SystemAccounts.all.map(_.id).toSet,
+        accounts.size == SystemAccounts.all.size
       )
     },
     test("posts, reverses once, and keeps the trial balance balanced") {
       for {
-        l     <- ledger
-        e     <- l.post(capital(d(1, 5), 50_000), accountant)
-        rev   <- l.reverse(e.header.id, d(1, 6), accountant)
-        again <- l.reverse(e.header.id, d(1, 7), accountant).flip
-        tb    <- l.trialBalance(d(12, 31))
+        ledger       <- ledger
+        entry        <- ledger.post(capital(date(1, 5), 50_000), accountant)
+        reversal     <- ledger.reverse(entry.header.id, date(1, 6), accountant)
+        again        <- ledger.reverse(entry.header.id, date(1, 7), accountant).flip
+        trialBalance <- ledger.trialBalance(date(12, 31))
       } yield assertTrue(
-        rev.lines.map(_.side) == e.lines.map(_.side.opposite),
-        again == LedgerError.AlreadyReversed(e.header.id, rev.header.id),
-        (tb.totalDebitMinor.value: Long) == (tb.totalCreditMinor.value: Long),
-        !tb.rows.exists(_.accountId == SystemAccounts.OwnersEquity.id)
+        reversal.lines.map(_.side) == entry.lines.map(_.side.opposite),
+        again == LedgerError.AlreadyReversed(entry.header.id, reversal.header.id),
+        (trialBalance.totalDebitMinor.value: Long) == (trialBalance.totalCreditMinor.value: Long),
+        !trialBalance.rows.exists(_.accountId == SystemAccounts.OwnersEquity.id)
       )
     },
     test("refused: reversing one entry from many requests at once; exactly one reversal") {
       for {
-        l       <- ledger
-        e       <- l.post(capital(d(1, 5), 1_000), accountant)
-        results <- ZIO.foreachPar(1 to 8)(_ => l.reverse(e.header.id, d(1, 6), accountant).either)
+        ledger  <- ledger
+        entry   <- ledger.post(capital(date(1, 5), 1_000), accountant)
+        results <- ZIO.foreachPar(1 to 8)(_ =>
+                     ledger.reverse(entry.header.id, date(1, 6), accountant).either
+                   )
       } yield assertTrue(
         results.count(_.isRight) == 1,
         results.collect { case Left(err) => err }.forall {
-          case LedgerError.AlreadyReversed(id, _) => id == e.header.id
+          case LedgerError.AlreadyReversed(id, _) => id == entry.header.id
           case _                                  => false
         }
       )
     },
     test("foreign-currency entries use the stored rate on or before the entry date") {
       for {
-        l       <- ledger
-        _       <- l.setRate(FxRate(CurrencyCode.EUR, d(2, 1), ExchangeRate.assume(BigDecimal("1.1"))))
-        _       <- l.setRate(FxRate(CurrencyCode.EUR, d(2, 10), ExchangeRate.assume(BigDecimal("1.2"))))
-        e       <- l.post(capital(d(2, 9), 1_000).copy(currency = CurrencyCode.EUR), accountant)
-        missing <- l.post(capital(d(1, 31), 1).copy(currency = CurrencyCode.EUR), accountant).flip
+        ledger <- ledger
+        _      <- ledger.setRate(
+               FxRate(CurrencyCode.EUR, date(2, 1), ExchangeRate.assume(BigDecimal("1.1")))
+             )
+        _ <- ledger.setRate(
+               FxRate(CurrencyCode.EUR, date(2, 10), ExchangeRate.assume(BigDecimal("1.2")))
+             )
+        entry <-
+          ledger.post(capital(date(2, 9), 1_000).copy(currency = CurrencyCode.EUR), accountant)
+        missing <-
+          ledger.post(capital(date(1, 31), 1).copy(currency = CurrencyCode.EUR), accountant).flip
       } yield assertTrue(
-        e.header.exchangeRate.value == BigDecimal("1.1"),
-        e.lines.map(_.baseAmountMinor.value: Long) == List(1_100L, 1_100L),
-        missing == LedgerError.MissingExchangeRate(CurrencyCode.EUR, d(1, 31))
+        entry.header.exchangeRate.value == BigDecimal("1.1"),
+        entry.lines.map(_.baseAmountMinor.value: Long) == List(1_100L, 1_100L),
+        missing == LedgerError.MissingExchangeRate(CurrencyCode.EUR, date(1, 31))
       )
     },
     test("refused: an unbalanced entry and one on an unknown account") {
       val unknown = AccountId.assume(UUID.randomUUID())
       for {
-        l   <- ledger
-        unb <- l.post(
-                 draft(d(4, 1), dr(SystemAccounts.Cash, 10), cr(SystemAccounts.OwnersEquity, 9)),
-                 accountant
-               ).flip
-        unk <- l.post(
-                 draft(
-                   d(4, 1),
-                   dr(SystemAccounts.Cash, 10),
-                   JournalLine(unknown, Side.Credit, amt(10), None)
-                 ),
-                 accountant
-               ).flip
+        ledger     <- ledger
+        unbalanced <- ledger
+                        .post(
+                          draft(
+                            date(4, 1),
+                            debit(SystemAccounts.Cash, 10),
+                            credit(SystemAccounts.OwnersEquity, 9)
+                          ),
+                          accountant
+                        )
+                        .flip
+        refused <- ledger
+                     .post(
+                       draft(
+                         date(4, 1),
+                         debit(SystemAccounts.Cash, 10),
+                         JournalLine(unknown, Side.Credit, price(10), None)
+                       ),
+                       accountant
+                     )
+                     .flip
       } yield assertTrue(
-        unb == LedgerError.Unbalanced(10, 9),
-        unk == LedgerError.UnknownAccount(unknown)
+        unbalanced == LedgerError.Unbalanced(10, 9),
+        refused == LedgerError.UnknownAccount(unknown)
       )
     },
     test("period lock blocks postings except inside the reopened window") {
       for {
-        l   <- ledger
-        now <- Clock.instant
-        _   <- l.setLock(
+        ledger <- ledger
+        now    <- Clock.instant
+        _      <- ledger.setLock(
                LedgerLock(
-                 d(5, 31),
-                 Some(d(5, 1)),
-                 Some(d(5, 31)),
+                 date(5, 31),
+                 Some(date(5, 1)),
+                 Some(date(5, 31)),
                  FreeText("April close"),
                  accountant,
                  now
                )
              )
-        locked <- l.post(capital(d(4, 15), 1), accountant).flip
-        _      <- l.post(capital(d(5, 15), 1), accountant)
-        _      <- l.clearLock
-        _      <- l.post(capital(d(4, 15), 1), accountant)
-      } yield assertTrue(locked == LedgerError.PeriodLocked(d(4, 15), d(5, 31)))
+        locked <- ledger.post(capital(date(4, 15), 1), accountant).flip
+        _      <- ledger.post(capital(date(5, 15), 1), accountant)
+        _      <- ledger.clearLock
+        _      <- ledger.post(capital(date(4, 15), 1), accountant)
+      } yield assertTrue(locked == LedgerError.PeriodLocked(date(4, 15), date(5, 31)))
     },
     test("refused: an account code taken, also by requests at the same moment") {
       val body = LedgerService.NewAccount(
@@ -142,8 +158,8 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
         None
       )
       for {
-        l       <- ledger
-        results <- ZIO.foreachPar(1 to 6)(_ => l.createAccount(body).either)
+        ledger  <- ledger
+        results <- ZIO.foreachPar(1 to 6)(_ => ledger.createAccount(body).either)
       } yield assertTrue(
         results.count(_.isRight) == 1,
         results
@@ -153,32 +169,36 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
     },
     test("statements: balance sheet balances, general ledger runs, P&L reflects revenue") {
       for {
-        l <- ledger
-        _ <- l.post(
-               draft(d(6, 1), dr(SystemAccounts.Cash, 7_000), cr(SystemAccounts.Sales, 7_000)),
-               accountant
-             )
-        _ <- l.post(
+        ledger <- ledger
+        _      <- ledger.post(
                draft(
-                 d(6, 2),
-                 dr(SystemAccounts.GeneralExpenses, 2_500),
-                 cr(SystemAccounts.Cash, 2_500)
+                 date(6, 1),
+                 debit(SystemAccounts.Cash, 7_000),
+                 credit(SystemAccounts.Sales, 7_000)
                ),
                accountant
              )
-        bs  <- l.balanceSheet(d(12, 31))
-        pl  <- l.profitAndLoss(d(6, 1), d(6, 30))
-        gl  <- l.generalLedger(d(6, 1), d(6, 30), Some(SystemAccounts.Cash.id))
-        bad <- l.profitAndLoss(d(6, 30), d(6, 1)).flip
-        cash = gl.accounts.head
+        _ <- ledger.post(
+               draft(
+                 date(6, 2),
+                 debit(SystemAccounts.GeneralExpenses, 2_500),
+                 credit(SystemAccounts.Cash, 2_500)
+               ),
+               accountant
+             )
+        balanceSheet  <- ledger.balanceSheet(date(12, 31))
+        profitAndLoss <- ledger.profitAndLoss(date(6, 1), date(6, 30))
+        generalLedger <- ledger.generalLedger(date(6, 1), date(6, 30), Some(SystemAccounts.Cash.id))
+        bad           <- ledger.profitAndLoss(date(6, 30), date(6, 1)).flip
+        cash           = generalLedger.accounts.head
       } yield assertTrue(
-        (bs.totalAssetsMinor.value: Long) == (bs.totalLiabilitiesAndEquityMinor.value: Long),
-        (pl.netIncomeMinor.value: Long) == 4_500L,
+        (balanceSheet.totalAssetsMinor.value: Long) == (balanceSheet.totalLiabilitiesAndEquityMinor.value: Long),
+        (profitAndLoss.netIncomeMinor.value: Long) == 4_500L,
         cash.lines.map(_.balanceMinor.value: Long) == List(
           cash.openingMinor.value + 7_000L,
           cash.openingMinor.value + 4_500L
         ),
-        bad == LedgerError.InvalidPeriod(d(6, 30), d(6, 1))
+        bad == LedgerError.InvalidPeriod(date(6, 30), date(6, 1))
       )
     }
   ).provideLayer(TestServices.accounting) @@ TestAspect.timeout(3.minutes)

@@ -49,16 +49,16 @@ class ResolveLinesSuite extends munit.FunSuite {
 
   private val rates = Map(vat.id -> vat)
 
-  private def qty(q: String) = Quantity.assume(BigDecimal(q))
+  private def quantity(value: String) = Quantity.assume(BigDecimal(value))
 
   private def newLine(
       itemId: Option[ItemId],
-      q: String,
+      value: String,
       price: Option[Long] = None,
       account: Option[AccountId] = None,
       tax: Option[TaxRateId] = None
   ) =
-    NewLine(itemId, None, qty(q), price.map(PriceMinor.assume(_)), account, tax)
+    NewLine(itemId, None, quantity(value), price.map(PriceMinor.assume(_)), account, tax)
 
   test("item lines take prices and accounts from the item") {
     val Right(List(sale)) =
@@ -85,8 +85,8 @@ class ResolveLinesSuite extends munit.FunSuite {
   }
 
   test("inventory lines ignore an account override; other item lines honour it") {
-    val other                 = AccountId.assume(UUID.randomUUID())
-    val Right(List(inv, svc)) = TradeApi.resolveLines(
+    val other                                   = AccountId.assume(UUID.randomUUID())
+    val Right(List(inventoryLine, serviceLine)) = TradeApi.resolveLines(
       DocumentKind.Bill,
       List(
         newLine(Some(widget.id), "1", account = Some(other)),
@@ -95,12 +95,12 @@ class ResolveLinesSuite extends munit.FunSuite {
       items,
       rates
     ): @unchecked
-    assertEquals(inv.accountId, SystemAccounts.Inventory.id)
-    assertEquals(svc.accountId, other)
+    assertEquals(inventoryLine.accountId, SystemAccounts.Inventory.id)
+    assertEquals(serviceLine.accountId, other)
   }
 
   test("free lines need an account and a price; unknown and inactive references fail") {
-    val acct = SystemAccounts.GeneralExpenses.id
+    val account = SystemAccounts.GeneralExpenses.id
     assertEquals(
       TradeApi.resolveLines(DocumentKind.Bill, List(newLine(None, "1", Some(100))), items, rates),
       Left(LedgerError.LineAccountRequired(1))
@@ -108,7 +108,7 @@ class ResolveLinesSuite extends munit.FunSuite {
     assertEquals(
       TradeApi.resolveLines(
         DocumentKind.Bill,
-        List(newLine(None, "1", account = Some(acct))),
+        List(newLine(None, "1", account = Some(account))),
         items,
         rates
       ),
@@ -136,13 +136,13 @@ class ResolveLinesSuite extends munit.FunSuite {
   }
 
   test("fractional quantities round the line amount half-even") {
-    val Right(List(l)) = TradeApi.resolveLines(
+    val Right(List(line)) = TradeApi.resolveLines(
       DocumentKind.Invoice,
       List(newLine(None, "0.333333", Some(1_000), account = Some(SystemAccounts.Sales.id))),
       items,
       rates
     ): @unchecked
-    assertEquals(l.amountMinor.value: Long, 333L)
+    assertEquals(line.amountMinor.value: Long, 333L)
   }
 
 }

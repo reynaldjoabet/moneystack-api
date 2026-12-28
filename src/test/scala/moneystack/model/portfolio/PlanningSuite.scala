@@ -34,12 +34,12 @@ class PlanningSuite extends munit.FunSuite {
       BigDecimal(100),
       BigDecimal(0)
     )
-    val o = SaveUp.overview(in, asOf)
-    assertEquals(o.health, "on_track")
-    assertEquals(o.projectedAtTargetDate, Some(BigDecimal("1200.00")))
-    assertEquals(o.requiredMonthlyContribution, Some(BigDecimal("100.00")))
-    assertEquals(o.projectedCompletion.map(YearMonth.from), Some(YearMonth.of(2026, 12)))
-    assertEquals(o.trajectory.size, 12)
+    val overview = SaveUp.overview(in, asOf)
+    assertEquals(overview.health, "on_track")
+    assertEquals(overview.projectedAtTargetDate, Some(BigDecimal("1200.00")))
+    assertEquals(overview.requiredMonthlyContribution, Some(BigDecimal("100.00")))
+    assertEquals(overview.projectedCompletion.map(YearMonth.from), Some(YearMonth.of(2026, 12)))
+    assertEquals(overview.trajectory.size, 12)
   }
 
   test("save-up health: at risk within 90% of target, off track below") {
@@ -62,7 +62,7 @@ class PlanningSuite extends munit.FunSuite {
   }
 
   test("save-up scenarios bracket the nominal path") {
-    val o = SaveUp.overview(
+    val overview = SaveUp.overview(
       SaveUpInput(
         BigDecimal(10000),
         BigDecimal(50000),
@@ -72,30 +72,30 @@ class PlanningSuite extends munit.FunSuite {
       ),
       asOf
     )
-    val last = o.trajectory.last
+    val last = overview.trajectory.last
     assert(last.pessimistic < last.nominal && last.nominal < last.optimistic)
-    assert(o.projectedAtTargetDate.get > BigDecimal(10000 + 300 * 59))
+    assert(overview.projectedAtTargetDate.get > BigDecimal(10000 + 300 * 59))
   }
 
   test(
     "FIRE: the FI number is expenses over the withdrawal rate; zero real return makes it arithmetic"
   ) {
-    val r = Fire.run(fire.copy(horizonAge = 69))
-    assertEquals(r.fireNumber, BigDecimal("1000000.00"))
-    assertEquals(r.yearsToFi, Some(5))
-    assertEquals(r.fiAge, Some(45))
-    assertEquals(r.retireAt, 45)
+    val plan = Fire.run(fire.copy(horizonAge = 69))
+    assertEquals(plan.fireNumber, BigDecimal("1000000.00"))
+    assertEquals(plan.yearsToFi, Some(5))
+    assertEquals(plan.fiAge, Some(45))
+    assertEquals(plan.retireAt, 45)
     // zero volatility: every simulation matches the deterministic path; 24 years of 40k from 1M leaves 40k
-    assertEquals(r.successRate, BigDecimal(1).setScale(4))
-    assert(r.projection.find(_.age == 45).exists(_.withdrawal == BigDecimal("40000.00")))
+    assertEquals(plan.successRate, BigDecimal(1).setScale(4))
+    assert(plan.projection.find(_.age == 45).exists(_.withdrawal == BigDecimal("40000.00")))
   }
 
   test("FIRE: volatility spreads outcomes and the seed makes them repeatable") {
     val noisy =
       fire.copy(expectedReturn = BigDecimal("0.07"), returnVolatility = BigDecimal("0.18"))
-    val a = Fire.run(noisy); val b = Fire.run(noisy)
-    assertEquals(a.successRate, b.successRate)
-    val last = a.percentiles.last
+    val first = Fire.run(noisy); val second = Fire.run(noisy)
+    assertEquals(first.successRate, second.successRate)
+    val last = first.percentiles.last
     assert(last.p10 <= last.p50 && last.p50 <= last.p90)
     assert(Fire.validate(fire.copy(withdrawalRate = BigDecimal(0))).isLeft)
   }
@@ -118,9 +118,12 @@ class PlanningSuite extends munit.FunSuite {
     )
 
   test("annuity payment and a schedule that pays off on time") {
-    val l = loan("0.06", 360)
-    assertEquals(Amortization.monthlyPayment(l.principal, l.annualRate, 360), BigDecimal("599.55"))
-    val rows = Amortization.forLiability(l)
+    val mortgage = loan("0.06", 360)
+    assertEquals(
+      Amortization.monthlyPayment(mortgage.principal, mortgage.annualRate, 360),
+      BigDecimal("599.55")
+    )
+    val rows = Amortization.forLiability(mortgage)
     assert(rows.size <= 361 && rows.size >= 359, rows.size.toString)
     assertEquals(rows.last.balance, BigDecimal("0.00"))
     assertEquals(
@@ -130,15 +133,15 @@ class PlanningSuite extends munit.FunSuite {
   }
 
   test("extra payments shorten the loan; statements re-anchor the balance") {
-    val l = loan("0.06", 360, extra = 400)
-    assert(Amortization.forLiability(l).size < 200)
-    val stated = List(LiabilityStatement(l.id, LocalDate.of(2027, 1, 1), BigDecimal(50_000)))
+    val mortgage = loan("0.06", 360, extra = 400)
+    assert(Amortization.forLiability(mortgage).size < 200)
+    val stated = List(LiabilityStatement(mortgage.id, LocalDate.of(2027, 1, 1), BigDecimal(50_000)))
     assertEquals(
-      Amortization.balanceOn(l, stated, LocalDate.of(2027, 1, 1)),
+      Amortization.balanceOn(mortgage, stated, LocalDate.of(2027, 1, 1)),
       BigDecimal("50000.00")
     )
-    assert(Amortization.balanceOn(l, stated, LocalDate.of(2027, 3, 1)) < BigDecimal(50_000))
-    assertEquals(Amortization.balanceOn(l, Nil, LocalDate.of(2025, 12, 1)), BigDecimal(0))
+    assert(Amortization.balanceOn(mortgage, stated, LocalDate.of(2027, 3, 1)) < BigDecimal(50_000))
+    assertEquals(Amortization.balanceOn(mortgage, Nil, LocalDate.of(2025, 12, 1)), BigDecimal(0))
   }
 
   test("vehicle depreciation follows the class curve, scaled by pace") {

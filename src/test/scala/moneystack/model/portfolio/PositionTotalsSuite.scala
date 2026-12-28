@@ -150,12 +150,14 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   test("a position's totals are those of its lots after every activity") {
     (1 to 20).foreach { seed =>
-      val (scope, ctx) = generate(seed)
+      val (scope, context) = generate(seed)
       scope.activities.foreach { (account, activities) =>
         val books = Engine
           .ordered(activities)
           .scanLeft(Book.empty(account))((book, activity) =>
-            Engine.step(book, activity, ctx).fold(error => fail(s"seed $seed: $error"), identity)
+            Engine
+              .step(book, activity, context)
+              .fold(error => fail(s"seed $seed: $error"), identity)
           )
         books.flatMap(_.positions.values).foreach { position =>
           close(position.quantity, position.lots.map(_.quantity).sum, s"quantity, seed $seed")
@@ -170,11 +172,11 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   test("the values on a few dates are those of the daily series") {
     (1 to 20).foreach { seed =>
-      val (scope, ctx) = generate(seed)
-      val daily        = Valuation.series(scope, ctx, start, last).toOption.get
-      val dates        = SortedSet.from((0L to 400L by 30L).map(start.plusDays))
+      val (scope, context) = generate(seed)
+      val daily            = Valuation.series(scope, context, start, last).toOption.get
+      val dates            = SortedSet.from((0L to 400L by 30L).map(start.plusDays))
       assertEquals(
-        Valuation.on(scope, ctx, dates),
+        Valuation.on(scope, context, dates),
         Right(daily.filter(value => dates(value.date))),
         s"seed $seed"
       )
