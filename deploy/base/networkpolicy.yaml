@@ -54,13 +54,25 @@ spec:
     - ports:
         - port: 5432
           protocol: TCP
-    # The authorization server, the bucket for files and the providers of bank transactions. If they have fixed addresses,
-    # use them here
+    # The authorization server, the bucket for files and the providers of bank transactions. Nothing inside our network,
+    # because users choose the address of some providers. The server checks those addresses too: it also refuses itself,
+    # which no policy can. If the authorization server or the bucket has a private address, add a rule for only that one:
+    #
+    #   - to:
+    #       - ipBlock:
+    #           cidr: 10.1.2.3/32
+    #     ports:
+    #       - port: 443
+    #         protocol: TCP
     - to:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
               - 169.254.0.0/16 # the cloud's metadata service, which gives out credentials
+              - 172.16.0.0/12
+              - 192.168.0.0/16
       ports:
         - port: 443
           protocol: TCP
