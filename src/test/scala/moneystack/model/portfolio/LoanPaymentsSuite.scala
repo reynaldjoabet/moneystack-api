@@ -43,14 +43,15 @@ class LoanPaymentsSuite extends munit.FunSuite {
     )
 
   test("fixed principal: the same principal each month, less interest each time") {
-    val rows = Amortization.forLiability(loan.copy(repayment = Repayment.FixedPrincipal))
-    assertEquals(rows.size, 12)
-    assertEquals(rows.map(_.principal).distinct, List(BigDecimal("1000.00")))
+    val amortizationRows =
+      Amortization.forLiability(loan.copy(repayment = Repayment.FixedPrincipal))
+    assertEquals(amortizationRows.size, 12)
+    assertEquals(amortizationRows.map(_.principal).distinct, List(BigDecimal("1000.00")))
     assertEquals(
-      rows.take(3).map(_.payment),
+      amortizationRows.take(3).map(_.payment),
       List(BigDecimal("1120.00"), BigDecimal("1110.00"), BigDecimal("1100.00"))
     )
-    assertEquals(rows.last.balance, BigDecimal("0.00"))
+    assertEquals(amortizationRows.last.balance, BigDecimal("0.00"))
     assertEquals(
       Amortization.monthlyPayment(loan.copy(repayment = Repayment.FixedPrincipal)),
       BigDecimal("1120.00")
@@ -58,11 +59,11 @@ class LoanPaymentsSuite extends munit.FunSuite {
   }
 
   test("principal that doesn't divide evenly is still paid off within the term") {
-    val rows = Amortization.forLiability(
+    val amortizationRows = Amortization.forLiability(
       loan.copy(principal = BigDecimal(100), termMonths = 3, repayment = Repayment.FixedPrincipal)
     )
     assertEquals(
-      rows.map(_.principal),
+      amortizationRows.map(_.principal),
       List(BigDecimal("33.34"), BigDecimal("33.34"), BigDecimal("33.32"))
     )
   }
@@ -77,31 +78,32 @@ class LoanPaymentsSuite extends munit.FunSuite {
   }
 
   test("a statement resets the balance; payments up to its day are already in it") {
-    val payments  = List(payment(date(2, 1), 500), payment(date(6, 1), 900))
-    val statement = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
+    val payments            = List(payment(date(2, 1), 500), payment(date(6, 1), 900))
+    val liabilityStatements = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
     assertEquals(
-      Amortization.balanceOn(loan, statement, date(2, 15), payments),
+      Amortization.balanceOn(loan, liabilityStatements, date(2, 15), payments),
       BigDecimal("11500.00")
     )
     assertEquals(
-      Amortization.balanceOn(loan, statement, date(5, 1), payments),
+      Amortization.balanceOn(loan, liabilityStatements, date(5, 1), payments),
       BigDecimal("8000.00")
     )
     assertEquals(
-      Amortization.balanceOn(loan, statement, date(6, 1), payments),
+      Amortization.balanceOn(loan, liabilityStatements, date(6, 1), payments),
       BigDecimal("7100.00")
     )
   }
 
   test("a payment is made against what was owed before it, not the projection for that day") {
-    val statement = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
+    val liabilityStatements = List(LiabilityStatement(loan.id, date(3, 1), BigDecimal(8_000)))
     assertEquals(Amortization.owedBefore(loan, Nil, date(2, 1), Nil), BigDecimal("12000.00"))
     assertEquals(
       Amortization.owedBefore(loan, Nil, date(3, 1), List(payment(date(2, 1), 500))),
       BigDecimal("11500.00")
     )
     assertEquals(
-      Amortization.owedBefore(loan, statement, date(4, 1), List(payment(date(2, 1), 500))),
+      Amortization
+        .owedBefore(loan, liabilityStatements, date(4, 1), List(payment(date(2, 1), 500))),
       BigDecimal("8000.00")
     )
   }

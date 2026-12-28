@@ -22,11 +22,11 @@ object TestApiServer {
 
   def start(
       database: Option[TestDatabase] = None,
-      usage: UsageConfig = Usage
+      usageConfig: UsageConfig = Usage
   ): RIO[Scope, TestResourceServer] =
     TestResourceServer.start(
       database = database,
-      api = FeatureLayers.api(MoneyConfig(CurrencyCode.USD), usage, _)
+      api = FeatureLayers.api(MoneyConfig(CurrencyCode.USD), usageConfig, _)
     )
 
 }

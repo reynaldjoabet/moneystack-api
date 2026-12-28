@@ -18,13 +18,13 @@ object Fixtures {
   def wallet(
       currency: CurrencyCode = CurrencyCode.USD,
       opening: Long = 0L,
-      kind: WalletKind = WalletKind.Checking
+      walletKind: WalletKind = WalletKind.Checking
   ): Wallet =
     Wallet(
       WalletId.assume(UUID.randomUUID()),
       owner,
       Title("Wallet"),
-      kind,
+      walletKind,
       currency,
       opening,
       archived = false,
@@ -33,28 +33,28 @@ object Fixtures {
 
   def category(
       name: String,
-      kind: CategoryKind = CategoryKind.Expense,
-      parent: Option[Category] = None
+      categoryKind: CategoryKind = CategoryKind.Expense,
+      parentCategory: Option[Category] = None
   ): Category =
     Category(
       CategoryId.assume(UUID.randomUUID()),
       owner,
       Title.assume(name),
-      kind,
-      parent.map(_.id),
+      categoryKind,
+      parentCategory.map(_.id),
       None,
       archived = false
     )
 
   def transaction(
       wallet: Wallet,
-      kind: TxKind,
+      txKind: TxKind,
       amount: Long,
       date: LocalDate,
       category: Option[Category] = None,
       title: String = "tx",
       splits: List[Split] = Nil,
-      to: Option[Wallet] = None,
+      toWallet: Option[Wallet] = None,
       toAmount: Option[Long] = None,
       refundOf: Option[Transaction] = None,
       objectiveId: Option[ObjectiveId] = None
@@ -63,7 +63,7 @@ object Fixtures {
       TransactionId.assume(UUID.randomUUID()),
       owner,
       wallet.id,
-      kind,
+      txKind,
       amount,
       date,
       Title.assume(title),
@@ -73,7 +73,7 @@ object Fixtures {
       None,
       Nil,
       splits,
-      to.map(_.id),
+      toWallet.map(_.id),
       toAmount,
       refundOf.map(_.id),
       objectiveId,

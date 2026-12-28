@@ -54,10 +54,10 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
     def ids(user: Subject): Set[WalletId] = visible(user).map(_.id).toSet
 
     def seen(user: Subject): List[Transaction] = {
-      val mine = ids(user)
+      val ownWalletIds = ids(user)
       transactions
-        .filter(t => mine(t.walletId) || t.toWalletId.exists(mine))
-        .map(_.seenBy(user, mine))
+        .filter(t => ownWalletIds(t.walletId) || t.toWalletId.exists(ownWalletIds))
+        .map(_.seenBy(user, ownWalletIds))
     }
 
     def byId(user: Subject): Map[WalletId, Wallet] = visible(user).map(w => w.id -> w).toMap
@@ -90,11 +90,11 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
 
     val wallets =
       List(wallet("Main", usd), wallet("Joint", eur), wallet("Trip", gbp), wallet("Hidden", usd))
-    val shared     = List(wallets(1), wallets(2))
-    val top        = List("Food", "Rent", "Fun").map(n => Fixtures.category(n).copy(ownerId = eve))
-    val salary     = Fixtures.category("Pay", CategoryKind.Income).copy(ownerId = eve)
-    val categories = salary :: top ++ top.map(c =>
-      Fixtures.category(s"${c.name} out", parent = Some(c)).copy(ownerId = eve)
+    val sharedWallets = List(wallets(1), wallets(2))
+    val top           = List("Food", "Rent", "Fun").map(n => Fixtures.category(n).copy(ownerId = eve))
+    val salary        = Fixtures.category("Pay", CategoryKind.Income).copy(ownerId = eve)
+    val categories    = salary :: top ++ top.map(c =>
+      Fixtures.category(s"${c.name} out", parentCategory = Some(c)).copy(ownerId = eve)
     )
     val tags    = List("a", "b", "c").map(n => Tag(TagId.assume(id()), eve, Title.assume(n), None))
     val budgets = List(
@@ -122,8 +122,8 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
         Instant.EPOCH
       )
     )
-    val words = List("Café", "ÄPFEL", "100% off", "under_score", "Σίσυφος", "plain", "12.50")
-    val rates = (1 to 60).toList.flatMap(n =>
+    val words    = List("Café", "ÄPFEL", "100% off", "under_score", "Σίσυφος", "plain", "12.50")
+    val fxQuotes = (1 to 60).toList.flatMap(n =>
       List(
         FxQuote(eur, usd, year.from.plusDays(n * 5L), BigDecimal(100 + draw.nextInt(20)) / 100),
         FxQuote(
@@ -136,9 +136,9 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
       )
     )
 
-    def transaction(n: Int, before: List[Transaction]): Transaction = {
-      val from = one(wallets)
-      val kind = one(
+    def transaction(n: Int, earlierTransactions: List[Transaction]): Transaction = {
+      val fromWallet = one(wallets)
+      val txKind     = one(
         List(
           TxKind.Expense,
           TxKind.Expense,
@@ -148,12 +148,14 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           TxKind.Transfer
         )
       )
-      val amount     = 3L + draw.nextInt(20_000)
-      val bought     = before.filter(_.kind == TxKind.Expense)
-      def purchaseId = Option.when(kind == TxKind.Income && bought.nonEmpty)(one(bought).id)
-      val refund     = some(0.4)(purchaseId).flatten
-      val splits     =
-        if (kind == TxKind.Transfer || refund.isDefined) Nil
+      val amount             = 3L + draw.nextInt(20_000)
+      val boughtTransactions = earlierTransactions.filter(_.kind == TxKind.Expense)
+      def purchaseId         = Option.when(txKind == TxKind.Income && boughtTransactions.nonEmpty)(
+        one(boughtTransactions).id
+      )
+      val refund = some(0.4)(purchaseId).flatten
+      val splits =
+        if (txKind == TxKind.Transfer || refund.isDefined) Nil
         else
           some(0.3)(
             List(1L, amount - 1).map(a =>
@@ -161,18 +163,26 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
             )
           ).getOrElse(Nil)
       Fixtures
-        .transaction(from, kind, amount, day(), title = s"${one(words)} $n", splits = splits)
+        .transaction(
+          fromWallet,
+          txKind,
+          amount,
+          day(),
+          title = s"${one(words)} $n",
+          splits = splits
+        )
         .copy(
           ownerId = eve,
           createdBy = eve,
           id = TransactionId.assume(id()),
           note = some(0.3)(FreeText.assume(s"Note ${one(words)}")),
           categoryId =
-            if (kind == TxKind.Transfer || splits.nonEmpty) None else some(0.8)(one(categories).id),
+            if (txKind == TxKind.Transfer || splits.nonEmpty) None
+            else some(0.8)(one(categories).id),
           tags = few(tags).map(_.id),
           toWalletId =
-            Option.when(kind == TxKind.Transfer)(one(wallets.filter(_.id != from.id)).id),
-          toAmountMinor = Option.when(kind == TxKind.Transfer)(amount + 1),
+            Option.when(txKind == TxKind.Transfer)(one(wallets.filter(_.id != fromWallet.id)).id),
+          toAmountMinor = Option.when(txKind == TxKind.Transfer)(amount + 1),
           refundOf = refund,
           objectiveId = some(0.2)(one(objectives).id),
           excludedBudgets = few(budgets).map(_.id),
@@ -186,47 +196,63 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
         .reverse
 
     for {
-      made            <- TestDatabase.scoped()
-      database        <- CommonDatabase.scoped(made.config.copy(poolSize = PoolSize(4)))
-      walletRepository = WalletRepository(database)
-      catalog          = CatalogRepository(database)
-      stored           = TransactionRepository(database)
-      planned          = PlanRepository(database)
-      loader           = BudgetDataLoader(walletRepository, catalog, stored, EntryRepository(database))
-      money            = MoneyService(walletRepository, catalog, stored, planned, ImportRepository(database))
-      _               <- ZIO.foreachDiscard(wallets)(walletRepository.create)
-      _               <- ZIO.foreachDiscard(categories)(catalog.createCategory)
-      _               <- ZIO.foreachDiscard(tags)(catalog.createTag)
-      _               <- ZIO.foreachDiscard(budgets)(planned.createBudget)
-      _               <- ZIO.foreachDiscard(objectives)(planned.createObjective)
-      _               <- catalog.upsertRates(rates)
-      _               <- ZIO.foreachDiscard(transactions)(stored.insert)
-      _               <- ZIO.foreachDiscard(shared)(w =>
-             (money.shareWallet(eve, w.id, anna) *> money.acceptInvitation(anna, w.id))
-               .mapError(e => new AssertionError(e.toString))
-           )
+      made                 <- TestDatabase.scoped()
+      database             <- CommonDatabase.scoped(made.config.copy(poolSize = PoolSize(4)))
+      walletRepository      = WalletRepository(database)
+      catalog               = CatalogRepository(database)
+      transactionRepository = TransactionRepository(database)
+      planRepository        = PlanRepository(database)
+      loader                = BudgetDataLoader(
+                 walletRepository,
+                 catalog,
+                 transactionRepository,
+                 EntryRepository(database)
+               )
+      moneyService = MoneyService(
+                       walletRepository,
+                       catalog,
+                       transactionRepository,
+                       planRepository,
+                       ImportRepository(database)
+                     )
+      _ <- ZIO.foreachDiscard(wallets)(walletRepository.create)
+      _ <- ZIO.foreachDiscard(categories)(catalog.createCategory)
+      _ <- ZIO.foreachDiscard(tags)(catalog.createTag)
+      _ <- ZIO.foreachDiscard(budgets)(planRepository.createBudget)
+      _ <- ZIO.foreachDiscard(objectives)(planRepository.createObjective)
+      _ <- catalog.upsertRates(fxQuotes)
+      _ <- ZIO.foreachDiscard(transactions)(transactionRepository.insert)
+      _ <-
+        ZIO.foreachDiscard(sharedWallets)(w =>
+          (moneyService.shareWallet(eve, w.id, anna) *> moneyService.acceptInvitation(anna, w.id))
+            .mapError(e => new AssertionError(e.toString))
+        )
     } yield World(
-      money,
-      PlanService(database, loader, walletRepository, catalog, planned),
+      moneyService,
+      PlanService(database, loader, walletRepository, catalog, planRepository),
       InsightService(loader),
       wallets,
-      Map(eve -> wallets, anna -> shared),
+      Map(eve -> wallets, anna -> sharedWallets),
       categories,
       tags,
       budgets,
       objectives,
       transactions,
-      FxTable(rates)
+      FxTable(fxQuotes)
     )
   }
 
   private def filters(world: World): List[Filter] = {
-    val all    = Filter(None, None, None, year.from, year.to, 1000)
-    val single = List(all, all.copy(from = spring.from, to = spring.to), all.copy(limit = 7)) ++
-      world.wallets.map(x => all.copy(wallet = Some(x.id))) ++
-      world.categories.map(c => all.copy(category = Some(c.id))) ++
-      world.tags.map(t => all.copy(tags = List(t.id))) ++
-      world.tags.map(t => all.copy(excludedTags = List(t.id))) ++
+    val allFilter = Filter(None, None, None, year.from, year.to, 1000)
+    val single    = List(
+      allFilter,
+      allFilter.copy(from = spring.from, to = spring.to),
+      allFilter.copy(limit = 7)
+    ) ++
+      world.wallets.map(x => allFilter.copy(wallet = Some(x.id))) ++
+      world.categories.map(c => allFilter.copy(category = Some(c.id))) ++
+      world.tags.map(t => allFilter.copy(tags = List(t.id))) ++
+      world.tags.map(t => allFilter.copy(excludedTags = List(t.id))) ++
       List(
         "café",
         "äpfel",
@@ -242,10 +268,10 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
         "'",
         "nothing"
       )
-        .map(q => all.copy(search = Some(q))) ++
+        .map(q => allFilter.copy(search = Some(q))) ++
       world.transactions
         .take(20)
-        .map(t => all.copy(search = Some((BigDecimal(t.amountMinor) / 100).toString)))
+        .map(t => allFilter.copy(search = Some((BigDecimal(t.amountMinor) / 100).toString)))
     val amounts = for {
       currency    <- List(None, Some(usd), Some(eur), Some(gbp))
       (a, budget) <- List(
@@ -256,7 +282,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
                        (Some(0L), Some(0L)),
                        (Some(9L), Some(3L))
                      )
-    } yield all.copy(minAmountMinor = a, maxAmountMinor = budget, currency = currency)
+    } yield allFilter.copy(minAmountMinor = a, maxAmountMinor = budget, currency = currency)
     // Exactly an amount of one of them after converting it, where rounding decides
     val edges =
       world.transactions.filter(_.walletId == world.wallets(1).id).take(40).flatMap { transaction =>
@@ -264,13 +290,13 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           .convert(world.fx, transaction.amountMinor, eur, usd, transaction.date)
           .toOption
           .map(a =>
-            all.copy(minAmountMinor = Some(a), maxAmountMinor = Some(a), currency = Some(usd))
+            allFilter.copy(minAmountMinor = Some(a), maxAmountMinor = Some(a), currency = Some(usd))
           )
       }
     val mixed = for {
       tag      <- world.tags
       category <- world.categories
-    } yield all.copy(
+    } yield allFilter.copy(
       tags = List(tag.id),
       excludedTags = world.tags.take(1).filter(_.id != tag.id).map(_.id),
       category = Some(category.id),
@@ -280,8 +306,8 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
     single ++ amounts ++ edges ++ mixed
   }
 
-  private def sortedTotals(totals: List[CategoryTotal]): List[CategoryTotal] =
-    totals
+  private def sortedTotals(categoryTotals: List[CategoryTotal]): List[CategoryTotal] =
+    categoryTotals
       .map(c => c.copy(subcategories = sortedTotals(c.subcategories)))
       .sortBy(c => (-c.amountMinor, c.categoryId.fold("")(_.value.toString)))
 
@@ -300,9 +326,11 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
                     .seen(user)
                     .filter(transaction =>
                       !transaction.date.isBefore(filter.from) && !transaction.date
-                        .isAfter(filter.to) && filter.wallet.forall(id =>
-                        world.ids(user)(id) && (transaction.walletId == id || transaction.toWalletId
-                          .contains(id))
+                        .isAfter(filter.to) && filter.wallet.forall(walletId =>
+                        world.ids(user)(
+                          walletId
+                        ) && (transaction.walletId == walletId || transaction.toWalletId
+                          .contains(walletId))
                       )
                     )
                   found != InMemoryReports.select(filter, visible, world.byId(user), world.fx)
@@ -348,15 +376,15 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
                       )
                       .getOrElse(Nil)
                       .filter((_, e) => period.contains(e.date))
-                    val moved = InMemoryReports
+                    val movedEntries = InMemoryReports
                       .transferEntries(world.seen(user), world.byId(user), world.fx, currency)
                       .getOrElse(Nil)
                       .map(_._2)
                     val dates = (1 to 12).toList.map(YearMonth.of(2026, _).atEndOfMonth)
                     for {
-                      summary  <- world.insights.summary(user, period, currency, None)
-                      partly   <- world.insights.summary(user, period, currency, some)
-                      spending <-
+                      summary                <- world.insights.summary(user, period, currency, None)
+                      partly                 <- world.insights.summary(user, period, currency, some)
+                      spendingCategoryTotals <-
                         world.insights
                           .categories(user, period, CategoryKind.Expense, currency, None)
                       earning <-
@@ -364,33 +392,38 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
                       trends <- ZIO.foreach(Bucket.values.toList)(b =>
                                   world.insights.trend(user, period, b, currency, None).map(b -> _)
                                 )
-                      compared <- world.insights.compare(user, period, currency)
-                      flow     <- world.insights.cashflow(user, period, currency)
-                      tagged   <- world.insights.tags(user, period, Nil, currency, transfers = true)
-                      recap    <- world.insights.recap(user, month, currency)
-                      history  <- world.insights.balanceHistory(user, year, currency)
+                      compared  <- world.insights.compare(user, period, currency)
+                      flowLinks <- world.insights.cashflow(user, period, currency)
+                      tagTotals <-
+                        world.insights.tags(user, period, Nil, currency, transfers = true)
+                      recap   <- world.insights.recap(user, month, currency)
+                      history <- world.insights.balanceHistory(user, year, currency)
                     } yield List(
                       "summary" -> (summary == Reports
                         .summary(entries, period, currency, in(period).map(_._1).distinct.size)),
                       "summary of a wallet" -> (partly == Reports
                         .summary(only.map(_._2), period, currency, only.map(_._1).distinct.size)),
-                      "spending" -> (sortedTotals(spending) == sortedTotals(
+                      "spending" -> (sortedTotals(spendingCategoryTotals) == sortedTotals(
                         Reports.byCategory(entries, period, CategoryKind.Expense, world.categories)
                       )),
                       "earning" -> (sortedTotals(earning) == sortedTotals(
                         Reports.byCategory(entries, period, CategoryKind.Income, world.categories)
                       )),
-                      "trend" -> trends.forall((b, points) =>
-                        points == Reports.trend(entries, period, b)
+                      "trend" -> trends.forall((b, trendPoints) =>
+                        trendPoints == Reports.trend(entries, period, b)
                       ),
                       "compare" -> (compared.toSet == Reports
                         .compare(entries, period, world.categories)
                         .toSet),
-                      "cashflow" -> (flow.toSet == Reports
+                      "cashflow" -> (flowLinks.toSet == Reports
                         .cashflow(entries, period, world.categories)
                         .toSet),
-                      "tags" -> (tagged.toSet == Reports
-                        .byTag(entries ++ moved, period, if (user == eve) world.tags else Nil)
+                      "tags" -> (tagTotals.toSet == Reports
+                        .byTag(
+                          entries ++ movedEntries,
+                          period,
+                          if (user == eve) world.tags else Nil
+                        )
                         .toSet),
                       "recap" -> (recap.copy(topCategories = Nil) == Reports
                         .recap(
@@ -427,15 +460,16 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           ZIO.foreach(world.budgets)(b =>
             world.plans.budgetTransactions(eve, b.id, today).map(b -> _)
           )
-        none       <- world.plans.unbudgeted(eve, year, gbp)
-        behind     <- world.plans.unbudgetedTransactions(eve, year, gbp)
-        objectives <- world.plans.objectives(eve)
-        calendar   <- world.plans.calendar(eve, spring, today, usd)
-        entries     = List(usd, eur, gbp).map(c => c -> world.entries(eve, c)).toMap
-        entriesOf   = (budget: Budget) => entries(budget.currency).map(_._2)
-        inPounds    = entries(gbp).map(_._2)
-        open        = Reports.unbudgetedEntries(world.budgets, inPounds, year, world.categories).toSet
-        moves       =
+        noCategoryTotals    <- world.plans.unbudgeted(eve, year, gbp)
+        behind              <- world.plans.unbudgetedTransactions(eve, year, gbp)
+        objectiveProgresses <- world.plans.objectives(eve)
+        calendar            <- world.plans.calendar(eve, spring, today, usd)
+        entries              = List(usd, eur, gbp).map(c => c -> world.entries(eve, c)).toMap
+        entriesOf            = (budget: Budget) => entries(budget.currency).map(_._2)
+        inPounds             = entries(gbp).map(_._2)
+        openEntries          =
+          Reports.unbudgetedEntries(world.budgets, inPounds, year, world.categories).toSet
+        moves =
           world.transactions.flatMap(t =>
             Reports.effects(t).map((id, delta) => (id, t.date, delta))
           )
@@ -463,21 +497,23 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           a == Reports.averages(b, entriesOf(b), world.categories, today, 3)
         )
       ) && assertTrue(
-        counted.forall { (budget, found) =>
-          val in = Reports.counted(budget, entriesOf(budget), found.period, world.categories).toSet
-          found.transactions.map(_.id).toSet ==
-            entries(budget.currency).collect { case (id, e) if in(e) => id }.toSet
+        counted.forall { (budget, foundPeriodTransactions) =>
+          val countedEntries = Reports
+            .counted(budget, entriesOf(budget), foundPeriodTransactions.period, world.categories)
+            .toSet
+          foundPeriodTransactions.transactions.map(_.id).toSet ==
+            entries(budget.currency).collect { case (id, e) if countedEntries(e) => id }.toSet
         },
-        sortedTotals(none) == sortedTotals(
+        sortedTotals(noCategoryTotals) == sortedTotals(
           Reports.unbudgeted(world.budgets, inPounds, year, world.categories)
         ),
         behind.transactions.map(_.id).toSet ==
-          entries(gbp).collect { case (id, e) if open(e) => id }.toSet,
+          entries(gbp).collect { case (id, e) if openEntries(e) => id }.toSet,
         behind.transactions.nonEmpty
       ) && assertTrue(
-        objectives.size == 2,
-        objectives.forall { found =>
-          val objective = found.objective
+        objectiveProgresses.size == 2,
+        objectiveProgresses.forall { objectiveProgress =>
+          val objective = objectiveProgress.objective
           val linked    = world.transactions.filter(_.objectiveId.contains(objective.id))
           val sums      = linked.flatMap(transaction =>
             Reports
@@ -491,7 +527,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
               .toOption
               .map(transaction.kind -> _)
           )
-          linked.nonEmpty && found == Reports.objective(objective, sums, linked.size)
+          linked.nonEmpty && objectiveProgress == Reports.objective(objective, sums, linked.size)
         },
         Right(calendar) == expected
       )

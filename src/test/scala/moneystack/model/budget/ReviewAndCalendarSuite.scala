@@ -22,7 +22,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   private val usd      = CurrencyCode.USD
   private val eur      = CurrencyCode.EUR
   private val checking = wallet(opening = 10_000)
-  private val savings  = wallet(kind = WalletKind.Savings)
+  private val savings  = wallet(walletKind = WalletKind.Savings)
   private val euros    = wallet(currency = eur)
   private val wallets  = List(checking, savings, euros).map(w => w.id -> w).toMap
   private val fx       = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal(2))))
@@ -94,12 +94,12 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       date(1, 2),
       splits = List(Split(food.id, 100, None, List(trip.id)))
     )
-    val none         = transaction(checking, TxKind.Expense, 100, date(1, 2))
-    val transactions = List(onTx, onSplit, none)
+    val noTransaction = transaction(checking, TxKind.Expense, 100, date(1, 2))
+    val transactions  = List(onTx, onSplit, noTransaction)
     assertEquals(select(all.copy(tags = List(trip.id)), transactions), Right(Set(onSplit.id)))
     assertEquals(
       select(all.copy(excludedTags = List(trip.id, work.id)), transactions),
-      Right(Set(none.id))
+      Right(Set(noTransaction.id))
     )
   }
 
@@ -119,10 +119,10 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       purchases
     )
 
-  private def request(kind: TxKind, amount: Long) =
+  private def request(txKind: TxKind, amount: Long) =
     NewTransaction(
       checking.id,
-      kind,
+      txKind,
       amount,
       date(2, 1),
       Title("Shop"),
@@ -139,21 +139,21 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
 
   private def draft(
-      request: NewTransaction,
+      newTransaction: NewTransaction,
       has: Drafts.Owned = owned(),
       old: Option[Transaction] = None
   ) =
-    Drafts.transaction(owner, id, request, has, Instant.EPOCH, old)
+    Drafts.transaction(owner, id, newTransaction, has, Instant.EPOCH, old)
 
   test("a new transaction starts with its category's default tags, unless it names its own") {
-    val has   = owned(categories = List(tagged, fun))
-    val asked = request(TxKind.Expense, 100).copy(categoryId = Some(food.id))
-    assertEquals(draft(asked, has).map(_.tags), Right(List(work.id)))
-    assertEquals(draft(asked.copy(tags = Some(Nil)), has).map(_.tags), Right(Nil))
-    val split = request(TxKind.Expense, 100)
+    val has            = owned(categories = List(tagged, fun))
+    val newTransaction = request(TxKind.Expense, 100).copy(categoryId = Some(food.id))
+    assertEquals(draft(newTransaction, has).map(_.tags), Right(List(work.id)))
+    assertEquals(draft(newTransaction.copy(tags = Some(Nil)), has).map(_.tags), Right(Nil))
+    val newSplitTransaction = request(TxKind.Expense, 100)
       .copy(splits = Some(List(Split(food.id, 60, None), Split(fun.id, 40, None))))
     assertEquals(
-      draft(split, has).map(t => (t.tags, t.splits.map(_.tags))),
+      draft(newSplitTransaction, has).map(t => (t.tags, t.splits.map(_.tags))),
       Right((Nil, List(List(work.id), Nil)))
     )
   }
@@ -171,14 +171,18 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("refused: an archived category on a new transaction; an edit may keep it") {
-    val has   = owned(categories = List(food.copy(archived = true)))
-    val asked = request(TxKind.Expense, 100).copy(categoryId = Some(food.id))
+    val has            = owned(categories = List(food.copy(archived = true)))
+    val newTransaction = request(TxKind.Expense, 100).copy(categoryId = Some(food.id))
     assertEquals(
-      draft(asked, has).map(_.categoryId),
+      draft(newTransaction, has).map(_.categoryId),
       Left(BudgetError.Invalid("category Food is archived"))
     )
     assertEquals(
-      draft(asked, has, Some(transaction(checking, TxKind.Expense, 100, date(2, 1), Some(food))))
+      draft(
+        newTransaction,
+        has,
+        Some(transaction(checking, TxKind.Expense, 100, date(2, 1), Some(food)))
+      )
         .map(_.categoryId),
       Right(Some(food.id))
     )
@@ -207,13 +211,13 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   test("one refund can cover several purchases, each lowering its own category and tags") {
     val meal   = transaction(checking, TxKind.Expense, 5_000, date(2, 1), Some(food))
     val ticket = transaction(checking, TxKind.Expense, 3_000, date(2, 1), Some(fun))
-    val parts  = List(
+    val splits = List(
       Split(food.id, 1_000, None, List(work.id), Some(meal.id)),
       Split(fun.id, 500, None, Nil, Some(ticket.id)),
       Split(salary.id, 200, None)
     )
     val refund =
-      draft(request(TxKind.Income, 1_700).copy(splits = Some(parts)), owned(List(meal, ticket)))
+      draft(request(TxKind.Income, 1_700).copy(splits = Some(splits)), owned(List(meal, ticket)))
         .fold(e => fail(e.toString), identity)
     val entries = InMemoryReports
       .entries(List(meal, ticket, refund), wallets, fx, usd)
@@ -247,15 +251,15 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("refused: a split that refunds someone else's purchase, or an expense that refunds") {
-    val parts   = List(Split(food.id, 100, None, Nil, Some(id)))
+    val splits  = List(Split(food.id, 100, None, Nil, Some(id)))
     val refusal = BudgetError.Invalid("refundOf must be one of your expenses")
-    assertEquals(draft(request(TxKind.Income, 100).copy(splits = Some(parts))), Left(refusal))
-    val mine = transaction(checking, TxKind.Expense, 100, date(2, 1), Some(food))
+    assertEquals(draft(request(TxKind.Income, 100).copy(splits = Some(splits))), Left(refusal))
+    val ownTransaction = transaction(checking, TxKind.Expense, 100, date(2, 1), Some(food))
     assertEquals(
       draft(
         request(TxKind.Expense, 100)
-          .copy(splits = Some(List(Split(food.id, 100, None, Nil, Some(mine.id))))),
-        owned(List(mine))
+          .copy(splits = Some(List(Split(food.id, 100, None, Nil, Some(ownTransaction.id))))),
+        owned(List(ownTransaction))
       ),
       Left(BudgetError.Invalid("a refund is income"))
     )
@@ -300,28 +304,29 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     Transfers.suggest(transactions, wallets, fx, Set.empty, rejected, minScore)
 
   test("the closest income of the same amount in another wallet is suggested, once") {
-    val sameDay = transaction(savings, TxKind.Income, 5_000, date(3, 1))
-    val later   = transaction(savings, TxKind.Income, 5_000, date(3, 3))
-    val second  = transaction(checking, TxKind.Expense, 5_000, date(3, 1))
+    val sameDay           = transaction(savings, TxKind.Income, 5_000, date(3, 1))
+    val laterTransaction  = transaction(savings, TxKind.Income, 5_000, date(3, 3))
+    val secondTransaction = transaction(checking, TxKind.Expense, 5_000, date(3, 1))
     assertEquals(
-      suggest(List(out, later, sameDay)).map(m => (m.income.id, m.score)),
+      suggest(List(out, laterTransaction, sameDay)).map(m => (m.income.id, m.score)),
       List((sameDay.id, 100))
     )
     assertEquals(
-      suggest(List(out, second, sameDay, later)).map(_.score),
+      suggest(List(out, secondTransaction, sameDay, laterTransaction)).map(_.score),
       List(100, 88),
       "no transaction is used twice"
     )
-    assertEquals(suggest(List(out, later), minScore = 90), Nil)
+    assertEquals(suggest(List(out, laterTransaction), minScore = 90), Nil)
   }
 
   test("thousands of equal amounts on one day don't fill the memory") {
     // 25 million possible pairs. The newest are still found
     val many =
       List.fill(5_000)(List(out, transaction(savings, TxKind.Income, 5_000, date(3, 1)))).flatten
-    val found = suggest(many.map(t => t.copy(id = TransactionId.assume(java.util.UUID.randomUUID))))
-    assert(found.nonEmpty)
-    assertEquals(found.map(_.expense.id).distinct.size, found.size)
+    val foundTransferMatches =
+      suggest(many.map(t => t.copy(id = TransactionId.assume(java.util.UUID.randomUUID))))
+    assert(foundTransferMatches.nonEmpty)
+    assertEquals(foundTransferMatches.map(_.expense.id).distinct.size, foundTransferMatches.size)
   }
 
   test("not suggested: another amount, the same wallet, too many days apart, a rejected pair") {
@@ -366,10 +371,10 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   test("what can't become a transfer says why") {
     def why(
         transaction: Transaction,
-        other: Wallet = savings,
+        otherWallet: Wallet = savings,
         refunded: Set[TransactionId] = Set.empty
     ) =
-      Transfers.withWallet(transaction, other, wallets, refunded).left.toOption
+      Transfers.withWallet(transaction, otherWallet, wallets, refunded).left.toOption
     assertEquals(why(out, checking), Some(NotATransfer.SameWallet))
     assertEquals(why(out, euros), Some(NotATransfer.OtherCurrency))
     assertEquals(why(out, refunded = Set(out.id)), Some(NotATransfer.Refund))
@@ -378,7 +383,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       Some(NotATransfer.HasSplits)
     )
     assertEquals(
-      why(transaction(checking, TxKind.Transfer, 1, date(3, 1), to = Some(savings))),
+      why(transaction(checking, TxKind.Transfer, 1, date(3, 1), toWallet = Some(savings))),
       Some(NotATransfer.AlreadyTransfer)
     )
   }

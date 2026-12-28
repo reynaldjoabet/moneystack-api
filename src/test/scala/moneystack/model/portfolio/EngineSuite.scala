@@ -27,13 +27,18 @@ class EngineSuite extends munit.FunSuite {
   private val aapl = asset("AAPL", usd)
   private val sap  = asset("SAP.DE", eur)
 
-  private def context(fx: List[FxRate] = Nil, quotes: List[Quote] = Nil) =
-    Engine.Context(List(aapl, sap).map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(fx), usd)
+  private def context(fxRates: List[FxRate] = Nil, quotes: List[Quote] = Nil) =
+    Engine.Context(
+      List(aapl, sap).map(a => a.id -> a).toMap,
+      PriceTable(quotes),
+      FxTable(fxRates),
+      usd
+    )
 
   private var seq = 0L
 
   private def activity(
-      kind: ActivityType,
+      activityType: ActivityType,
       day: Int,
       asset: Option[Asset] = None,
       quantity: String | Null = null,
@@ -49,7 +54,7 @@ class EngineSuite extends munit.FunSuite {
       ActivityId.assume(UUID.randomUUID()),
       accountId,
       asset.map(_.id),
-      kind,
+      activityType,
       LocalDate.of(2026, 1, day),
       Option(quantity).map(BigDecimal(_)),
       Option(price).map(BigDecimal(_)),
@@ -109,7 +114,7 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("foreign lots carry base cost at the acquisition-date rate") {
-    given Engine.Context = context(fx =
+    given Engine.Context = context(fxRates =
       List(
         FxRate(eur, usd, LocalDate.of(2026, 1, 1), BigDecimal("1.10")),
         FxRate(eur, usd, LocalDate.of(2026, 1, 10), BigDecimal("1.20"))
@@ -179,21 +184,29 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("an open position is split at most a hundred times, and a new one starts again") {
-    val bought = activity(ActivityType.Buy, 1, Some(aapl), quantity = "10", price = "1")
-    val split  = activity(ActivityType.Split, 2, Some(aapl), amount = "1")
-    val sold   = activity(ActivityType.Sell, 3, Some(aapl), quantity = "10", price = "1")
-    val again  = activity(ActivityType.Buy, 4, Some(aapl), quantity = "10", price = "1")
-    val later  = activity(ActivityType.Split, 5, Some(aapl), amount = "1")
+    val boughtActivity   = activity(ActivityType.Buy, 1, Some(aapl), quantity = "10", price = "1")
+    val splitActivity    = activity(ActivityType.Split, 2, Some(aapl), amount = "1")
+    val sold             = activity(ActivityType.Sell, 3, Some(aapl), quantity = "10", price = "1")
+    val repeatedActivity = activity(ActivityType.Buy, 4, Some(aapl), quantity = "10", price = "1")
+    val laterActivity    = activity(ActivityType.Split, 5, Some(aapl), amount = "1")
 
     def replayed(activities: List[Activity]) =
       Engine.replay(accountId, activities, context())
 
-    assert(replayed(bought :: List.fill(100)(split)).isRight)
+    assert(replayed(boughtActivity :: List.fill(100)(splitActivity)).isRight)
     assertEquals(
-      replayed(bought :: List.fill(101)(split)),
+      replayed(boughtActivity :: List.fill(101)(splitActivity)),
       Left(PortfolioError.InvalidActivity("split: at most 100 splits of an open position"))
     )
-    assert(replayed((bought :: List.fill(100)(split)) ++ List(sold, again, later)).isRight)
+    assert(
+      replayed(
+        (boughtActivity :: List.fill(100)(splitActivity)) ++ List(
+          sold,
+          repeatedActivity,
+          laterActivity
+        )
+      ).isRight
+    )
   }
 
 }

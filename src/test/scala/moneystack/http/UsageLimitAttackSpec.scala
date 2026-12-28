@@ -276,7 +276,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       for {
         // One wallet is 100, each of the 20 categories that come with it 10, and a transaction 1
         server <-
-          TestApiServer.start(usage =
+          TestApiServer.start(usageConfig =
             UsageConfig(ConcurrentRequestLimit(50), StorageUnits(302L), ConcurrentRequestLimit(50))
           )
         eve     = User(server, "eve")
@@ -369,7 +369,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       for {
         server <-
           TestApiServer.start(
-            usage =
+            usageConfig =
               UsageConfig(ConcurrentRequestLimit(50), StorageUnits(50L), ConcurrentRequestLimit(50))
           )
         eve    = User(server, "eve")

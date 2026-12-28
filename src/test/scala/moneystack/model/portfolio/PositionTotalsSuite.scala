@@ -37,8 +37,8 @@ class PositionTotalsSuite extends munit.FunSuite {
         shared = true
       )
     )
-    val owner    = Subject.assume(uuid(random).toString)
-    val accounts =
+    val owner              = Subject.assume(uuid(random).toString)
+    val investmentAccounts =
       List(Tracking.Activities, Tracking.Activities, Tracking.Balances).map(tracking =>
         InvestmentAccount(
           InvestmentAccountId.assume(uuid(random)),
@@ -52,10 +52,14 @@ class PositionTotalsSuite extends munit.FunSuite {
           Instant.EPOCH
         )
       )
-    val ids                                                                              = accounts.map(_.id)
-    def number(max: Int, scale: Int)                                                     = BigDecimal(1L + random.nextInt(max), scale)
-    def pick[A](from: List[A])                                                           = from(random.nextInt(from.size))
-    def activity(accountId: InvestmentAccountId, i: Int, held: Map[AssetId, BigDecimal]) = {
+    val ids                          = investmentAccounts.map(_.id)
+    def number(max: Int, scale: Int) = BigDecimal(1L + random.nextInt(max), scale)
+    def pick[A](from: List[A])       = from(random.nextInt(from.size))
+    def activity(
+        investmentAccountId: InvestmentAccountId,
+        i: Int,
+        held: Map[AssetId, BigDecimal]
+    ) = {
       val asset = pick(assets)
       val owned = held.getOrElse(asset.id, BigDecimal(0))
       // Everything held now and then, so that positions close and open again
@@ -65,7 +69,7 @@ class PositionTotalsSuite extends munit.FunSuite {
           (owned * random.nextInt(100) / 100)
             .setScale(4, BigDecimal.RoundingMode.DOWN)
             .max(BigDecimal(1, 4))
-      val kind = random.nextInt(20) match {
+      val activityType = random.nextInt(20) match {
         case n if n < 8                => ActivityType.Buy
         case n if n < 13 && owned >= 1 => ActivityType.Sell
         case 13 if owned >= 1          => ActivityType.TransferOut
@@ -76,7 +80,7 @@ class PositionTotalsSuite extends munit.FunSuite {
         case 18                        => ActivityType.Withdrawal
         case _                         => ActivityType.Deposit
       }
-      val (quantity, after) = kind match {
+      val (quantity, after) = activityType match {
         case ActivityType.Buy | ActivityType.TransferIn =>
           val bought = number(500000, 4)
           (Some(bought), owned + bought)
@@ -89,15 +93,17 @@ class PositionTotalsSuite extends munit.FunSuite {
         case _ => (None, owned)
       }
       val ratio  = pick(List("2", "3", "0.5", "1.5")).pipe(BigDecimal(_))
-      val amount = kind match {
+      val amount = activityType match {
         case ActivityType.Split => Some(ratio)
         case _                  => Some(number(100000, 2))
       }
-      val found = Activity(
+      val foundActivity = Activity(
         ActivityId.assume(uuid(random)),
-        accountId,
-        Some(asset.id).filter(_ => kind != ActivityType.Deposit && kind != ActivityType.Withdrawal),
-        kind,
+        investmentAccountId,
+        Some(asset.id).filter(_ =>
+          activityType != ActivityType.Deposit && activityType != ActivityType.Withdrawal
+        ),
+        activityType,
         start.plusDays(i.toLong * 380 / 300),
         quantity,
         Some(number(20000, 2)),
@@ -110,17 +116,17 @@ class PositionTotalsSuite extends munit.FunSuite {
         None,
         Instant.EPOCH.plusSeconds(i.toLong)
       )
-      val now = if (kind == ActivityType.Split) owned * ratio else after
-      (found, held.updated(asset.id, now))
+      val now = if (activityType == ActivityType.Split) owned * ratio else after
+      (foundActivity, held.updated(asset.id, now))
     }
     val activities = ids
       .take(2)
       .map { id =>
         id -> (0 until 300)
           .foldLeft((Vector.empty[Activity], Map.empty[AssetId, BigDecimal])) {
-            case ((all, held), i) =>
-              val (next, now) = activity(id, i, held)
-              (all :+ next, now)
+            case ((allActivities, held), i) =>
+              val (nextActivity, now) = activity(id, i, held)
+              (allActivities :+ nextActivity, now)
           }
           ._1
           .toList
@@ -135,13 +141,13 @@ class PositionTotalsSuite extends munit.FunSuite {
     val quotes = assets.init.flatMap(asset =>
       (20 to 400 by 7).map(day => Quote(asset.id, start.plusDays(day.toLong), number(20000, 2)))
     )
-    val rates =
+    val fxQuotes =
       (0 to 400 by 11).toList.map(day =>
         FxRate(eur, usd, start.plusDays(day.toLong), number(20000, 4))
       )
     (
-      Scope(accounts, activities, snapshots),
-      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(rates), usd)
+      Scope(investmentAccounts, activities, snapshots),
+      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(fxQuotes), usd)
     )
   }
 
@@ -151,10 +157,10 @@ class PositionTotalsSuite extends munit.FunSuite {
   test("a position's totals are those of its lots after every activity") {
     (1 to 20).foreach { seed =>
       val (scope, context) = generate(seed)
-      scope.activities.foreach { (accountId, activities) =>
+      scope.activities.foreach { (investmentAccountId, activities) =>
         val books = Engine
           .ordered(activities)
-          .scanLeft(Book.empty(accountId))((book, activity) =>
+          .scanLeft(Book.empty(investmentAccountId))((book, activity) =>
             Engine
               .step(book, activity, context)
               .fold(error => fail(s"seed $seed: $error"), identity)

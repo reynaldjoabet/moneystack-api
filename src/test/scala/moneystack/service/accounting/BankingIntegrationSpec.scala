@@ -33,14 +33,14 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       priority: Int,
       auto: Boolean,
       accountId: AccountId,
-      conditions: RuleCondition*
+      ruleCondition: RuleCondition*
   ) =
     NewRule(
       name,
       Some(priority),
       RuleApplyTo.Both,
       Conjunction.All,
-      conditions.toList,
+      ruleCondition.toList,
       accountId,
       None,
       auto
@@ -88,44 +88,51 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     test("refused: a rule without conditions, and one on an unknown account") {
       val unknown = AccountId.assume(UUID.randomUUID())
       for {
-        services <- books
-        empty    <-
-          services.banking
+        accountingServices <- books
+        empty              <-
+          accountingServices.banking
             .createRule(rule(Title("empty"), 1, auto = false, SystemAccounts.GeneralExpenses.id))
             .flip
-        refused <- services.banking
-                     .createRule(
-                       rule(
-                         Title("bad"),
-                         1,
-                         auto = false,
-                         unknown,
-                         RuleCondition(RuleField.Description, RuleOperator.Contains, "x")
-                       )
-                     )
-                     .flip
+        refusedLedgerError <- accountingServices.banking
+                                .createRule(
+                                  rule(
+                                    Title("bad"),
+                                    1,
+                                    auto = false,
+                                    unknown,
+                                    RuleCondition(RuleField.Description, RuleOperator.Contains, "x")
+                                  )
+                                )
+                                .flip
       } yield assertTrue(
         empty match {
           case LedgerError.InvalidRule(_) => true
           case _                          => false
         },
-        refused == LedgerError.UnknownAccount(unknown)
+        refusedLedgerError == LedgerError.UnknownAccount(unknown)
       )
     },
     test("import de-duplicates, auto-categorises matching rules and tags suggestions") {
       for {
-        services <- books
-        _        <- services.banking.createRule(aws)
-        _        <- services.banking.createRule(stripe)
-        first    <- services.banking.importTransactions(bank.id, rows, accountant)
-        second   <- services.banking.importTransactions(bank.id, rows.take(1), accountant)
-        awsTx    <- byExt("tx-1")
-        payout   <- byExt("tx-2")
-        coffee   <- byExt("tx-3")
-        balance  <- bankBalance
+        accountingServices <- books
+        _                  <- accountingServices.banking.createRule(aws)
+        _                  <- accountingServices.banking.createRule(stripe)
+        firstImportResult  <-
+          accountingServices.banking.importTransactions(bank.id, rows, accountant)
+        secondImportResult <-
+          accountingServices.banking.importTransactions(bank.id, rows.take(1), accountant)
+        awsTx   <- byExt("tx-1")
+        payout  <- byExt("tx-2")
+        coffee  <- byExt("tx-3")
+        balance <- bankBalance
       } yield assertTrue(
-        (first.imported, first.duplicates, first.matched, first.categorized) == (3, 0, 2, 1),
-        (second.imported, second.duplicates) == (0, 1),
+        (
+          firstImportResult.imported,
+          firstImportResult.duplicates,
+          firstImportResult.matched,
+          firstImportResult.categorized
+        ) == (3, 0, 2, 1),
+        (secondImportResult.imported, secondImportResult.duplicates) == (0, 1),
         awsTx.status == BankTxStatus.Categorized,
         awsTx.categoryAccountId.contains(SystemAccounts.GeneralExpenses.id),
         payout.status == BankTxStatus.Uncategorized,
@@ -136,34 +143,37 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     },
     test("refused: the same rows imported by requests at the same moment are kept once") {
       for {
-        services <- books
-        results  <-
+        accountingServices <- books
+        results            <-
           ZIO.foreachPar(1 to 4)(_ =>
-            services.banking.importTransactions(bank.id, rows, accountant)
+            accountingServices.banking.importTransactions(bank.id, rows, accountant)
           )
-        feed <- services.banking.transactions(Some(bank.id), None, 100)
+        feed <- accountingServices.banking.transactions(Some(bank.id), None, 100)
       } yield assertTrue(results.map(_.imported).sum == 3, feed.size == 3)
     },
     test("manual categorise, uncategorise, exclude and restore") {
       for {
-        services    <- books
-        _           <- services.banking.importTransactions(bank.id, rows, accountant)
-        payout      <- byExt("tx-2")
-        coffee      <- byExt("tx-3")
-        categorized <-
-          services.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant)
+        accountingServices <- books
+        _                  <- accountingServices.banking.importTransactions(bank.id, rows, accountant)
+        payout             <- byExt("tx-2")
+        coffee             <- byExt("tx-3")
+        categorized        <-
+          accountingServices.banking
+            .categorize(payout.id, SystemAccounts.Sales.id, None, accountant)
         twice <-
-          services.banking.categorize(payout.id, SystemAccounts.Sales.id, None, accountant).flip
-        before        <- bankBalance
-        uncategorized <- services.banking.uncategorize(payout.id, accountant)
-        after         <- bankBalance
-        excluded      <- services.banking.exclude(coffee.id)
-        exclCat       <-
-          services.banking
+          accountingServices.banking
+            .categorize(payout.id, SystemAccounts.Sales.id, None, accountant)
+            .flip
+        before                  <- bankBalance
+        uncategorized           <- accountingServices.banking.uncategorize(payout.id, accountant)
+        after                   <- bankBalance
+        excludedBankTransaction <- accountingServices.banking.exclude(coffee.id)
+        exclCat                 <-
+          accountingServices.banking
             .categorize(coffee.id, SystemAccounts.GeneralExpenses.id, None, accountant)
             .flip
-        restored <- services.banking.restore(coffee.id)
-        again    <- services.banking.restore(coffee.id).flip
+        restoredBankTransaction <- accountingServices.banking.restore(coffee.id)
+        repeatedLedgerError     <- accountingServices.banking.restore(coffee.id).flip
       } yield assertTrue(
         categorized.status == BankTxStatus.Categorized,
         twice == LedgerError.InvalidTransactionState("categorized", "categorize"),
@@ -171,17 +181,17 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
         uncategorized.status == BankTxStatus.Uncategorized,
         uncategorized.entryId.isEmpty,
         after == 0L,
-        excluded.status == BankTxStatus.Excluded,
+        excludedBankTransaction.status == BankTxStatus.Excluded,
         exclCat == LedgerError.InvalidTransactionState("excluded", "categorize"),
-        restored.status == BankTxStatus.Uncategorized,
-        again == LedgerError.InvalidTransactionState("uncategorized", "restore")
+        restoredBankTransaction.status == BankTxStatus.Uncategorized,
+        repeatedLedgerError == LedgerError.InvalidTransactionState("uncategorized", "restore")
       )
     },
     test("running rules again picks up newly created rules") {
       for {
-        services <- books
-        _        <- services.banking.importTransactions(bank.id, rows, accountant)
-        _        <- services.banking.createRule(
+        accountingServices <- books
+        _                  <- accountingServices.banking.importTransactions(bank.id, rows, accountant)
+        _                  <- accountingServices.banking.createRule(
                rule(
                  Title("Coffee"),
                  5,
@@ -190,7 +200,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
                )
              )
-        ran    <- services.banking.runRules(accountant)
+        ran    <- accountingServices.banking.runRules(accountant)
         coffee <- byExt("tx-3")
       } yield assertTrue(ran.categorized == 1, coffee.status == BankTxStatus.Categorized)
     },
@@ -204,9 +214,9 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     },
     test("a categorisation in a locked period is reported, not lost") {
       for {
-        services <- books
-        now      <- Clock.instant
-        _        <- services.banking.createRule(
+        accountingServices <- books
+        now                <- Clock.instant
+        _                  <- accountingServices.banking.createRule(
                rule(
                  Title("Coffee"),
                  5,
@@ -215,19 +225,23 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
                )
              )
-        _ <- services.ledger.setLock(
+        _ <- accountingServices.ledger.setLock(
                LedgerLock(date(7, 31), None, None, FreeText("July close"), accountant, now)
              )
-        imported <- services.banking.importTransactions(
-                      bank.id,
-                      List(row(20, Title("COFFEE"), -300, "tx-20")),
-                      accountant
-                    )
-        transaction <- byExt("tx-20")
+        csvImportResult <- accountingServices.banking.importTransactions(
+                             bank.id,
+                             List(row(20, Title("COFFEE"), -300, "tx-20")),
+                             accountant
+                           )
+        bankTransaction <- byExt("tx-20")
       } yield assertTrue(
-        (imported.matched, imported.categorized, imported.failed.size) == (1, 0, 1),
-        imported.failed.head._2.contains("PeriodLocked"),
-        transaction.status == BankTxStatus.Uncategorized
+        (csvImportResult.matched, csvImportResult.categorized, csvImportResult.failed.size) == (
+          1,
+          0,
+          1
+        ),
+        csvImportResult.failed.head._2.contains("PeriodLocked"),
+        bankTransaction.status == BankTxStatus.Uncategorized
       )
     }
   ).provideLayer(TestServices.accounting) @@ TestAspect.timeout(3.minutes)

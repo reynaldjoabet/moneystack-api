@@ -15,13 +15,13 @@ class KeywordSearchSuite extends munit.FunSuite {
   test("finds what String.contains finds, and the longest keyword") {
     val random = Random(1)
     (1 to 20000).foreach { _ =>
-      val keywords = List.fill(random.nextInt(6))(word(random, 5))
-      val text     = word(random, 20)
-      val there    = keywords.zipWithIndex.filter((k, _) => k.nonEmpty && text.contains(k))
-      val search   = KeywordSearch(keywords)
-      assertEquals(search.isIn(text), there.nonEmpty, s"$keywords in '$text'")
+      val keywords      = List.fill(random.nextInt(6))(word(random, 5))
+      val text          = word(random, 20)
+      val there         = keywords.zipWithIndex.filter((k, _) => k.nonEmpty && text.contains(k))
+      val keywordSearch = KeywordSearch(keywords)
+      assertEquals(keywordSearch.isIn(text), there.nonEmpty, s"$keywords in '$text'")
       assertEquals(
-        search.longestIn(text),
+        keywordSearch.longestIn(text),
         there.maxByOption((k, _) => k.length).map(_._2),
         s"$keywords in '$text'"
       )

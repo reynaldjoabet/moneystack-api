@@ -41,9 +41,9 @@ class PeriodsSuite extends munit.FunSuite {
   }
 
   test("schedule due dates keep the anchor day and respect limits") {
-    val monthly = schedule(Frequency.Monthly, date(1, 31))
+    val monthlySchedule = schedule(Frequency.Monthly, date(1, 31))
     assertEquals(
-      (0 to 3).toList.flatMap(Periods.due(monthly, _)),
+      (0 to 3).toList.flatMap(Periods.due(monthlySchedule, _)),
       List(date(1, 31), date(2, 28), date(3, 31), date(4, 30))
     )
     val instalments = schedule(Frequency.Monthly, date(1, 1), max = Some(3))
@@ -54,7 +54,7 @@ class PeriodsSuite extends munit.FunSuite {
       List(date(1, 1), date(1, 15))
     )
     assertEquals(Periods.nextDue(instalments.copy(nextIndex = 3)), None)
-    assertEquals(Periods.nextDue(monthly.copy(active = false)), None)
+    assertEquals(Periods.nextDue(monthlySchedule.copy(active = false)), None)
   }
 
   test("monthly-equivalent cost") {

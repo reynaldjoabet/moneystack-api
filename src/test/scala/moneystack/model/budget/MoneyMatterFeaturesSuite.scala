@@ -36,10 +36,10 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     val transactions = List(car, laptop, refund, lunch)
     val summary      = Reports.summary(entries(transactions), Period(date(3, 1), date(3, 31)), usd, 1)
     assertEquals((summary.incomeMinor, summary.expenseMinor, summary.transactions), (0L, 1_500L, 1))
-    val moved =
+    val movedWalletBalances =
       Reports.balances(List(checking), transactions, date(3, 31), FxTable.empty, usd).toOption.get
     assertEquals(
-      moved.map(_.balanceMinor),
+      movedWalletBalances.map(_.balanceMinor),
       List(900_000L - 150_000 + 20_000 - 1_500),
       "balances still count all of them"
     )
@@ -53,9 +53,11 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         transaction(checking, TxKind.Expense, 10_000, date(month, 20), Some(food))
       )
     )
-    val march  = List(transaction(checking, TxKind.Expense, 20_000, date(3, 4), Some(food)))
-    val status = Reports.status(monthly, entries(history ++ march), categories, date(3, 10)).get
-    val pace   = status.pace.get
+    val marchTransactions =
+      List(transaction(checking, TxKind.Expense, 20_000, date(3, 4), Some(food)))
+    val budgetStatus =
+      Reports.status(monthly, entries(history ++ marchTransactions), categories, date(3, 10)).get
+    val pace = budgetStatus.pace.get
     assertEquals(pace.source, "history")
     assertEquals(pace.expectedPct, BigDecimal("50.00"))
     assertEquals(pace.expectedMinor, 15_000L, "half of the 30,000 available")
@@ -63,7 +65,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("without two earlier periods of spending, pace is the share of days elapsed") {
-    val status = Reports
+    val budgetStatus = Reports
       .status(
         monthly,
         entries(List(transaction(checking, TxKind.Expense, 1_000, date(3, 1), Some(food)))),
@@ -71,7 +73,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         date(3, 15)
       )
       .get
-    val pace = status.pace.get
+    val pace = budgetStatus.pace.get
     assertEquals(pace.source, "even")
     assertEquals(pace.expectedPct, BigDecimal("48.39"), "15 of March's 31 days")
     assertEquals(pace.ahead, false)
@@ -81,10 +83,16 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     val rolling = monthly.copy(rollover = true)
     val feb     = entries(List(transaction(checking, TxKind.Expense, 10_000, date(2, 10), Some(food))))
     assertEquals(Reports.status(rolling, feb, categories, date(3, 10)).get.rolloverMinor, 20_000L)
-    val mark   = BudgetPeriodMark(rolling.id, date(3, 1), Some("Holiday month"), rolloverReset = true)
-    val status = Reports.status(rolling, feb, categories, date(3, 10), Map(date(3, 1) -> mark)).get
+    val mark         = BudgetPeriodMark(rolling.id, date(3, 1), Some("Holiday month"), rolloverReset = true)
+    val budgetStatus =
+      Reports.status(rolling, feb, categories, date(3, 10), Map(date(3, 1) -> mark)).get
     assertEquals(
-      (status.rolloverMinor, status.availableMinor, status.rolloverReset, status.note),
+      (
+        budgetStatus.rolloverMinor,
+        budgetStatus.availableMinor,
+        budgetStatus.rolloverReset,
+        budgetStatus.note
+      ),
       (0L, 30_000L, true, Some("Holiday month"))
     )
   }
@@ -100,10 +108,10 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         .copy(tags = List(trip.id, work.id)),
       transaction(checking, TxKind.Expense, 9_000, date(3, 4), Some(food))
     )
-    val totals =
+    val tagTotals =
       Reports.byTag(entries(transactions), Period(date(3, 1), date(3, 31)), List(trip, work))
     assertEquals(
-      totals.map(t => (t.name, t.amountMinor, t.pctOfTags, t.pctOfIncome)),
+      tagTotals.map(t => (t.name, t.amountMinor, t.pctOfTags, t.pctOfIncome)),
       List(
         ("Trip", 10_000L, BigDecimal("71.43"), Some(BigDecimal("10.00"))),
         ("Work", 4_000L, BigDecimal("28.57"), Some(BigDecimal("4.00")))
@@ -150,7 +158,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("without history, pace puts scheduled payments on their dates and spreads the rest evenly") {
-    val rent =
+    val rentSchedule =
       schedule(Frequency.Monthly, date(1, 1)).copy(
         walletId = checking.id,
         amountMinor = 20_000,
@@ -167,17 +175,17 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       )
     val subscription =
       schedule(Frequency.Monthly, date(1, 25)).copy(walletId = checking.id, amountMinor = 1_500)
-    val pay = schedule(Frequency.Monthly, date(1, 28)).copy(
+    val salarySchedule = schedule(Frequency.Monthly, date(1, 28)).copy(
       walletId = checking.id,
       txKind = TxKind.Income,
       categoryId = Some(food.id)
     )
-    val march = Period(date(3, 1), date(3, 31))
-    val paid  = Set(rent.id -> date(3, 1))
-    val plan  = Reports
+    val march          = Period(date(3, 1), date(3, 31))
+    val paid           = Set(rentSchedule.id -> date(3, 1))
+    val scheduledBills = Reports
       .planned(
         monthly,
-        List(rent, gym, subscription, pay),
+        List(rentSchedule, gym, subscription, salarySchedule),
         paid,
         march,
         categories,
@@ -187,13 +195,14 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       .toOption
       .get
     assertEquals(
-      plan.map(x => (x.due, x.amountMinor, x.paid)),
+      scheduledBills.map(x => (x.due, x.amountMinor, x.paid)),
       List((date(3, 1), 20_000L, true)),
       "only the rent: the gym was skipped, TV is another category, pay is income"
     )
 
     val spent = entries(List(transaction(checking, TxKind.Expense, 21_000, date(3, 1), Some(food))))
-    val pace  = Reports.status(monthly, spent, categories, date(3, 10), planned = plan).get.pace.get
+    val pace  =
+      Reports.status(monthly, spent, categories, date(3, 10), planned = scheduledBills).get.pace.get
     // (20,000 due + 10/31 of the other 10,000) / 30,000
     assertEquals(
       (pace.source, pace.expectedPct, pace.expectedMinor, pace.ahead),
@@ -201,14 +210,14 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     )
 
     val unpaid = Reports
-      .planned(monthly, List(rent), Set.empty, march, categories, wallets, FxTable.empty)
+      .planned(monthly, List(rentSchedule), Set.empty, march, categories, wallets, FxTable.empty)
       .toOption
       .get
     assertEquals(unpaid, Nil, "an occurrence behind nextIndex without a payment was skipped")
     val upcoming = Reports
       .planned(
         monthly,
-        List(rent.copy(nextIndex = 2)),
+        List(rentSchedule.copy(nextIndex = 2)),
         Set.empty,
         march,
         categories,
@@ -225,7 +234,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     assertEquals(
       Reports.planned(
         monthly,
-        List(rent.copy(nextIndex = 2, active = false)),
+        List(rentSchedule.copy(nextIndex = 2, active = false)),
         Set.empty,
         march,
         categories,
@@ -238,36 +247,36 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("tag targets compare the share of income; tagged transfers count when asked") {
-    val savings      = wallet(kind = WalletKind.Savings)
+    val savings      = wallet(walletKind = WalletKind.Savings)
     val both         = wallets + (savings.id -> savings)
     val save         = Tag(TagId.assume(UUID.randomUUID()), owner, Title("Savings"), Some(BigDecimal(20)))
-    val fun          = Tag(TagId.assume(UUID.randomUUID()), owner, Title("Fun"), Some(BigDecimal(10)))
+    val funTag       = Tag(TagId.assume(UUID.randomUUID()), owner, Title("Fun"), Some(BigDecimal(10)))
     val transactions = List(
       transaction(checking, TxKind.Income, 100_000, date(3, 1)),
       transaction(checking, TxKind.Expense, 12_000, date(3, 2), Some(food))
-        .copy(tags = List(fun.id)),
-      transaction(checking, TxKind.Transfer, 15_000, date(3, 3), to = Some(savings))
+        .copy(tags = List(funTag.id)),
+      transaction(checking, TxKind.Transfer, 15_000, date(3, 3), toWallet = Some(savings))
         .copy(tags = List(save.id)),
-      transaction(savings, TxKind.Transfer, 1_000, date(3, 4), to = Some(checking))
+      transaction(savings, TxKind.Transfer, 1_000, date(3, 4), toWallet = Some(checking))
         .copy(tags = List(save.id), excludeFromStats = true)
     )
-    val booked =
+    val bookedEntries =
       InMemoryReports.entries(transactions, both, FxTable.empty, usd).toOption.get.map(_._2)
-    val moved =
+    val movedEntries =
       InMemoryReports.transferEntries(transactions, both, FxTable.empty, usd).toOption.get.map(_._2)
     val march = Period(date(3, 1), date(3, 31))
     val shown =
-      (totals: List[TagTotal]) =>
-        totals.map(t => (t.name, t.amountMinor, t.targetPct, t.overTarget))
+      (tagTotals: List[TagTotal]) =>
+        tagTotals.map(t => (t.name, t.amountMinor, t.targetPct, t.overTarget))
     assertEquals(
-      shown(Reports.byTag(booked, march, List(save, fun))),
+      shown(Reports.byTag(bookedEntries, march, List(save, funTag))),
       List(
         ("Fun", 12_000L, Some(BigDecimal(10)), Some(true)),
         ("Savings", 0L, Some(BigDecimal(20)), Some(false))
       )
     )
     assertEquals(
-      shown(Reports.byTag(booked ++ moved, march, List(save, fun))),
+      shown(Reports.byTag(bookedEntries ++ movedEntries, march, List(save, funTag))),
       List(
         ("Savings", 15_000L, Some(BigDecimal(20)), Some(false)),
         ("Fun", 12_000L, Some(BigDecimal(10)), Some(true))
@@ -288,13 +297,13 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       )
     val bills = List(bill(25, 8_000), bill(1, 10_000, paid = true), bill(20, 15_000))
     // 30,000 available, 10,000 spent (the paid bill): 20,000 left pays the 20th but not also the 25th.
-    val spent  = entries(List(transaction(checking, TxKind.Expense, 10_000, date(3, 1), Some(food))))
-    val status = Reports.status(monthly, spent, categories, date(3, 10), planned = bills).get
+    val spent        = entries(List(transaction(checking, TxKind.Expense, 10_000, date(3, 1), Some(food))))
+    val budgetStatus = Reports.status(monthly, spent, categories, date(3, 10), planned = bills).get
     assertEquals(
-      status.bills.map(b => (b.due.getDayOfMonth, b.covered)),
+      budgetStatus.bills.map(b => (b.due.getDayOfMonth, b.covered)),
       List((1, true), (20, true), (25, false))
     )
-    assertEquals(status.uncoveredMinor, 3_000L)
+    assertEquals(budgetStatus.uncoveredMinor, 3_000L)
     val overspent =
       Reports
         .status(
@@ -334,27 +343,27 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("unbudgeted spending is what no running spending budget counts") {
-    val fun      = category("Fun")
-    val rent     = category("Rent")
-    val all      = List(food, fun, rent)
-    val foodOnly = monthly
-    val ended    = budget(Recurrence.Custom, date(1, 1), amount = 1, end = Some(date(2, 28)))
-      .copy(categoryIds = List(fun.id))
-    val income       = budget(Recurrence.Monthly, date(1, 1)).copy(income = true)
+    val funCategory   = category("Fun")
+    val rentCategory  = category("Rent")
+    val allCategories = List(food, funCategory, rentCategory)
+    val foodOnly      = monthly
+    val ended         = budget(Recurrence.Custom, date(1, 1), amount = 1, end = Some(date(2, 28)))
+      .copy(categoryIds = List(funCategory.id))
+    val incomeBudget = budget(Recurrence.Monthly, date(1, 1)).copy(income = true)
     val transactions = List(
       transaction(checking, TxKind.Expense, 1_000, date(3, 2), Some(food)),
-      transaction(checking, TxKind.Expense, 2_000, date(3, 3), Some(fun)),
-      transaction(checking, TxKind.Expense, 3_000, date(3, 4), Some(rent)),
+      transaction(checking, TxKind.Expense, 2_000, date(3, 3), Some(funCategory)),
+      transaction(checking, TxKind.Expense, 3_000, date(3, 4), Some(rentCategory)),
       transaction(checking, TxKind.Expense, 500, date(3, 5))
     )
-    val left = Reports.unbudgeted(
-      List(foodOnly, ended, income),
+    val remainingCategoryTotals = Reports.unbudgeted(
+      List(foodOnly, ended, incomeBudget),
       entries(transactions),
       Period(date(3, 1), date(3, 31)),
-      all
+      allCategories
     )
     assertEquals(
-      left.map(c => c.name -> c.amountMinor),
+      remainingCategoryTotals.map(c => c.name -> c.amountMinor),
       List("Rent" -> 3_000L, "Fun" -> 2_000L, "Uncategorized" -> 500L)
     )
     assertEquals(
@@ -362,7 +371,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         List(budget(Recurrence.Monthly, date(1, 1))),
         entries(transactions),
         Period(date(3, 1), date(3, 31)),
-        all
+        allCategories
       ),
       Nil,
       "a budget with no category filter covers everything"

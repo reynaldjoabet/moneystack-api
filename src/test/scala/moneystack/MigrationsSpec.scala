@@ -59,9 +59,9 @@ object MigrationsSpec extends ZIOSpecDefault {
     },
     test("fails with the user of the API, who may not make tables") {
       for {
-        database <- emptyDatabase
-        config    = MigrationConfig(database.config.user, database.config.password)
-        result   <- Migrations.run(config, database.config).flip
+        database       <- emptyDatabase
+        migrationConfig = MigrationConfig(database.config.user, database.config.password)
+        result         <- Migrations.run(migrationConfig, database.config).flip
       } yield assertTrue(result.getMessage.contains("permission denied"))
     }
   ) @@ TestAspect.withLiveClock

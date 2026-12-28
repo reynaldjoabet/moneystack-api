@@ -203,8 +203,11 @@ object OwnershipSpec extends ZIOSpecDefault {
   /**
     * Hers in the address.
     */
-  private def inTheAddress(anna: Belongings, ben: Belongings): List[Attack] = {
-    import anna.*
+  private def inTheAddress(
+      annasBelongings: Belongings,
+      bensBelongings: Belongings
+  ): List[Attack] = {
+    import annasBelongings.*
     val open = """{"active":false}"""
     val shut = """{"archived":true}"""
     List(
@@ -222,7 +225,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "PUT",
         s"/portfolio/activities/$activity",
-        s"""{"accountId":"${ben.account}","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+        s"""{"accountId":"${bensBelongings.account}","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
       ),
       Attack("DELETE", s"/portfolio/activities/$activity"),
       Attack("DELETE", s"/portfolio/limits/$limit"),
@@ -258,7 +261,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         """{"date":"2026-02-01","amount":1}"""
       ),
       Attack("DELETE", s"/portfolio/liabilities/$liability/payments/$payment"),
-      Attack("DELETE", s"/portfolio/liabilities/${ben.liability}/payments/$payment"),
+      Attack("DELETE", s"/portfolio/liabilities/${bensBelongings.liability}/payments/$payment"),
       Attack("GET", s"/portfolio/liabilities/$liability/schedule"),
       Attack("POST", s"/budget/wallets/$wallet/archive", shut),
       Attack("POST", s"/budget/wallets/$wallet/shares", """{"userId":"ben"}"""),
@@ -273,7 +276,11 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("POST", s"/budget/categories/$category/archive", shut),
       Attack("PUT", s"/budget/categories/$category/default-tags", """{"tags":[]}"""),
       Attack("PUT", s"/budget/tags/$tag/target", """{"targetPct":5}"""),
-      Attack("PUT", s"/budget/transactions/$expense", transaction(ben.wallet, "expense")),
+      Attack(
+        "PUT",
+        s"/budget/transactions/$expense",
+        transaction(bensBelongings.wallet, "expense")
+      ),
       Attack("DELETE", s"/budget/transactions/$expense"),
       Attack("DELETE", s"/budget/transfers/rejected/$expense/$income"),
       Attack("DELETE", s"/budget/rules/$rule"),
@@ -301,10 +308,10 @@ object OwnershipSpec extends ZIOSpecDefault {
   /**
     * Hers in the body or the query of a request about something of his own.
     */
-  private def elsewhere(anna: Belongings, ben: Belongings): List[Attack] = {
-    import anna.*
+  private def elsewhere(annasBelongings: Belongings, bensBelongings: Belongings): List[Attack] = {
+    import annasBelongings.*
     def transfer(to: String) =
-      transaction(ben.wallet, "transfer", s""","toWalletId":"$to"""")
+      transaction(bensBelongings.wallet, "transfer", s""","toWalletId":"$to"""")
     def plan(more: String) =
       s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01",$more}"""
     val none = Some("""{"updated":0}""")
@@ -317,17 +324,17 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "POST",
         "/portfolio/activities",
-        s"""{"accountId":"${ben.account}","counterAccountId":"$account","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+        s"""{"accountId":"${bensBelongings.account}","counterAccountId":"$account","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
       ),
       Attack(
         "POST",
         "/portfolio/activities",
-        s"""{"accountId":"${ben.account}","assetId":"$asset","kind":"buy","date":"2026-01-02",$usd,"quantity":1,"unitPrice":1}"""
+        s"""{"accountId":"${bensBelongings.account}","assetId":"$asset","kind":"buy","date":"2026-01-02",$usd,"quantity":1,"unitPrice":1}"""
       ),
       Attack(
         "POST",
         "/portfolio/limits",
-        s"""{"name":"L","year":2026,"limitAmount":100,$usd,"accountIds":["${ben.account}","$account"]}"""
+        s"""{"name":"L","year":2026,"limitAmount":100,$usd,"accountIds":["${bensBelongings.account}","$account"]}"""
       ),
       Attack(
         "POST",
@@ -336,7 +343,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       ),
       Attack("POST", "/portfolio/liabilities", loan(s""","securedBy":"$altAsset"""")),
       Attack("GET", s"/portfolio/holdings?account=$account"),
-      Attack("GET", s"/portfolio/history?account=${ben.account}&account=$account"),
+      Attack("GET", s"/portfolio/history?account=${bensBelongings.account}&account=$account"),
       Attack("GET", s"/portfolio/performance?account=$account"),
       Attack("GET", s"/portfolio/income?account=$account"),
       Attack("GET", s"/portfolio/realized?account=$account"),
@@ -346,22 +353,22 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(ben.wallet, "expense", s""","categoryId":"$category"""")
+        transaction(bensBelongings.wallet, "expense", s""","categoryId":"$category"""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(ben.wallet, "expense", s""","payeeId":"$payee"""")
+        transaction(bensBelongings.wallet, "expense", s""","payeeId":"$payee"""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(ben.wallet, "expense", s""","tags":["$tag"]""")
+        transaction(bensBelongings.wallet, "expense", s""","tags":["$tag"]""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(ben.wallet, "expense", s""","objectiveId":"$objective"""")
+        transaction(bensBelongings.wallet, "expense", s""","objectiveId":"$objective"""")
       ),
       Attack(
         "POST",
@@ -375,7 +382,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       ),
       Attack(
         "PUT",
-        s"/budget/categories/${ben.category}/default-tags",
+        s"/budget/categories/${bensBelongings.category}/default-tags",
         s"""{"tags":["$tag"]}"""
       ),
       Attack("POST", "/budget/budgets", plan(s""""walletIds":["$wallet"]""")),
@@ -384,19 +391,23 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "POST",
         "/budget/schedules",
-        newSchedule(ben.wallet, s""","categoryId":"$category"""")
+        newSchedule(bensBelongings.wallet, s""","categoryId":"$category"""")
       ),
-      Attack("POST", "/budget/schedules", newSchedule(ben.wallet, s""","payeeId":"$payee"""")),
+      Attack(
+        "POST",
+        "/budget/schedules",
+        newSchedule(bensBelongings.wallet, s""","payeeId":"$payee"""")
+      ),
       Attack("POST", "/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}""")),
       Attack(
         "POST",
         "/budget/transactions/to-transfers",
-        s"""{"ids":["${ben.expense}"],"walletId":"$wallet"}"""
+        s"""{"ids":["${bensBelongings.expense}"],"walletId":"$wallet"}"""
       ),
       Attack(
         "POST",
         "/budget/transactions/to-transfers",
-        s"""{"ids":["$expense"],"walletId":"${ben.wallet}"}""",
+        s"""{"ids":["$expense"],"walletId":"${bensBelongings.wallet}"}""",
         Some(""""not_found":1""")
       ),
       Attack(
@@ -415,7 +426,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "POST",
         "/budget/transfers/link",
-        s"""{"pairs":[{"expenseId":"${ben.expense}","incomeId":"$income"}]}""",
+        s"""{"pairs":[{"expenseId":"${bensBelongings.expense}","incomeId":"$income"}]}""",
         Some(""""linked":0""")
       ),
       Attack(
@@ -455,8 +466,8 @@ object OwnershipSpec extends ZIOSpecDefault {
               )
     } yield rows.flatten
 
-  private def idsOf(owned: Belongings): List[String] =
-    owned.productIterator.collect { case id: String => id }.toList
+  private def idsOf(ownedBelongings: Belongings): List[String] =
+    ownedBelongings.productIterator.collect { case id: String => id }.toList
 
   /**
     * The routes of the features as the server has them, with this verifier.
@@ -494,15 +505,18 @@ object OwnershipSpec extends ZIOSpecDefault {
   def spec = suite("OwnershipSpec")(
     test("no id of somebody else works, in any route") {
       for {
-        database    <- TestDatabase.scoped()
-        server      <- TestApiServer.start(database = Some(database))
-        (anna, ben) <- make(server, "anna") <&> make(server, "ben")
-        attacks      = inTheAddress(anna, ben) ++ elsewhere(anna, ben)
-        before      <- rowsWith(database, idsOf(anna))
-        answers     <- ZIO.foreach(attacks)(attack =>
+        database                          <- TestDatabase.scoped()
+        server                            <- TestApiServer.start(database = Some(database))
+        (annasBelongings, bensBelongings) <- make(server, "anna") <&> make(server, "ben")
+        attacks                            = inTheAddress(annasBelongings, bensBelongings) ++ elsewhere(
+                    annasBelongings,
+                    bensBelongings
+                  )
+        before  <- rowsWith(database, idsOf(annasBelongings))
+        answers <- ZIO.foreach(attacks)(attack =>
                      server.call(attack.method, attack.path, Scopes, attack.body, "ben")
                    )
-        after <- rowsWith(database, idsOf(anna))
+        after <- rowsWith(database, idsOf(annasBelongings))
         wrong  = attacks.zip(answers).collect {
                   case (attack, reply) if !(attack.expected match {
                         case Some(text) => reply.status == 200 && reply.body.contains(text)
@@ -514,12 +528,14 @@ object OwnershipSpec extends ZIOSpecDefault {
         untried = table
                     .filter(pattern => pattern.pathCodec.render.contains("{"))
                     .filterNot(pattern => isShared(pattern.pathCodec.render))
-                    .filterNot(pattern => inTheAddress(anna, ben).exists(fits(pattern, _)))
+                    .filterNot(pattern =>
+                      inTheAddress(annasBelongings, bensBelongings).exists(fits(pattern, _))
+                    )
                     .map(_.render)
       } yield assertTrue(
         wrong.isEmpty,
         // Hers are all there, and exactly as they were
-        idsOf(anna).filterNot(id => before.exists(_.contains(id))).isEmpty,
+        idsOf(annasBelongings).filterNot(id => before.exists(_.contains(id))).isEmpty,
         after == before,
         untried.isEmpty,
         table.size > 150
@@ -563,12 +579,12 @@ object OwnershipSpec extends ZIOSpecDefault {
     },
     test("the answer for something of somebody else is the one for something that is not there") {
       for {
-        server      <- TestApiServer.start()
-        (anna, ben) <- make(server, "anna") <&> make(server, "ben")
-        hers         = inTheAddress(anna, ben)
-        nobodys      = inTheAddress(
+        server                            <- TestApiServer.start()
+        (annasBelongings, bensBelongings) <- make(server, "anna") <&> make(server, "ben")
+        hers                               = inTheAddress(annasBelongings, bensBelongings)
+        nobodys                            = inTheAddress(
                     nothing,
-                    ben
+                    bensBelongings
                   )
         answers <- ZIO.foreach(hers)(attack =>
                      server.call(attack.method, attack.path, Scopes, attack.body, "ben")
@@ -577,7 +593,10 @@ object OwnershipSpec extends ZIOSpecDefault {
                      server.call(attack.method, attack.path, Scopes, attack.body, "ben")
                    )
         clean = (reply: Reply) =>
-                  (reply.status, (Unknown :: idsOf(anna)).foldLeft(reply.body)(_.replace(_, "")))
+                  (
+                    reply.status,
+                    (Unknown :: idsOf(annasBelongings)).foldLeft(reply.body)(_.replace(_, ""))
+                  )
         different = hers.zip(answers.map(clean).zip(unknown.map(clean))).filter {
                       case (_, (found, missing)) => found != missing
                     }
@@ -618,12 +637,17 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/budget/insights/balances"
       )
       for {
-        server <- TestApiServer.start()
-        anna   <- make(server, "anna")
-        _      <- server.call("PUT", s"/portfolio/watchlist/${anna.asset}", Scopes, user = "anna")
-        ids     = idsOf(anna)
-        seen   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "ben"))
-        hers   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "anna"))
+        server          <- TestApiServer.start()
+        annasBelongings <- make(server, "anna")
+        _               <- server.call(
+               "PUT",
+               s"/portfolio/watchlist/${annasBelongings.asset}",
+               Scopes,
+               user = "anna"
+             )
+        ids   = idsOf(annasBelongings)
+        seen <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "ben"))
+        hers <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "anna"))
       } yield assertTrue(
         seen.map(_.status).distinct == List(200),
         seen

@@ -136,15 +136,16 @@ class FinancialReportsSuite extends munit.FunSuite {
         AmountMinor.assume(amount)
       )
 
-    val opening       = List(AccountTotals(cash.id, 1_000L, 200L))
-    val rows          = List(row(Side.Debit, 500, 3), row(Side.Credit, 300, 9), row(Side.Credit, 1_200, 20))
+    val opening    = List(AccountTotals(cash.id, 1_000L, 200L))
+    val ledgerRows =
+      List(row(Side.Debit, 500, 3), row(Side.Credit, 300, 9), row(Side.Credit, 1_200, 20))
     val generalLedger = FinancialReports.generalLedger(
       LocalDate.of(2026, 2, 1),
       LocalDate.of(2026, 2, 28),
       usd,
       chart,
       opening,
-      rows
+      ledgerRows
     )
 
     assertEquals(generalLedger.accounts.map(_.accountId), List(cash.id))

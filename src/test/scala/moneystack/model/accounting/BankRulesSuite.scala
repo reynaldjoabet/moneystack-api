@@ -28,7 +28,7 @@ class BankRulesSuite extends munit.FunSuite {
     )
 
   private def rule(
-      conditions: List[RuleCondition],
+      ruleConditions: List[RuleCondition],
       applyTo: RuleApplyTo = RuleApplyTo.Both,
       conjunction: Conjunction = Conjunction.All,
       priority: Int = 100,
@@ -41,7 +41,7 @@ class BankRulesSuite extends munit.FunSuite {
       priority,
       applyTo,
       conjunction,
-      conditions,
+      ruleConditions,
       expense,
       None,
       autoCategorize = true,
@@ -49,8 +49,8 @@ class BankRulesSuite extends munit.FunSuite {
       createdAt
     )
 
-  private def condition(field: RuleField, operator: RuleOperator, value: String) =
-    RuleCondition(field, operator, value)
+  private def condition(ruleField: RuleField, ruleOperator: RuleOperator, value: String) =
+    RuleCondition(ruleField, ruleOperator, value)
 
   test("validation rejects empty, blank and mismatched conditions") {
     assert(BankRules.validate(Nil).isLeft)
@@ -112,25 +112,25 @@ class BankRulesSuite extends munit.FunSuite {
   }
 
   test("all vs any") {
-    val conds = List(
+    val ruleConditions = List(
       condition(RuleField.Description, RuleOperator.Contains, "stripe"),
       condition(RuleField.Amount, RuleOperator.LessThan, "100")
     )
-    assert(!BankRules.matches(rule(conds), transaction("STRIPE PAYOUT", 5_000)))
+    assert(!BankRules.matches(rule(ruleConditions), transaction("STRIPE PAYOUT", 5_000)))
     assert(
       BankRules.matches(
-        rule(conds, conjunction = Conjunction.Any),
+        rule(ruleConditions, conjunction = Conjunction.Any),
         transaction("STRIPE PAYOUT", 5_000)
       )
     )
   }
 
   test("first match honours priority, then age, and skips inactive rules") {
-    val conditions = List(condition(RuleField.Description, RuleOperator.Contains, "uber"))
-    val older      = rule(conditions, priority = 10, createdAt = Instant.EPOCH)
-    val newer      = rule(conditions, priority = 10, createdAt = Instant.EPOCH.plusSeconds(5))
-    val urgent     = rule(conditions, priority = 1, active = false)
-    val generic    = rule(conditions, priority = 50)
+    val ruleConditions = List(condition(RuleField.Description, RuleOperator.Contains, "uber"))
+    val older          = rule(ruleConditions, priority = 10, createdAt = Instant.EPOCH)
+    val newer          = rule(ruleConditions, priority = 10, createdAt = Instant.EPOCH.plusSeconds(5))
+    val urgent         = rule(ruleConditions, priority = 1, active = false)
+    val generic        = rule(ruleConditions, priority = 50)
     assertEquals(
       BankRules
         .firstMatch(List(generic, newer, urgent, older), transaction("UBER TRIP", -2_300))

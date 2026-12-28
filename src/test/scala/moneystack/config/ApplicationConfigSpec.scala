@@ -64,16 +64,16 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
     test("reads what users may take, with a default, and refuses what is no limit") {
       val names = List("MAX_REQUESTS_PER_USER", "MAX_STORED_PER_USER", "MAX_HEAVY_REQUESTS")
       for {
-        default <- load(valid)
-        found   <- load(valid ++ names.map(_ -> "7"))
-        wrong   <- ZIO.foreach(List("", "x", "-1"))(value => refused(valid ++ names.map(_ -> value)))
+        default           <- load(valid)
+        applicationConfig <- load(valid ++ names.map(_ -> "7"))
+        wrong             <- ZIO.foreach(List("", "x", "-1"))(value => refused(valid ++ names.map(_ -> value)))
       } yield assertTrue(
         default.usage == UsageConfig(
           ConcurrentRequestLimit(6),
           StorageUnits(25000L),
           ConcurrentRequestLimit(8)
         ),
-        found.usage == UsageConfig(
+        applicationConfig.usage == UsageConfig(
           ConcurrentRequestLimit(7),
           StorageUnits(7L),
           ConcurrentRequestLimit(7)
@@ -83,12 +83,12 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
     },
     test("reads the owner of the tables in development, and needs none") {
       for {
-        none  <- load(valid)
-        found <- load(valid ++ owner + ("ENVIRONMENT" -> "development"))
+        noApplicationConfig    <- load(valid)
+        foundApplicationConfig <- load(valid ++ owner + ("ENVIRONMENT" -> "development"))
       } yield assertTrue(
-        none.migration.isEmpty,
-        found.migration.map(_.owner).contains("api_owner"),
-        found.migration.map(_.password.stringValue).contains("battery")
+        noApplicationConfig.migration.isEmpty,
+        foundApplicationConfig.migration.map(_.owner).contains("api_owner"),
+        foundApplicationConfig.migration.map(_.password.stringValue).contains("battery")
       )
     },
     test("refuses the owner of the tables in production, also when only half is there") {

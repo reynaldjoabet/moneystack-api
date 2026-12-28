@@ -42,7 +42,7 @@ class ValuationSuite extends munit.FunSuite {
   private val pension = account(Tracking.Balances)
 
   private def activity(
-      kind: ActivityType,
+      activityType: ActivityType,
       i: Int,
       asset: Option[Asset],
       quantity: String | Null,
@@ -53,7 +53,7 @@ class ValuationSuite extends munit.FunSuite {
       ActivityId.assume(UUID.randomUUID()),
       broker.id,
       asset.map(_.id),
-      kind,
+      activityType,
       day(i),
       Option(quantity).map(BigDecimal(_)),
       Option(price).map(BigDecimal(_)),

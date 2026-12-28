@@ -40,14 +40,14 @@ class LedgerSuite extends munit.FunSuite {
 
   private val chart = List(cash, revenue, fees, eurBank, closed).map(a => a.id -> a).toMap
 
-  private def base(lines: List[PostedLine], side: Side): Long =
-    lines.filter(_.side == side).map(_.baseAmountMinor.value: Long).sum
+  private def base(postedLines: List[PostedLine], side: Side): Long =
+    postedLines.filter(_.side == side).map(_.baseAmountMinor.value: Long).sum
 
   // ---- validation ----
 
   test("balanced entry on active accounts is valid") {
-    val lines = List(line(cash, Side.Debit, 1000), line(revenue, Side.Credit, 1000))
-    assertEquals(Ledger.validate(lines, usd, usd, chart), Right(()))
+    val journalLines = List(line(cash, Side.Debit, 1000), line(revenue, Side.Credit, 1000))
+    assertEquals(Ledger.validate(journalLines, usd, usd, chart), Right(()))
   }
 
   test("needs at least two lines") {
@@ -58,8 +58,11 @@ class LedgerSuite extends munit.FunSuite {
   }
 
   test("rejects unbalanced entries") {
-    val lines = List(line(cash, Side.Debit, 1000), line(revenue, Side.Credit, 999))
-    assertEquals(Ledger.validate(lines, usd, usd, chart), Left(LedgerError.Unbalanced(1000, 999)))
+    val journalLines = List(line(cash, Side.Debit, 1000), line(revenue, Side.Credit, 999))
+    assertEquals(
+      Ledger.validate(journalLines, usd, usd, chart),
+      Left(LedgerError.Unbalanced(1000, 999))
+    )
   }
 
   test("rejects an amount that would break the reports for good") {
@@ -89,10 +92,10 @@ class LedgerSuite extends munit.FunSuite {
   }
 
   test("foreign-currency account only takes entries in its own currency") {
-    val lines = List(line(eurBank, Side.Debit, 100), line(revenue, Side.Credit, 100))
-    assertEquals(Ledger.validate(lines, eur, usd, chart), Right(()))
+    val journalLines = List(line(eurBank, Side.Debit, 100), line(revenue, Side.Credit, 100))
+    assertEquals(Ledger.validate(journalLines, eur, usd, chart), Right(()))
     assertEquals(
-      Ledger.validate(lines, usd, usd, chart),
+      Ledger.validate(journalLines, usd, usd, chart),
       Left(LedgerError.CurrencyMismatch(eurBank.code, eur, usd))
     )
   }
@@ -110,14 +113,14 @@ class LedgerSuite extends munit.FunSuite {
 
   test("rounding drift is absorbed so the entry balances in base currency") {
     // Three credits of 1 at 1.5: each rounds half-even to 2 (sum 6), but 3 * 1.5 = 4.5 -> 4.
-    val rate  = ExchangeRate.assume(BigDecimal("1.5"))
-    val lines = List(
+    val rate         = ExchangeRate.assume(BigDecimal("1.5"))
+    val journalLines = List(
       line(cash, Side.Debit, 3),
       line(revenue, Side.Credit, 1),
       line(revenue, Side.Credit, 1),
       line(revenue, Side.Credit, 1)
     )
-    val posted = Ledger.toBase(lines, rate)
+    val posted = Ledger.toBase(journalLines, rate)
     assertEquals(base(posted, Side.Debit), 4L)
     assertEquals(base(posted, Side.Credit), 4L)
     assert(posted.forall(_.baseAmountMinor.value >= 0L))
@@ -127,7 +130,7 @@ class LedgerSuite extends munit.FunSuite {
     val rates = List("0.0137", "1.0833", "91.7724", "0.9999999", "3.3333333333").map(r =>
       ExchangeRate.assume(BigDecimal(r))
     )
-    val lines = List(
+    val journalLines = List(
       line(cash, Side.Debit, 1001),
       line(fees, Side.Debit, 333),
       line(fees, Side.Debit, 7),
@@ -136,7 +139,7 @@ class LedgerSuite extends munit.FunSuite {
       line(revenue, Side.Credit, 1)
     )
     rates.foreach { rate =>
-      val posted = Ledger.toBase(lines, rate)
+      val posted = Ledger.toBase(journalLines, rate)
       assertEquals(base(posted, Side.Debit), base(posted, Side.Credit), s"rate $rate")
     }
   }

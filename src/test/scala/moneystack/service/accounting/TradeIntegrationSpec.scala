@@ -37,9 +37,13 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
 
   private val books = ZIO.service[TestServices.Accounting]
 
-  private def contact(kind: ContactKind, name: Title, currency: CurrencyCode = CurrencyCode.USD) =
+  private def contact(
+      contactKind: ContactKind,
+      name: Title,
+      currency: CurrencyCode = CurrencyCode.USD
+  ) =
     books.flatMap(
-      _.catalog.createContact(CatalogService.NewContact(kind, name, None, Some(currency)))
+      _.catalog.createContact(CatalogService.NewContact(contactKind, name, None, Some(currency)))
     )
 
   private def stockItem(sku: Sku, sell: Long, cost: Long) =
@@ -78,26 +82,26 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       item: Item,
       count: String,
       price: Option[Long] = None,
-      tax: Option[TaxRate] = None
+      taxRate: Option[TaxRate] = None
   ) =
-    NewLine(Some(item.id), None, quantity(count), price.map(minor), None, tax.map(_.id))
+    NewLine(Some(item.id), None, quantity(count), price.map(minor), None, taxRate.map(_.id))
 
   private def createDocument(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       contact: Contact,
       date: LocalDate,
-      lines: NewLine*
+      newLine: NewLine*
   ) =
     books.flatMap(
       _.trade.createDocument(
-        kind,
-        NewDocument(contact.id, date, None, None, None, None, lines.toList),
+        documentKind,
+        NewDocument(contact.id, date, None, None, None, None, newLine.toList),
         accountant
       )
     )
 
   private def settle(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       contact: Contact,
       date: LocalDate,
       rate: Option[String],
@@ -105,7 +109,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   ) =
     books.flatMap(
       _.trade.settle(
-        kind,
+        documentKind,
         NewSettlement(
           contact.id,
           date,
@@ -152,11 +156,11 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       "bills receive stock at cost; invoices issue it at moving average and post cost of goods sold"
     ) {
       for {
-        services <- books
-        vendor   <- contact(ContactKind.Vendor, Title("Widget Works"))
-        customer <- contact(ContactKind.Customer, Title("Acme"))
-        widget   <- stockItem(Sku("W-1"), sell = 2_500, cost = 1_000)
-        vat      <- services.catalog.createTaxRate(
+        accountingServices <- books
+        vendor             <- contact(ContactKind.Vendor, Title("Widget Works"))
+        customer           <- contact(ContactKind.Customer, Title("Acme"))
+        widget             <- stockItem(Sku("W-1"), sell = 2_500, cost = 1_000)
+        vat                <- accountingServices.catalog.createTaxRate(
                  CatalogService.NewTaxRate(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
                )
         bill1 <-
@@ -164,7 +168,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
             DocumentKind.Bill,
             vendor,
             date(1, 10),
-            itemLine(widget, "10", tax = Some(vat))
+            itemLine(widget, "10", taxRate = Some(vat))
           )
         _ <- createDocument(
                DocumentKind.Bill,
@@ -176,52 +180,66 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
                      DocumentKind.Invoice,
                      customer,
                      date(1, 20),
-                     itemLine(widget, "5", tax = Some(vat))
+                     itemLine(widget, "5", taxRate = Some(vat))
                    )
         stock <- stockOf(widget)
         short <-
           createDocument(DocumentKind.Invoice, customer, date(1, 21), itemLine(widget, "100")).flip
-        next <- createDocument(DocumentKind.Invoice, customer, date(1, 22), itemLine(widget, "1"))
+        nextDocumentDetails <-
+          createDocument(DocumentKind.Invoice, customer, date(1, 22), itemLine(widget, "1"))
       } yield assertTrue(
         (bill1.document.totalMinor.value: Long) == 12_000L,
         bill1.document.number == "BILL-000001",
         (invoice.document.totalMinor.value: Long) == 15_000L,
         stock == (BigDecimal(15), 23_000L - 5_750L), // 5 of 20 at 23,000
         short == LedgerError.InsufficientStock(Sku("W-1"), BigDecimal(15), BigDecimal(100)),
-        next.document.number == "INV-000002" // the refused invoice took no number
+        nextDocumentDetails.document.number == "INV-000002" // the refused invoice took no number
       )
     },
     test("invoices issued at the same moment get distinct numbers with no gaps") {
       for {
-        buyer   <- contact(ContactKind.Customer, Title("Busy"))
-        service <- serviceItem(Sku("S-1"), 1_000)
-        docs    <-
+        buyer              <- contact(ContactKind.Customer, Title("Busy"))
+        service            <- serviceItem(Sku("S-1"), 1_000)
+        allDocumentDetails <-
           ZIO.foreachPar(1 to 8)(_ =>
             createDocument(DocumentKind.Invoice, buyer, date(1, 5), itemLine(service, "1"))
           )
       } yield assertTrue(
-        docs.map(_.document.number).sorted == (1 to 8).map(n => f"INV-$n%06d").toList
+        allDocumentDetails.map(_.document.number).sorted == (1 to 8).map(n => f"INV-$n%06d").toList
       )
     },
     test("receipts settle invoices: partial, over-allocation, voids and status") {
       for {
-        services      <- books
-        buyer         <- contact(ContactKind.Customer, Title("Beta"))
-        service       <- serviceItem(Sku("SETUP-1"), 10_000)
-        invoice       <- createDocument(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
-        firstPayment  <- settle(DocumentKind.Invoice, buyer, date(2, 5), None, invoice -> 4_000)
-        firstStatus   <- status(invoice)
-        over          <- settle(DocumentKind.Invoice, buyer, date(2, 6), None, invoice -> 7_000).flip
-        secondPayment <- settle(DocumentKind.Invoice, buyer, date(2, 7), None, invoice -> 6_000)
-        secondStatus  <- status(invoice)
-        paid          <- services.trade.voidDocument(invoice.document.id, date(2, 8), accountant).flip
-        _             <- services.trade.voidSettlement(secondPayment.settlement.id, date(2, 9), accountant)
-        twice         <-
-          services.trade.voidSettlement(secondPayment.settlement.id, date(2, 9), accountant).flip
+        accountingServices <- books
+        buyer              <- contact(ContactKind.Customer, Title("Beta"))
+        service            <- serviceItem(Sku("SETUP-1"), 10_000)
+        invoice            <- createDocument(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
+        firstPayment       <- settle(DocumentKind.Invoice, buyer, date(2, 5), None, invoice -> 4_000)
+        firstStatus        <- status(invoice)
+        excessLedgerError  <-
+          settle(DocumentKind.Invoice, buyer, date(2, 6), None, invoice -> 7_000).flip
+        secondPayment          <- settle(DocumentKind.Invoice, buyer, date(2, 7), None, invoice -> 6_000)
+        secondStatus           <- status(invoice)
+        paidInvoiceLedgerError <-
+          accountingServices.trade.voidDocument(invoice.document.id, date(2, 8), accountant).flip
+        _ <- accountingServices.trade.voidSettlement(
+               secondPayment.settlement.id,
+               date(2, 9),
+               accountant
+             )
+        twice <-
+          accountingServices.trade
+            .voidSettlement(secondPayment.settlement.id, date(2, 9), accountant)
+            .flip
         thirdStatus <- status(invoice)
-        _           <- services.trade.voidSettlement(firstPayment.settlement.id, date(2, 9), accountant)
-        voided      <- services.trade.voidDocument(invoice.document.id, date(2, 10), accountant)
-        receivable  <- controlBalance(SystemAccounts.Receivables.id, buyer)
+        _           <- accountingServices.trade.voidSettlement(
+               firstPayment.settlement.id,
+               date(2, 9),
+               accountant
+             )
+        voided <-
+          accountingServices.trade.voidDocument(invoice.document.id, date(2, 10), accountant)
+        receivable <- controlBalance(SystemAccounts.Receivables.id, buyer)
       } yield assertTrue(
         firstPayment.settlement.number.startsWith("RCPT-"),
         List(firstStatus, secondStatus, thirdStatus).flatten == List(
@@ -229,8 +247,8 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
           DocumentStatus.Paid,
           DocumentStatus.PartiallyPaid
         ),
-        over == LedgerError.OverAllocation(invoice.document.id, 6_000L, 7_000L),
-        paid == LedgerError.DocumentHasPayments,
+        excessLedgerError == LedgerError.OverAllocation(invoice.document.id, 6_000L, 7_000L),
+        paidInvoiceLedgerError == LedgerError.DocumentHasPayments,
         twice == LedgerError.AlreadyVoided(date(2, 9)),
         voided.status == DocumentStatus.Void,
         receivable == 0L
@@ -255,21 +273,24 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     },
     test("refused: a receipt for another customer's invoice") {
       for {
-        alice   <- contact(ContactKind.Customer, Title("Alice"))
-        bob     <- contact(ContactKind.Customer, Title("Bob"))
-        service <- serviceItem(Sku("X-1"), 1_000)
-        invoice <- createDocument(DocumentKind.Invoice, alice, date(2, 1), itemLine(service, "1"))
-        err     <- settle(DocumentKind.Invoice, bob, date(2, 2), None, invoice -> 500).flip
+        alice       <- contact(ContactKind.Customer, Title("Alice"))
+        bob         <- contact(ContactKind.Customer, Title("Bob"))
+        service     <- serviceItem(Sku("X-1"), 1_000)
+        invoice     <- createDocument(DocumentKind.Invoice, alice, date(2, 1), itemLine(service, "1"))
+        ledgerError <- settle(DocumentKind.Invoice, bob, date(2, 2), None, invoice -> 500).flip
       } yield assertTrue(
-        err == LedgerError.AllocationMismatch(invoice.document.id, "not a invoice of this contact")
+        ledgerError == LedgerError.AllocationMismatch(
+          invoice.document.id,
+          "not a invoice of this contact"
+        )
       )
     },
     test("foreign-currency receipts realise exchange differences and clear the receivable exactly") {
       for {
-        services <- books
-        buyer    <- contact(ContactKind.Customer, Title("Gamma GmbH"), CurrencyCode.EUR)
-        service  <- serviceItem(Sku("AUDIT-1"), 99_999)
-        _        <- services.ledger.setRate(
+        accountingServices <- books
+        buyer              <- contact(ContactKind.Customer, Title("Gamma GmbH"), CurrencyCode.EUR)
+        service            <- serviceItem(Sku("AUDIT-1"), 99_999)
+        _                  <- accountingServices.ledger.setRate(
                FxRate(CurrencyCode.EUR, date(3, 1), ExchangeRate.assume(BigDecimal("1.0833")))
              )
         invoice      <- createDocument(DocumentKind.Invoice, buyer, date(3, 2), itemLine(service, "1"))
@@ -277,10 +298,11 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
           settle(DocumentKind.Invoice, buyer, date(3, 10), Some("1.2"), invoice -> 33_333)
         secondPayment <-
           settle(DocumentKind.Invoice, buyer, date(3, 11), Some("0.9777"), invoice -> 33_333)
-        last        <- settle(DocumentKind.Invoice, buyer, date(3, 12), Some("1.0833"), invoice -> 33_333)
+        lastSettlementDetails <-
+          settle(DocumentKind.Invoice, buyer, date(3, 12), Some("1.0833"), invoice -> 33_333)
         receivable  <- controlBalance(SystemAccounts.Receivables.id, buyer)
         finalStatus <- status(invoice)
-        aged        <- services.trade.aging(DocumentKind.Invoice, farFuture)
+        aged        <- accountingServices.trade.aging(DocumentKind.Invoice, farFuture)
       } yield assertTrue(
         invoice.document.currency == CurrencyCode.EUR,
         (invoice.document.controlBaseMinor.value: Long) == 108_329L, // round(99,999 x 1.0833)
@@ -289,30 +311,33 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         receivable == 0L,
         finalStatus.contains(DocumentStatus.Paid),
         !aged.documents.exists(_.documentId == invoice.document.id),
-        last.allocations.map(_.amountMinor.value: Long) == List(33_333L)
+        lastSettlementDetails.allocations.map(_.amountMinor.value: Long) == List(33_333L)
       )
     },
     test("voiding an invoice returns its stock; voiding a bill needs that stock on hand") {
       for {
-        services  <- books
-        vendor    <- contact(ContactKind.Vendor, Title("Parts Inc"))
-        customer  <- contact(ContactKind.Customer, Title("Delta"))
-        part      <- stockItem(Sku("P-1"), sell = 900, cost = 500)
-        bill      <- createDocument(DocumentKind.Bill, vendor, date(4, 1), itemLine(part, "4"))
-        invoice   <- createDocument(DocumentKind.Invoice, customer, date(4, 2), itemLine(part, "3"))
-        afterSale <- stockOf(part)
-        consumed  <- services.trade.voidDocument(bill.document.id, date(4, 3), accountant).flip
-        _         <- services.trade.voidDocument(invoice.document.id, date(4, 3), accountant)
-        restored  <- stockOf(part)
-        _         <- services.trade.voidDocument(bill.document.id, date(4, 4), accountant)
-        emptied   <- stockOf(part)
-        again     <- services.trade.voidDocument(bill.document.id, date(4, 5), accountant).flip
+        accountingServices <- books
+        vendor             <- contact(ContactKind.Vendor, Title("Parts Inc"))
+        customer           <- contact(ContactKind.Customer, Title("Delta"))
+        partItem           <- stockItem(Sku("P-1"), sell = 900, cost = 500)
+        bill               <- createDocument(DocumentKind.Bill, vendor, date(4, 1), itemLine(partItem, "4"))
+        invoice            <-
+          createDocument(DocumentKind.Invoice, customer, date(4, 2), itemLine(partItem, "3"))
+        afterSale <- stockOf(partItem)
+        consumed  <-
+          accountingServices.trade.voidDocument(bill.document.id, date(4, 3), accountant).flip
+        _                   <- accountingServices.trade.voidDocument(invoice.document.id, date(4, 3), accountant)
+        restored            <- stockOf(partItem)
+        _                   <- accountingServices.trade.voidDocument(bill.document.id, date(4, 4), accountant)
+        emptied             <- stockOf(partItem)
+        repeatedLedgerError <-
+          accountingServices.trade.voidDocument(bill.document.id, date(4, 5), accountant).flip
       } yield assertTrue(
         consumed == LedgerError.StockAlreadyConsumed(Sku("P-1"), BigDecimal(1), BigDecimal(4)),
         afterSale == (BigDecimal(1), 500L),
         restored == (BigDecimal(4), 2_000L),
         emptied == (BigDecimal(0), 0L),
-        again == LedgerError.AlreadyVoided(date(4, 4))
+        repeatedLedgerError == LedgerError.AlreadyVoided(date(4, 4))
       )
     },
     test("stock adjustments value increases at cost and decreases at average") {

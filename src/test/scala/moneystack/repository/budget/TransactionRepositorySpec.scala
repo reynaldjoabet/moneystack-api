@@ -33,16 +33,19 @@ object TransactionRepositorySpec extends ZIOSpecDefault {
             "/budget/transactions",
             s"""{"walletId":"$wallet","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"Old"}"""
           )
-        repository <- CommonDatabase.scoped(database.config).map(TransactionRepository(_))
-        ids         = List(WalletId.assume(UUID.fromString(wallet)))
-        stored     <- repository.forWallets(ids)
-        changed     = stored.map(_.copy(title = Title("New")))
-        gone        = changed.map(_.copy(id = TransactionId.assume(new UUID(0L, 0L))))
-        _          <- repository.replaceAll(gone ++ changed)
-        after      <- repository.forWallets(ids)
+        repository         <- CommonDatabase.scoped(database.config).map(TransactionRepository(_))
+        ids                 = List(WalletId.assume(UUID.fromString(wallet)))
+        storedTransactions <- repository.forWallets(ids)
+        changedTransactions = storedTransactions.map(_.copy(title = Title("New")))
+        unknownTransactions =
+          changedTransactions.map(_.copy(id = TransactionId.assume(new UUID(0L, 0L))))
+        _                 <- repository.replaceAll(unknownTransactions ++ changedTransactions)
+        afterTransactions <- repository.forWallets(ids)
       } yield assertTrue(
-        after.map(t => (t.id, t.title: String)) == stored.map(t => (t.id, "New")),
-        after.size == 1
+        afterTransactions.map(t => (t.id, t.title: String)) == storedTransactions.map(t =>
+          (t.id, "New")
+        ),
+        afterTransactions.size == 1
       )
     }
   ) @@ TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(1.minute)

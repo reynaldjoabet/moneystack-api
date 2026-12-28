@@ -9,13 +9,13 @@ import resourceserver.model.jose.Subject
 
 class AnalyticsSuite extends munit.FunSuite {
 
-  private def holding(kind: AssetKind, currency: CurrencyCode, value: Int) = {
+  private def holding(assetKind: AssetKind, currency: CurrencyCode, value: Int) = {
     val id = AssetId.assume(UUID.randomUUID())
     HoldingView(
       id,
       Symbol("X"),
       Title("X"),
-      kind,
+      assetKind,
       currency,
       BigDecimal(1),
       BigDecimal(1),
@@ -123,7 +123,7 @@ class AnalyticsSuite extends munit.FunSuite {
           )
         )
       )
-    val limit = ContributionLimit(
+    val contributionLimit = ContributionLimit(
       LimitId.assume(UUID.randomUUID()),
       owner,
       Title("ISA"),
@@ -134,10 +134,13 @@ class AnalyticsSuite extends munit.FunSuite {
       None,
       None
     )
-    val progress =
-      Analytics.limitProgress(limit, List(book), FxTable.empty, CurrencyCode.USD).toOption.get
-    assertEquals(progress.contributed, BigDecimal("4000.00"))
-    assertEquals(progress.remaining, BigDecimal("16000.00"))
+    val limitProgress =
+      Analytics
+        .limitProgress(contributionLimit, List(book), FxTable.empty, CurrencyCode.USD)
+        .toOption
+        .get
+    assertEquals(limitProgress.contributed, BigDecimal("4000.00"))
+    assertEquals(limitProgress.remaining, BigDecimal("16000.00"))
   }
 
 }

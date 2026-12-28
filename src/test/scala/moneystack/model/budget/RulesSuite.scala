@@ -15,7 +15,7 @@ class RulesSuite extends munit.FunSuite {
   private val tagId    = TagId.assume(UUID.randomUUID())
 
   private def rule(
-      conds: List[Condition],
+      conditions: List[Condition],
       actions: List[Action],
       all: Boolean = true,
       position: Int = 1
@@ -27,7 +27,7 @@ class RulesSuite extends munit.FunSuite {
       position,
       enabled = true,
       all,
-      conds,
+      conditions,
       actions,
       0L,
       Instant.EPOCH
@@ -46,14 +46,15 @@ class RulesSuite extends munit.FunSuite {
   )
 
   test("all conditions must hold; actions set category, add tags and append notes") {
-    val purchase    = transaction(checking, TxKind.Expense, 450, date(3, 2), title = "STARBUCKS #123")
-    val (out, hits) = Rules.run(List(starbucks), purchase)
-    assertEquals(out.categoryId, Some(coffee.id))
-    assertEquals(out.categorySource, CategorySource.Rule)
-    assertEquals(out.tags, List(tagId))
-    assertEquals(out.note.map(n => n: String), Some("#coffee"))
+    val purchaseTransaction =
+      transaction(checking, TxKind.Expense, 450, date(3, 2), title = "STARBUCKS #123")
+    val (changedTransaction, hits) = Rules.run(List(starbucks), purchaseTransaction)
+    assertEquals(changedTransaction.categoryId, Some(coffee.id))
+    assertEquals(changedTransaction.categorySource, CategorySource.Rule)
+    assertEquals(changedTransaction.tags, List(tagId))
+    assertEquals(changedTransaction.note.map(n => n: String), Some("#coffee"))
     assertEquals(hits, List(starbucks.id))
-    assertEquals(Rules.run(List(starbucks), purchase.copy(amountMinor = 5000))._2, Nil)
+    assertEquals(Rules.run(List(starbucks), purchaseTransaction.copy(amountMinor = 5000))._2, Nil)
   }
 
   test("a hand-picked category is never overwritten") {
@@ -66,22 +67,22 @@ class RulesSuite extends munit.FunSuite {
         category = Some(category("Treats")),
         title = "Costa"
       )
-    val out = Rules.applyTo(starbucks, manual)
-    assertEquals(out.categoryId, manual.categoryId)
-    assertEquals(out.tags, List(tagId)) // other actions still apply
+    val changedTransaction = Rules.applyTo(starbucks, manual)
+    assertEquals(changedTransaction.categoryId, manual.categoryId)
+    assertEquals(changedTransaction.tags, List(tagId)) // other actions still apply
   }
 
   test("any-of rules, list and day conditions, and disabled rules") {
-    val created = rule(
+    val createdRule = rule(
       List(Condition.Wallet(in = false, List(checking.id)), Condition.DayOfMonth(1, 5)),
       List(Action.AddTags(List(tagId))),
       all = false
     )
-    assert(Rules.matches(created, transaction(checking, TxKind.Expense, 1, date(3, 3))))
-    assert(!Rules.matches(created, transaction(checking, TxKind.Expense, 1, date(3, 20))))
+    assert(Rules.matches(createdRule, transaction(checking, TxKind.Expense, 1, date(3, 3))))
+    assert(!Rules.matches(createdRule, transaction(checking, TxKind.Expense, 1, date(3, 20))))
     assert(
       !Rules.matches(
-        created.copy(enabled = false),
+        createdRule.copy(enabled = false),
         transaction(checking, TxKind.Expense, 1, date(3, 3))
       )
     )
@@ -117,13 +118,13 @@ class RulesSuite extends munit.FunSuite {
 
   test("conditions and actions round-trip through JSON") {
     import RuleJson.given
-    val conds = starbucks.conditions ++ List(
+    val conditions = starbucks.conditions ++ List(
       Condition.Payee(in = true, List(PayeeId.assume(UUID.randomUUID()))),
       Condition.Kind(TxKind.Expense),
       Condition.Wallet(in = false, List(checking.id)),
       Condition.DayOfMonth(1, 15)
     )
-    assertEquals(conds.toJson.fromJson[List[Condition]], Right(conds))
+    assertEquals(conditions.toJson.fromJson[List[Condition]], Right(conditions))
     assertEquals(starbucks.actions.toJson.fromJson[List[Action]], Right(starbucks.actions))
     assert("""[{"field":"colour"}]""".fromJson[List[Condition]].isLeft)
   }

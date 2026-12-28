@@ -13,11 +13,11 @@ class ReportsSuite extends munit.FunSuite {
   private val eur      = CurrencyCode.EUR
   private val checking = wallet(opening = 100_000)
   private val euros    = wallet(eur)
-  private val card     = wallet(kind = WalletKind.CreditCard)
+  private val card     = wallet(walletKind = WalletKind.CreditCard)
 
   private val food       = category("Food")
-  private val groceries  = category("Groceries", parent = Some(food))
-  private val dining     = category("Dining", parent = Some(food))
+  private val groceries  = category("Groceries", parentCategory = Some(food))
+  private val dining     = category("Dining", parentCategory = Some(food))
   private val rent       = category("Rent")
   private val salary     = category("Salary", CategoryKind.Income)
   private val categories = List(food, groceries, dining, rent, salary)
@@ -40,7 +40,7 @@ class ReportsSuite extends munit.FunSuite {
       splits = List(Split(groceries.id, 6_000, None), Split(dining.id, 2_000, None))
     ),
     transaction(checking, TxKind.Income, 2_500, date(3, 8), refundOf = Some(shop)), // refund lowers groceries
-    transaction(checking, TxKind.Transfer, 50_000, date(3, 9), to = Some(card)),
+    transaction(checking, TxKind.Transfer, 50_000, date(3, 9), toWallet = Some(card)),
     transaction(checking, TxKind.Expense, 9_000, date(2, 10), Some(groceries))
   )
 
@@ -90,10 +90,10 @@ class ReportsSuite extends munit.FunSuite {
   }
 
   test("cash flow links income through to spending and savings") {
-    val links = Reports.cashflow(entries, march, categories)
-    assert(links.contains(FlowLink("Salary", "Income", 300_000L)))
-    assert(links.contains(FlowLink("Income", "Savings", 159_000L)))
-    assertEquals(links.filter(_.source == "Income").map(_.valueMinor).sum, 300_000L)
+    val flowLinks = Reports.cashflow(entries, march, categories)
+    assert(flowLinks.contains(FlowLink("Salary", "Income", 300_000L)))
+    assert(flowLinks.contains(FlowLink("Income", "Savings", 159_000L)))
+    assertEquals(flowLinks.filter(_.source == "Income").map(_.valueMinor).sum, 300_000L)
   }
 
   test("balances apply opening balances, transfers and currency") {
@@ -118,16 +118,16 @@ class ReportsSuite extends munit.FunSuite {
       rollover = true,
       categoryLimits = List(CategoryLimit(food.id, 25_000))
     )
-    val status = Reports.status(monthly, entries, categories, date(3, 16)).get
-    assertEquals(status.period, march)
-    assertEquals(status.spentMinor, 21_000L)    // food incl. subcategories, net of the refund
-    assertEquals(status.rolloverMinor, 21_000L) // February: 30,000 - 9,000
-    assertEquals(status.availableMinor, 51_000L)
-    assertEquals(status.remainingMinor, 30_000L)
-    assertEquals(status.daysLeft, 16L)
-    assertEquals(status.dailyAllowanceMinor, 1_875L)
+    val budgetStatus = Reports.status(monthly, entries, categories, date(3, 16)).get
+    assertEquals(budgetStatus.period, march)
+    assertEquals(budgetStatus.spentMinor, 21_000L)    // food incl. subcategories, net of the refund
+    assertEquals(budgetStatus.rolloverMinor, 21_000L) // February: 30,000 - 9,000
+    assertEquals(budgetStatus.availableMinor, 51_000L)
+    assertEquals(budgetStatus.remainingMinor, 30_000L)
+    assertEquals(budgetStatus.daysLeft, 16L)
+    assertEquals(budgetStatus.dailyAllowanceMinor, 1_875L)
     assertEquals(
-      status.categories.map(c => (c.name, c.limitMinor, c.spentMinor)),
+      budgetStatus.categories.map(c => (c.name, c.limitMinor, c.spentMinor)),
       List(("Food", Some(25_000L), 21_000L))
     )
     val excludedRent = budget(Recurrence.Monthly, date(1, 1))
@@ -139,11 +139,11 @@ class ReportsSuite extends munit.FunSuite {
   }
 
   test("objectives: goals add contributions, loans track what is outstanding") {
-    def objective(kind: ObjectiveKind) =
+    def objective(objectiveKind: ObjectiveKind) =
       Objective(
         ObjectiveId.assume(UUID.randomUUID()),
         owner,
-        kind,
+        objectiveKind,
         Title("o"),
         100_000L,
         usd,
@@ -152,14 +152,14 @@ class ReportsSuite extends munit.FunSuite {
         false,
         Instant.EPOCH
       )
-    val goal =
+    val objectiveProgress =
       Reports.objective(
         objective(ObjectiveKind.Goal),
         List(TxKind.Expense -> 30_000L, TxKind.Transfer -> 20_000L, TxKind.Income -> 5_000L),
         3
       )
     assertEquals(
-      (goal.amountMinor, goal.remainingMinor, goal.pct),
+      (objectiveProgress.amountMinor, objectiveProgress.remainingMinor, objectiveProgress.pct),
       (45_000L, 55_000L, BigDecimal("45.00"))
     )
     val lent = Reports.objective(

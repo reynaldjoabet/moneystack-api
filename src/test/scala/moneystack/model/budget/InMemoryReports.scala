@@ -13,7 +13,7 @@ object InMemoryReports {
   def entries(
       transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
-      fx: FxTable,
+      fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] = {
     val byId = transactions.map(t => t.id -> t).toMap
@@ -28,7 +28,7 @@ object InMemoryReports {
         (collected, transaction) =>
           val walletCurrency         = wallets.get(transaction.walletId).map(_.currency).getOrElse(currency)
           def converted(minor: Long) =
-            Reports.convert(fx, minor, walletCurrency, currency, transaction.date)
+            Reports.convert(fxTable, minor, walletCurrency, currency, transaction.date)
           collected.flatMap { list =>
             (transaction.kind, transaction.refundOf) match {
               case (TxKind.Income, Some(original)) =>
@@ -43,11 +43,11 @@ object InMemoryReports {
                     transaction.tags
                   ) :: list
                 )
-              case (kind, _) =>
+              case (txKind, _) =>
                 val categoryKind =
-                  if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
+                  if (txKind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
                 def entry(
-                    kind: CategoryKind,
+                    categoryKind: CategoryKind,
                     categoryId: Option[CategoryId],
                     amount: Long,
                     tagIds: List[TagId]
@@ -57,7 +57,7 @@ object InMemoryReports {
                       transaction.id -> Entry(
                         transaction.date,
                         transaction.walletId,
-                        kind,
+                        categoryKind,
                         categoryId,
                         a,
                         transaction.excludedBudgets,
@@ -101,7 +101,7 @@ object InMemoryReports {
   def transferEntries(
       transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
-      fx: FxTable,
+      fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] =
     transactions
@@ -109,7 +109,7 @@ object InMemoryReports {
       .flatMap(t => wallets.get(t.walletId).map(t -> _))
       .traverse { case (transaction, wallet) =>
         Reports
-          .convert(fx, transaction.amountMinor, wallet.currency, currency, transaction.date)
+          .convert(fxTable, transaction.amountMinor, wallet.currency, currency, transaction.date)
           .map(a =>
             transaction.id -> Entry(
               transaction.date,
@@ -130,7 +130,7 @@ object InMemoryReports {
       filter: Filter,
       transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
-      fx: FxTable
+      fxTable: FxTable
   ): Either[BudgetError, List[Transaction]] = {
     import filter.*
     val text        = search.map(_.trim.toLowerCase).filter(_.nonEmpty)
@@ -147,8 +147,10 @@ object InMemoryReports {
         )
     )
     def tagged(transaction: Transaction) = {
-      val has = transaction.allTags
-      (tags.isEmpty || has.exists(tags.contains)) && !has.exists(excludedTags.contains)
+      val transactionTagIds = transaction.allTags
+      (tags.isEmpty || transactionTagIds.exists(tags.contains)) && !transactionTagIds.exists(
+        excludedTags.contains
+      )
     }
     def inRange(transaction: Transaction): Either[BudgetError, Boolean] =
       if (minAmountMinor.isEmpty && maxAmountMinor.isEmpty) Right(true)
@@ -156,7 +158,7 @@ object InMemoryReports {
         val own = wallets.get(transaction.walletId).map(_.currency)
         (own, currency)
           .mapN((from, to) =>
-            Reports.convert(fx, transaction.amountMinor, from, to, transaction.date)
+            Reports.convert(fxTable, transaction.amountMinor, from, to, transaction.date)
           )
           .getOrElse(Right(transaction.amountMinor))
           .map(a => minAmountMinor.forall(a >= _) && maxAmountMinor.forall(a <= _))

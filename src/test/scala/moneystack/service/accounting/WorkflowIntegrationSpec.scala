@@ -59,7 +59,8 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
       )
     )
 
-  private def events(id: DocumentId) = books.flatMap(_.workflow.history(id)).map(_.map(_.kind))
+  private def events(documentId: DocumentId) =
+    books.flatMap(_.workflow.history(documentId)).map(_.map(_.kind))
 
   private def retainer(contact: Contact) =
     WorkflowService.NewRecurring(
@@ -73,102 +74,116 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
   def spec = suite("accounting workflow, over Postgres")(
     test("drafts post nothing until issued; issuing numbers the document and starts its history") {
       for {
-        services <- books
-        acme     <- customer(Title("Acme Drafts"))
-        vendor   <- services.catalog.createContact(
+        accountingServices <- books
+        acme               <- customer(Title("Acme Drafts"))
+        vendor             <- accountingServices.catalog.createContact(
                     CatalogService.NewContact(ContactKind.Vendor, Title("Wrong side"), None, None)
                   )
-        before <- services.ledger.trialBalance(date(12, 31))
-        saved  <-
-          services.workflow
+        beforeTrialBalance <- accountingServices.ledger.trialBalance(date(12, 31))
+        savedDraftView     <-
+          accountingServices.workflow
             .saveDraft(DocumentKind.Invoice, None, consulting(acme, date(1, 5)), accountant)
-        edited <- services.workflow.saveDraft(
+        edited <- accountingServices.workflow.saveDraft(
                     DocumentKind.Invoice,
-                    Some(saved.draft.id),
+                    Some(savedDraftView.draft.id),
                     consulting(acme, date(1, 6), amount = 70_000),
                     accountant
                   )
         wrong <-
-          services.workflow
+          accountingServices.workflow
             .saveDraft(DocumentKind.Invoice, None, consulting(vendor, date(1, 6)), accountant)
             .flip
-        list   <- services.workflow.drafts(DocumentKind.Invoice)
-        after  <- services.ledger.trialBalance(date(12, 31))
-        issued <- services.workflow.issueDraft(saved.draft.id, accountant)
-        again  <- services.workflow.issueDraft(saved.draft.id, accountant).flip
-        _      <-
-          services.workflow
+        draftViews          <- accountingServices.workflow.drafts(DocumentKind.Invoice)
+        afterTrialBalance   <- accountingServices.ledger.trialBalance(date(12, 31))
+        issued              <- accountingServices.workflow.issueDraft(savedDraftView.draft.id, accountant)
+        repeatedLedgerError <-
+          accountingServices.workflow.issueDraft(savedDraftView.draft.id, accountant).flip
+        _ <-
+          accountingServices.workflow
             .markSent(issued.document.id, Some(FreeText("emailed to ap@acme")), accountant)
-        hist <- events(issued.document.id)
-        left <- services.workflow.drafts(DocumentKind.Invoice)
+        hist                <- events(issued.document.id)
+        remainingDraftViews <- accountingServices.workflow.drafts(DocumentKind.Invoice)
       } yield assertTrue(
-        edited.draft.id == saved.draft.id,
+        edited.draft.id == savedDraftView.draft.id,
         wrong == LedgerError.ContactKindMismatch(vendor.id, "customer"),
-        list.map(_.document.lines.head.unitPriceMinor.map(p => p.value: Long)) == List(
+        draftViews.map(_.document.lines.head.unitPriceMinor.map(p => p.value: Long)) == List(
           Some(70_000L)
         ),
-        after.totalDebitMinor == before.totalDebitMinor, // a draft posts nothing
+        afterTrialBalance.totalDebitMinor == beforeTrialBalance.totalDebitMinor, // a draft posts nothing
         (issued.document.totalMinor.value: Long) == 70_000L,
         issued.document.number.startsWith("INV-"),
-        again == LedgerError.DraftNotFound(saved.draft.id),
+        repeatedLedgerError == LedgerError.DraftNotFound(savedDraftView.draft.id),
         hist == List(DocumentEventKind.Issued, DocumentEventKind.Sent),
-        left.isEmpty
+        remainingDraftViews.isEmpty
       )
     },
     test("recurring invoices issue each due occurrence once, keeping payment terms") {
       for {
-        services <- books
-        club     <- customer(Title("Monthly Retainer Ltd"))
-        created  <-
-          services.workflow.createRecurring(DocumentKind.Invoice, retainer(club), accountant)
-        first <- services.workflow.runRecurring(date(3, 31), accountant)
-        again <- services.workflow.runRecurring(date(3, 31), accountant)
-        later <- services.workflow.runRecurring(date(12, 31), accountant)
-        docs  <-
-          ZIO.foreach(first.issued)(id =>
-            services.trade.document(id).someOrFailException.map(_.document)
+        accountingServices   <- books
+        club                 <- customer(Title("Monthly Retainer Ltd"))
+        createdRecurringView <-
+          accountingServices.workflow
+            .createRecurring(DocumentKind.Invoice, retainer(club), accountant)
+        firstRunReport    <- accountingServices.workflow.runRecurring(date(3, 31), accountant)
+        repeatedRunReport <- accountingServices.workflow.runRecurring(date(3, 31), accountant)
+        laterRunReport    <- accountingServices.workflow.runRecurring(date(12, 31), accountant)
+        documents         <-
+          ZIO.foreach(firstRunReport.issued)(id =>
+            accountingServices.trade.document(id).someOrFailException.map(_.document)
           )
-        view  <- services.workflow.recurring.map(_.find(_.recurring.id == created.recurring.id))
-        _     <- services.trade.voidDocument(first.issued(1), date(3, 1), accountant)
-        voidH <- events(first.issued(1))
+        view <- accountingServices.workflow.recurring.map(
+                  _.find(_.recurring.id == createdRecurringView.recurring.id)
+                )
+        _     <- accountingServices.trade.voidDocument(firstRunReport.issued(1), date(3, 1), accountant)
+        voidH <- events(firstRunReport.issued(1))
       } yield assertTrue(
-        docs.map(x => (x.date, x.dueDate)) == List(
+        documents.map(x => (x.date, x.dueDate)) == List(
           date(1, 31) -> date(2, 14),
           date(2, 28) -> date(3, 14),
           date(3, 31) -> date(4, 14)
         ),
-        again.issued.isEmpty,
-        later.issued.size == 1, // at most four occurrences
+        repeatedRunReport.issued.isEmpty,
+        laterRunReport.issued.size == 1, // at most four occurrences
         view.exists(_.nextDue.isEmpty),
         voidH == List(DocumentEventKind.Issued, DocumentEventKind.Voided)
       )
     },
     test("refused: runs of the same template at once issue each occurrence once") {
       for {
-        services <- books
-        club     <- customer(Title("Raced Retainer"))
-        _        <- services.workflow.createRecurring(DocumentKind.Invoice, retainer(club), accountant)
-        reports  <-
-          ZIO.foreachPar(1 to 6)(_ => services.workflow.runRecurring(date(3, 31), accountant))
-        listed <- services.trade.documents(
-                    DocumentKind.Invoice,
-                    date(1, 1),
-                    date(12, 31),
-                    Some(club.id),
-                    100
-                  )
+        accountingServices <- books
+        club               <- customer(Title("Raced Retainer"))
+        _                  <- accountingServices.workflow.createRecurring(
+               DocumentKind.Invoice,
+               retainer(club),
+               accountant
+             )
+        reports <-
+          ZIO.foreachPar(1 to 6)(_ =>
+            accountingServices.workflow.runRecurring(date(3, 31), accountant)
+          )
+        listedDocumentSummaries <- accountingServices.trade.documents(
+                                     DocumentKind.Invoice,
+                                     date(1, 1),
+                                     date(12, 31),
+                                     Some(club.id),
+                                     100
+                                   )
       } yield assertTrue(
         reports.flatMap(_.issued).size == 3,
         reports.forall(_.failed.isEmpty),
-        listed.size == 3,
-        listed.map(_.document.number).sorted == List("INV-000001", "INV-000002", "INV-000003")
+        listedDocumentSummaries.size == 3,
+        listedDocumentSummaries.map(_.document.number).sorted == List(
+          "INV-000001",
+          "INV-000002",
+          "INV-000003"
+        )
       )
     },
     test("reconciliation ticks lines off against the statement, then carries the balance forward") {
       for {
-        services <- books
-        bank     <-
-          services.ledger.createAccount(
+        accountingServices <- books
+        bank               <-
+          accountingServices.ledger.createAccount(
             LedgerService.NewAccount(
               AccountCode("1050"),
               Title("Reconciled bank"),
@@ -178,7 +193,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
             )
           )
         move = (amount: Long, date: LocalDate, inbound: Boolean) => {
-                 val body = CashService.NewMovement(
+                 val newMovement = CashService.NewMovement(
                    bank.id,
                    if (inbound) SystemAccounts.Sales.id else SystemAccounts.GeneralExpenses.id,
                    PriceMinor.assume(amount),
@@ -189,53 +204,54 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
                    None,
                    None
                  )
-                 if (inbound) services.cash.moneyIn(body, accountant)
-                 else services.cash.moneyOut(body, accountant)
+                 if (inbound) accountingServices.cash.moneyIn(newMovement, accountant)
+                 else accountingServices.cash.moneyOut(newMovement, accountant)
                }
         mayIncome  <- move(50_000, date(5, 5), true)
         mayExpense <- move(12_000, date(5, 10), false)
         juneIncome <- move(3_000, date(6, 2), true)
-        may        <- services.cash.startReconciliation(
+        may        <- accountingServices.cash.startReconciliation(
                  CashService.NewReconciliation(bank.id, date(5, 1), date(5, 31), 38_000),
                  accountant
                )
-        stillOpen <- services.cash
+        stillOpen <- accountingServices.cash
                        .startReconciliation(
                          CashService.NewReconciliation(bank.id, date(6, 1), date(6, 30), 0),
                          accountant
                        )
                        .flip
-        part <- services.cash.setCleared(
-                  may.reconciliation.id,
-                  List(mayIncome.header.id -> 1),
-                  cleared = true
-                )
-        unbal <- services.cash.closeReconciliation(may.reconciliation.id).flip
+        partReconciliationView <- accountingServices.cash.setCleared(
+                                    may.reconciliation.id,
+                                    List(mayIncome.header.id -> 1),
+                                    cleared = true
+                                  )
+        unbal <- accountingServices.cash.closeReconciliation(may.reconciliation.id).flip
         notOn <-
-          services.cash
+          accountingServices.cash
             .setCleared(may.reconciliation.id, List(juneIncome.header.id -> 1), cleared = true)
             .flip
-        _ <- services.cash.setCleared(
+        _ <- accountingServices.cash.setCleared(
                may.reconciliation.id,
                List(mayExpense.header.id -> 2),
                cleared = true
              )
-        done   <- services.cash.closeReconciliation(may.reconciliation.id)
+        finishedReconciliationView <-
+          accountingServices.cash.closeReconciliation(may.reconciliation.id)
         closed <-
-          services.cash
+          accountingServices.cash
             .setCleared(may.reconciliation.id, List(mayExpense.header.id -> 2), cleared = false)
             .flip
-        overlap <- services.cash
+        overlap <- accountingServices.cash
                      .startReconciliation(
                        CashService.NewReconciliation(bank.id, date(5, 20), date(6, 30), 0),
                        accountant
                      )
                      .flip
-        june <- services.cash.startReconciliation(
+        june <- accountingServices.cash.startReconciliation(
                   CashService.NewReconciliation(bank.id, date(6, 1), date(6, 30), 41_000),
                   accountant
                 )
-        finished <- services.cash.setCleared(
+        finished <- accountingServices.cash.setCleared(
                       june.reconciliation.id,
                       List(juneIncome.header.id -> 1),
                       cleared = true
@@ -245,10 +261,13 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
         stillOpen == LedgerError.InvalidDraft(
           "finish the open reconciliation on this account first"
         ),
-        (part.clearedMinor, part.differenceMinor) == (50_000L, -12_000L),
+        (partReconciliationView.clearedMinor, partReconciliationView.differenceMinor) == (
+          50_000L,
+          -12_000L
+        ),
         unbal == LedgerError.ReconciliationUnbalanced(-12_000L),
         notOn == LedgerError.LineNotOnAccount(juneIncome.header.id, 1),
-        done.reconciliation.status == ReconciliationStatus.Closed,
+        finishedReconciliationView.reconciliation.status == ReconciliationStatus.Closed,
         closed == LedgerError.ReconciliationClosed,
         overlap == LedgerError.InvalidPeriod(date(5, 20), date(6, 30)),
         june.reconciliation.openingMinor == 38_000L,
@@ -258,22 +277,22 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
     },
     test("refused: a transfer between one account and itself, and money in to a non-money account") {
       for {
-        services <- books
-        same     <- services.cash
-                  .transfer(
-                    CashService.NewTransfer(
-                      SystemAccounts.Cash.id,
-                      SystemAccounts.Cash.id,
-                      PriceMinor(100L),
-                      date(7, 1),
-                      None,
-                      None,
-                      None
-                    ),
-                    accountant
-                  )
-                  .flip
-        notMoney <- services.cash
+        accountingServices     <- books
+        sameAccountLedgerError <- accountingServices.cash
+                                    .transfer(
+                                      CashService.NewTransfer(
+                                        SystemAccounts.Cash.id,
+                                        SystemAccounts.Cash.id,
+                                        PriceMinor(100L),
+                                        date(7, 1),
+                                        None,
+                                        None,
+                                        None
+                                      ),
+                                      accountant
+                                    )
+                                    .flip
+        notMoney <- accountingServices.cash
                       .moneyIn(
                         CashService.NewMovement(
                           SystemAccounts.Sales.id,
@@ -290,7 +309,9 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
                       )
                       .flip
       } yield assertTrue(
-        same == LedgerError.InvalidDraft("a transfer needs two different accounts"),
+        sameAccountLedgerError == LedgerError.InvalidDraft(
+          "a transfer needs two different accounts"
+        ),
         notMoney match {
           case LedgerError.WrongAccountType(_, expected) => expected == "cash, bank or credit card"
           case _                                         => false

@@ -13,7 +13,7 @@ class ResolveLinesSuite extends munit.FunSuite {
 
   private def item(
       sku: String,
-      kind: ItemKind,
+      itemKind: ItemKind,
       sell: Option[Long],
       cost: Option[Long],
       active: Boolean = true
@@ -22,13 +22,13 @@ class ResolveLinesSuite extends munit.FunSuite {
       ItemId.assume(UUID.randomUUID()),
       Sku.assume(sku),
       Title.assume(sku),
-      kind,
+      itemKind,
       sell.map(PriceMinor.assume(_)),
       cost.map(PriceMinor.assume(_)),
       SystemAccounts.Sales.id,
-      if (kind == ItemKind.Inventory) SystemAccounts.CostOfGoodsSold.id
+      if (itemKind == ItemKind.Inventory) SystemAccounts.CostOfGoodsSold.id
       else SystemAccounts.GeneralExpenses.id,
-      Option.when(kind == ItemKind.Inventory)(SystemAccounts.Inventory.id),
+      Option.when(itemKind == ItemKind.Inventory)(SystemAccounts.Inventory.id),
       active,
       Instant.EPOCH
     )
@@ -74,14 +74,14 @@ class ResolveLinesSuite extends munit.FunSuite {
     assertEquals(sale.taxMinor.value: Long, 1_000L)
     assertEquals(sale.taxBps.map(b => b.value: Int), Some(2_000))
 
-    val Right(List(purchase)) = TradeApi.resolveLines(
+    val Right(List(purchaseDocumentLine)) = TradeApi.resolveLines(
       DocumentKind.Bill,
       List(newLine(Some(widget.id), "4")),
       items,
       rates
     ): @unchecked
-    assertEquals(purchase.accountId, SystemAccounts.Inventory.id)
-    assertEquals(purchase.amountMinor.value: Long, 4_000L)
+    assertEquals(purchaseDocumentLine.accountId, SystemAccounts.Inventory.id)
+    assertEquals(purchaseDocumentLine.amountMinor.value: Long, 4_000L)
   }
 
   test("inventory lines ignore an account override; other item lines honour it") {
@@ -136,13 +136,13 @@ class ResolveLinesSuite extends munit.FunSuite {
   }
 
   test("fractional quantities round the line amount half-even") {
-    val Right(List(line)) = TradeApi.resolveLines(
+    val Right(List(documentLine)) = TradeApi.resolveLines(
       DocumentKind.Invoice,
       List(newLine(None, "0.333333", Some(1_000), accountId = Some(SystemAccounts.Sales.id))),
       items,
       rates
     ): @unchecked
-    assertEquals(line.amountMinor.value: Long, 333L)
+    assertEquals(documentLine.amountMinor.value: Long, 333L)
   }
 
 }

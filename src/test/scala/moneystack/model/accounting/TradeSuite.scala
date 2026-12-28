@@ -36,8 +36,8 @@ class TradeSuite extends munit.FunSuite {
       AmountMinor.assume(Trade.lineTax(amount, taxRate.map(r => Bps.assume(r._2))))
     )
 
-  private def total(lines: List[JournalLine], side: Side): Long =
-    lines.filter(_.side == side).map(_.amountMinor.value: Long).sum
+  private def total(journalLines: List[JournalLine], side: Side): Long =
+    journalLines.filter(_.side == side).map(_.amountMinor.value: Long).sum
 
   test("line amounts and tax round half-even") {
     assertEquals(Trade.lineAmount(BigDecimal("2.5"), 3), 8L)          // 7.5 -> 8
@@ -48,16 +48,17 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("invoice posts receivable against income and grouped tax, balanced") {
-    val lines = List(
+    val documentLines = List(
       line(1, sales, 10_000, Some(vat20 -> 2_000)),
       line(2, services, 5_000, Some(vat20 -> 2_000)),
       line(3, sales, 2_000, Some(vat5 -> 500)),
       line(4, sales, 0, None)
     )
-    val posted = Trade.postingLines(DocumentKind.Invoice, customer, lines, receivables, tax)
+    val postedJournalLines =
+      Trade.postingLines(DocumentKind.Invoice, customer, documentLines, receivables, tax)
 
     assertEquals(
-      posted.head,
+      postedJournalLines.head,
       JournalLine(
         receivables,
         Side.Debit,
@@ -65,32 +66,34 @@ class TradeSuite extends munit.FunSuite {
         Some(customer)
       )
     )
-    assertEquals(posted.count(_.accountId == tax), 2) // one per rate
+    assertEquals(postedJournalLines.count(_.accountId == tax), 2) // one per rate
     assertEquals(
-      posted.filter(_.accountId == tax).map(_.amountMinor.value: Long),
+      postedJournalLines.filter(_.accountId == tax).map(_.amountMinor.value: Long),
       List(3_000L, 100L)
     )
-    assertEquals(posted.size, 1 + 3 + 2) // zero line dropped
-    assertEquals(total(posted, Side.Debit), total(posted, Side.Credit))
+    assertEquals(postedJournalLines.size, 1 + 3 + 2) // zero line dropped
+    assertEquals(total(postedJournalLines, Side.Debit), total(postedJournalLines, Side.Credit))
   }
 
   test("bill mirrors the invoice sides") {
-    val posted = Trade.postingLines(
+    val postedJournalLines = Trade.postingLines(
       DocumentKind.Bill,
       customer,
       List(line(1, services, 4_000, Some(vat20 -> 2_000))),
       receivables,
       tax
     )
-    assertEquals(posted.map(_.side), List(Side.Credit, Side.Debit, Side.Debit))
-    assertEquals(total(posted, Side.Debit), total(posted, Side.Credit))
+    assertEquals(postedJournalLines.map(_.side), List(Side.Credit, Side.Debit, Side.Debit))
+    assertEquals(total(postedJournalLines, Side.Debit), total(postedJournalLines, Side.Credit))
   }
 
   test("line bases come back from the posted entry in line order, skipping zero lines") {
-    val lines  = List(line(1, sales, 300, None), line(2, sales, 0, None), line(3, sales, 700, None))
-    val entry  = Trade.postingLines(DocumentKind.Bill, customer, lines, receivables, tax)
-    val posted = Ledger.toBase(entry, ExchangeRate.assume(BigDecimal("1.5")))
-    assertEquals(Trade.lineBases(posted, lines), Map(1 -> 450L, 3 -> 1_050L))
+    val documentLines =
+      List(line(1, sales, 300, None), line(2, sales, 0, None), line(3, sales, 700, None))
+    val journalLines =
+      Trade.postingLines(DocumentKind.Bill, customer, documentLines, receivables, tax)
+    val posted = Ledger.toBase(journalLines, ExchangeRate.assume(BigDecimal("1.5")))
+    assertEquals(Trade.lineBases(posted, documentLines), Map(1 -> 450L, 3 -> 1_050L))
   }
 
   test("the allocation completing payment clears the booked base exactly") {
@@ -143,8 +146,8 @@ class TradeSuite extends munit.FunSuite {
   test("moving average issue takes the remainder exactly when emptying stock") {
     val stock = Stock(id(ItemId.assume), BigDecimal(3), 1_000L)
     assertEquals(stock.costOf(BigDecimal(1)), 333L)
-    val after = stock.add(BigDecimal(-1), -333L)
-    assertEquals(after.costOf(BigDecimal(2)), 667L)
+    val afterStock = stock.add(BigDecimal(-1), -333L)
+    assertEquals(afterStock.costOf(BigDecimal(2)), 667L)
   }
 
   test("status follows payments and voids") {

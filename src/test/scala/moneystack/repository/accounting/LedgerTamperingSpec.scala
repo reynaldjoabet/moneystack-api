@@ -79,15 +79,18 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private val login = suite("the server's login to the database")(
     test("cannot add lines to an entry that was posted") {
       for {
-        account <- bank
-        entry   <- received(account.id, 100L)
-        id       = entry.header.id.value
-        found   <- refusal {
+        account      <- bank
+        journalEntry <- received(account.id, 100L)
+        id            = journalEntry.header.id.value
+        found        <- refusal {
                    line(id, 3, account.id, "debit", 1000000L)
                    line(id, 4, SystemAccounts.Sales.id, "credit", 1000000L)
                  }
-        after <- books.flatMap(_.ledger.entry(entry.header.id))
-      } yield assertTrue(found.contains("was posted before"), after.map(_.lines.size).contains(2))
+        afterJournalEntry <- books.flatMap(_.ledger.entry(journalEntry.header.id))
+      } yield assertTrue(
+        found.contains("was posted before"),
+        afterJournalEntry.map(_.lines.size).contains(2)
+      )
     },
     test("cannot post an entry that does not balance, also not after the check has run") {
       for {
@@ -126,21 +129,21 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private val sameMoment =
     test("a reconciliation does not lose a line while it is closed") {
       for {
-        accounting <- books
-        account    <- bank
-        entry      <- received(account.id, 100L)
-        line        = List(entry.header.id -> 1)
-        database   <- ZIO.service[CommonDatabase]
-        opened     <- accounting.cash.startReconciliation(
+        accounting   <- books
+        account      <- bank
+        journalEntry <- received(account.id, 100L)
+        line          = List(journalEntry.header.id -> 1)
+        database     <- ZIO.service[CommonDatabase]
+        opened       <- accounting.cash.startReconciliation(
                     CashService.NewReconciliation(account.id, day, day, 100L),
                     eve
                   )
-        id      = opened.reconciliation.id
-        _      <- accounting.cash.setCleared(id, line, cleared = true)
-        locked <- Promise.make[Nothing, Unit]
+        reconciliationId = opened.reconciliation.id
+        _               <- accounting.cash.setCleared(reconciliationId, line, cleared = true)
+        locked          <- Promise.make[Nothing, Unit]
         // Somebody closes it, and has not finished yet
         closing <- database.runInTransaction {
-                     val _ = OfficeRepository.close(id, java.time.Instant.EPOCH)
+                     val _ = OfficeRepository.close(reconciliationId, java.time.Instant.EPOCH)
                      Unsafe.unsafe { implicit unsafe =>
                        val _ = Runtime.default.unsafe.run(locked.succeed(()))
                      }
@@ -148,13 +151,13 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
                      val _ = sql"""SELECT count(*) FROM generate_series(1, 20) AS step,
                            LATERAL (SELECT pg_sleep(0.05 + step * 0)) AS pause""".query[Long].run()
                    }.fork
-        _     <- locked.await
-        late  <- accounting.cash.setCleared(id, line, cleared = false).either
-        _     <- closing.join
-        after <- accounting.cash.reconciliation(id)
+        _                       <- locked.await
+        late                    <- accounting.cash.setCleared(reconciliationId, line, cleared = false).either
+        _                       <- closing.join
+        afterReconciliationView <- accounting.cash.reconciliation(reconciliationId)
       } yield assertTrue(
         late.left.toOption.contains(LedgerError.ReconciliationClosed),
-        after.differenceMinor == 0L
+        afterReconciliationView.differenceMinor == 0L
       )
     }
 
