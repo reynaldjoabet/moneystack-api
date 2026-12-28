@@ -15,7 +15,7 @@ import moneystack.repository.budget.{
   WalletRepository
 }
 import resourceserver.model.jose.Subject
-import Checks.*
+import BudgetChecks.*
 
 /**
   * Day-to-day money: wallets (with read-only household sharing), categories, payees, tags, exchange

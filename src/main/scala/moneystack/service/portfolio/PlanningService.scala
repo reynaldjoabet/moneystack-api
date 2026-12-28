@@ -7,7 +7,7 @@ import zio.*
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{InvestmentAccountRepository, PlanRepository}
 import resourceserver.model.jose.Subject
-import Checks.*
+import PortfolioChecks.*
 
 /**
   * Savings goals funded by account shares, save-up projections and FIRE planning.

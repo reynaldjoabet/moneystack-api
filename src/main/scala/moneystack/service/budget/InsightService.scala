@@ -15,7 +15,7 @@ import cats.syntax.all.*
   * are in the requested currency. The reports are the shared pure functions in `Reports`; this
   * class loads what they read.
   */
-final class InsightService(loader: Loader) {
+final class InsightService(loader: BudgetDataLoader) {
 
   import InsightService.*
 
@@ -30,7 +30,7 @@ final class InsightService(loader: Loader) {
       starts: List[LocalDate],
       wallets: Option[List[WalletId]] = None,
       tags: Boolean = false
-  ): IO[BudgetError, (Snapshot, List[Entry])] =
+  ): IO[BudgetError, (BudgetSnapshot, List[Entry])] =
     loader
       .reference(user, List(currency))
       .flatMap(snapshot =>
@@ -173,6 +173,6 @@ object InsightService {
 
   export moneystack.model.budget.InsightApi.*
 
-  val layer: URLayer[Loader, InsightService] = ZLayer.derive[InsightService]
+  val layer: URLayer[BudgetDataLoader, InsightService] = ZLayer.derive[InsightService]
 
 }

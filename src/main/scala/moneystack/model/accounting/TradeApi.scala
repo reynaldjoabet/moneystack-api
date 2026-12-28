@@ -106,16 +106,16 @@ object TradeApi {
                     .flatMap(it => Either.cond(it.active, it, LedgerError.InactiveItem(it.sku)))
                 )
         account <- item match {
-                     case Some(it) if it.kind == ItemKind.Inventory =>
+                     case Some(item) if item.kind == ItemKind.Inventory =>
                        Right(
-                         if (kind == DocumentKind.Invoice) it.incomeAccountId
-                         else it.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
+                         if (kind == DocumentKind.Invoice) item.incomeAccountId
+                         else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
                        )
-                     case Some(it) =>
+                     case Some(item) =>
                        Right(
                          l.accountId.getOrElse(
-                           if (kind == DocumentKind.Invoice) it.incomeAccountId
-                           else it.expenseAccountId
+                           if (kind == DocumentKind.Invoice) item.incomeAccountId
+                           else item.expenseAccountId
                          )
                        )
                      case None =>

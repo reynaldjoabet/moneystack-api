@@ -14,7 +14,7 @@ import moneystack.repository.budget as budgetRepository
 import moneystack.repository.portfolio as portfolioRepository
 import moneystack.repository.usage.UsageRepository
 import moneystack.service.accounting.*
-import moneystack.service.budget.{InsightService, Loader, MoneyService, PlanService}
+import moneystack.service.budget.{BudgetDataLoader, InsightService, MoneyService, PlanService}
 import moneystack.service.portfolio.{NetWorthService, PlanningService, PortfolioService}
 import resourceserver.http.middleware.RequestLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
@@ -119,7 +119,7 @@ private[moneystack] object FeatureLayers {
       budgetRepository.EntryRepository.layer,
       budgetRepository.PlanRepository.layer,
       budgetRepository.ImportRepository.layer,
-      Loader.layer,
+      BudgetDataLoader.layer,
       MoneyService.layer,
       PlanService.layer,
       InsightService.layer
@@ -130,7 +130,7 @@ private[moneystack] object FeatureLayers {
 
   def accountingServices: RLayer[CommonDatabase & CurrencyCode, AccountingServices] =
     ZLayer.makeSome[CommonDatabase & CurrencyCode, AccountingServices](
-      ZLayer.derive[Posting],
+      ZLayer.derive[PostingService],
       // With the accounts that automatic entries need, before anything can use it
       ZLayer.derive[LedgerService].tap(_.get.bootstrap),
       ZLayer.derive[CatalogService],

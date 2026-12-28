@@ -7,15 +7,15 @@ import zio.*
 import moneystack.model.portfolio.PortfolioError
 
 /**
-  * The small steps the portfolio services are written in.
+  * The small checks the portfolio services are written in.
   */
-private[service] object Checks {
+private[service] object PortfolioChecks {
 
-  inline def check(ok: Boolean, err: => PortfolioError): IO[PortfolioError, Unit] =
-    if (ok) ZIO.unit else ZIO.fail(err)
+  inline def check(ok: Boolean, error: => PortfolioError): IO[PortfolioError, Unit] =
+    if (ok) ZIO.unit else ZIO.fail(error)
 
-  inline def found[A](value: Option[A], err: => PortfolioError): IO[PortfolioError, A] =
-    ZIO.fromOption(value).orElseFail(err)
+  inline def found[A](value: Option[A], error: => PortfolioError): IO[PortfolioError, A] =
+    ZIO.fromOption(value).orElseFail(error)
 
   /**
     * A domain result that is already computed.

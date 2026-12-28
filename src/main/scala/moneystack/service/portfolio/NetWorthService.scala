@@ -15,7 +15,7 @@ import moneystack.repository.portfolio.{
   MarketRepository
 }
 import resourceserver.model.jose.Subject
-import Checks.*
+import PortfolioChecks.*
 
 /**
   * Everything owned less everything owed: investment accounts, property, vehicles and other assets

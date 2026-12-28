@@ -19,7 +19,7 @@ import cats.syntax.all.*
   * Loads what the reading services work on: the wallets a user can see, their categories and rates,
   * and the sums of their transactions, which the database adds up.
   */
-final class Loader(
+final class BudgetDataLoader(
     wallets: WalletRepository,
     catalog: CatalogRepository,
     transactions: TransactionRepository,
@@ -35,12 +35,12 @@ final class Loader(
   /**
     * What the user sees, with the rates between their wallets and `currencies`.
     */
-  def reference(user: Subject, currencies: List[CurrencyCode]): UIO[Snapshot] =
+  def reference(user: Subject, currencies: List[CurrencyCode]): UIO[BudgetSnapshot] =
     walletsOf(user).flatMap(wallets =>
       catalog
         .categoriesOf(wallets.map(_.ownerId).appended(user).distinct)
         .zipWithPar(catalog.rates(currencies ++ wallets.map(_.currency)))((cats, rates) =>
-          Snapshot(wallets, cats, FxTable(rates))
+          BudgetSnapshot(wallets, cats, FxTable(rates))
         )
     )
 
@@ -65,7 +65,7 @@ final class Loader(
     * in `snap`.
     */
   def entries(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       currency: CurrencyCode,
       by: EntryGroups,
@@ -77,7 +77,7 @@ final class Loader(
     * As [[entries]], for each transaction by itself, and with its id.
     */
   def entriesByTransaction(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[(TransactionId, Entry)]] =
@@ -85,7 +85,7 @@ final class Loader(
       .map(_.collect { case (Some(id), entry) => id -> entry })
 
   private def sums(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       currency: CurrencyCode,
       by: EntryGroups,
@@ -97,14 +97,14 @@ final class Loader(
         ZIO.fromEither(found.traverse(s => s.in(currency, snap.fx).map(s.transaction -> _)))
       )
 
-  private def chosen(snap: Snapshot, only: Option[List[WalletId]]): List[WalletId] =
+  private def chosen(snap: BudgetSnapshot, only: Option[List[WalletId]]): List[WalletId] =
     snap.wallets.map(_.id).filter(id => only.forall(_.contains(id)))
 
   /**
     * How many transactions are behind the entries of each day.
     */
   def recorded(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       only: Option[List[WalletId]] = None
   ): UIO[Map[LocalDate, Int]] = reports.recorded(chosen(snap, only), period)
@@ -115,7 +115,7 @@ final class Loader(
     * them counts once.
     */
   def taggedTransfers(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[Entry]] =
@@ -124,7 +124,7 @@ final class Loader(
       .flatMap(found => ZIO.fromEither(found.traverse(_.in(currency, snap.fx))))
 
   def largestExpense(
-      snap: Snapshot,
+      snap: BudgetSnapshot,
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, Option[TransactionId]] =
@@ -140,10 +140,10 @@ final class Loader(
         )
       )
 
-  def linked(snap: Snapshot): UIO[Map[ObjectiveId, List[ObjectiveSum]]] =
+  def linked(snap: BudgetSnapshot): UIO[Map[ObjectiveId, List[ObjectiveSum]]] =
     reports.linked(chosen(snap, None)).map(_.groupBy(_.objectiveId))
 
-  def paid(snap: Snapshot, period: Period): UIO[Set[(ScheduleId, LocalDate)]] =
+  def paid(snap: BudgetSnapshot, period: Period): UIO[Set[(ScheduleId, LocalDate)]] =
     reports.paid(chosen(snap, None), period)
 
   /**
@@ -165,12 +165,12 @@ final class Loader(
 
 }
 
-object Loader {
+object BudgetDataLoader {
 
   val layer: URLayer[
     WalletRepository & CatalogRepository & TransactionRepository & EntryRepository,
-    Loader
+    BudgetDataLoader
   ] =
-    ZLayer.derive[Loader]
+    ZLayer.derive[BudgetDataLoader]
 
 }

@@ -572,10 +572,10 @@ object TransactionRepository {
     val _ =
       sql"DELETE FROM budget.transaction_splits WHERE transaction_id = ${transaction.id}".update
         .run()
-    transaction.splits.zipWithIndex.foreach { (sp, i) =>
+    transaction.splits.zipWithIndex.foreach { (split, i) =>
       val position = i + 1
       sql"""INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note, tags, refund_of)
-            VALUES (${transaction.id}, $position, $sp)""".update.run()
+            VALUES (${transaction.id}, $position, $split)""".update.run()
     }
   }
 

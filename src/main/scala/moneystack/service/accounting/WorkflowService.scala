@@ -14,7 +14,7 @@ import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbCon
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Document drafts, history events and recurring documents.
@@ -101,10 +101,10 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          doc  <- DocumentRepository.find(document).toRight(LedgerError.DocumentNotFound(document))
-          _    <- doc.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          added = DocumentEvent(document, kind, note, Some(by), now)
-          _     = OfficeRepository.addEvent(added)
+          found <- DocumentRepository.find(document).toRight(LedgerError.DocumentNotFound(document))
+          _     <- found.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          added  = DocumentEvent(document, kind, note, Some(by), now)
+          _      = OfficeRepository.addEvent(added)
         } yield added
       }
     }
@@ -225,9 +225,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                           by,
                           now
                         )
-                        .map { doc =>
-                          OfficeRepository.recordRun(r.id, n, doc.document.id)
-                          Some(doc.document.id)
+                        .map { document =>
+                          OfficeRepository.recordRun(r.id, n, document.document.id)
+                          Some(document.document.id)
                         }
                   }
                 }

@@ -27,7 +27,7 @@ object Migrations {
       _      <- ZIO.logWarning("The server changes the tables itself: for development only")
       result <- ZIO.attemptBlocking(flyway(config, database).migrate())
       _      <- ZIO.logInfo("The tables are up to date") @@
-             LogContext.kv("migrations" -> result.migrationsExecuted)
+             LogContext.details("migrations" -> result.migrationsExecuted)
     } yield ()
 
   private def flyway(config: MigrationConfig, database: DatabaseConfig): Flyway = {

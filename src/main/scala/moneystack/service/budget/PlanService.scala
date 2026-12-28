@@ -15,7 +15,7 @@ import moneystack.repository.budget.{
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
-import Checks.*
+import BudgetChecks.*
 
 /**
   * Looking ahead: budgets with period status, schedules (subscriptions, bills, instalments,
@@ -25,7 +25,7 @@ import Checks.*
   */
 final class PlanService(
     database: CommonDatabase,
-    loader: Loader,
+    loader: BudgetDataLoader,
     wallets: WalletRepository,
     catalog: CatalogRepository,
     plans: PlanRepository
@@ -227,7 +227,7 @@ final class PlanService(
       budget: Budget,
       asOf: LocalDate,
       count: Int
-  ): IO[BudgetError, (Snapshot, List[Entry])] = {
+  ): IO[BudgetError, (BudgetSnapshot, List[Entry])] = {
     val periods = Periods
       .periodOf(budget, asOf)
       .toList
@@ -664,7 +664,7 @@ object PlanService {
   val MaxAutoPaid = 100
 
   val layer: URLayer[
-    CommonDatabase & Loader & WalletRepository & CatalogRepository & PlanRepository,
+    CommonDatabase & BudgetDataLoader & WalletRepository & CatalogRepository & PlanRepository,
     PlanService
   ] = ZLayer.derive[PlanService]
 

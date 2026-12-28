@@ -12,13 +12,13 @@ import moneystack.repository.accounting.{BankingRepository, ContactRepository}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Bank feed: imported transactions, the rules that match them, and categorising them into the
   * ledger.
   */
-final class BankingService(database: CommonDatabase, posting: Posting) {
+final class BankingService(database: CommonDatabase, posting: PostingService) {
 
   import BankingService.*
 

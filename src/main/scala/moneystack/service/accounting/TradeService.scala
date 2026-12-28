@@ -23,14 +23,14 @@ import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbTx
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Invoices and bills, receipts and bill payments, and the inventory they move. Each operation runs
   * in one transaction: the document, its journal entries, its stock moves and its history event are
   * written together or not at all.
   */
-final class TradeService(database: CommonDatabase, posting: Posting) {
+final class TradeService(database: CommonDatabase, posting: PostingService) {
 
   import TradeService.*
 
@@ -119,29 +119,29 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
           Trade.postingLines(kind, contact.id, lines, controlAccount(kind), taxAccount(kind)),
           chart
         )
-      doc = Document(
-              id,
-              kind,
-              number,
-              contact.id,
-              request.date,
-              due,
-              contact.currency,
-              rate,
-              request.reference,
-              request.memo,
-              subtotal,
-              tax,
-              PriceMinor.assume(subtotal.plus(tax).value), // checked above: the total is positive
-              entry.lines.head.baseAmountMinor,
-              entry.header.id,
-              None,
-              Some(by),
-              now
-            )
-      _  = DocumentRepository.insert(doc, lines)
-      _ <- moveStock(doc, lines, entry, itemMap, chart, by, now)
-    } yield DocumentDetails(doc, lines, AmountMinor.assume(0L), DocumentStatus.Open)
+      document = Document(
+                   id,
+                   kind,
+                   number,
+                   contact.id,
+                   request.date,
+                   due,
+                   contact.currency,
+                   rate,
+                   request.reference,
+                   request.memo,
+                   subtotal,
+                   tax,
+                   PriceMinor.assume(subtotal.plus(tax).value), // checked above: the total is positive
+                   entry.lines.head.baseAmountMinor,
+                   entry.header.id,
+                   None,
+                   Some(by),
+                   now
+                 )
+      _  = DocumentRepository.insert(document, lines)
+      _ <- moveStock(document, lines, entry, itemMap, chart, by, now)
+    } yield DocumentDetails(document, lines, AmountMinor.assume(0L), DocumentStatus.Open)
   }
 
   /**
@@ -149,7 +149,7 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
     * post COGS.
     */
   private def moveStock(
-      doc: Document,
+      document: Document,
       lines: List[DocumentLine],
       entry: JournalEntry,
       itemMap: Map[ItemId, Item],
@@ -163,57 +163,57 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
     if (stocked.isEmpty) unit
     else {
       val stocks = ItemRepository.lockStock(stocked.map(_._2.id))
-      doc.kind match {
+      document.kind match {
         case DocumentKind.Bill =>
           val bases = Trade.lineBases(entry.lines, lines)
-          val _     = stocked.foldLeft(stocks) { case (st, (l, it)) =>
+          val _     = stocked.foldLeft(stocks) { case (st, (l, item)) =>
             val value = bases.getOrElse(l.lineNo, 0L)
-            val after = st(it.id).add(l.quantity.value, value)
+            val after = st(item.id).add(l.quantity.value, value)
             ItemRepository.move(
               InventoryMove(
-                it.id,
-                doc.date,
+                item.id,
+                document.date,
                 l.quantity.value,
                 value,
                 JournalSource.Bill,
-                doc.id.value
+                document.id.value
               ),
               after
             )
-            st.updated(it.id, after)
+            st.updated(item.id, after)
           }
           unit
 
         case DocumentKind.Invoice =>
           for {
             issued <- stocked.foldLeftM((stocks, List.empty[(Item, Long)])) {
-                        case ((st, acc), (l, it)) =>
-                          val stock = st(it.id)
+                        case ((st, acc), (l, item)) =>
+                          val stock = st(item.id)
                           val qty   = l.quantity.value
                           if (stock.quantity < qty)
-                            Left(LedgerError.InsufficientStock(it.sku, stock.quantity, qty))
+                            Left(LedgerError.InsufficientStock(item.sku, stock.quantity, qty))
                           else {
                             val cost  = stock.costOf(qty)
                             val after = stock.add(-qty, -cost)
                             ItemRepository.move(
                               InventoryMove(
-                                it.id,
-                                doc.date,
+                                item.id,
+                                document.date,
                                 -qty,
                                 -cost,
                                 JournalSource.InventoryIssue,
-                                doc.id.value
+                                document.id.value
                               ),
                               after
                             )
-                            Right((st.updated(it.id, after), acc :+ (it -> cost)))
+                            Right((st.updated(item.id, after), acc :+ (item -> cost)))
                           }
                       }
-            cogs = issued._2.flatMap { (it, cost) =>
-                     Ledger.line(it.expenseAccountId, Side.Debit, cost, None).toList ++
+            cogs = issued._2.flatMap { (item, cost) =>
+                     Ledger.line(item.expenseAccountId, Side.Debit, cost, None).toList ++
                        Ledger
                          .line(
-                           it.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
+                           item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
                            Side.Credit,
                            cost,
                            None
@@ -224,13 +224,13 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
               if (cogs.isEmpty) unit
               else {
                 val header = posting.header(
-                  doc.date,
-                  JournalRef.option(doc.number),
+                  document.date,
+                  JournalRef.option(document.number),
                   None,
                   base,
                   ExchangeRate.One,
                   JournalSource.InventoryIssue,
-                  Some(doc.id.value),
+                  Some(document.id.value),
                   Some(by),
                   now
                 )
@@ -272,20 +272,21 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
       database.runOrRollback {
         val chart = posting.chart
         for {
-          doc <- DocumentRepository.findForUpdate(id).toRight(LedgerError.DocumentNotFound(id))
-          _   <- doc.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          _   <- check(!date.isBefore(doc.date), LedgerError.VoidBeforeIssue(doc.date, date))
-          _   <- check(DocumentRepository.paid(id)._1 == 0L, LedgerError.DocumentHasPayments)
-          _   <- posting.reverse(doc.entryId, date, Some(by), chart, now)
-          _   <- doc.kind match {
+          document <- DocumentRepository.findForUpdate(id).toRight(LedgerError.DocumentNotFound(id))
+          _        <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          _        <-
+            check(!date.isBefore(document.date), LedgerError.VoidBeforeIssue(document.date, date))
+          _ <- check(DocumentRepository.paid(id)._1 == 0L, LedgerError.DocumentHasPayments)
+          _ <- posting.reverse(document.entryId, date, Some(by), chart, now)
+          _ <- document.kind match {
                  case DocumentKind.Invoice =>
                    for {
                      _ <- JournalRepository
-                            .bySource(JournalSource.InventoryIssue, doc.id.value)
+                            .bySource(JournalSource.InventoryIssue, document.id.value)
                             .traverse_(e => posting.reverse(e, date, Some(by), chart, now))
-                     _ <- restock(doc, JournalSource.InventoryIssue, date)
+                     _ <- restock(document, JournalSource.InventoryIssue, date)
                    } yield ()
-                 case DocumentKind.Bill => restock(doc, JournalSource.Bill, date)
+                 case DocumentKind.Bill => restock(document, JournalSource.Bill, date)
                }
           _ = DocumentRepository.markVoided(id, date)
           _ = OfficeRepository.addEvent(
@@ -298,7 +299,7 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
                 )
               )
         } yield DocumentDetails(
-          doc.copy(voidedOn = Some(date)),
+          document.copy(voidedOn = Some(date)),
           DocumentRepository.lines(id),
           AmountMinor.assume(0L),
           DocumentStatus.Void
@@ -307,14 +308,15 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
     }
 
   /**
-    * Undoes the stock moves `doc` made. A bill's stock must still be on hand at its received value.
+    * Undoes the stock moves `document` made. A bill's stock must still be on hand at its received
+    * value.
     */
   private def restock(
-      doc: Document,
+      document: Document,
       source: JournalSource,
       date: LocalDate
   )(using DbTx): R[Unit] = {
-    val moves = ItemRepository.movesFor(source, doc.id.value)
+    val moves = ItemRepository.movesFor(source, document.id.value)
     if (moves.isEmpty) unit
     else {
       lazy val skus = ItemRepository.list.map(i => i.id -> i.sku).toMap
@@ -340,7 +342,7 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
                 -m.quantity,
                 -m.valueMinor,
                 JournalSource.Reversal,
-                doc.id.value
+                document.id.value
               ),
               after
             )
@@ -581,15 +583,16 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          it <-
+          item <-
             ItemRepository.list
               .find(_.id == request.itemId)
               .toRight(LedgerError.UnknownItem(request.itemId))
-          _   <- check(it.active, LedgerError.InactiveItem(it.sku))
-          _   <- check(it.kind == ItemKind.Inventory, LedgerError.NotAnInventoryItem(it.sku))
-          _   <- check(request.quantity != 0, LedgerError.ZeroTotal)
-          adj <- adjust(it, AdjustmentId.assume(UUID.randomUUID()), request, posting.chart, by, now)
-        } yield adj
+          _          <- check(item.active, LedgerError.InactiveItem(item.sku))
+          _          <- check(item.kind == ItemKind.Inventory, LedgerError.NotAnInventoryItem(item.sku))
+          _          <- check(request.quantity != 0, LedgerError.ZeroTotal)
+          adjustment <-
+            adjust(item, AdjustmentId.assume(UUID.randomUUID()), request, posting.chart, by, now)
+        } yield adjustment
       }
     }
 
@@ -647,20 +650,20 @@ final class TradeService(database: CommonDatabase, posting: Posting) {
             ),
             stock.add(request.quantity, value)
           )
-      adj = InventoryAdjustment(
-              id,
-              item.id,
-              request.date,
-              request.quantity,
-              value,
-              offset,
-              request.reason,
-              entry.header.id,
-              Some(by),
-              now
-            )
-      _ = ItemRepository.insertAdjustment(adj)
-    } yield adj
+      adjustment = InventoryAdjustment(
+                     id,
+                     item.id,
+                     request.date,
+                     request.quantity,
+                     value,
+                     offset,
+                     request.reason,
+                     entry.header.id,
+                     Some(by),
+                     now
+                   )
+      _ = ItemRepository.insertAdjustment(adjustment)
+    } yield adjustment
   }
 
   def adjustments(limit: Int): UIO[List[InventoryAdjustment]] =

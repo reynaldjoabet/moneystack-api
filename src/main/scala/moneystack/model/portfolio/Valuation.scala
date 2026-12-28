@@ -286,14 +286,16 @@ object Valuation {
             held.map(_._1).distinct
           ) :: list
       }
-      .map { hs =>
-        val total = hs.map(_.marketValueBase).sum
-        hs.map(h =>
-          h.copy(weightPct =
-            if (total == 0) BigDecimal(0)
-            else (h.marketValueBase / total * 100).setScale(4, BigDecimal.RoundingMode.HALF_EVEN)
+      .map { holdings =>
+        val total = holdings.map(_.marketValueBase).sum
+        holdings
+          .map(h =>
+            h.copy(weightPct =
+              if (total == 0) BigDecimal(0)
+              else (h.marketValueBase / total * 100).setScale(4, BigDecimal.RoundingMode.HALF_EVEN)
+            )
           )
-        ).sortBy(-_.marketValueBase)
+          .sortBy(-_.marketValueBase)
       }
   }
 

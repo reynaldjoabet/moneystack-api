@@ -11,12 +11,12 @@ import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.{DbCon, DbTx}
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Money in, money out and transfers between money accounts, and bank reconciliations.
   */
-final class CashService(database: CommonDatabase, posting: Posting) {
+final class CashService(database: CommonDatabase, posting: PostingService) {
 
   import CashService.*
 

@@ -9,12 +9,12 @@ import moneystack.model.accounting.CatalogApi
 import moneystack.model.accounting.LedgerApi.SystemAccounts
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
 import resourceserver.infra.CommonDatabase
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Contacts, tax rates and the item catalogue.
   */
-final class CatalogService(database: CommonDatabase, posting: Posting) {
+final class CatalogService(database: CommonDatabase, posting: PostingService) {
 
   import CatalogService.*
 

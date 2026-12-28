@@ -7,7 +7,7 @@ import moneystack.model.money.FxTable
   * What the reading services need next to the sums of the database: the wallets a user can see, the
   * categories and the rates.
   */
-final case class Snapshot(
+final case class BudgetSnapshot(
     wallets: List[Wallet],
     categories: List[Category],
     fx: FxTable

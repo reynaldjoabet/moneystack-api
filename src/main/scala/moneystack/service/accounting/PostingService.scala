@@ -19,7 +19,7 @@ import com.augustnagro.magnum.{DbCon, DbTx}
   * (documents, settlements, inventory, bank feed). Every step runs inside the caller's transaction
   * and answers a `Left` to roll it back.
   */
-final class Posting(val baseCurrency: CurrencyCode) {
+final class PostingService(val baseCurrency: CurrencyCode) {
 
   def chart(using DbCon): Map[AccountId, Account] =
     LedgerAccountRepository.list.map(a => a.id -> a).toMap

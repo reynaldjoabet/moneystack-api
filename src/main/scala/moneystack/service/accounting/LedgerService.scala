@@ -16,13 +16,13 @@ import moneystack.repository.accounting.{
 import moneystack.service.accounting.FinancialReports
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
-import Steps.*
+import AccountingChecks.*
 
 /**
   * Double-entry general ledger: chart of accounts, balanced journal entries in any currency (valued
   * in the base currency at a recorded rate), reversals, period locking, and the core statements.
   */
-final class LedgerService(database: CommonDatabase, posting: Posting) {
+final class LedgerService(database: CommonDatabase, posting: PostingService) {
 
   import LedgerService.*
 

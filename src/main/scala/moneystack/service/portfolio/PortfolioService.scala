@@ -17,7 +17,7 @@ import moneystack.repository.portfolio.{
 }
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
-import Checks.*
+import PortfolioChecks.*
 
 /**
   * Investment tracking: accounts, the instrument catalogue and market data, activities (validated
@@ -532,7 +532,7 @@ final class PortfolioService(
     for {
       _                <- period(from, to)
       (scope, context) <- load(owner, accounts, base)
-      series           <- Checks.from(Valuation.series(scope, context, from, to))
+      series           <- PortfolioChecks.from(Valuation.series(scope, context, from, to))
     } yield series
 
   /**
@@ -546,7 +546,7 @@ final class PortfolioService(
   ): IO[PortfolioError, Map[LocalDate, BigDecimal]] =
     for {
       (scope, context) <- load(owner, None, base)
-      values           <- Checks.from(Valuation.on(scope, context, dates))
+      values           <- PortfolioChecks.from(Valuation.on(scope, context, dates))
     } yield values.map(value => value.date -> value.total).toMap
 
   def performance(
