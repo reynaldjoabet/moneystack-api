@@ -12,15 +12,14 @@ import cats.syntax.all.*
 /**
   * Income or spending attributed to one category, in a reporting currency. Splits become one entry
   * each; a refund is negative spending in the refunded category; transfers are not income or
-  * spending.
+  * spending. The database adds up those that a report doesn't keep apart, see [[EntryGroups]], so
+  * one entry can stand for many transactions.
   */
 final case class Entry(
-    txId: TransactionId,
     date: LocalDate,
     walletId: WalletId,
     kind: CategoryKind,
     categoryId: Option[CategoryId],
-    payeeId: Option[PayeeId],
     amountMinor: Long,
     excludedBudgets: List[BudgetId],
     tags: List[TagId] = Nil
@@ -198,7 +197,12 @@ object Reports {
   private def pct(part: BigDecimal, whole: BigDecimal): BigDecimal =
     if (whole == 0) BigDecimal(0) else (part / whole * 100).setScale(2, RoundingMode.HALF_EVEN)
 
-  private def minor(x: BigDecimal): Long = x.setScale(0, RoundingMode.HALF_EVEN).toLong
+  /**
+    * As every converted amount is rounded.
+    */
+  private[budget] def rounded(x: BigDecimal): BigDecimal = x.setScale(0, RoundingMode.HALF_EVEN)
+
+  private def minor(x: BigDecimal): Long = rounded(x).toLong
 
   /**
     * Converts minor units between currencies on a date.
@@ -214,95 +218,18 @@ object Reports {
       .map(minor)
       .toRight(BudgetError.MissingFxRate(from, to))
 
-  def entries(
-      txs: List[Transaction],
-      wallets: Map[WalletId, Wallet],
-      fx: FxTable,
-      currency: CurrencyCode
-  ): Either[BudgetError, List[Entry]] = {
-    val byId = txs.map(t => t.id -> t).toMap
-    // A refund of an excluded purchase is left out too, so the category's spending can't go negative.
-    def ofExcluded(purchase: Option[TransactionId]) =
-      purchase.flatMap(byId.get).exists(_.excludeFromStats)
-    def excluded(t: Transaction) = t.excludeFromStats || ofExcluded(t.refundOf)
-    txs
-      .filter(t => t.kind != TxKind.Transfer && !excluded(t))
-      .foldLeft[Either[BudgetError, List[Entry]]](Right(Nil)) { (acc, t) =>
-        val ccy           = wallets.get(t.walletId).map(_.currency).getOrElse(currency)
-        def conv(x: Long) = convert(fx, x, ccy, currency, t.date)
-        acc.flatMap { list =>
-          (t.kind, t.refundOf) match {
-            case (TxKind.Income, Some(orig)) =>
-              conv(-t.amountMinor).map(a =>
-                Entry(
-                  t.id,
-                  t.date,
-                  t.walletId,
-                  CategoryKind.Expense,
-                  t.categoryId.orElse(byId.get(orig).flatMap(_.categoryId)),
-                  t.payeeId,
-                  a,
-                  t.excludedBudgets,
-                  t.tags
-                ) :: list
-              )
-            case (kind, _) =>
-              val ck =
-                if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
-              def entry(k: CategoryKind, cat: Option[CategoryId], amt: Long, tags: List[TagId]) =
-                conv(amt).map(a =>
-                  Entry(t.id, t.date, t.walletId, k, cat, t.payeeId, a, t.excludedBudgets, tags)
-                )
-              val parts =
-                if (t.splits.isEmpty) List(entry(ck, t.categoryId, t.amountMinor, t.tags))
-                else
-                  t.splits.filterNot(s => ofExcluded(s.refundOf)).map { s =>
-                    val tags = (t.tags ++ s.tags).distinct
-                    if (s.refundOf.isDefined)
-                      entry(CategoryKind.Expense, Some(s.categoryId), -s.amountMinor, tags)
-                    else entry(ck, Some(s.categoryId), s.amountMinor, tags)
-                  }
-              parts.sequence.map(_.reverse ++ list)
-          }
-        }
-      }
-      .map(_.reverse)
-  }
-
-  /**
-    * Tagged transfers as spending from the wallet they leave, for a tag analysis that counts money
-    * moved to savings. Only transfers out of one of `wallets` count, so a transfer between two of
-    * them counts once.
-    */
-  def transferEntries(
-      txs: List[Transaction],
-      wallets: Map[WalletId, Wallet],
-      fx: FxTable,
-      currency: CurrencyCode
-  ): Either[BudgetError, List[Entry]] =
-    txs
-      .filter(t => t.kind == TxKind.Transfer && t.tags.nonEmpty && !t.excludeFromStats)
-      .flatMap(t => wallets.get(t.walletId).map(t -> _))
-      .traverse { case (t, w) =>
-        convert(fx, t.amountMinor, w.currency, currency, t.date)
-          .map(a =>
-            Entry(
-              t.id,
-              t.date,
-              t.walletId,
-              CategoryKind.Expense,
-              None,
-              t.payeeId,
-              a,
-              t.excludedBudgets,
-              t.tags
-            )
-          )
-      }
-
   private def within(es: List[Entry], p: Period) = es.filter(e => p.contains(e.date))
 
-  def summary(es: List[Entry], p: Period, currency: CurrencyCode): Summary = {
+  /**
+    * @param transactions
+    *   how many are behind the entries of `p`
+    */
+  def summary(
+      es: List[Entry],
+      p: Period,
+      currency: CurrencyCode,
+      transactions: Int
+  ): Summary = {
     val in      = within(es, p)
     val income  = in.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
     val expense = in.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
@@ -315,7 +242,7 @@ object Reports {
       income - expense,
       Option.when(income > 0)(pct(BigDecimal(income - expense), BigDecimal(income))),
       minor(BigDecimal(expense) / p.days),
-      in.map(_.txId).distinct.size
+      transactions
     )
   }
 
@@ -488,18 +415,15 @@ object Reports {
       es: List[Entry],
       month: YearMonth,
       categories: List[Category],
-      currency: CurrencyCode
+      currency: CurrencyCode,
+      transactions: Int,
+      largest: Option[TransactionId]
   ): Recap = {
     val p           = Period(month.atDay(1), month.atEndOfMonth)
     val prev        = Period(month.minusMonths(1).atDay(1), month.minusMonths(1).atEndOfMonth)
-    val s           = summary(es, p, currency)
-    val prevExpense = summary(es, prev, currency).expenseMinor
-    val largest     =
-      within(es, p)
-        .filter(_.kind == CategoryKind.Expense)
-        .groupMapReduce(_.txId)(_.amountMinor)(_ + _)
-        .maxByOption(_._2)
-        .map(_._1)
+    val s           = summary(es, p, currency, transactions)
+    val prevExpense =
+      within(es, prev).filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
     Recap(
       month,
       s,
@@ -850,9 +774,14 @@ object Reports {
   // ---- objectives ----
 
   /**
-    * `linked` are the objective's transactions with amounts already in its currency.
+    * `linked` are the sums of the objective's transactions, already in its currency, and
+    * `transactions` how many there are.
     */
-  def objective(o: Objective, linked: List[(TxKind, Long)]): ObjectiveProgress = {
+  def objective(
+      o: Objective,
+      linked: List[(TxKind, Long)],
+      transactions: Int
+  ): ObjectiveProgress = {
     val incoming                    = linked.collect { case (TxKind.Income, a) => a }.sum
     val outgoing                    = linked.collect { case (TxKind.Expense | TxKind.Transfer, a) => a }.sum
     val (principal, repaid, amount) = o.kind match {
@@ -865,7 +794,7 @@ object Reports {
         ((o.targetMinor - amount).max(0L), pct(BigDecimal(amount), BigDecimal(o.targetMinor)))
       case _ => (amount.max(0L), pct(BigDecimal(repaid), BigDecimal(principal)))
     }
-    ObjectiveProgress(o, principal, repaid, amount, remaining, done.min(100), linked.size)
+    ObjectiveProgress(o, principal, repaid, amount, remaining, done.min(100), transactions)
   }
 
 }

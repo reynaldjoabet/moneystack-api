@@ -1,5 +1,7 @@
 package moneystack.repository.portfolio
 
+import java.time.LocalDate
+
 import zio.*
 
 import moneystack.model.portfolio.*
@@ -15,17 +17,47 @@ final class ActivityRepository(database: CommonDatabase) {
   /**
     * Changes the activities of `account` with `write`, if `check` allows it for those that are
     * there now. Of two changes at the same moment, the second one waits and then sees the first:
-    * otherwise two sales could each find enough shares for itself, and not for both.
+    * otherwise two sales could each find enough shares for itself, and not for both. When `write`
+    * refuses, nothing of it stays.
     */
   def change[A](account: InvestmentAccountId)(
       check: List[Activity] => Either[PortfolioError, Unit]
-  )(write: DbTx ?=> A): IO[PortfolioError, A] =
+  )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     database.runOrRollback {
       val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $account FOR NO KEY UPDATE"
         .query[InvestmentAccountId]
         .run()
-      check(ActivityRepository.of(List(account))).map(_ => write)
+      check(ActivityRepository.of(List(account))).flatMap(_ => write)
     }
+
+  /**
+    * Those dated `from` to `to`, newest first.
+    */
+  def between(
+      ids: List[InvestmentAccountId],
+      from: LocalDate,
+      to: LocalDate
+  ): UIO[List[Activity]] =
+    if (ids.isEmpty) ZIO.succeed(Nil)
+    else
+      database.run(
+        sql"""SELECT ${ActivityRepository.Cols} FROM portfolio.activities
+              WHERE account_id = ANY($ids) AND activity_date BETWEEN $from AND $to
+              ORDER BY activity_date DESC, created_at DESC, id DESC""".query[Activity].run().toList
+      )
+
+  /**
+    * The activity, if it is in one of `accounts`.
+    */
+  def find(id: ActivityId, accounts: List[InvestmentAccountId]): UIO[Option[Activity]] =
+    if (accounts.isEmpty) ZIO.none
+    else
+      database.run(
+        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $id AND account_id = ANY($accounts)"
+          .query[Activity]
+          .run()
+          .headOption
+      )
 
   def forAccounts(ids: List[InvestmentAccountId]): UIO[List[Activity]] =
     if (ids.isEmpty) ZIO.succeed(Nil)

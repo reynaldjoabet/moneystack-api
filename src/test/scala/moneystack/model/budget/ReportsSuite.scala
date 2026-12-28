@@ -45,7 +45,8 @@ class ReportsSuite extends munit.FunSuite {
   )
 
   private val march = Period(d(3, 1), d(3, 31))
-  private val es    = Reports.entries(txs, wallets, fx, usd).toOption.get
+  private val pairs = InMemoryReports.entries(txs, wallets, fx, usd).toOption.get
+  private val es    = pairs.map(_._2)
 
   test(
     "entries: splits, refunds as negative spending, foreign wallets converted, transfers left out"
@@ -54,15 +55,15 @@ class ReportsSuite extends munit.FunSuite {
       es.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
       10_000L + 120_000 + 5_500 + 8_000 - 2_500 + 9_000
     )
-    assertEquals(es.count(_.txId == txs(4).id), 2)
+    assertEquals(pairs.count(_._1 == txs(4).id), 2)
     assertEquals(
-      es.find(_.txId == txs(5).id).map(e => (e.kind, e.categoryId, e.amountMinor)),
+      pairs.find(_._1 == txs(5).id).map((_, e) => (e.kind, e.categoryId, e.amountMinor)),
       Some((CategoryKind.Expense, Some(groceries.id), -2_500L))
     )
   }
 
   test("summary and savings rate") {
-    val s = Reports.summary(es, march, usd)
+    val s = Reports.summary(es, march, usd, 6)
     assertEquals(s.incomeMinor, 300_000L)
     assertEquals(s.expenseMinor, 141_000L)
     assertEquals(s.netMinor, 159_000L)
@@ -151,7 +152,8 @@ class ReportsSuite extends munit.FunSuite {
     val goal =
       Reports.objective(
         obj(ObjectiveKind.Goal),
-        List(TxKind.Expense -> 30_000L, TxKind.Transfer -> 20_000L, TxKind.Income -> 5_000L)
+        List(TxKind.Expense -> 30_000L, TxKind.Transfer -> 20_000L, TxKind.Income -> 5_000L),
+        3
       )
     assertEquals(
       (goal.amountMinor, goal.remainingMinor, goal.pct),
@@ -159,7 +161,8 @@ class ReportsSuite extends munit.FunSuite {
     )
     val lent = Reports.objective(
       obj(ObjectiveKind.Lent),
-      List(TxKind.Expense -> 40_000L, TxKind.Income -> 10_000L)
+      List(TxKind.Expense -> 40_000L, TxKind.Income -> 10_000L),
+      2
     )
     assertEquals(
       (lent.principalMinor, lent.repaidMinor, lent.amountMinor, lent.pct),
@@ -167,7 +170,8 @@ class ReportsSuite extends munit.FunSuite {
     )
     val borrowed = Reports.objective(
       obj(ObjectiveKind.Borrowed),
-      List(TxKind.Income -> 40_000L, TxKind.Expense -> 40_000L)
+      List(TxKind.Income -> 40_000L, TxKind.Expense -> 40_000L),
+      2
     )
     assertEquals((borrowed.amountMinor, borrowed.pct), (0L, BigDecimal("100.00")))
   }
@@ -175,9 +179,9 @@ class ReportsSuite extends munit.FunSuite {
   test("streaks and monthly recap") {
     val s = Reports.streak(Set(d(3, 1), d(3, 2), d(3, 3), d(3, 5), d(3, 6)), d(3, 7))
     assertEquals(s, Streak(2, 3, loggedToday = false))
-    val r = Reports.recap(es, YearMonth.of(2026, 3), cats, usd)
+    val r = Reports.recap(es, YearMonth.of(2026, 3), cats, usd, 6, Some(txs(2).id))
     assertEquals(r.previousExpenseMinor, 9_000L)
-    assertEquals(r.largestExpense, Some(txs(2).id))
+    assertEquals((r.summary.transactions, r.largestExpense), (6, Some(txs(2).id)))
     assertEquals(r.topCategories.head.name, "Rent")
   }
 

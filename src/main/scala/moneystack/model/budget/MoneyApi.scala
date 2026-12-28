@@ -2,9 +2,8 @@ package moneystack.model.budget
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
-import cats.syntax.all.*
 
 /**
   * The request and response shapes of the money routes (wallets, catalogue, transactions, rules,
@@ -99,49 +98,7 @@ object MoneyApi {
       minAmountMinor: Option[Long] = None,
       maxAmountMinor: Option[Long] = None,
       currency: Option[CurrencyCode] = None
-  ) {
-
-    /**
-      * Those of `txs` it lets through, newest first, at most `limit`.
-      */
-    def select(
-        txs: List[Transaction],
-        wallets: Map[WalletId, Wallet],
-        fx: FxTable
-    ): Either[BudgetError, List[Transaction]] = {
-      val text        = search.map(_.trim.toLowerCase).filter(_.nonEmpty)
-      val searchMinor = text.flatMap(BudgetCsv.amount).map(_.abs * 100)
-
-      def found(t: Transaction) = text.forall(q =>
-        t.title.toLowerCase.contains(q) || t.note.exists(_.toLowerCase.contains(q)) ||
-          searchMinor.exists(a =>
-            (t.amountMinor :: t.toAmountMinor.toList).exists(m => a == BigDecimal(m))
-          )
-      )
-      def tagged(t: Transaction) = {
-        val has = t.allTags
-        (tags.isEmpty || has.exists(tags.contains)) && !has.exists(excludedTags.contains)
-      }
-      def inRange(t: Transaction): Either[BudgetError, Boolean] =
-        if (minAmountMinor.isEmpty && maxAmountMinor.isEmpty) Right(true)
-        else {
-          val own = wallets.get(t.walletId).map(_.currency)
-          (own, currency)
-            .mapN((from, to) => Reports.convert(fx, t.amountMinor, from, to, t.date))
-            .getOrElse(Right(t.amountMinor))
-            .map(a => minAmountMinor.forall(a >= _) && maxAmountMinor.forall(a <= _))
-        }
-      txs
-        .filter(t =>
-          category.forall(c =>
-            t.categoryId.contains(c) || t.splits.exists(_.categoryId == c)
-          ) && tagged(t) && found(t)
-        )
-        .filterA(inRange)
-        .map(_.sortBy(t => (t.date, t.createdAt)).reverse.take(limit))
-    }
-
-  }
+  )
 
   final case class DefaultTags(category: Category, updated: Int)
 

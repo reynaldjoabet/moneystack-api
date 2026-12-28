@@ -15,17 +15,13 @@ import com.augustnagro.magnum.*
   */
 final class MarketRepository(database: CommonDatabase) {
 
-  private val AssetCols = SqlLiteral("id, symbol, name, kind, currency, created_at")
+  import MarketRepository.AssetCols
 
   /**
-    * `None` when the symbol is taken, also by a request at the same moment (the unique key
-    * decides).
+    * See [[MarketRepository.addAssets]].
     */
-  def createAsset(a: Asset): UIO[Option[Asset]] =
-    database.run(
-      sql"""INSERT INTO portfolio.assets ($AssetCols) VALUES ($a) ON CONFLICT (symbol) DO NOTHING
-            RETURNING $AssetCols""".returning[Asset].run().headOption
-    )
+  def createAsset(author: Subject, a: Asset): IO[PortfolioError, Unit] =
+    database.runOrRollback(MarketRepository.addAssets(author, List(a)))
 
   def assets: UIO[List[Asset]] =
     database.run(
@@ -161,5 +157,56 @@ final class MarketRepository(database: CommonDatabase) {
 }
 
 object MarketRepository {
+
+  /**
+    * Most assets that one user adds to the catalogue.
+    */
+  val MaxAssetsPerUser = 500
+
+  private val AssetCols = SqlLiteral("id, symbol, name, kind, currency, created_at")
+
+  /**
+    * Adds all of them for `author`, or refuses them; the transaction must then be rolled back.
+    * Refused when a symbol is taken, also by a request at the same moment (the unique key decides),
+    * or when they are more than one user may add: every report of every user reads the whole
+    * catalogue.
+    */
+  def addAssets(author: Subject, as: List[Asset])(using DbTx): Either[PortfolioError, Unit] =
+    if (as.isEmpty) Right(())
+    else {
+      // One at a time for each user, or several requests at once would each find room for themselves
+      val _ =
+        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('asset_authors:' || $author, 0))) AS l"
+          .query[Int]
+          .run()
+      val before =
+        sql"SELECT count(*)::int4 FROM portfolio.asset_authors WHERE owner_id = $author"
+          .query[Int]
+          .run()
+          .sum
+      if (before + as.size > MaxAssetsPerUser) Left(PortfolioError.TooManyAssets)
+      else {
+        // In the same order every time, so that two imports can't deadlock
+        val sorted = as.sortBy(a => a.symbol: String)
+        val _      = batchUpdate(sorted)(a =>
+          sql"INSERT INTO portfolio.assets ($AssetCols) VALUES ($a) ON CONFLICT (symbol) DO NOTHING".update
+        )
+        val added =
+          sql"SELECT id FROM portfolio.assets WHERE id = ANY(${as.map(_.id)})"
+            .query[AssetId]
+            .run()
+            .toSet
+        sorted.find(a => !added(a.id)) match {
+          case Some(taken) => Left(PortfolioError.DuplicateSymbol(taken.symbol))
+          case None        =>
+            val _ = batchUpdate(sorted)(a =>
+              sql"INSERT INTO portfolio.asset_authors (asset_id, owner_id, added_at) VALUES (${a.id}, $author, ${a.createdAt})".update
+            )
+            Right(())
+        }
+      }
+    }
+
   val layer: URLayer[CommonDatabase, MarketRepository] = ZLayer.derive[MarketRepository]
+
 }

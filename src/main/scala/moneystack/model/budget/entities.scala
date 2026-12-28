@@ -202,6 +202,24 @@ final case class Transaction(
   def refunded: List[TransactionId] = (refundOf.toList ++ splits.flatMap(_.refundOf)).distinct
 
   /**
+    * What `user` may see of it, who can see `wallets`. Of a transfer that comes from a wallet they
+    * can't see, that is what the statement of the receiving wallet would say: the day, the title
+    * and the amount. The note and the links are about the other wallet.
+    */
+  def seenBy(user: Subject, wallets: Set[WalletId]): Transaction =
+    if (ownerId == user || wallets(walletId)) this
+    else
+      copy(
+        note = None,
+        tags = Nil,
+        objectiveId = None,
+        scheduleId = None,
+        dueDate = None,
+        excludedBudgets = Nil,
+        needsReview = false
+      )
+
+  /**
     * Without its links to purchases other than `known`, which then stay plain income.
     */
   def keepingRefundsOf(known: Set[TransactionId]): Transaction =
@@ -414,5 +432,11 @@ enum BudgetError derives CanEqual {
     * there now.
     */
   case RestoreBlocked(id: TransactionId)
+
+  /**
+    * The wallet is offered to or shared with as many people as it can be, or its owner has offered
+    * as many wallets to this one as they may.
+    */
+  case TooManyInvitations
 
 }

@@ -1,11 +1,14 @@
 package moneystack.http
 
+import zio.http.{Response, Routes}
+
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
 import moneystack.http.portfolio.PortfolioRoutes
-import resourceserver.http.middleware.AuthMiddleware
+import resourceserver.http.middleware.{AuthMiddleware, RequestLimitMiddleware}
 import resourceserver.http.ApiRoutes
 import resourceserver.model.{Scope, ScopeToken}
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * The features that keep their data in the database, and the scope that each one needs.
@@ -13,17 +16,36 @@ import resourceserver.model.{Scope, ScopeToken}
 final class FeatureRoutes(
     portfolio: PortfolioRoutes,
     budget: BudgetRoutes,
-    accounting: AccountingRoutes
+    accounting: AccountingRoutes,
+    userLimits: UserLimitMiddleware,
+    heavyLimit: RequestLimitMiddleware
 ) {
 
   import FeatureRoutes.*
+  import userLimits.{limitRequests, limitStorage}
+
+  /**
+    * For all users together, unlike the other two: a few users with much data could otherwise fill
+    * the memory, each within their own limit.
+    */
+  private def limitHeavy(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] = routes @@ heavyLimit.limitConcurrency
 
   def protectedBy(authMiddleware: AuthMiddleware): ApiRoutes =
-    authMiddleware.protect(Scope(PortfolioRead), Scope(PortfolioWrite))(portfolio.routes) ++
-      authMiddleware.protect(Scope(BudgetRead), Scope(BudgetWrite))(budget.routes) ++
-      authMiddleware.protect(Scope(AccountingRead), Scope(AccountingWrite))(accounting.routes) ++
+    authMiddleware.protect(Scope(PortfolioRead), Scope(PortfolioWrite))(
+      limitRequests(limitStorage(portfolio.routes ++ limitHeavy(portfolio.heavyRoutes)))
+    ) ++
+      authMiddleware.protect(Scope(BudgetRead), Scope(BudgetWrite))(
+        limitRequests(limitStorage(budget.routes ++ limitHeavy(budget.heavyRoutes)))
+      ) ++
+      authMiddleware.protect(Scope(AccountingRead), Scope(AccountingWrite))(
+        limitRequests(accounting.routes)
+      ) ++
       // Prices and rates change what every user sees, so the scope to write one's own data is not enough
-      authMiddleware.protect(Scope(MarketDataWrite))(portfolio.sharedRoutes ++ budget.sharedRoutes)
+      authMiddleware.protect(Scope(MarketDataWrite))(
+        limitRequests(portfolio.sharedRoutes ++ budget.sharedRoutes)
+      )
 
 }
 

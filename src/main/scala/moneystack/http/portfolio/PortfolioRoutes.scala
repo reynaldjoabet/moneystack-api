@@ -117,18 +117,6 @@ final class PortfolioRoutes(
             )
           )
         )
-    ),
-    Method.POST / "portfolio" / "accounts" / uuid("id") / "import" -> handler(
-      (id: UUID, req: Request) =>
-        authed(u =>
-          for {
-            dry <- QueryReader.withDefault(req, "dryRun", false)(QueryReader.boolean)
-            csv <- text(req)
-            out <- portfolio
-                     .importCsv(u, InvestmentAccountId.assume(id), csv, dry)
-                     .mapBoth(refused, JsonBody.ok(_))
-          } yield out
-        )
     )
   )
 
@@ -137,8 +125,8 @@ final class PortfolioRoutes(
       authed(_ => portfolio.assets.map(JsonBody.ok(_)))
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
-      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((_, b) =>
-        portfolio.createAsset(b)
+      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((u, b) =>
+        portfolio.createAsset(u, b)
       )
     ),
     Method.GET / "portfolio" / "watchlist" ->
@@ -244,40 +232,10 @@ final class PortfolioRoutes(
             portfolio.setTargets(u, tax, cs.map(c => c.category -> c.weightBps))
           )
         )
-    ),
-    Method.GET / "portfolio" / "targets" / string("taxonomy") / "drift" -> handler(
-      (t: String, req: Request) =>
-        authed(u =>
-          for {
-            tax <- taxonomy(t)
-            day <- QueryReader.asOf(req)
-            ccy <- currency(req)
-            out <- portfolio.drift(u, tax, day, ccy).mapBoth(refused, JsonBody.ok(_))
-          } yield out
-        )
-    ),
-    Method.GET / "portfolio" / "targets" / string("taxonomy") / "rebalance" -> handler(
-      (t: String, req: Request) =>
-        authed(u =>
-          for {
-            tax  <- taxonomy(t)
-            cash <- QueryReader.withDefault(req, "cash", BigDecimal(0))(QueryReader.decimal)
-            mode <- QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
-            day  <- QueryReader.asOf(req)
-            ccy  <- currency(req)
-            out  <-
-              portfolio.rebalance(u, tax, cash, mode, day, ccy).mapBoth(refused, JsonBody.ok(_))
-          } yield out
-        )
     )
   )
 
   private val limits = Routes(
-    Method.GET / "portfolio" / "limits" -> handler((req: Request) =>
-      authed(u =>
-        currency(req).flatMap(ccy => portfolio.limits(u, ccy).mapBoth(refused, JsonBody.ok(_)))
-      )
-    ),
     Method.POST / "portfolio" / "limits" -> handler((req: Request) =>
       withBody[PortfolioService.NewLimit, ContributionLimit](req, Status.Created)((u, b) =>
         portfolio.createLimit(u, b)
@@ -289,13 +247,6 @@ final class PortfolioRoutes(
   )
 
   private val planningRoutes = Routes(
-    Method.GET / "portfolio" / "goals" -> handler((req: Request) =>
-      authed(u =>
-        QueryReader
-          .asOf(req)
-          .flatMap(day => planning.goals(u, day).mapBoth(refused, JsonBody.ok(_)))
-      )
-    ),
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>
       withBody[PlanningService.NewGoal, Goal](req, Status.Created)((u, b) =>
         planning.createGoal(u, b)
@@ -390,6 +341,62 @@ final class PortfolioRoutes(
       ),
     Method.GET / "portfolio" / "liabilities" / uuid("id") / "schedule" -> handler(
       (id: UUID, _: Request) => run(u => netWorth.schedule(u, LiabilityId.assume(id)))
+    )
+  )
+
+  /**
+    * What loads all activities of an account or of the user into memory, also to check a change, so
+    * the server works on only a few of these at once for all users together.
+    */
+  val heavyRoutes: Routes[AccessTokenClaims, Response] = activities ++ readModels ++ Routes(
+    Method.POST / "portfolio" / "accounts" / uuid("id") / "import" -> handler(
+      (id: UUID, req: Request) =>
+        authed(u =>
+          for {
+            dry <- QueryReader.withDefault(req, "dryRun", false)(QueryReader.boolean)
+            csv <- text(req)
+            out <- portfolio
+                     .importCsv(u, InvestmentAccountId.assume(id), csv, dry)
+                     .mapBoth(refused, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "targets" / string("taxonomy") / "drift" -> handler(
+      (t: String, req: Request) =>
+        authed(u =>
+          for {
+            tax <- taxonomy(t)
+            day <- QueryReader.asOf(req)
+            ccy <- currency(req)
+            out <- portfolio.drift(u, tax, day, ccy).mapBoth(refused, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "targets" / string("taxonomy") / "rebalance" -> handler(
+      (t: String, req: Request) =>
+        authed(u =>
+          for {
+            tax  <- taxonomy(t)
+            cash <- QueryReader.withDefault(req, "cash", BigDecimal(0))(QueryReader.decimal)
+            mode <- QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
+            day  <- QueryReader.asOf(req)
+            ccy  <- currency(req)
+            out  <-
+              portfolio.rebalance(u, tax, cash, mode, day, ccy).mapBoth(refused, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "limits" -> handler((req: Request) =>
+      authed(u =>
+        currency(req).flatMap(ccy => portfolio.limits(u, ccy).mapBoth(refused, JsonBody.ok(_)))
+      )
+    ),
+    Method.GET / "portfolio" / "goals" -> handler((req: Request) =>
+      authed(u =>
+        QueryReader
+          .asOf(req)
+          .flatMap(day => planning.goals(u, day).mapBoth(refused, JsonBody.ok(_)))
+      )
     ),
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       authed(u =>
@@ -410,8 +417,11 @@ final class PortfolioRoutes(
     )
   )
 
+  /**
+    * The others, without `heavyRoutes` and `sharedRoutes`.
+    */
   val routes: Routes[AccessTokenClaims, Response] =
-    accounts ++ catalogue ++ activities ++ readModels ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes
+    accounts ++ catalogue ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes
 
 }
 
@@ -427,7 +437,7 @@ object PortfolioRoutes {
       case AccountNotFound(_) | AssetNotFound(_) | ActivityNotFound(_) | GoalNotFound(_) |
           LimitNotFound(_) | AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) =>
         ApiError.Missing(error.toString)
-      case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) =>
+      case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) | TooManyAssets =>
         ApiError.Conflict(error.toString)
       case ImportFailed(errors) => ApiError.Invalid(errors.mkString("; "))
       case InvalidActivity(_) | CurrencyMismatch(_, _) | MissingFxRate(_, _) | WrongTracking(_, _) |

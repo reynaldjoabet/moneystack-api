@@ -1,7 +1,8 @@
 package moneystack.service.portfolio
 
 import java.time.{Instant, LocalDate}
-import java.util.UUID
+
+import scala.collection.immutable.SortedSet
 
 import zio.{Scope as _, *}
 
@@ -101,13 +102,15 @@ final class PortfolioService(
   def unwatch(owner: Subject, id: AssetId): IO[PortfolioError, Unit] =
     market.unwatch(owner, id).flatMap(ok => check(ok, PortfolioError.AssetNotFound(id)))
 
-  def createAsset(b: NewAsset): IO[PortfolioError, Asset] =
+  /**
+    * Adds an asset to the catalogue that all users share.
+    */
+  def createAsset(author: Subject, b: NewAsset): IO[PortfolioError, Asset] =
     for {
-      id      <- uuid
-      now     <- Clock.instant
-      created <-
-        market.createAsset(Asset(AssetId.assume(id), b.symbol, b.name, b.kind, b.currency, now))
-      a <- found(created, PortfolioError.DuplicateSymbol(b.symbol))
+      id  <- uuid
+      now <- Clock.instant
+      a    = Asset(AssetId.assume(id), b.symbol, b.name, b.kind, b.currency, now)
+      _   <- market.createAsset(author, a)
     } yield a
 
   def classify(
@@ -206,13 +209,7 @@ final class PortfolioService(
   ): UIO[List[Activity]] =
     accountsRepo.list(owner).flatMap { all =>
       val ids = account.fold(all.map(_.id))(id => all.filter(_.id == id).map(_.id))
-      activityRepo
-        .forAccounts(ids)
-        .map(
-          _.filter(a => !a.date.isBefore(from) && !a.date.isAfter(to))
-            .sortBy(a => (a.date, a.createdAt))
-            .reverse
-        )
+      activityRepo.between(ids, from, to)
     }
 
   private def build(
@@ -259,16 +256,26 @@ final class PortfolioService(
   /**
     * Writes a change of the account's activities, after replaying the account with `change`
     * applied, so an edit can't leave a later sale unbacked.
+    *
+    * @param created
+    *   assets that `write` adds to the catalogue, so they aren't there yet
     */
   private def replayed[A](
       owner: Subject,
       account: InvestmentAccountId,
-      change: List[Activity] => List[Activity]
-  )(write: DbTx ?=> A): IO[PortfolioError, A] =
+      change: List[Activity] => List[Activity],
+      created: List[Asset] = Nil
+  )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     load(owner, Some(List(account)), CurrencyCode.USD).flatMap { (_, ctx) =>
       activityRepo.change(account)(current =>
         // Validation is about quantities, not values, so missing FX rates must not block it.
-        Engine.replay(account, change(current), ctx.copy(fx = FxTable.unity)).map(_ => ())
+        Engine
+          .replay(
+            account,
+            change(current),
+            ctx.copy(assets = ctx.assets ++ created.map(a => a.id -> a), fx = FxTable.unity)
+          )
+          .map(_ => ())
       )(write)
     }
 
@@ -277,7 +284,7 @@ final class PortfolioService(
       id  <- uuid
       now <- Clock.instant
       a   <- build(owner, ActivityId.assume(id), b, now)
-      out <- replayed(owner, a.accountId, _ :+ a)(ActivityRepository.insert(a))
+      out <- replayed(owner, a.accountId, _ :+ a)(Right(ActivityRepository.insert(a)))
     } yield out
 
   def updateActivity(owner: Subject, id: ActivityId, b: NewActivity): IO[PortfolioError, Activity] =
@@ -290,7 +297,7 @@ final class PortfolioService(
              PortfolioError.InvalidActivity("an activity can't move between accounts")
            )
       written <- replayed(owner, a.accountId, _.map(x => if (x.id == id) a else x))(
-                   ActivityRepository.replace(a)
+                   Right(ActivityRepository.replace(a))
                  )
       out <- found(written, PortfolioError.ActivityNotFound(id))
     } yield out
@@ -299,15 +306,15 @@ final class PortfolioService(
     for {
       existing <- findActivity(owner, id)
       _        <- replayed(owner, existing.accountId, _.filterNot(_.id == id))(
-             ActivityRepository.delete(id, existing.accountId)
+             Right(ActivityRepository.delete(id, existing.accountId))
            )
     } yield ()
 
   private def findActivity(owner: Subject, id: ActivityId): IO[PortfolioError, Activity] =
     accountsRepo
       .list(owner)
-      .flatMap(as => activityRepo.forAccounts(as.map(_.id)))
-      .flatMap(all => found(all.find(_.id == id), PortfolioError.ActivityNotFound(id)))
+      .flatMap(as => activityRepo.find(id, as.map(_.id)))
+      .flatMap(found(_, PortfolioError.ActivityNotFound(id)))
 
   def importCsv(
       owner: Subject,
@@ -328,23 +335,9 @@ final class PortfolioService(
       missing  = symbols.filterNot(s => known.exists(_.symbol == s._1))
       now     <- Clock.instant
       created <-
-        if (dryRun)
-          ZIO.succeed(
-            missing.map((s, c) =>
-              Asset(
-                AssetId.assume(UUID.nameUUIDFromBytes(s.getBytes)),
-                s,
-                Title.assume(s),
-                AssetKind.Other,
-                c,
-                now
-              )
-            )
-          )
-        else
-          ZIO.foreach(missing)((s, c) =>
-            createAsset(NewAsset(s, Title.assume(s), AssetKind.Other, c))
-          )
+        ZIO.foreach(missing)((s, c) =>
+          uuid.map(id => Asset(AssetId.assume(id), s, Title.assume(s), AssetKind.Other, c, now))
+        )
       catalogue = known ++ created
       bySymbol  = catalogue.map(a => (a.symbol: String) -> a.id).toMap
       rows     <- ZIO.foreach(parsed.rows)(r =>
@@ -368,10 +361,9 @@ final class PortfolioService(
                   )
                 )
               )
-      existing <- activityRepo.forAccounts(List(account))
-      fresh     =
-        rows.filterNot(r => existing.exists(_.importKey == r.importKey)).distinctBy(_.importKey)
-      _ <- ZIO.foreachDiscard(fresh)(a =>
+      existing <- activityRepo.forAccounts(List(account)).map(_.map(_.importKey).toSet)
+      fresh     = rows.filterNot(r => existing(r.importKey)).distinctBy(_.importKey)
+      _        <- ZIO.foreachDiscard(fresh)(a =>
              from(Engine.validate(a, catalogue.map(x => x.id -> x).toMap))
            )
       inserted <-
@@ -381,8 +373,18 @@ final class PortfolioService(
           replayed(
             owner,
             account,
-            now => now ++ fresh.filterNot(r => now.exists(_.importKey == r.importKey))
-          )(ActivityRepository.insertImported(fresh))
+            now => {
+              val known = now.map(_.importKey).toSet
+              now ++ fresh.filterNot(r => known(r.importKey))
+            },
+            created
+          )(
+            // In one transaction: the catalogue is for all users, and a file that is refused adds
+            // nothing to it
+            MarketRepository
+              .addAssets(owner, created)
+              .map(_ => ActivityRepository.insertImported(fresh))
+          )
     } yield ImportReport(
       parsed.rows.size,
       inserted.size,
@@ -432,6 +434,20 @@ final class PortfolioService(
       (scope, ctx) <- load(owner, accounts, base)
       series       <- Checks.from(Valuation.series(scope, ctx, from, to))
     } yield series
+
+  /**
+    * The total value on each of `dates`, in base currency; without the dates before the first
+    * activity if there is none at all.
+    */
+  def totalsOn(
+      owner: Subject,
+      dates: SortedSet[LocalDate],
+      base: CurrencyCode
+  ): IO[PortfolioError, Map[LocalDate, BigDecimal]] =
+    for {
+      (scope, ctx) <- load(owner, None, base)
+      values       <- Checks.from(Valuation.on(scope, ctx, dates))
+    } yield values.map(value => value.date -> value.total).toMap
 
   def performance(
       owner: Subject,

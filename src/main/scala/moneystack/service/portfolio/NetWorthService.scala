@@ -2,6 +2,8 @@ package moneystack.service.portfolio
 
 import java.time.{LocalDate, YearMonth}
 
+import scala.collection.immutable.SortedSet
+
 import zio.{Schedule as _, *}
 
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
@@ -200,10 +202,10 @@ final class NetWorthService(
 
   private final case class Parts(
       alt: List[AltAsset],
-      valuations: List[AltValuation],
+      valuations: Map[AltAssetId, List[AltValuation]],
       liabilities: List[Liability],
-      statements: List[LiabilityStatement],
-      payments: List[LoanPayment],
+      statements: Map[LiabilityId, List[LiabilityStatement]],
+      payments: Map[LiabilityId, List[LoanPayment]],
       fx: FxTable
   )
 
@@ -216,7 +218,14 @@ final class NetWorthService(
     ) <&>
       balanceSheet.statements(owner) <&> balanceSheet.payments(owner) <&> market.fxRates).map(
       (a, v, l, s, ps, r) =>
-        Parts(a.filter(a => a.active && !without(a.kind)), v, l.filter(_.active), s, ps, FxTable(r))
+        Parts(
+          a.filter(a => a.active && !without(a.kind)),
+          v.groupBy(_.assetId),
+          l.filter(_.active),
+          s.groupBy(_.liabilityId),
+          ps.groupBy(_.liabilityId),
+          FxTable(r)
+        )
     )
 
   private def otherLines(
@@ -226,18 +235,23 @@ final class NetWorthService(
   ): IO[PortfolioError, (List[Line], List[Line])] =
     for {
       owned <- ZIO.foreach(p.alt)(a =>
-                 from(p.fx.convert(assetValue(a, p.valuations, date), a.currency, base, date)).map(
-                   v => Line(a.id.value, a.name, a.kind.key, money(v))
-                 )
+                 from(
+                   p.fx.convert(
+                     assetValue(a, p.valuations.getOrElse(a.id, Nil), date),
+                     a.currency,
+                     base,
+                     date
+                   )
+                 ).map(v => Line(a.id.value, a.name, a.kind.key, money(v)))
                )
       owed <- ZIO.foreach(p.liabilities)(l =>
                 from(
                   p.fx.convert(
                     Amortization.balanceOn(
                       l,
-                      p.statements.filter(_.liabilityId == l.id),
+                      p.statements.getOrElse(l.id, Nil),
                       date,
-                      p.payments.filter(_.liabilityId == l.id)
+                      p.payments.getOrElse(l.id, Nil)
                     ),
                     l.currency,
                     base,
@@ -291,20 +305,19 @@ final class NetWorthService(
       without: Set[AltAssetKind] = Set.empty
   ): IO[PortfolioError, List[Point]] =
     for {
-      _      <- check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
-      series <- portfolio.history(owner, None, from, to, base)
-      p      <- parts(owner, without)
-      dates   =
+      _    <- check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
+      dates =
         (Iterator
           .iterate(YearMonth.from(from))(_.plusMonths(1))
           .takeWhile(!_.isAfter(YearMonth.from(to)))
           .map(_.atEndOfMonth)
           .filter(d => !d.isAfter(to))
           .toList :+ to).distinct
-      byDate  = series.map(d => d.date -> d.total).toMap
+      totals <- portfolio.totalsOn(owner, SortedSet.from(dates), base)
+      p      <- parts(owner, without)
       points <- ZIO.foreach(dates) { d =>
                   otherLines(p, base, d).map { (owned, owing) =>
-                    val inv = byDate.getOrElse(d, BigDecimal(0))
+                    val inv = totals.getOrElse(d, BigDecimal(0))
                     val oth = owned.map(_.value).sum
                     val lia = owing.map(_.value).sum
                     Point(d, money(inv), money(oth), money(lia), money(inv + oth - lia))

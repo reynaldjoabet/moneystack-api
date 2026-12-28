@@ -12,6 +12,6 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
   def api(
       config: ApplicationConfig,
       database: Option[CommonDatabase]
-  ): ZIO[Scope, Throwable, ApiDefinition] = FeatureLayers.api(config.money, database)
+  ): ZIO[Scope, Throwable, ApiDefinition] = FeatureLayers.api(config.money, config.usage, database)
 
 }

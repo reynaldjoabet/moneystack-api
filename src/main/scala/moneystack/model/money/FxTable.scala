@@ -40,6 +40,21 @@ final class FxTable private (
           FxTable.at(rates.get((to, from)), date).filter(_.signum != 0).map(BigDecimal(1) / _)
         )
 
+  /**
+    * The rate on `first`, and each day until `last` on which it changes. Empty without a rate.
+    */
+  def steps(
+      from: CurrencyCode,
+      to: CurrencyCode,
+      first: LocalDate,
+      last: LocalDate
+  ): List[(LocalDate, BigDecimal)] = {
+    val changes = List((from, to), (to, from)).flatMap(rates.get).flatMap(_.keysIterator)
+    // From a day that is not after any date asked for
+    (first :: changes.filter(day => day.isAfter(first) && !day.isAfter(last))).distinct.sorted
+      .flatMap(day => rate(from, to, day).map(day -> _))
+  }
+
   def convertOpt(
       amount: BigDecimal,
       from: CurrencyCode,

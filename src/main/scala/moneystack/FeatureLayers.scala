@@ -3,17 +3,20 @@ package moneystack
 import zio.*
 
 import moneystack.config.money.MoneyConfig
+import moneystack.config.usage.UsageConfig
+import moneystack.http.{FeatureRoutes, UserLimitMiddleware}
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
 import moneystack.http.portfolio.PortfolioRoutes
-import moneystack.http.FeatureRoutes
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
 import moneystack.repository.portfolio as portfolioRepository
+import moneystack.repository.usage.UsageRepository
 import moneystack.service.accounting.*
 import moneystack.service.budget.{InsightService, Loader, MoneyService, PlanService}
 import moneystack.service.portfolio.{NetWorthService, PlanningService, PortfolioService}
+import resourceserver.http.middleware.RequestLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.CommonDatabase
@@ -29,16 +32,21 @@ private[moneystack] object FeatureLayers {
       "portfolio.watchlist",
       "budget.transfer_rejections",
       "accounting.reconciled_lines",
-      "budget.wallet_invitations"
+      "budget.wallet_invitations",
+      "portfolio.asset_authors"
     )
 
   /**
     * Fails when a migration is missing, or when the books are kept in another currency.
     */
-  def layer(config: MoneyConfig): RLayer[CommonDatabase, FeatureRoutes] =
+  def layer(money: MoneyConfig, usage: UsageConfig): RLayer[CommonDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[CommonDatabase, FeatureRoutes](
-        ZLayer.succeed(config.baseCurrency),
+        ZLayer.succeed(money.baseCurrency),
+        ZLayer.succeed(usage),
+        UsageRepository.layer,
+        UserLimitMiddleware.layer,
+        ZLayer(RequestLimitMiddleware.make(usage.maxHeavy)),
         portfolio,
         budget,
         accounting,
@@ -49,11 +57,12 @@ private[moneystack] object FeatureLayers {
     * `/me`, and the features when there is a database.
     */
   def api(
-      config: MoneyConfig,
+      money: MoneyConfig,
+      usage: UsageConfig,
       database: Option[CommonDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
-      layer(config).build.provideSomeEnvironment[Scope](_.add(found)).map { built =>
+      layer(money, usage).build.provideSomeEnvironment[Scope](_.add(found)).map { built =>
         val features = built.get[FeatureRoutes]
         ApiDefinition(
           ProfileRoutes.api.scopes ++ FeatureRoutes.Scopes,
@@ -107,6 +116,7 @@ private[moneystack] object FeatureLayers {
       budgetRepository.WalletRepository.layer,
       budgetRepository.CatalogRepository.layer,
       budgetRepository.TransactionRepository.layer,
+      budgetRepository.EntryRepository.layer,
       budgetRepository.PlanRepository.layer,
       budgetRepository.ImportRepository.layer,
       Loader.layer,

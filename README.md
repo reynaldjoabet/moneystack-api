@@ -37,7 +37,8 @@ If the keys, the authorization server or the database cannot be reached, request
   INSERT INTO accounting.accountant (subject) VALUES ('<sub of the user>');
   ```
 - Nothing that was posted to the ledger can be changed or deleted, also not by the server's database
-  user. A mistake is corrected with a reversal.
+  user. The database also refuses lines that are added to an entry later, and entries that don't
+  balance. A mistake is corrected with a reversal.
 - A body has at most 64 KB, also a CSV file. Numbers must be below 100,000,000,000,000 and dates from
   1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.tree`).
 - Sharing a wallet only invites the other user. Nothing changes for them before they accept:
@@ -48,12 +49,25 @@ If the keys, the authorization server or the database cannot be reached, request
   | `GET /budget/invitations` | The other user | Lists the invitations |
   | `POST /budget/invitations/{id}/accept` | The other user | Accepts the wallet with this id |
   | `DELETE /budget/wallets/{id}/shares/{user}` | Either of them | Takes back, declines or ends it |
+
+  A wallet has at most 20 members and open invitations, and one user can have at most 5 open
+  invitations to the same other user. One more gets 409.
+- Members see a transfer between a shared wallet and one that they can't see with its title, amount
+  and date. Its note, tags and other links are left out.
+- One user can keep 6 requests running on each server (`MAX_REQUESTS_PER_USER`). One more gets 503
+  with `Retry-After`.
+- All users together can keep 8 requests running on each server that load much of a user's data
+  (`MAX_HEAVY_REQUESTS`): the portfolio reports, everything about activities, and the export,
+  transfer suggestions and rule runs of the budget. One more gets the same 503.
+- A position can be split at most 100 times while it is open.
+- Once a user has stored as much as `MAX_STORED_PER_USER` allows, everything but `GET` and `DELETE`
+  gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
 - `POST /budget/schedules/process` records at most 100 payments, so call it again until `recorded` is
   0. `asOf` can be at most a year ahead.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
   import removes it.
 - Anyone with `portfolio:write` can add an asset, and all users see it and share it. The first one to
-  add a symbol decides its name and currency.
+  add a symbol decides its name and currency. One user can add 500 of them, also through imports.
 - With `PROOF_STORE=memory` there is no database, so only `/me` is there.
 
 ## Adding a route
@@ -207,7 +221,7 @@ what it is about, such as `http/budget`, `service/budget` and `repository/budget
 | `http` | The routes of `portfolio`, `budget` and `accounting`, which `FeatureRoutes` protects | `service` |
 | `service` | The rules of the features | `repository` |
 | `repository` | The data of the features, in PostgreSQL | `model` |
-| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`), read and checked at startup | `model` |
+| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`), read and checked at startup | `model` |
 | `model` | The values, documents and errors of the features, without any effects | |
 
 A package can also use what is below it in the table, but never what is above it.
@@ -228,6 +242,7 @@ It brings its own libraries, such as ZIO and zio-http, and its test kit (`resour
 native crypto library is listed here, because its jar is a different one for each platform.
 
 - After a change there, raise `version` in its `build.sbt`, publish it again, and use the new version in ours.
+- CI publishes it from the `main` branch on GitHub, so push the library before the change here that needs it.
   Do that above all after a security fix.
 - GitHub cannot find it, so the workflow fails until it is published somewhere that GitHub can reach.
 - `accp` and `magnum` in `project/Dependencies.scala` must have the same versions as there.
@@ -258,6 +273,9 @@ mistake by name, and stops with status 1.
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
+| `MAX_REQUESTS_PER_USER` | `6` | Requests of one user that each server works on at once. One more gets 503. Keep it below `DATABASE_POOL_SIZE`, or one user can take every connection |
+| `MAX_STORED_PER_USER` | `50000` | What one user can store. A transaction is 1, a wallet 100 (`UsageRepository`). With 50,000 transactions of a user, the list took 45 ms, the budget reports at most 0.2 s and the export 0.3 s on a laptop |
+| `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. Measured with 460 MB of heap, 10 users with 6 requests each, and 50,000 transactions and 50,000 activities per user: with 8 the heap was enough, without the limit it was not. Only the heap was limited in that test: in a Pod with 768 MB, a few large answers at once still use up the memory outside the heap |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |
 | `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` |
 | `PROOF_STORE` | `postgres` | `memory` needs no database, but is only safe with a single server that never restarts |
@@ -284,8 +302,10 @@ then the old one removed.
   is always so on Alpine, where loading it would end the JVM.
 - The image starts Java with `--enable-native-access=ALL-UNNAMED`. Without it, Java 25 logs a warning about that
   library, and a later version will refuse to load it.
-- The proxy should also limit how many requests each client can send. The server only limits all
-  requests together (`MAX_CONCURRENT_REQUESTS`), so a single client can take every place.
+- The proxy should also limit how many requests each client can send. The server limits those of one
+  user (`MAX_REQUESTS_PER_USER`), the heavy ones (`MAX_HEAVY_REQUESTS`) and all together
+  (`MAX_CONCURRENT_REQUESTS`), so a client without a
+  valid token, or with many users, can still take every place.
 - Every answer except those of `/health` has an `X-Request-Id`, which is `requestId` in the logs. Let
   the proxy set it, and replace what clients send, so that its logs have the same one.
 - The used proofs must survive a change of the database server. If its replica is behind when it

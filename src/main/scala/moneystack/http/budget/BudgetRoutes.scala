@@ -216,20 +216,6 @@ final class BudgetRoutes(
     ),
     Method.DELETE / "budget" / "transactions" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(u => money.deleteTransaction(u, TransactionId.assume(id)))
-    ),
-    Method.GET / "budget" / "export" -> handler((req: Request) =>
-      authed(u =>
-        QueryReader
-          .period(req)
-          .flatMap((a, b) => money.exportCsv(u, a, b))
-          .map(csv =>
-            Response(
-              Status.Ok,
-              Headers(Header.ContentType(MediaType.text.csv)),
-              zio.http.Body.fromString(csv)
-            )
-          )
-      )
     )
   )
 
@@ -248,16 +234,6 @@ final class BudgetRoutes(
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
       withBody[BudgetJson.ToTransfersBody, MoneyService.BulkTransfer](req)((u, b) =>
         money.toTransfers(u, b.ids, b.walletId, b.dryRun.getOrElse(false))
-      )
-    ),
-    Method.GET / "budget" / "transfers" / "suggestions" -> handler((req: Request) =>
-      authed(u =>
-        for {
-          (a, b) <- QueryReader.period(req)
-          score  <- optionalInt(req, "minScore", 0)
-          l      <- QueryReader.limit(req)
-          out    <- money.transferSuggestions(u, Period(a, b), score, l)
-        } yield JsonBody.ok(out)
       )
     ),
     Method.POST / "budget" / "transfers" / "link" -> handler((req: Request) =>
@@ -291,13 +267,6 @@ final class BudgetRoutes(
     ),
     Method.DELETE / "budget" / "rules" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(u => money.deleteRule(u, RuleId.assume(id)))
-    ),
-    Method.POST / "budget" / "rules" / uuid("id") / "run" -> handler((id: UUID, req: Request) =>
-      authed(u =>
-        optionalBoolean(req, "apply").flatMap(apply =>
-          money.runRuleOnHistory(u, RuleId.assume(id), apply).mapBoth(refused, JsonBody.ok(_))
-        )
-      )
     )
   )
 
@@ -364,16 +333,6 @@ final class BudgetRoutes(
           (QueryReader.asOf(req) <*> optionalInt(req, "periods", PlanService.MaxAveragePeriods))
             .flatMap((d, n) =>
               plans.budgetAverages(u, BudgetId.assume(id), d, n).mapBoth(refused, JsonBody.ok(_))
-            )
-        )
-    ),
-    Method.GET / "budget" / "budgets" / uuid("id") / "transactions" -> handler(
-      (id: UUID, req: Request) =>
-        authed(u =>
-          QueryReader
-            .asOf(req)
-            .flatMap(d =>
-              plans.budgetTransactions(u, BudgetId.assume(id), d).mapBoth(refused, JsonBody.ok(_))
             )
         )
     )
@@ -527,9 +486,6 @@ final class BudgetRoutes(
     Method.GET / "budget" / "insights" / "unbudgeted" -> handler((req: Request) =>
       insight(req, wallets = false)((u, p, ccy, _) => plans.unbudgeted(u, p, ccy))
     ),
-    Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
-      insight(req, wallets = false)((u, p, ccy, _) => plans.unbudgetedTransactions(u, p, ccy))
-    ),
     Method.GET / "budget" / "insights" / "recap" -> handler((req: Request) =>
       authed(u =>
         for {
@@ -545,6 +501,60 @@ final class BudgetRoutes(
     )
   )
 
+  /**
+    * What loads a large part of the user's transactions into memory, so the server works on only a
+    * few of these at once for all users together.
+    */
+  val heavyRoutes: Routes[AccessTokenClaims, Response] = Routes(
+    Method.GET / "budget" / "export" -> handler((req: Request) =>
+      authed(u =>
+        QueryReader
+          .period(req)
+          .flatMap((a, b) => money.exportCsv(u, a, b))
+          .map(csv =>
+            Response(
+              Status.Ok,
+              Headers(Header.ContentType(MediaType.text.csv)),
+              zio.http.Body.fromString(csv)
+            )
+          )
+      )
+    ),
+    Method.GET / "budget" / "transfers" / "suggestions" -> handler((req: Request) =>
+      authed(u =>
+        for {
+          (a, b) <- QueryReader.period(req)
+          score  <- optionalInt(req, "minScore", 0)
+          l      <- QueryReader.limit(req)
+          out    <- money.transferSuggestions(u, Period(a, b), score, l)
+        } yield JsonBody.ok(out)
+      )
+    ),
+    Method.POST / "budget" / "rules" / uuid("id") / "run" -> handler((id: UUID, req: Request) =>
+      authed(u =>
+        optionalBoolean(req, "apply").flatMap(apply =>
+          money.runRuleOnHistory(u, RuleId.assume(id), apply).mapBoth(refused, JsonBody.ok(_))
+        )
+      )
+    ),
+    Method.GET / "budget" / "budgets" / uuid("id") / "transactions" -> handler(
+      (id: UUID, req: Request) =>
+        authed(u =>
+          QueryReader
+            .asOf(req)
+            .flatMap(d =>
+              plans.budgetTransactions(u, BudgetId.assume(id), d).mapBoth(refused, JsonBody.ok(_))
+            )
+        )
+    ),
+    Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
+      insight(req, wallets = false)((u, p, ccy, _) => plans.unbudgetedTransactions(u, p, ccy))
+    )
+  )
+
+  /**
+    * The others, without `heavyRoutes` and `sharedRoutes`.
+    */
   val routes: Routes[AccessTokenClaims, Response] =
     wallets ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ schedules ++ objectives ++
       insightRoutes
@@ -564,8 +574,8 @@ object BudgetRoutes {
           TransactionNotFound(_) | BudgetNotFound(_) | ScheduleNotFound(_) | ObjectiveNotFound(_) |
           RuleNotFound(_) | ImportNotFound(_) =>
         ApiError.Missing(error.toString)
-      case ReadOnlyWallet(_)                                               => ApiError.Forbidden(error.toString)
-      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) =>
+      case ReadOnlyWallet(_)                                                                    => ApiError.Forbidden(error.toString)
+      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) | TooManyInvitations =>
         ApiError.Conflict(error.toString)
       case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
       case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(error.toString)

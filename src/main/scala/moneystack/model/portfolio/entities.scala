@@ -383,4 +383,9 @@ enum PortfolioError derives CanEqual {
   case InvalidInput(reason: String)
   case ImportFailed(errors: List[String])
 
+  /**
+    * The user has added as many assets to the catalogue of all users as one may.
+    */
+  case TooManyAssets
+
 }

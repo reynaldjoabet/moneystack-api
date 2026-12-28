@@ -20,17 +20,24 @@ final class InsightService(loader: Loader) {
   import InsightService.*
 
   /**
-    * Entries for a report that looks no further than `period`.
+    * What the user sees, with the entries of `period`, added up from each of `starts` until the
+    * next.
     */
   private def entries(
       user: Subject,
       period: Period,
       currency: CurrencyCode,
-      wallets: Option[List[WalletId]]
+      starts: List[LocalDate],
+      wallets: Option[List[WalletId]] = None,
+      tags: Boolean = false
   ): IO[BudgetError, (Snapshot, List[Entry])] =
     loader
-      .within(user, period)
-      .flatMap(snap => ZIO.fromEither(snap.entries(currency, wallets)).map(snap -> _))
+      .reference(user, List(currency))
+      .flatMap(snap =>
+        loader
+          .entries(snap, period, currency, EntryGroups(EntryDays.From(starts), tags), wallets)
+          .map(snap -> _)
+      )
 
   def summary(
       user: Subject,
@@ -38,7 +45,10 @@ final class InsightService(loader: Loader) {
       currency: CurrencyCode,
       wallets: Option[List[WalletId]]
   ): IO[BudgetError, Summary] =
-    entries(user, period, currency, wallets).map((_, es) => Reports.summary(es, period, currency))
+    for {
+      (snap, es) <- entries(user, period, currency, List(period.from), wallets)
+      recorded   <- loader.recorded(snap, period, wallets)
+    } yield Reports.summary(es, period, currency, recorded.values.sum)
 
   def categories(
       user: Subject,
@@ -47,7 +57,7 @@ final class InsightService(loader: Loader) {
       currency: CurrencyCode,
       wallets: Option[List[WalletId]]
   ): IO[BudgetError, List[CategoryTotal]] =
-    entries(user, period, currency, wallets).map((snap, es) =>
+    entries(user, period, currency, List(period.from), wallets).map((snap, es) =>
       Reports.byCategory(es, period, kind, snap.categories)
     )
 
@@ -57,28 +67,34 @@ final class InsightService(loader: Loader) {
       bucket: Bucket,
       currency: CurrencyCode,
       wallets: Option[List[WalletId]]
-  ): IO[BudgetError, List[TrendPoint]] =
-    entries(user, period, currency, wallets).map((_, es) => Reports.trend(es, period, bucket))
+  ): IO[BudgetError, List[TrendPoint]] = {
+    // The first bucket can begin before the period
+    val starts = Reports.trend(Nil, period, bucket).map(_.start).drop(1)
+    entries(user, period, currency, period.from :: starts, wallets)
+      .map((_, es) => Reports.trend(es, period, bucket))
+  }
 
   def compare(
       user: Subject,
       period: Period,
       currency: CurrencyCode
-  ): IO[BudgetError, List[CategoryChange]] =
-    entries(user, Period(Reports.previousPeriod(period).from, period.to), currency, None)
+  ): IO[BudgetError, List[CategoryChange]] = {
+    val before = Reports.previousPeriod(period).from
+    entries(user, Period(before, period.to), currency, List(before, period.from))
       .map((snap, es) => Reports.compare(es, period, snap.categories))
+  }
 
   def cashflow(
       user: Subject,
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[FlowLink]] =
-    entries(user, period, currency, None).map((snap, es) =>
+    entries(user, period, currency, List(period.from)).map((snap, es) =>
       Reports.cashflow(es, period, snap.categories)
     )
 
   def balances(user: Subject, asOf: LocalDate, currency: CurrencyCode): IO[BudgetError, Balances] =
-    loader.reference(user).flatMap { snap =>
+    loader.reference(user, List(currency)).flatMap { snap =>
       loader.moved(snap.wallets, asOf).flatMap { moved =>
         ZIO
           .fromEither(Reports.balances(snap.wallets, moved, asOf, snap.fx, currency))
@@ -94,7 +110,7 @@ final class InsightService(loader: Loader) {
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[(LocalDate, Long)]] =
-    loader.reference(user).flatMap { snap =>
+    loader.reference(user, List(currency)).flatMap { snap =>
       val dates =
         (Iterator
           .iterate(YearMonth.from(period.from))(_.plusMonths(1))
@@ -102,14 +118,18 @@ final class InsightService(loader: Loader) {
           .map(_.atEndOfMonth)
           .filter(!_.isAfter(period.to))
           .toList :+ period.to).distinct
-      loader.movedByDay(snap.wallets, period.to).flatMap { days =>
-        ZIO.fromEither(dates.traverse { d =>
-          val moved = days
-            .collect { case (w, day, delta) if !day.isAfter(d) => w -> delta }
-            .groupMapReduce(_._1)(_._2)(_ + _)
+      loader.movedUntil(snap.wallets, dates).flatMap { moves =>
+        val changes = moves.groupMap(_._2)((wallet, _, delta) => wallet -> delta)
+        // What each wallet moved in all by each date
+        val moved = dates
+          .scanLeft(Map.empty[WalletId, Long])((so, date) =>
+            so |+| changes.getOrElse(date, Nil).toMap
+          )
+          .drop(1)
+        ZIO.fromEither(dates.zip(moved).traverse { (date, moved) =>
           Reports
-            .balances(snap.wallets, moved, d, snap.fx, currency)
-            .map(bs => d -> bs.map(_.baseMinor).sum)
+            .balances(snap.wallets, moved, date, snap.fx, currency)
+            .map(bs => date -> bs.map(_.baseMinor).sum)
         })
       }
     }
@@ -128,19 +148,23 @@ final class InsightService(loader: Loader) {
       currency: CurrencyCode,
       transfers: Boolean
   ): IO[BudgetError, List[TagTotal]] =
-    (loader.tags(user) <&> entries(user, period, currency, None)).flatMap {
-      case (owned, (snap, entries)) =>
-        val chosen = if (tags.isEmpty) owned else owned.filter(t => tags.contains(t.id))
-        val moved  =
-          if (transfers)
-            Reports.transferEntries(snap.transactions, snap.walletsById, snap.fx, currency)
-          else Right(Nil)
-        ZIO.fromEither(moved.map(m => Reports.byTag(entries ++ m, period, chosen)))
-    }
+    for {
+      owned      <- loader.tags(user)
+      (snap, es) <- entries(user, period, currency, List(period.from), tags = true)
+      moved      <- if (transfers) loader.taggedTransfers(snap, period, currency) else ZIO.succeed(Nil)
+      chosen      = if (tags.isEmpty) owned else owned.filter(t => tags.contains(t.id))
+    } yield Reports.byTag(es ++ moved, period, chosen)
 
-  def recap(user: Subject, month: YearMonth, currency: CurrencyCode): IO[BudgetError, Recap] =
-    entries(user, Period(month.minusMonths(1).atDay(1), month.atEndOfMonth), currency, None)
-      .map((snap, es) => Reports.recap(es, month, snap.categories, currency))
+  def recap(user: Subject, month: YearMonth, currency: CurrencyCode): IO[BudgetError, Recap] = {
+    val before = month.minusMonths(1).atDay(1)
+    val asked  = Period(month.atDay(1), month.atEndOfMonth)
+    for {
+      (snap, es) <-
+        entries(user, Period(before, asked.to), currency, List(before, asked.from))
+      recorded <- loader.recorded(snap, asked)
+      largest  <- loader.largestExpense(snap, asked, currency)
+    } yield Reports.recap(es, month, snap.categories, currency, recorded.values.sum, largest)
+  }
 
 }
 

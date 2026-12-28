@@ -54,18 +54,36 @@ final class WalletRepository(database: CommonDatabase) {
     )
 
   /**
-    * Offers the wallet to a user. Nothing changes for one who has it already.
+    * Offers a wallet of `owner` to a user. Nothing changes for one who has it already. False when
+    * there are too many: otherwise somebody could fill the list of a stranger, who then can't find
+    * the invitations that they wait for.
     */
-  def invite(s: WalletShare): UIO[Unit] =
-    database
-      .run(
-        sql"""INSERT INTO budget.wallet_invitations (wallet_id, user_id, created_at)
+  def invite(owner: Subject, s: WalletShare): UIO[Boolean] =
+    database.runInTransaction {
+      // Of two requests of one owner, the second one waits and then counts the invitation of the first
+      val _ =
+        sql"SELECT id FROM budget.wallets WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
+          .query[WalletId]
+          .run()
+      val allowed =
+        sql"""SELECT (SELECT count(*) FROM budget.wallet_invitations i JOIN budget.wallets w ON w.id = i.wallet_id
+                      WHERE w.owner_id = $owner AND i.user_id = ${s.userId} AND i.wallet_id <> ${s.walletId})
+                       < ${WalletRepository.MaxOffers}
+                 AND (SELECT count(*) FROM (SELECT user_id FROM budget.wallet_invitations WHERE wallet_id = ${s.walletId}
+                                            UNION SELECT user_id FROM budget.wallet_shares WHERE wallet_id = ${s.walletId}) AS people
+                      WHERE user_id <> ${s.userId}) < ${WalletRepository.MaxPeople}"""
+          .query[Boolean]
+          .run()
+          .contains(true)
+      if (allowed) {
+        val _ = sql"""INSERT INTO budget.wallet_invitations (wallet_id, user_id, created_at)
               SELECT ${s.walletId}, ${s.userId}, ${s.createdAt}
               WHERE NOT EXISTS (SELECT 1 FROM budget.wallet_shares
                                 WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId})
               ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
-      )
-      .unit
+      }
+      allowed
+    }
 
   /**
     * The newest wallets that are offered to `user`.
@@ -128,6 +146,16 @@ object WalletRepository {
     * Most invitations listed.
     */
   val InvitationLimit = 100
+
+  /**
+    * Most wallets that one owner offers to the same user at the same time.
+    */
+  val MaxOffers = 5
+
+  /**
+    * Most people a wallet is offered to or shared with.
+    */
+  val MaxPeople = 20
 
   val layer: URLayer[CommonDatabase, WalletRepository] = ZLayer.derive[WalletRepository]
 

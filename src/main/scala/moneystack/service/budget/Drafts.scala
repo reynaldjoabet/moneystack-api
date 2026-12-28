@@ -14,7 +14,8 @@ import cats.syntax.all.*
 object Drafts {
 
   /**
-    * What the owner has. `purchases` need only hold the transactions a new refund names.
+    * What the owner has. `purchases` need only hold the transactions a new refund names, and
+    * `budgets` is only needed for a request that leaves some out.
     */
   final case class Owned(
       wallets: List[Wallet],
@@ -23,7 +24,8 @@ object Drafts {
       tags: List[Tag],
       objectives: List[Objective],
       rules: List[Rule],
-      purchases: List[Transaction] = Nil
+      purchases: List[Transaction] = Nil,
+      budgets: Set[BudgetId] = Set.empty
   )
 
   private def check(ok: Boolean, err: => BudgetError): Either[BudgetError, Unit] =
@@ -95,6 +97,12 @@ object Drafts {
       _ <- b.objectiveId.traverse_(o =>
              check(has.objectives.exists(_.id == o), BudgetError.ObjectiveNotFound(o))
            )
+      // An edit may keep one that was deleted since. Without the check, the owner of a shared wallet could take spending
+      // out of the budgets of the people who can see it
+      kept = old.toList.flatMap(_.excludedBudgets).toSet
+      _   <- b.excludedBudgets
+             .getOrElse(Nil)
+             .traverse_(g => check(has.budgets(g) || kept(g), BudgetError.BudgetNotFound(g)))
       _ <- destination(b, wallet, has.wallets)
       _ <- check(
              b.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),

@@ -1,0 +1,114 @@
+package moneystack.http
+
+import zio.*
+import zio.http.{Handler, Method, Request, Response, Routes}
+
+import moneystack.config.usage.UsageConfig
+import moneystack.repository.usage.UsageRepository
+import resourceserver.http.error.ApiError
+import resourceserver.model.jose.Subject
+import resourceserver.model.token.AccessTokenClaims
+
+/**
+  * What one user may take of the server. The limit of the server itself is for all requests
+  * together, and the one of the proxy for each address, so without this one user could keep
+  * everyone else out with a few slow reports.
+  *
+  * Each server counts the requests that it works on itself.
+  */
+final class UserLimitMiddleware private (
+    active: Ref[Map[Subject, Int]],
+    usage: UsageRepository,
+    config: UsageConfig
+) {
+
+  import UserLimitMiddleware.{isWrite, StorageFull}
+
+  /**
+    * One request more than allowed is refused at once: 503 and `Retry-After`, as when the whole
+    * server is busy.
+    */
+  def limitRequests(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] =
+    around(routes)((user, _, work) => withPlace(user)(work))
+
+  /**
+    * Refuses changes once the user has stored as much as allowed. Reading and deleting still work,
+    * so there is a way back. Requests at the same moment and a large file can go past the limit a
+    * little: it protects the memory of the server, and is not a price.
+    */
+  def limitStorage(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] =
+    around(routes)((user, request, work) =>
+      ZIO
+        .fail(StorageFull.response)
+        .whenZIO(usage.storedBy(user).map(_.reaches(config.maxStored)))
+        .when(isWrite(request.method)) *> work
+    )
+
+  private def around(routes: Routes[AccessTokenClaims, Response])(
+      change: (
+          Subject,
+          Request,
+          ZIO[Scope & AccessTokenClaims, Response, Response]
+      ) => ZIO[Scope & AccessTokenClaims, Response, Response]
+  ): Routes[AccessTokenClaims, Response] =
+    routes.transform(handler =>
+      Handler.scoped[AccessTokenClaims](
+        Handler.fromFunctionZIO[Request](request =>
+          ZIO.serviceWithZIO[AccessTokenClaims](claims =>
+            change(claims.sub, request, handler(request))
+          )
+        )
+      )
+    )
+
+  /**
+    * The place is given back when the work ends in any way.
+    */
+  private def withPlace[R](user: Subject)(
+      work: ZIO[R, Response, Response]
+  ): ZIO[R, Response, Response] =
+    ZIO.acquireReleaseWith(enter(user))(entered => leave(user).when(entered)) { entered =>
+      if (entered) work
+      else
+        // Not counted as `Busy`, or one user could set off the alert for a server that is too small
+        ZIO.logInfo("Request refused, the user has too many at once") *>
+          ZIO.fail(ApiError.Busy.response)
+    }
+
+  private def enter(user: Subject): UIO[Boolean] = active.modify { users =>
+    val count = users.getOrElse(user, 0)
+    if (count < config.maxRequests) (true, users.updated(user, count + 1)) else (false, users)
+  }
+
+  /**
+    * A user without requests leaves nothing behind.
+    */
+  private def leave(user: Subject): UIO[Unit] =
+    active.update(_.updatedWith(user)(_.map(_ - 1).filter(_ > 0)))
+
+}
+
+object UserLimitMiddleware {
+
+  // zio-http has none for its methods
+  private given CanEqual[Method, Method] = CanEqual.derived
+
+  private def isWrite(method: Method): Boolean = method != Method.GET && method != Method.DELETE
+
+  private val StorageFull: ApiError =
+    ApiError.Conflict("You have stored as much as one user can. Delete something first")
+
+  val layer: URLayer[UsageRepository & UsageConfig, UserLimitMiddleware] =
+    ZLayer.fromZIO(
+      for {
+        usage  <- ZIO.service[UsageRepository]
+        config <- ZIO.service[UsageConfig]
+        active <- Ref.make(Map.empty[Subject, Int])
+      } yield new UserLimitMiddleware(active, usage, config)
+    )
+
+}

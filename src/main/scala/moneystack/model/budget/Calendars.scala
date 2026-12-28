@@ -78,15 +78,17 @@ object Calendars {
   private val CashKinds = Set(WalletKind.Cash, WalletKind.Checking, WalletKind.Savings)
 
   /**
-    * `movements` are what transactions moved in or out of each of `wallets` per day, from the
-    * beginning to the end of `p`. Planned payments change balances from tomorrow on: today's
-    * balance is what the user has now, so a payment due today or overdue counts tomorrow.
+    * `movements` are what transactions moved in or out of each of `wallets` per day until the end
+    * of `p`, where one day can stand for all before `p` and today. `recorded` counts the
+    * transactions of each day. Planned payments change balances from tomorrow on: today's balance
+    * is what the user has now, so a payment due today or overdue counts tomorrow.
     */
   def build(
       wallets: List[Wallet],
       movements: List[(WalletId, LocalDate, Long)],
       schedules: List[Schedule],
       entries: List[Entry],
+      recorded: Map[LocalDate, Int],
       p: Period,
       today: LocalDate,
       fx: FxTable,
@@ -169,7 +171,7 @@ object Calendars {
                       day,
                       es.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum,
                       es.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
-                      es.map(_.txId).distinct.size,
+                      recorded.getOrElse(day, 0),
                       inPeriod
                         .getOrElse(day, Nil)
                         .sortBy(x => (x.title: String, x.scheduleId.value)),

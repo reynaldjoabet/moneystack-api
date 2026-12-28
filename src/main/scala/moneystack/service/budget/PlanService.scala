@@ -114,33 +114,39 @@ final class PlanService(
         Option.when(periods.nonEmpty)(Period(periods.map(_.from).min, periods.map(_.to).max))
       val byStart =
         marks.groupBy(_.budgetId).view.mapValues(_.map(m => m.periodStart -> m).toMap).toMap
-      span.fold(loader.reference(owner))(loader.within(owner, _)).flatMap { snap =>
-        val paid = snap.transactions.flatMap(t => (t.scheduleId, t.dueDate).tupled).toSet
-        ZIO.fromEither(
-          bs.map(_.currency)
-            .distinct
-            .traverse(c => snap.entries(c).map(c -> _))
-            .map(_.toMap)
-            .flatMap { byCurrency =>
-              bs.traverse { b =>
-                Periods
-                  .periodOf(b, asOf)
-                  .fold(Right(Nil))(p =>
+      for {
+        snap <- loader.reference(owner, bs.map(_.currency))
+        paid <- span.fold(ZIO.succeed(Set.empty))(loader.paid(snap, _))
+        // Of each day, because a budget's pace looks at a part of its earlier periods
+        byCurrency <- ZIO
+                        .foreach(bs.map(_.currency).distinct)(c =>
+                          span
+                            .fold(ZIO.succeed(Nil))(
+                              loader.entries(snap, _, c, EntryGroups(EntryDays.Each))
+                            )
+                            .map(c -> _)
+                        )
+                        .map(_.toMap)
+        views <-
+          ZIO.fromEither(
+            bs.traverse { b =>
+              Periods
+                .periodOf(b, asOf)
+                .fold(Right(Nil))(p =>
+                  Reports
+                    .planned(b, schedules, paid, p, snap.categories, snap.walletsById, snap.fx)
+                )
+                .map { planned =>
+                  val marks = byStart.getOrElse(b.id, Map.empty)
+                  BudgetView(
+                    b,
                     Reports
-                      .planned(b, schedules, paid, p, snap.categories, snap.walletsById, snap.fx)
+                      .status(b, byCurrency(b.currency), snap.categories, asOf, marks, planned)
                   )
-                  .map { planned =>
-                    val marks = byStart.getOrElse(b.id, Map.empty)
-                    BudgetView(
-                      b,
-                      Reports
-                        .status(b, byCurrency(b.currency), snap.categories, asOf, marks, planned)
-                    )
-                  }
-              }
+                }
             }
-        )
-      }
+          )
+      } yield views
     }
 
   private def budget(owner: Subject, id: BudgetId): IO[BudgetError, Budget] =
@@ -193,18 +199,24 @@ final class PlanService(
       periods: Int
   ): IO[BudgetError, List[PeriodSpend]] =
     for {
-      b    <- budget(owner, id)
-      snap <- loader.load(owner)
-      es   <- ZIO.fromEither(snap.entries(b.currency))
+      b          <- budget(owner, id)
+      n           = periods.max(1).min(60)
+      (snap, es) <- spending(owner, b, asOf, n)
     } yield Reports
-      .history(b, es, snap.categories, asOf, periods.max(1).min(60))
+      .history(b, es, snap.categories, asOf, n)
       .map((p, s) => PeriodSpend(p, s, b.amountMinor))
 
   /**
-    * The budget's periods from `n` before the one containing `asOf` through that one, as one span.
+    * What was recorded in each of the last `n` periods of the budget, up to the one containing
+    * `asOf`.
     */
-  private def span(b: Budget, asOf: LocalDate, n: Int): Option[Period] = {
-    val ps = Periods
+  private def spending(
+      owner: Subject,
+      b: Budget,
+      asOf: LocalDate,
+      n: Int
+  ): IO[BudgetError, (Snapshot, List[Entry])] = {
+    val periods = Periods
       .periodOf(b, asOf)
       .toList
       .flatMap(p =>
@@ -212,9 +224,22 @@ final class PlanService(
           .iterate(Option(p))(_.flatMap(Periods.previous(b, _)))
           .takeWhile(_.isDefined)
           .flatten
-          .take(n + 1)
+          .take(n)
       )
-    Option.when(ps.nonEmpty)(Period(ps.map(_.from).min, ps.map(_.to).max))
+      .sortBy(_.from)
+    loader.reference(owner, List(b.currency)).flatMap { snap =>
+      periods.headOption
+        .zip(periods.lastOption)
+        .fold(ZIO.succeed(Nil))((first, last) =>
+          loader.entries(
+            snap,
+            Period(first.from, last.to),
+            b.currency,
+            EntryGroups(EntryDays.From(periods.map(_.from)))
+          )
+        )
+        .map(snap -> _)
+    }
   }
 
   /**
@@ -228,9 +253,8 @@ final class PlanService(
   ): IO[BudgetError, BudgetAverages] = {
     val n = periods.max(1).min(MaxAveragePeriods)
     for {
-      b    <- budget(owner, id)
-      snap <- span(b, asOf, n).fold(loader.reference(owner))(loader.within(owner, _))
-      es   <- ZIO.fromEither(snap.entries(b.currency))
+      b          <- budget(owner, id)
+      (snap, es) <- spending(owner, b, asOf, n + 1)
     } yield Reports.averages(b, es, snap.categories, asOf, n)
   }
 
@@ -246,13 +270,11 @@ final class PlanService(
       b <- budget(owner, id)
       p <-
         found(Periods.periodOf(b, asOf), BudgetError.Invalid(s"the budget isn't running on $asOf"))
-      snap <- loader.within(owner, p)
-      es   <- ZIO.fromEither(snap.entries(b.currency))
-      ids   = Reports.counted(b, es, p, snap.categories).map(_.txId).toSet
-    } yield PeriodTransactions(
-      p,
-      snap.transactions.filter(t => ids(t.id)).sortBy(t => (t.date, t.createdAt)).reverse
-    )
+      snap <- loader.reference(owner, List(b.currency))
+      es   <- loader.entriesByTransaction(snap, p, b.currency)
+      in    = Reports.counted(b, es.map(_._2), p, snap.categories).toSet
+      txs  <- loader.newest(es.collect { case (id, entry) if in(entry) => id })
+    } yield PeriodTransactions(p, txs)
 
   /**
     * Spending in `period` that none of `owner`'s budgets counts, by category, in `currency`.
@@ -262,9 +284,12 @@ final class PlanService(
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[CategoryTotal]] =
-    (plans.budgets(owner) <&> loader.within(owner, period)).flatMap((bs, snap) =>
-      ZIO.fromEither(snap.entries(currency).map(Reports.unbudgeted(bs, _, period, snap.categories)))
-    )
+    for {
+      bs   <- plans.budgets(owner)
+      snap <- loader.reference(owner, List(currency))
+      // Of each day, because a budget covers only the days it runs
+      es <- loader.entries(snap, period, currency, EntryGroups(EntryDays.Each))
+    } yield Reports.unbudgeted(bs, es, period, snap.categories)
 
   /**
     * The transactions behind [[unbudgeted]], newest first.
@@ -274,15 +299,13 @@ final class PlanService(
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, PeriodTransactions] =
-    (plans.budgets(owner) <&> loader.within(owner, period)).flatMap((bs, snap) =>
-      ZIO.fromEither(snap.entries(currency)).map { es =>
-        val ids = Reports.unbudgetedEntries(bs, es, period, snap.categories).map(_.txId).toSet
-        PeriodTransactions(
-          period,
-          snap.transactions.filter(t => ids(t.id)).sortBy(t => (t.date, t.createdAt)).reverse
-        )
-      }
-    )
+    for {
+      bs   <- plans.budgets(owner)
+      snap <- loader.reference(owner, List(currency))
+      es   <- loader.entriesByTransaction(snap, period, currency)
+      in    = Reports.unbudgetedEntries(bs, es.map(_._2), period, snap.categories).toSet
+      txs  <- loader.newest(es.collect { case (id, entry) if in(entry) => id })
+    } yield PeriodTransactions(period, txs)
 
   /**
     * `owner`'s unarchived wallets day by day: what happened, what is planned, and the balance that
@@ -301,12 +324,13 @@ final class PlanService(
            )
       ws    <- wallets.owned(owner).map(_.filterNot(_.archived))
       ss    <- plans.schedules(owner)
-      snap  <- loader.within(owner, p)
-      moves <- loader.movedByDay(ws, p.to)
+      snap  <- loader.reference(owner, List(currency))
+      only   = Some(ws.map(_.id))
+      moves <- loader.movedByDay(ws, if (p.from.isBefore(today)) p.from else today, p.to)
+      es    <- loader.entries(snap, p, currency, EntryGroups(EntryDays.Each), only)
+      count <- loader.recorded(snap, p, only)
       out   <- ZIO.fromEither(
-               snap
-                 .entries(currency, Some(ws.map(_.id)))
-                 .flatMap(Calendars.build(ws, moves, ss, _, p, today, snap.fx, currency))
+               Calendars.build(ws, moves, ss, es, count, p, today, snap.fx, currency)
              )
     } yield out
 
@@ -526,7 +550,7 @@ final class PlanService(
       currency: CurrencyCode,
       asOf: LocalDate
   ): IO[BudgetError, SubscriptionCost] =
-    (plans.schedules(owner) <&> loader.reference(owner)).flatMap { (ss, snap) =>
+    (plans.schedules(owner) <&> loader.reference(owner, List(currency))).flatMap { (ss, snap) =>
       val subs =
         ss.filter(s =>
           s.active && s.kind == ScheduleKind.Subscription && s.txKind == TxKind.Expense && Periods
@@ -574,17 +598,17 @@ final class PlanService(
     plans.setObjectiveArchived(owner, id, archived)
 
   def objectives(owner: Subject): IO[BudgetError, List[ObjectiveProgress]] =
-    (plans.objectives(owner) <&> loader.load(owner)).flatMap { (os, snap) =>
-      ZIO.fromEither(os.traverse { o =>
-        snap.transactions
-          .filter(_.objectiveId.contains(o.id))
-          .traverse { t =>
-            val ccy = snap.walletsById.get(t.walletId).fold(o.currency)(_.currency)
-            Reports.convert(snap.fx, t.amountMinor, ccy, o.currency, t.date).map(t.kind -> _)
-          }
-          .map(Reports.objective(o, _))
-      })
-    }
+    for {
+      os     <- plans.objectives(owner)
+      snap   <- loader.reference(owner, os.map(_.currency))
+      linked <- loader.linked(snap)
+      out    <- ZIO.fromEither(os.traverse { o =>
+               val sums = linked.getOrElse(o.id, Nil)
+               sums
+                 .traverse(_.in(o.currency, snap.fx))
+                 .map(Reports.objective(o, _, sums.map(_.count).sum.toInt))
+             })
+    } yield out
 
 }
 

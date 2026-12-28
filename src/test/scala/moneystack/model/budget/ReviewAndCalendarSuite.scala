@@ -47,7 +47,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   private val all = Filter(None, None, None, d(1, 1), d(12, 31), 100)
 
   private def select(f: Filter, txs: List[Transaction]) =
-    f.select(txs, wallets, fx).map(_.map(_.id).toSet)
+    InMemoryReports.select(f, txs, wallets, fx).map(_.map(_.id).toSet)
 
   test("search finds an exact amount, however it is written") {
     val a = tx(checking, TxKind.Expense, 123_456, d(1, 2))
@@ -76,9 +76,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       "without a currency, each in its own"
     )
     assertEquals(
-      all
-        .copy(maxAmountMinor = Some(1), currency = Some(CurrencyCode.GBP))
-        .select(txs, wallets, fx),
+      select(all.copy(maxAmountMinor = Some(1), currency = Some(CurrencyCode.GBP)), txs),
       Left(BudgetError.MissingFxRate(usd, CurrencyCode.GBP))
     )
   }
@@ -209,9 +207,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val refund =
       draft(request(TxKind.Income, 1_700).copy(splits = Some(parts)), owned(List(meal, ticket)))
         .fold(e => fail(e.toString), identity)
-    val es = Reports
+    val es = InMemoryReports
       .entries(List(meal, ticket, refund), wallets, fx, usd)
-      .fold(e => fail(e.toString), identity)
+      .fold(e => fail(e.toString), _.map(_._2))
     val p = Period(d(2, 1), d(2, 28))
     assertEquals(
       Reports
@@ -219,7 +217,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
         .map(c => c.name -> c.amountMinor),
       List("Food" -> 4_000L, "Fun" -> 2_500L)
     )
-    assertEquals(Reports.summary(es, p, usd).incomeMinor, 200L)
+    assertEquals(Reports.summary(es, p, usd, 1).incomeMinor, 200L)
     assertEquals(
       Reports.byTag(es, p, List(work)).map(_.amountMinor),
       List(-1_000L),
@@ -227,9 +225,14 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
 
     val withoutMeal =
-      Reports.entries(List(meal.copy(excludeFromStats = true), ticket, refund), wallets, fx, usd)
+      InMemoryReports.entries(
+        List(meal.copy(excludeFromStats = true), ticket, refund),
+        wallets,
+        fx,
+        usd
+      )
     assertEquals(
-      withoutMeal.map(Reports.summary(_, p, usd).expenseMinor),
+      withoutMeal.map(es => Reports.summary(es.map(_._2), p, usd, 2).expenseMinor),
       Right(2_500L),
       "nor does the refund of an excluded purchase count"
     )
@@ -394,7 +397,17 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       moves: List[(WalletId, LocalDate, Long)] = Nil
   ) =
     Calendars
-      .build(List(checking, euros), moves, schedules, Nil, Period(from, to), today, fx, usd)
+      .build(
+        List(checking, euros),
+        moves,
+        schedules,
+        Nil,
+        Map.empty,
+        Period(from, to),
+        today,
+        fx,
+        usd
+      )
       .fold(e => fail(e.toString), identity)
 
   test("the balance follows what happened, then what is planned, and warns before a cash wallet goes below zero") {

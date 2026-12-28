@@ -340,7 +340,7 @@ object HostileInputSpec extends ZIOSpecDefault {
   )
 
   private val queries = List(
-    "/budget/transactions?search=%00",
+    "/budget/transactions?q=%00",
     "/budget/transactions?limit=2147483647",
     "/budget/transactions?offset=-1",
     "/portfolio/net-worth?currency=%00",

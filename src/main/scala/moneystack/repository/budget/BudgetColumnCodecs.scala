@@ -63,6 +63,10 @@ object BudgetColumnCodecs {
   given objectiveKind: DbCodec[ObjectiveKind] =
     ColumnCodecs.enumOf(ObjectiveKind.parse, ObjectiveKind.render)
 
+  given entrySum: DbCodec[EntrySum]             = DbCodec.derived
+  given objectiveSum: DbCodec[ObjectiveSum]     = DbCodec.derived
+  given largestExpense: DbCodec[LargestExpense] = DbCodec.derived
+
   given wallet: DbCodec[Wallet]               = DbCodec.derived
   given share: DbCodec[WalletShare]           = DbCodec.derived
   given invitation: DbCodec[WalletInvitation] = DbCodec.derived

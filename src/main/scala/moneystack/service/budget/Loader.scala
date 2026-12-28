@@ -5,18 +5,25 @@ import java.time.LocalDate
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.money.FxTable
-import moneystack.repository.budget.{CatalogRepository, TransactionRepository, WalletRepository}
+import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.repository.budget.{
+  CatalogRepository,
+  EntryRepository,
+  TransactionRepository,
+  WalletRepository
+}
 import resourceserver.model.jose.Subject
+import cats.syntax.all.*
 
 /**
-  * Loads what the reading services work on: the wallets a user can see, their transactions,
-  * categories and rates.
+  * Loads what the reading services work on: the wallets a user can see, their categories and rates,
+  * and the sums of their transactions, which the database adds up.
   */
 final class Loader(
     wallets: WalletRepository,
     catalog: CatalogRepository,
-    transactions: TransactionRepository
+    transactions: TransactionRepository,
+    reports: EntryRepository
 ) {
 
   /**
@@ -25,25 +32,122 @@ final class Loader(
   def walletsOf(user: Subject): UIO[List[Wallet]] =
     wallets.owned(user).zipWith(wallets.sharedWith(user))(_ ++ _)
 
-  private def snapshot(user: Subject, ws: List[Wallet], txs: List[Transaction]): UIO[Snapshot] =
-    catalog
-      .categoriesOf(ws.map(_.ownerId).appended(user).distinct)
-      .zipWith(catalog.rates())((cats, rates) => Snapshot(ws, txs, cats, FxTable(rates)))
-
   /**
-    * Everything: every transaction the user can see, with their owners' categories. Prefer a
-    * narrower load.
+    * What the user sees, with the rates between their wallets and `currencies`.
     */
-  def load(user: Subject, includeArchived: Boolean = true): UIO[Snapshot] =
-    walletsOf(user).map(_.filter(w => includeArchived || !w.archived)).flatMap { ws =>
-      transactions.forWallets(ws.map(_.id)).flatMap(snapshot(user, ws, _))
-    }
+  def reference(user: Subject, currencies: List[CurrencyCode]): UIO[Snapshot] =
+    walletsOf(user).flatMap(ws =>
+      catalog
+        .categoriesOf(ws.map(_.ownerId).appended(user).distinct)
+        .zipWithPar(catalog.rates(currencies ++ ws.map(_.currency)))((cats, rates) =>
+          Snapshot(ws, cats, FxTable(rates))
+        )
+    )
 
   def moved(ws: List[Wallet], asOf: LocalDate): UIO[Map[WalletId, Long]] =
     transactions.moved(ws.map(_.id), asOf)
 
-  def movedByDay(ws: List[Wallet], asOf: LocalDate): UIO[List[(WalletId, LocalDate, Long)]] =
-    transactions.movedByDay(ws.map(_.id), asOf)
+  def movedUntil(ws: List[Wallet], days: List[LocalDate]): UIO[List[(WalletId, LocalDate, Long)]] =
+    transactions.movedUntil(ws.map(_.id), days)
+
+  def movedByDay(
+      ws: List[Wallet],
+      from: LocalDate,
+      asOf: LocalDate
+  ): UIO[List[(WalletId, LocalDate, Long)]] =
+    transactions.movedByDay(ws.map(_.id), from, asOf)
+
+  /**
+    * The income and spending of `period` in `currency`, optionally limited to some of the wallets
+    * in `snap`.
+    */
+  def entries(
+      snap: Snapshot,
+      period: Period,
+      currency: CurrencyCode,
+      by: EntryGroups,
+      only: Option[List[WalletId]] = None
+  ): IO[BudgetError, List[Entry]] =
+    sums(snap, period, currency, by, only).map(_.map(_._2))
+
+  /**
+    * As [[entries]], for each transaction by itself, and with its id.
+    */
+  def entriesByTransaction(
+      snap: Snapshot,
+      period: Period,
+      currency: CurrencyCode
+  ): IO[BudgetError, List[(TransactionId, Entry)]] =
+    sums(snap, period, currency, EntryGroups(EntryDays.Each, transactions = true), None)
+      .map(_.collect { case (Some(id), entry) => id -> entry })
+
+  private def sums(
+      snap: Snapshot,
+      period: Period,
+      currency: CurrencyCode,
+      by: EntryGroups,
+      only: Option[List[WalletId]]
+  ): IO[BudgetError, List[(Option[TransactionId], Entry)]] =
+    reports
+      .sums(chosen(snap, only), period, currency, by)
+      .flatMap(found =>
+        ZIO.fromEither(found.traverse(s => s.in(currency, snap.fx).map(s.transaction -> _)))
+      )
+
+  private def chosen(snap: Snapshot, only: Option[List[WalletId]]): List[WalletId] =
+    snap.wallets.map(_.id).filter(id => only.forall(_.contains(id)))
+
+  /**
+    * How many transactions are behind the entries of each day.
+    */
+  def recorded(
+      snap: Snapshot,
+      period: Period,
+      only: Option[List[WalletId]] = None
+  ): UIO[Map[LocalDate, Int]] = reports.recorded(chosen(snap, only), period)
+
+  /**
+    * Tagged transfers as spending from the wallet they leave, for a tag analysis that counts money
+    * moved to savings. Only transfers out of a wallet the user sees count, so one between two of
+    * them counts once.
+    */
+  def taggedTransfers(
+      snap: Snapshot,
+      period: Period,
+      currency: CurrencyCode
+  ): IO[BudgetError, List[Entry]] =
+    reports
+      .taggedTransfers(chosen(snap, None), period, currency)
+      .flatMap(found => ZIO.fromEither(found.traverse(_.in(currency, snap.fx))))
+
+  def largestExpense(
+      snap: Snapshot,
+      period: Period,
+      currency: CurrencyCode
+  ): IO[BudgetError, Option[TransactionId]] =
+    reports
+      .largest(chosen(snap, None), period, currency)
+      .flatMap(found =>
+        ZIO.fromEither(
+          found
+            .traverse(e =>
+              Reports.convert(snap.fx, e.amountMinor, e.currency, currency, e.date).map(e.id -> _)
+            )
+            .map(_.maxByOption(_._2).map(_._1))
+        )
+      )
+
+  def linked(snap: Snapshot): UIO[Map[ObjectiveId, List[ObjectiveSum]]] =
+    reports.linked(chosen(snap, None)).map(_.groupBy(_.objectiveId))
+
+  def paid(snap: Snapshot, period: Period): UIO[Set[(ScheduleId, LocalDate)]] =
+    reports.paid(chosen(snap, None), period)
+
+  /**
+    * These transactions, newest first.
+    */
+  def newest(ids: List[TransactionId]): UIO[List[Transaction]] =
+    transactions.byIds(ids.distinct).map(_.sortBy(t => (t.date, t.createdAt)).reverse)
 
   /**
     * The days `user` recorded anything in a wallet they can see.
@@ -56,33 +160,14 @@ final class Loader(
     */
   def tags(user: Subject): UIO[List[Tag]] = catalog.tags(user)
 
-  /**
-    * As [[load]], without transactions.
-    */
-  def reference(user: Subject): UIO[Snapshot] = walletsOf(user).flatMap(snapshot(user, _, Nil))
-
-  /**
-    * As [[load]], for reports that only look inside `period`. A refund takes its category from the
-    * transaction it refunds, which may be older than the period, so those come too. They sit
-    * outside the period, so reports skip them.
-    */
-  def within(user: Subject, period: Period): UIO[Snapshot] =
-    walletsOf(user).flatMap { ws =>
-      val ids = ws.map(_.id).toSet
-      for {
-        txs       <- transactions.between(ws.map(_.id), period.from, period.to)
-        known      = txs.map(_.id).toSet
-        originals <- transactions.byIds(txs.flatMap(_.refunded).distinct.filterNot(known))
-        visible    = originals.filter(t => ids(t.walletId) || t.toWalletId.exists(ids))
-        snap      <- snapshot(user, ws, visible ++ txs)
-      } yield snap
-    }
-
 }
 
 object Loader {
 
-  val layer: URLayer[WalletRepository & CatalogRepository & TransactionRepository, Loader] =
+  val layer: URLayer[
+    WalletRepository & CatalogRepository & TransactionRepository & EntryRepository,
+    Loader
+  ] =
     ZLayer.derive[Loader]
 
 }

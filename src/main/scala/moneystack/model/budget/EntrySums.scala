@@ -1,0 +1,99 @@
+package moneystack.model.budget
+
+import java.time.LocalDate
+
+import moneystack.model.money.{CurrencyCode, FxTable}
+import cats.syntax.all.*
+
+/**
+  * Which days of a report are added up together.
+  */
+enum EntryDays derives CanEqual {
+
+  case Each
+
+  /**
+    * From each of these days until the next, in order. The sum is dated with the first of them. The
+    * first must not be after the start of the report.
+    */
+  case From(starts: List[LocalDate])
+
+}
+
+/**
+  * What the sums of a report are kept apart by, besides wallet, kind, category and the budgets that
+  * don't count them. Without `tags` the entries have none.
+  */
+final case class EntryGroups(
+    days: EntryDays,
+    tags: Boolean = false,
+    transactions: Boolean = false
+)
+
+/**
+  * Entries added up by the database. `single` is the amount of each of them when they still have to
+  * be converted, with the rate of `rateDay`.
+  */
+final case class EntrySum(
+    transaction: Option[TransactionId],
+    day: LocalDate,
+    walletId: WalletId,
+    kind: CategoryKind,
+    categoryId: Option[CategoryId],
+    excludedBudgets: List[BudgetId],
+    tags: List[TagId],
+    currency: CurrencyCode,
+    rateDay: Option[LocalDate],
+    single: Option[Long],
+    sumMinor: Long,
+    count: Long
+) {
+
+  def in(target: CurrencyCode, fx: FxTable): Either[BudgetError, Entry] =
+    EntrySum
+      .converted(fx, currency, target, rateDay, single, sumMinor, count)
+      .map(Entry(day, walletId, kind, categoryId, _, excludedBudgets, tags))
+
+}
+
+object EntrySum {
+
+  private[budget] def converted(
+      fx: FxTable,
+      from: CurrencyCode,
+      to: CurrencyCode,
+      rateDay: Option[LocalDate],
+      single: Option[Long],
+      sumMinor: Long,
+      count: Long
+  ): Either[BudgetError, Long] =
+    (rateDay, single)
+      .mapN((day, amount) => Reports.convert(fx, amount, from, to, day).map(_ * count))
+      .getOrElse(Right(sumMinor))
+
+}
+
+/**
+  * As [[EntrySum]], for what is linked to an objective.
+  */
+final case class ObjectiveSum(
+    objectiveId: ObjectiveId,
+    kind: TxKind,
+    currency: CurrencyCode,
+    rateDay: Option[LocalDate],
+    single: Option[Long],
+    sumMinor: Long,
+    count: Long
+) {
+
+  def in(target: CurrencyCode, fx: FxTable): Either[BudgetError, (TxKind, Long)] =
+    EntrySum.converted(fx, currency, target, rateDay, single, sumMinor, count).map(kind -> _)
+
+}
+
+final case class LargestExpense(
+    id: TransactionId,
+    currency: CurrencyCode,
+    date: LocalDate,
+    amountMinor: Long
+)

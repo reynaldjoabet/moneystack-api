@@ -36,7 +36,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     )
 
   private def asset(sym: Symbol, kind: AssetKind, ccy: CurrencyCode) =
-    pf.flatMap(_.createAsset(NewAsset(sym, Title("Asset"), kind, ccy)))
+    pf.flatMap(_.createAsset(Subject.assume("catalogue"), NewAsset(sym, Title("Asset"), kind, ccy)))
 
   private def activity(
       acct: InvestmentAccount,

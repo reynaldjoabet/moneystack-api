@@ -445,7 +445,7 @@ object OwnershipSpec extends ZIOSpecDefault {
     */
   private def routes(database: TestDatabase, verifier: RequestVerifier) =
     (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
-      FeatureLayers.layer(MoneyConfig(CurrencyCode.USD))).build.map(
+      FeatureLayers.layer(MoneyConfig(CurrencyCode.USD), TestApiServer.Usage)).build.map(
       _.get
         .protectedBy(
           AuthMiddleware(

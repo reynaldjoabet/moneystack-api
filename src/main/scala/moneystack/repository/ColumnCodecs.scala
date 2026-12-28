@@ -1,5 +1,6 @@
 package moneystack.repository
 
+import java.time.LocalDate
 import java.util.UUID
 
 import scala.reflect.ClassTag
@@ -62,6 +63,17 @@ object ColumnCodecs {
     def readArray(array: Object): Array[Subject] =
       array.asInstanceOf[Array[String]].map(Subject.assume(_))
     def toArrayObj(entity: Subject): Object = entity
+  }
+
+  /**
+    * A `date[]` parameter. The driver has no type of its own for the days in it, and sends their
+    * text.
+    */
+  given dates: SqlArrayCodec[LocalDate] = new SqlArrayCodec[LocalDate] {
+    val jdbcTypeName: String                       = "date"
+    def readArray(array: Object): Array[LocalDate] =
+      array.asInstanceOf[Array[java.sql.Date]].map(_.toLocalDate)
+    def toArrayObj(entity: LocalDate): Object = entity.toString
   }
 
   given title: DbCodec[Title]           = checked(DbCodec[String], Title.either, identity)

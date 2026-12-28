@@ -3,7 +3,7 @@ package moneystack.repository.budget
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.money.FxQuote
+import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.repository.budget.BudgetColumnCodecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -166,10 +166,19 @@ final class CatalogRepository(database: CommonDatabase) {
   /**
     * Every rate: the table holds one row per pair and day, written by the rates import.
     */
-  def rates(): UIO[List[FxQuote]] =
-    database.run(
-      sql"SELECT from_ccy, to_ccy, rate_date, rate FROM budget.fx_rates".query[FxQuote].run().toList
-    )
+  /**
+    * The rates between any two of `currencies`.
+    */
+  def rates(currencies: List[CurrencyCode]): UIO[List[FxQuote]] = {
+    val asked = currencies.distinct.map(c => c: String)
+    if (asked.sizeIs < 2) ZIO.succeed(Nil)
+    else
+      database.run(
+        sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM budget.fx_rates
+              WHERE from_ccy = ANY($asked) AND to_ccy = ANY($asked)
+              ORDER BY from_ccy, to_ccy, rate_date""".query[FxQuote].run().toList
+      )
+  }
 
 }
 
