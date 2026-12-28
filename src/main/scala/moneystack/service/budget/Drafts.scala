@@ -26,7 +26,23 @@ object Drafts {
       rules: List[Rule],
       purchases: List[Transaction] = Nil,
       budgets: Set[BudgetId] = Set.empty
-  )
+  ) {
+
+    lazy val payeeOf: String => Option[Payee] = Payees.finder(payees)
+    lazy val usableRules: List[Rule]          = Rules.usable(rules, categories)
+
+  }
+
+  /**
+    * Most splits of one transaction.
+    */
+  val MaxSplits = 200
+
+  private def fewTags(tags: List[TagId]): Either[BudgetError, Unit] =
+    check(
+      tags.sizeIs <= Tag.MaxPerItem,
+      BudgetError.Invalid(s"at most ${Tag.MaxPerItem} tags at once")
+    )
 
   private def check(ok: Boolean, err: => BudgetError): Either[BudgetError, Unit] =
     Either.cond(ok, (), err)
@@ -76,6 +92,8 @@ object Drafts {
     for {
       wallet <- has.wallets.find(_.id == b.walletId).toRight(BudgetError.WalletNotFound(b.walletId))
       _      <- check(b.amountMinor > 0, BudgetError.Invalid("amount must be positive"))
+      _      <- check(splits.sizeIs <= MaxSplits, BudgetError.Invalid(s"at most $MaxSplits splits"))
+      _      <- (b.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(fewTags)
       _      <- b.categoryId.traverse_(category(_, catKind))
       // The refund of a purchase takes money off the purchase's kind of category.
       _ <- splits.traverse_(s =>
@@ -119,7 +137,7 @@ object Drafts {
            )
     } yield {
       val payee = b.payeeId.orElse(
-        Option.when(b.kind != TxKind.Transfer)(Payees.find(has.payees, b.title).map(_.id)).flatten
+        Option.when(b.kind != TxKind.Transfer)(has.payeeOf(b.title).map(_.id)).flatten
       )
       val (cat, source) = b.categoryId
         .map(_ -> CategorySource.Manual)
@@ -163,7 +181,7 @@ object Drafts {
         // The other side's key stays only while the money still goes to that wallet.
         toImportKey = old.filter(_.toWalletId == b.toWalletId).flatMap(_.toImportKey)
       )
-      val ruled = Rules.run(Rules.usable(has.rules, has.categories), draft)._1
+      val ruled = Rules.run(has.usableRules, draft)._1
       // As with categories, what the author chose beats a rule. Left out, an edit keeps an earlier exclusion.
       val counted = ruled.copy(excludeFromStats =
         b.excludeFromStats.getOrElse(old.exists(_.excludeFromStats) || ruled.excludeFromStats)
@@ -215,16 +233,27 @@ object Drafts {
   def withDefaultTags(t: Transaction, categories: List[Category]): Transaction = {
     def of(id: CategoryId) = categories.find(_.id == id).fold(Nil)(_.defaultTags)
     t.copy(
-      tags = (t.tags ++ t.categoryId.toList.flatMap(of)).distinct,
+      tags = Tag.added(t.tags, t.categoryId.toList.flatMap(of)),
       splits = t.splits.map(s => if (s.tags.isEmpty) s.copy(tags = of(s.categoryId)) else s)
     )
   }
 
   /**
-    * A row of a CSV file as a transaction of `wallet`, waiting for review. A category the file
+    * The rows of a CSV file as transactions of `wallet`, waiting for review. A category the file
     * names is used even when archived: the file says what the past was.
     */
   def imported(
+      owner: Subject,
+      wallet: Wallet,
+      rows: List[(TransactionId, CsvRow)],
+      has: Owned,
+      now: Instant
+  ): List[Transaction] =
+    Rules
+      .runAll(has.usableRules, rows.map((id, row) => fromRow(owner, id, wallet, row, has, now)))
+      .map(withDefaultTags(_, has.categories))
+
+  private def fromRow(
       owner: Subject,
       id: TransactionId,
       wallet: Wallet,
@@ -238,9 +267,9 @@ object Drafts {
       .map(_.id)
     val payee = r.payee
       .flatMap(n => has.payees.find(p => p.name.equalsIgnoreCase(n)))
-      .orElse(Payees.find(has.payees, r.title))
+      .orElse(has.payeeOf(r.title))
     val fromPayee = payee.flatMap(defaultCategory(_, kind, has.categories))
-    val draft     = Transaction(
+    Transaction(
       id,
       owner,
       wallet.id,
@@ -268,7 +297,6 @@ object Drafts {
       now,
       needsReview = true
     )
-    withDefaultTags(Rules.run(Rules.usable(has.rules, has.categories), draft)._1, has.categories)
   }
 
   /**

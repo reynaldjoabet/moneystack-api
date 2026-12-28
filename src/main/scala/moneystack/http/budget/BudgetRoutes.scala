@@ -109,17 +109,6 @@ final class BudgetRoutes(
     // To decline, or to leave later: DELETE /budget/wallets/{id}/shares/{own user id}
     Method.POST / "budget" / "invitations" / uuid("id") / "accept" -> handler(
       (id: UUID, _: Request) => noContent(u => money.acceptInvitation(u, WalletId.assume(id)))
-    ),
-    Method.POST / "budget" / "wallets" / uuid("id") / "import" -> handler(
-      (id: UUID, req: Request) =>
-        authed(u =>
-          for {
-            dry  <- optionalBoolean(req, "dryRun")
-            body <- text(req)
-            out  <-
-              money.importCsv(u, WalletId.assume(id), body, dry).mapBoth(refused, JsonBody.ok(_))
-          } yield out
-        )
     )
   )
 
@@ -180,7 +169,7 @@ final class BudgetRoutes(
           cat <- QueryReader.optional(req, "category")(
                    QueryReader.uuid("category id", CategoryId.assume)
                  )
-          q      <- QueryReader.optional(req, "q")(QueryReader.text)
+          q      <- QueryReader.optional(req, "q")(QueryReader.textUpTo(TransactionSearch.MaxLength))
           (a, b) <- QueryReader.period(req)
           l      <- QueryReader.limit(req)
           tags   <- QueryReader.all(req, "tag")(QueryReader.uuid("tag id", TagId.assume))
@@ -502,10 +491,21 @@ final class BudgetRoutes(
   )
 
   /**
-    * What loads a large part of the user's transactions into memory, so the server works on only a
-    * few of these at once for all users together.
+    * What loads a large part of the user's transactions into memory or calculates for long, so the
+    * server works on only a few of these at once for all users together.
     */
   val heavyRoutes: Routes[AccessTokenClaims, Response] = Routes(
+    Method.POST / "budget" / "wallets" / uuid("id") / "import" -> handler(
+      (id: UUID, req: Request) =>
+        authed(u =>
+          for {
+            dry  <- optionalBoolean(req, "dryRun")
+            body <- text(req)
+            out  <-
+              money.importCsv(u, WalletId.assume(id), body, dry).mapBoth(refused, JsonBody.ok(_))
+          } yield out
+        )
+    ),
     Method.GET / "budget" / "export" -> handler((req: Request) =>
       authed(u =>
         QueryReader
@@ -574,8 +574,9 @@ object BudgetRoutes {
           TransactionNotFound(_) | BudgetNotFound(_) | ScheduleNotFound(_) | ObjectiveNotFound(_) |
           RuleNotFound(_) | ImportNotFound(_) =>
         ApiError.Missing(error.toString)
-      case ReadOnlyWallet(_)                                                                    => ApiError.Forbidden(error.toString)
-      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) | TooManyInvitations =>
+      case ReadOnlyWallet(_) => ApiError.Forbidden(error.toString)
+      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) | TooManyInvitations |
+          TooManySharedWallets =>
         ApiError.Conflict(error.toString)
       case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
       case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(error.toString)

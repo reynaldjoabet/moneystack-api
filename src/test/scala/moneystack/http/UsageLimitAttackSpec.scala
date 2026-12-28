@@ -16,8 +16,8 @@ import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
 /**
-  * What one user with a valid token can do to all others by taking too much: places, memory, the
-  * catalogue that everybody shares, or the attention of somebody else.
+  * What one user with a valid token can do to all others by taking too much: places, memory, or the
+  * attention of somebody else.
   */
 object UsageLimitAttackSpec extends ZIOSpecDefault {
 
@@ -174,6 +174,11 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                      "/budget/insights/unbudgeted/transactions"
                    )
                  )(anna("GET", _))
+        file <- anna(
+                  "POST",
+                  s"/budget/wallets/${java.util.UUID.randomUUID}/import",
+                  "date,title,amount\n2026-01-03,S,-5"
+                )
         small <-
           ZIO.foreach(List("/budget/wallets", "/budget/transactions", "/portfolio/activities"))(
             anna("GET", _)
@@ -185,6 +190,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       } yield assertTrue(
         heavy.map(_.status).distinct == List(503),
         heavy.forall(_.headers.contains("retry-after")),
+        file.status == 503,
         small.map(_.status).distinct == List(200),
         (done._1.status, done._2.status) == (200, 200),
         after.status == 200
@@ -287,7 +293,149 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         again.status == 201
       )
     },
-    test("one user cannot fill the catalogue of assets that all users share") {
+    test("tags, notes of periods and limits of categories count as stored") {
+      val plan =
+        """{"name":"B","amountMinor":100,"currency":"USD","recurrence":"daily","startDate":"2026-01-01"}"""
+      def tagged(user: String, wallet: String, tags: Int) =
+        sql"""INSERT INTO budget.transactions
+                (id, owner_id, wallet_id, kind, amount_minor, tx_date, title, tags, created_by)
+              SELECT gen_random_uuid(), $user, $wallet::uuid, 'expense', 1, '2026-01-01', 'T',
+                     ARRAY(SELECT gen_random_uuid() FROM generate_series(1, $tags)), $user
+              FROM generate_series(1, 100)"""
+      for {
+        database <- TestDatabase.scoped()
+        // 300 for a wallet with its categories, and 100 for the transactions
+        server <- TestApiServer.start(
+                    Some(database),
+                    UsageConfig(RequestLimit(50), StorageUnits(500L), RequestLimit(50))
+                  )
+        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        ben         = User(server, "ben")
+        many       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
+        few        <- anna("POST", "/budget/wallets", wallet("W")).map(id)
+        _          <- ben("POST", "/budget/wallets", wallet("W"))
+        _          <- database.transact {
+               val _ = tagged("eve", many, 20).update.run()
+               val _ = tagged("anna", few, 0).update.run()
+             }
+        full     <- eve("POST", "/budget/transactions", spent(many))
+        room     <- anna("POST", "/budget/transactions", spent(few))
+        budget   <- ben("POST", "/budget/budgets", plan).map(id)
+        statuses <-
+          ZIO.foreach(1 to 60)(day =>
+            ben(
+              "PUT",
+              s"/budget/budgets/$budget/periods/${java.time.LocalDate.of(2026, 1, 1).nn.plusDays(day.toLong)}/note",
+              s"""{"note":"${"n" * 2000}"}"""
+            ).map(_.status)
+          )
+      } yield assertTrue(
+        full.status == 409,
+        room.status == 201,
+        statuses.headOption.contains(200),
+        statuses.lastOption.contains(409)
+      )
+    },
+    test("the prices of assets of one's own count as stored") {
+      val prices = (0 until 60)
+        .map(day =>
+          s"""{"date":"${java.time.LocalDate.of(2026, 1, 1).nn.plusDays(day.toLong)}","close":1}"""
+        )
+        .mkString("[", ",", "]")
+      for {
+        server <- TestApiServer.start(
+                    usage = UsageConfig(RequestLimit(50), StorageUnits(50L), RequestLimit(50))
+                  )
+        eve    = User(server, "eve")
+        asset <- eve(
+                   "POST",
+                   "/portfolio/assets",
+                   """{"symbol":"E","name":"E","kind":"equity","currency":"USD"}"""
+                 ).map(id)
+        first  <- eve("PUT", s"/portfolio/own-assets/$asset/quotes", prices)
+        second <- eve("PUT", s"/portfolio/own-assets/$asset/quotes", prices)
+      } yield assertTrue((first.status, second.status) == (200, 409))
+    },
+    test("nothing has more tags than the limit, whoever adds them") {
+      def list(ids: Seq[String]) = ids.map(one => s""""$one"""").mkString("[", ",", "]")
+      for {
+        database <- TestDatabase.scoped()
+        server   <- TestApiServer.start(Some(database))
+        eve       = User(server, "eve")
+        main     <- eve("POST", "/budget/wallets", wallet("W")).map(id)
+        tags     <- database.transact(
+                  sql"""INSERT INTO budget.tags (id, owner_id, name)
+                        SELECT gen_random_uuid(), 'eve', 'T' || n FROM generate_series(1, 100) n
+                        RETURNING id::text""".returning[String].run().toList
+                )
+        (first, second) = tags.splitAt(50)
+        category       <-
+          eve("POST", "/budget/categories", """{"name":"C","kind":"expense"}""").map(id)
+        own      = s""","categoryId":"$category""""
+        tooMany  = tags.take(51)
+        split    = s"""{"categoryId":"$category","amountMinor":1,"tags":${list(tooMany)}}"""
+        defaults = (ids: Seq[String]) => s"""{"tags":${list(ids)},"applyToExisting":true}"""
+        adding   =
+          (ids: Seq[String]) =>
+            s"""{"name":"R","conditions":[{"field":"type","operator":"equals","value":"expense"}],
+                       "actions":[{"type":"add_tags","tagIds":${list(ids)}}]}"""
+        refused <-
+          ZIO.foreach(
+            List(
+              ("POST", "/budget/transactions", spent(main, s""","tags":${list(tooMany)}""")),
+              ("POST", "/budget/transactions", spent(main, s""","splits":[$split]""")),
+              ("PUT", s"/budget/categories/$category/default-tags", defaults(tooMany)),
+              (
+                "POST",
+                "/budget/categories",
+                s"""{"name":"D","kind":"expense","defaultTags":${list(tooMany)}}"""
+              ),
+              ("POST", "/budget/rules", adding(tooMany))
+            )
+          )((method, path, body) => eve(method, path, body))
+        _    <- eve("POST", "/budget/transactions", spent(main, own))
+        _    <- eve("PUT", s"/budget/categories/$category/default-tags", defaults(first))
+        _    <- eve("PUT", s"/budget/categories/$category/default-tags", defaults(second))
+        rule <- eve("POST", "/budget/rules", adding(first))
+        _    <- eve("POST", "/budget/transactions", spent(main, own))
+        _    <- eve(
+               "POST",
+               s"/budget/wallets/$main/import",
+               "date,type,amount,category,title\n2026-01-01,expense,5,C,S"
+             )
+        sizes <- database.transact(
+                   sql"SELECT cardinality(tags) FROM budget.transactions".query[Int].run().toList
+                 )
+      } yield assertTrue(
+        refused.map(_.status) == List(400, 400, 400, 400, 400),
+        refused.forall(_.body.contains("at most 50")),
+        rule.status == 201,
+        sizes == List(50, 50, 50)
+      )
+    },
+    test("a search is short, and a transaction has few splits") {
+      for {
+        server   <- TestApiServer.start()
+        eve       = User(server, "eve")
+        main     <- eve("POST", "/budget/wallets", wallet("W")).map(id)
+        longest  <- eve("GET", s"/budget/transactions?q=${"a" * 100}")
+        longer   <- eve("GET", s"/budget/transactions?q=${"a" * 101}")
+        category <- eve("POST", "/budget/categories", """{"name":"C","kind":"expense"}""").map(id)
+        parts     =
+          (count: Int) =>
+            s"""{"walletId":"$main","kind":"expense","amountMinor":$count,"date":"2026-01-01","title":"T",
+                      "splits":[${List
+                .fill(count)(s"""{"categoryId":"$category","amountMinor":1,"tags":[]}""")
+                .mkString(",")}]}"""
+        most <- eve("POST", "/budget/transactions", parts(200))
+        more <- eve("POST", "/budget/transactions", parts(201))
+      } yield assertTrue(
+        (longest.status, longer.status) == (200, 400),
+        (most.status, more.status) == (201, 400),
+        more.body.contains("at most 200 splits")
+      )
+    },
+    test("one user has a limited number of assets of their own") {
       val limit                         = MarketRepository.MaxAssetsPerUser
       def file(prefix: String, to: Int) =
         ("date,type,symbol,quantity,price,currency" ::
@@ -366,6 +514,44 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         seen.body.contains(joint),
         everybody.count(_ == 204) == 19,
         afterwards == 409
+      )
+    },
+    test("one user sees at most 50 wallets of others, also when they accept several at once") {
+      for {
+        database <- TestDatabase.scoped()
+        server   <- TestApiServer.start(Some(database))
+        anna      = User(server, "anna")
+        offered  <-
+          database.transact {
+            // 49 that she has, and 3 more invitations, each from somebody else
+            val wallets =
+              sql"""INSERT INTO budget.wallets (id, owner_id, name, kind, currency)
+                             SELECT gen_random_uuid(), 'user' || n, 'W', 'cash', 'USD'
+                             FROM generate_series(1, 52) n RETURNING id::text"""
+                .returning[String]
+                .run()
+                .toList
+            wallets.take(49).foreach { one =>
+              sql"INSERT INTO budget.wallet_shares (wallet_id, user_id) VALUES ($one::uuid, 'anna')".update
+                .run()
+            }
+            wallets.drop(49).foreach { one =>
+              sql"INSERT INTO budget.wallet_invitations (wallet_id, user_id) VALUES ($one::uuid, 'anna')".update
+                .run()
+            }
+            wallets.drop(49)
+          }
+        accept    = (one: String) => anna("POST", s"/budget/invitations/$one/accept")
+        accepted <- ZIO.foreachPar(offered)(one => accept(one).map(one -> _))
+        left     <- anna("GET", "/budget/invitations")
+        refused   = accepted.collect { case (one, reply) if reply.status == 409 => one }
+        taken     = accepted.collect { case (one, reply) if reply.status == 204 => one }
+        _        <- ZIO.foreach(taken)(one => anna("DELETE", s"/budget/wallets/$one/shares/anna"))
+        again    <- ZIO.foreach(refused.take(1))(accept)
+      } yield assertTrue(
+        (taken.size, refused.size) == (1, 2),
+        refused.forall(left.body.contains(_)), // the invitations stay
+        again.map(_.status) == List(204)
       )
     },
     test("a member sees of a transfer only what is about the shared wallet") {

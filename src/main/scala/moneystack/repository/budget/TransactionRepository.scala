@@ -85,7 +85,7 @@ final class TransactionRepository(database: CommonDatabase) {
 
   /**
     * As [[between]], or `None`, without loading them, if they are more than `limit`. They are
-    * counted as in `UsageRepository`: splits and long notes count too.
+    * counted as in `UsageRepository`: splits, long notes and many tags count too.
     */
   def betweenWithin(
       wallets: List[WalletId],
@@ -99,12 +99,12 @@ final class TransactionRepository(database: CommonDatabase) {
         // Which rows the LIMIT leaves out doesn't matter: there are too many then
         val size = sql"""
           WITH asked AS (
-            SELECT t.id, octet_length(t.note) AS note_bytes FROM budget.transactions t
+            SELECT t.id, octet_length(t.note) AS note_bytes, cardinality(t.tags) AS tags FROM budget.transactions t
             WHERE ${touching(wallets)} AND t.tx_date BETWEEN $from AND $to
             LIMIT ${limit.value + 1}
           )
-          SELECT (SELECT count(*) + coalesce(sum(note_bytes), 0) / 1000 FROM asked) +
-                 (SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
+          SELECT (SELECT count(*) + coalesce(sum(note_bytes), 0) / 1000 + coalesce(sum(tags), 0) / 10 FROM asked) +
+                 (SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000 + coalesce(sum(cardinality(s.tags)), 0) / 10
                   FROM budget.transaction_splits s JOIN asked ON asked.id = s.transaction_id)"""
           .query[Long]
           .run()

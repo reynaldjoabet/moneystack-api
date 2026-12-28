@@ -100,6 +100,8 @@ object Rules {
   val MaxActions    = 4
   val MaxKeywords   = 20
 
+  private val SearchesText = Set(TextOp.ContainsAny, TextOp.NotContainsAny)
+
   def validate(conditions: List[Condition], actions: List[Action]): Either[BudgetError, Unit] = {
     def bad(msg: String) = Left(BudgetError.Invalid(msg))
     val conditionErrors  = conditions.collectFirst {
@@ -122,26 +124,49 @@ object Rules {
     else if (conditions.size > MaxConditions) bad(s"at most $MaxConditions conditions")
     else if (actions.isEmpty || actions.size > MaxActions)
       bad(s"a rule needs 1 to $MaxActions actions")
+    else if (
+      actions.exists {
+        case Action.AddTags(ids) => ids.sizeIs > Tag.MaxPerItem
+        case _                   => false
+      }
+    )
+      bad(s"a rule adds at most ${Tag.MaxPerItem} tags")
     else if (actions.count(_ == Action.ExcludeFromStats) > 1)
       bad("exclude_from_stats is given more than once")
     else conditionErrors.fold(Right(()))(bad)
   }
 
-  def matches(rule: Rule, tx: Transaction): Boolean = {
-    val results = rule.conditions.map(holds(_, tx))
-    rule.enabled && (if (rule.matchAll) results.forall(identity) else results.exists(identity))
+  def matches(rule: Rule, tx: Transaction): Boolean = matcher(rule)(tx)
+
+  /**
+    * As [[matches]], for many transactions: the keywords are prepared only once.
+    */
+  def matcher(rule: Rule): Transaction => Boolean =
+    if (!rule.enabled) _ => false
+    else {
+      val conditions = rule.conditions.map(prepared)
+      if (rule.matchAll) tx => conditions.forall(_(tx)) else tx => conditions.exists(_(tx))
+    }
+
+  private def prepared(condition: Condition): Transaction => Boolean = condition match {
+    case Condition.Text(field, op, values) if SearchesText(op) =>
+      val search = KeywordSearch(values.map(_.toLowerCase))
+      tx => search.isIn(textOf(field, tx)) == (op == TextOp.ContainsAny)
+    case other => holds(other, _)
   }
+
+  private def textOf(field: TextField, tx: Transaction): String = (field match {
+    case TextField.Title => tx.title: String
+    case TextField.Note  => tx.note.getOrElse("")
+  }).toLowerCase
 
   private def holds(c: Condition, tx: Transaction): Boolean = c match {
     case Condition.Text(field, op, values) =>
-      val text = (field match {
-        case TextField.Title => tx.title: String
-        case TextField.Note  => tx.note.getOrElse("")
-      }).toLowerCase
-      val vs = values.map(_.toLowerCase)
+      val text = textOf(field, tx)
+      val vs   = values.map(_.toLowerCase)
       op match {
-        case TextOp.ContainsAny    => vs.exists(text.contains)
-        case TextOp.NotContainsAny => !vs.exists(text.contains)
+        case TextOp.ContainsAny    => KeywordSearch(vs).isIn(text)
+        case TextOp.NotContainsAny => !KeywordSearch(vs).isIn(text)
         case TextOp.StartsWithAny  => vs.exists(text.startsWith)
         case TextOp.EndsWithAny    => vs.exists(text.endsWith)
         case TextOp.EqualsAny      => vs.contains(text)
@@ -174,7 +199,7 @@ object Rules {
             t.splits.nonEmpty
           ) t
           else t.copy(categoryId = Some(id), categorySource = CategorySource.Rule)
-        case Action.AddTags(ids)     => t.copy(tags = (t.tags ++ ids).distinct)
+        case Action.AddTags(ids)     => t.copy(tags = Tag.added(t.tags, ids))
         case Action.SetPayee(id)     => t.copy(payeeId = Some(id))
         case Action.SetNote(mode, v) =>
           val current = t.note.getOrElse("")
@@ -209,6 +234,16 @@ object Rules {
       if (matches(r, t)) (applyTo(r, t), hit :+ r.id) else (t, hit)
     }
 
+  /**
+    * As [[run]], for many transactions. One rule after the other for all of them, so that only the
+    * keywords of one rule are in memory at a time.
+    */
+  def runAll(rules: List[Rule], txs: List[Transaction]): List[Transaction] =
+    rules.sortBy(_.position).foldLeft(txs) { (all, rule) =>
+      val holds = matcher(rule)
+      all.map(tx => if (holds(tx)) applyTo(rule, tx) else tx)
+    }
+
 }
 
 // ---------- Payees ----------
@@ -229,24 +264,21 @@ object Payees {
     * The payee for a transaction title: an exact match on name or alias wins, then the longest name
     * or alias contained in the title.
     */
-  def find(payees: List[Payee], title: String): Option[Payee] = {
-    val t = normalize(title)
-    payees
-      .find(p => (p.name :: p.aliases).map(normalize).contains(t))
-      .orElse {
-        payees
-          .flatMap(p =>
-            (p.name :: p.aliases)
-              .map(normalize)
-              .filter(n => n.nonEmpty && containsWord(t, n))
-              .map(n => n.length -> p)
-          )
-          .maxByOption(_._1)
-          .map(_._2)
-      }
-  }
+  def find(payees: List[Payee], title: String): Option[Payee] = finder(payees)(title)
 
-  private def containsWord(text: String, phrase: String): Boolean =
-    s" $text ".contains(s" $phrase ")
+  /**
+    * As [[find]], for many titles: the names and aliases are prepared only once.
+    */
+  def finder(payees: List[Payee]): String => Option[Payee] = {
+    val named   = payees.flatMap(p => (p.name :: p.aliases).map(normalize(_) -> p)).toVector
+    val exact   = named.reverseIterator.toMap // the first of several with the same name
+    val phrases = named.filter(_._1.nonEmpty)
+    // With the spaces, only whole words match
+    val search = KeywordSearch(phrases.map((name, _) => s" $name "))
+    title => {
+      val t = normalize(title)
+      exact.get(t).orElse(search.longestIn(s" $t ").map(phrases(_)._2))
+    }
+  }
 
 }

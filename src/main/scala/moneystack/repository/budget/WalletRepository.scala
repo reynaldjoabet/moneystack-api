@@ -99,20 +99,33 @@ final class WalletRepository(database: CommonDatabase) {
     )
 
   /**
-    * Turns the invitation into a share. False if there is none.
+    * Turns the invitation into a share. Refused, and the invitation stays, when the user has too
+    * many: reports read the categories of everybody who shares something with them.
     */
-  def accept(s: WalletShare): UIO[Boolean] =
-    database.runInTransaction {
+  def accept(s: WalletShare): UIO[Either[BudgetError, Unit]] =
+    database.runOrRollback {
+      // One at a time for each user, or several at once would each find room for themselves
+      val _ =
+        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('wallet_shares:' || ${s.userId}, 0))) AS l"
+          .query[Int]
+          .run()
       val invited =
         sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId}".update
           .run() > 0
-      if (invited) {
+      val others =
+        sql"SELECT count(*) FROM budget.wallet_shares WHERE user_id = ${s.userId} AND wallet_id <> ${s.walletId}"
+          .query[Long]
+          .run()
+          .sum
+      if (!invited) Left(BudgetError.WalletNotFound(s.walletId))
+      else if (others >= WalletRepository.MaxShared) Left(BudgetError.TooManySharedWallets)
+      else {
         val _ =
           sql"""INSERT INTO budget.wallet_shares (wallet_id, user_id, created_at) VALUES ($s)
                 ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
+        Right(())
       }
-      invited
-    }
+    }.either
 
   /**
     * Ends the share or the invitation. False if there was neither.
@@ -156,6 +169,11 @@ object WalletRepository {
     * Most people a wallet is offered to or shared with.
     */
   val MaxPeople = 20
+
+  /**
+    * Most wallets of others that one user sees.
+    */
+  val MaxShared = 50
 
   val layer: URLayer[CommonDatabase, WalletRepository] = ZLayer.derive[WalletRepository]
 

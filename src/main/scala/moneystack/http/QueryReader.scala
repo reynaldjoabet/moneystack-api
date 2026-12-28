@@ -54,6 +54,9 @@ object QueryReader {
 
   def text(value: String): Either[String, String] = Right(value)
 
+  def textUpTo(length: Int)(value: String): Either[String, String] =
+    Either.cond(value.length <= length, value, s"a text has more than $length characters")
+
   def int(value: String): Either[String, Int] =
     value.toIntOption.toRight(s"invalid number: $value")
 

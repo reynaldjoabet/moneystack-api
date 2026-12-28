@@ -16,7 +16,7 @@ final class UsageRepository(database: CommonDatabase) {
 
   /**
     * The weights are what a row costs when it is read and worked on, compared with a transaction. A
-    * long text counts like a row for each 1000 bytes.
+    * long text counts like a row for each 1000 bytes, and a list of ids for each 10 of them.
     */
   def storedBy(user: Subject): UIO[StorageUnits] =
     database
@@ -25,6 +25,7 @@ final class UsageRepository(database: CommonDatabase) {
           WITH wallet AS (SELECT id FROM budget.wallets WHERE owner_id = $user),
                account AS (SELECT id FROM portfolio.accounts WHERE owner_id = $user),
                asset AS (SELECT id FROM portfolio.alt_assets WHERE owner_id = $user),
+               own_asset AS (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $user),
                liability AS (SELECT id FROM portfolio.liabilities WHERE owner_id = $user)
           SELECT coalesce(sum(units), 0)::int8 FROM (
             SELECT count(*) * 100 AS units FROM wallet
@@ -32,21 +33,30 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) * 100 FROM asset
             UNION ALL SELECT count(*) * 100 FROM liability
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
+                             + coalesce(sum(cardinality(tags) + cardinality(excluded_budgets)), 0) / 10
               FROM budget.transactions WHERE wallet_id IN (SELECT id FROM wallet)
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
+                             + coalesce(sum(cardinality(s.tags)), 0) / 10
               FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
               WHERE t.wallet_id IN (SELECT id FROM wallet)
             UNION ALL SELECT count(*) + coalesce(sum(pg_column_size(data)), 0) / 1000
               FROM budget.transaction_trash WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.transfer_rejections WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.imports WHERE owner_id = $user
-            UNION ALL SELECT count(*) * 10 FROM budget.categories WHERE owner_id = $user
+            UNION ALL SELECT count(*) * 10 + coalesce(sum(cardinality(default_tags)), 0) / 10
+              FROM budget.categories WHERE owner_id = $user
             UNION ALL SELECT count(*) * 10 + coalesce(sum(cardinality(aliases)), 0) * 10
               FROM budget.payees WHERE owner_id = $user
             UNION ALL SELECT count(*) * 10 FROM budget.tags WHERE owner_id = $user
             UNION ALL SELECT count(*) * 10 FROM budget.objectives WHERE owner_id = $user
             UNION ALL SELECT count(*) * 50 FROM budget.schedules WHERE owner_id = $user
-            UNION ALL SELECT count(*) * 50 FROM budget.budgets WHERE owner_id = $user
+            UNION ALL SELECT count(*) * 50 + coalesce(sum(cardinality(wallet_ids) + cardinality(category_ids)
+                                                          + cardinality(excluded_category_ids)), 0) / 10
+              FROM budget.budgets WHERE owner_id = $user
+            UNION ALL SELECT count(*) FROM budget.category_limits l JOIN budget.budgets b ON b.id = l.budget_id
+              WHERE b.owner_id = $user
+            UNION ALL SELECT count(*) + coalesce(sum(octet_length(p.note)), 0) / 1000
+              FROM budget.budget_periods p JOIN budget.budgets b ON b.id = p.budget_id WHERE b.owner_id = $user
             UNION ALL SELECT count(*) * 50 + coalesce(sum(octet_length(conditions) + octet_length(actions)), 0) / 100
               FROM budget.rules WHERE owner_id = $user
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
@@ -55,6 +65,10 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) FROM portfolio.alt_valuations WHERE asset_id IN (SELECT id FROM asset)
             UNION ALL SELECT count(*) FROM portfolio.liability_statements WHERE liability_id IN (SELECT id FROM liability)
             UNION ALL SELECT count(*) FROM portfolio.loan_payments WHERE liability_id IN (SELECT id FROM liability)
+            UNION ALL SELECT count(*) * 10 FROM own_asset
+            UNION ALL SELECT count(*) FROM portfolio.quotes WHERE asset_id IN (SELECT asset_id FROM own_asset)
+            UNION ALL SELECT count(*) FROM portfolio.classifications
+              WHERE asset_id IN (SELECT asset_id FROM own_asset)
             UNION ALL SELECT count(*) FROM portfolio.allocation_targets WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM portfolio.watchlist WHERE owner_id = $user
             UNION ALL SELECT count(*) * 100 FROM portfolio.goals WHERE owner_id = $user

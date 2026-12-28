@@ -95,15 +95,17 @@ final class CatalogRepository(database: CommonDatabase) {
         .map { c =>
           if (!apply || tags.isEmpty) (c, 0)
           else {
+            // At most MaxPerItem on each, or calls with other tags every time would add more and more
             val whole = sql"""UPDATE budget.transactions
-                              SET tags = tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (tags))
-                              WHERE category_id = $id AND owner_id = $owner AND NOT tags @> $tags""".update
+                              SET tags = (tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (tags)))[1:${Tag.MaxPerItem}]
+                              WHERE category_id = $id AND owner_id = $owner AND NOT tags @> $tags
+                                AND cardinality(tags) < ${Tag.MaxPerItem}""".update
               .run()
             val split = sql"""UPDATE budget.transaction_splits s
-                              SET tags = s.tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (s.tags))
+                              SET tags = (s.tags || ARRAY(SELECT x FROM unnest($tags) AS x WHERE x <> ALL (s.tags)))[1:${Tag.MaxPerItem}]
                               FROM budget.transactions t
                               WHERE t.id = s.transaction_id AND t.owner_id = $owner AND s.category_id = $id
-                                AND NOT (s.tags || t.tags) @> $tags
+                                AND NOT (s.tags || t.tags) @> $tags AND cardinality(s.tags) < ${Tag.MaxPerItem}
                               RETURNING s.transaction_id""".returning[TransactionId].run()
             (c, whole + split.distinct.size)
           }

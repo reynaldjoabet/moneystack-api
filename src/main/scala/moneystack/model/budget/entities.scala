@@ -107,6 +107,22 @@ final case class Payee(
   */
 final case class Tag(id: TagId, ownerId: Subject, name: Title, targetPct: Option[BigDecimal] = None)
 
+object Tag {
+
+  /**
+    * Most tags of a transaction, a split, a category or a rule. An import gives every row the tags
+    * of its category, so without a limit a small file could fill the memory of the server.
+    */
+  val MaxPerItem = 50
+
+  /**
+    * `own`, and as many of `more` as there is room for.
+    */
+  def added(own: List[TagId], more: List[TagId]): List[TagId] =
+    if (more.isEmpty) own else (own ++ more).distinct.take(MaxPerItem.max(own.size))
+
+}
+
 // ---------- Transactions ----------
 
 enum TxKind(val key: String) derives CanEqual {
@@ -438,5 +454,10 @@ enum BudgetError derives CanEqual {
     * as many wallets to this one as they may.
     */
   case TooManyInvitations
+
+  /**
+    * The user sees as many wallets of others as they can.
+    */
+  case TooManySharedWallets
 
 }

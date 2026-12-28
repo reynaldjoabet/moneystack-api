@@ -114,7 +114,7 @@ final class MoneyService(
   def acceptInvitation(user: Subject, id: WalletId): IO[BudgetError, Unit] =
     Clock.instant
       .flatMap(now => walletRepo.accept(WalletShare(id, user, now)))
-      .flatMap(accepted => check(accepted, BudgetError.WalletNotFound(id)))
+      .flatMap(ZIO.fromEither(_))
 
   /**
     * The owner takes the wallet or the invitation back from `member`, or `member` leaves or
@@ -149,6 +149,7 @@ final class MoneyService(
              )
         ts  <- catalog.tags(owner)
         tags = b.defaultTags.getOrElse(Nil).distinct
+        _   <- fewTags(tags)
         _   <- ZIO.foreachDiscard(tags)(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
         _   <- check(
                b.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")),
@@ -188,12 +189,18 @@ final class MoneyService(
       apply: Boolean
   ): IO[BudgetError, DefaultTags] =
     for {
+      _   <- fewTags(tags.distinct)
       ts  <- catalog.tags(owner)
       _   <- ZIO.foreachDiscard(tags)(t => check(ts.exists(_.id == t), BudgetError.TagNotFound(t)))
       out <- catalog
                .setDefaultTags(owner, id, tags.distinct, apply)
                .someOrFail(BudgetError.CategoryNotFound(id))
     } yield DefaultTags(out._1, out._2)
+
+  private def fewTags(tags: List[TagId]): IO[BudgetError, Unit] = check(
+    tags.sizeIs <= Tag.MaxPerItem,
+    BudgetError.Invalid(s"a category has at most ${Tag.MaxPerItem} default tags")
+  )
 
   def payees(owner: Subject): UIO[List[Payee]] = catalog.payees(owner)
 
@@ -653,7 +660,8 @@ final class MoneyService(
           .flatMap(rs => found(Rules.usable(rs, cs).find(_.id == id), BudgetError.RuleNotFound(id)))
       ws     <- walletRepo.owned(owner)
       txs    <- txRepo.forWallets(ws.map(_.id))
-      matched = txs.filter(t => t.ownerId == owner && Rules.matches(rule, t))
+      holds   = Rules.matcher(rule)
+      matched = txs.filter(t => t.ownerId == owner && holds(t))
       changed = matched.map(Rules.applyTo(rule, _)).zip(matched).collect {
                   case (after, before) if after != before => after
                 }
@@ -687,12 +695,16 @@ final class MoneyService(
       missing = wanted.filterNot { case (n, k) =>
                   cs.exists(c => c.name.equalsIgnoreCase(n) && c.kind == k)
                 }
-      _    <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
-      has  <- ownedBy(owner, None)
-      now  <- Clock.instant
-      rows <- ZIO.foreach(fresh)(r =>
-                uuid.map(id => Drafts.imported(owner, TransactionId.assume(id), w, r, has, now))
-              )
+      _   <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
+      has <- ownedBy(owner, None)
+      now <- Clock.instant
+      ids <- ZIO.foreach(fresh)(r => uuid.map(TransactionId.assume(_) -> r))
+      // In parts, so that a file that takes too long can be given up between them
+      rows <- ZIO
+                .foreach(ids.grouped(ImportedAtOnce).toList)(part =>
+                  ZIO.succeed(Drafts.imported(owner, w, part, has, now))
+                )
+                .map(_.flatten)
       recorded <-
         if (dryRun) ZIO.none
         else
@@ -740,6 +752,8 @@ final class MoneyService(
 object MoneyService {
 
   export moneystack.model.budget.MoneyApi.*
+
+  private val ImportedAtOnce = 100
 
   val layer: URLayer[
     WalletRepository & CatalogRepository & TransactionRepository & PlanRepository &

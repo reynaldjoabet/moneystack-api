@@ -54,22 +54,26 @@ If the keys, the authorization server or the database cannot be reached, request
   | `DELETE /budget/wallets/{id}/shares/{user}` | Either of them | Takes back, declines or ends it |
 
   A wallet has at most 20 members and open invitations, and one user can have at most 5 open
-  invitations to the same other user. One more gets 409.
+  invitations to the same other user. One user can accept at most 50 wallets of others. One more gets
+  409.
 - Members see a transfer between a shared wallet and one that they can't see with its title, amount
   and date. Its note, tags and other links are left out.
 - One user can keep 6 requests running on each server (`MAX_REQUESTS_PER_USER`). One more gets 503
   with `Retry-After`.
 - All users together can keep 8 requests running on each server that load much of a user's data
-  (`MAX_HEAVY_REQUESTS`): the portfolio reports, changes and imports of activities, and the export,
-  transfer suggestions and rule runs of the budget. One more gets the same 503.
+  (`MAX_HEAVY_REQUESTS`): the portfolio reports, changes and imports of activities, and the import,
+  export, transfer suggestions and rule runs of the budget. One more gets the same 503.
 - `GET /portfolio/activities` answers the newest 100, or up to 500 with `limit`, like
   `GET /budget/transactions`. For older ones, ask again with an earlier `to`.
 - An answer over 64 KB is sent in pieces, and until the client has taken it, it counts as one of the
   user's requests. All of them together take at most 64 MB (`MAX_UNSENT_BYTES`), and one more gets
   503. One that takes longer than 30 seconds to send is cut off.
 - `GET /budget/export` also has what others share with the user, and holds at most 25,000 transactions
-  (`MaxExport`). A split counts as one more, and so do each 1000 bytes of notes. Above that it answers
-  400, so ask for a shorter period.
+  (`MaxExport`). A split counts as one more, and so do each 1000 bytes of notes and each 10 tags.
+  Above that it answers 400, so ask for a shorter period.
+- A transaction, split, category or rule has at most 50 tags, and a transaction at most 200 splits.
+  Tags that a category or a rule adds are left out when there is no room. A search (`q`) has at most
+  100 characters.
 - A position can be split at most 100 times while it is open.
 - Once a user has stored as much as `MAX_STORED_PER_USER` allows, everything but `GET` and `DELETE`
   gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
