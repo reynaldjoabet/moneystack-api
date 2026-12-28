@@ -25,7 +25,7 @@ object TestApiServer {
       usageConfig: UsageConfig = Usage
   ): RIO[Scope, TestResourceServer] =
     TestResourceServer.start(
-      database = database,
+      testDatabase = database,
       api = FeatureLayers.api(MoneyConfig(CurrencyCode.USD), usageConfig, _)
     )
 
