@@ -1,0 +1,71 @@
+# Benchmarks
+
+Two kinds. Neither is part of the application or of the tests.
+
+## The whole server
+
+```
+sbt --client "bench/runMain bench.LoadTest [seconds] [callers] [part of a path] [folder for the answers]"
+```
+
+Starts the server with a PostgreSQL in Docker and sends the requests of the application one after the other, each
+with a new DPoP proof. Without arguments it takes about a minute and a half: one caller, one second for each
+request after a second of warm-up.
+
+The database is the same in every run (`BenchData.scala`): one user with 15,000 transactions, 2,500 trades and
+accounts in three currencies, 500 others, 200 assets with ten years of prices, and the exchange rates of the
+European Central Bank since 1999.
+
+The client is in the same JVM, and the database does not wait for the disk. So the numbers are for comparing two
+versions, not for how many users a server can have. `/me` shows what a request costs without any report.
+
+### Comparing two versions
+
+```
+sbt --client "bench/runMain bench.LoadTest 1 1 / /tmp/before"
+# change something
+sbt --client "bench/runMain bench.LoadTest 1 1 / /tmp/after"
+python3 bench/compare.py /tmp/before /tmp/after
+```
+
+This also compares the answers, byte for byte. Do both runs on the same day: some reports are about today.
+
+### Where the time goes
+
+```
+sbt --client 'set bench / run / javaOptions += "-XX:StartFlightRecording=filename=/tmp/run.jfr,settings=profile"; bench/runMain bench.LoadTest 8 1 performance; session clear'
+jfr view hot-methods /tmp/run.jfr
+```
+
+## Single calculations
+
+```
+sbt --client "bench/Jmh/run -f 1 -wi 3 -i 3 -w 1 -r 1 -prof gc"
+```
+
+`PortfolioBench` values five years of an account, `StatementBench` reads the files of banks. For a number to rely
+on, leave the arguments out: that takes many minutes.
+
+## What was found
+
+On an Apple M1, one caller, the middle of all answers:
+
+| Request | Before | After | Memory before | Memory after |
+|---|---|---|---|---|
+| Performance over 5 years | 538 ms | 206 ms | 890 MB | 356 MB |
+| Net worth over 5 years | 221 ms | 72 ms | 287 MB | 70 MB |
+| Portfolio history of a year | 217 ms | 56 ms | 297 MB | 84 MB |
+| Income over 5 years | 149 ms | 14 ms | 147 MB | 13 MB |
+| Budgets | 39 ms | 17 ms | 31 MB | 7 MB |
+| Summary of a month | 27 ms | 8 ms | 24 MB | 1 MB |
+| Objectives | 29 ms | 6 ms | 23 MB | 0.5 MB |
+
+- Every report read all exchange rates since 1999, and most of the portfolio read all prices of each asset. Now they
+  read those of their own days (`FxRateQuery`, `MarketRepository.quotes`).
+- Looking up a price or a rate built a new tree each time. `DatedValues` searches in an array.
+- What is left of a loan was calculated until its last month, for each date again.
+- `amount == 0` on a `BigDecimal` with cents makes Scala throw and catch an exception. Use `amount.signum == 0`.
+- The keys of imported transactions were written with `"%02x".format`: 17 ms for 5,000, and 1.4 ms with `HexFormat`.
+
+Not changed: the suggestions for recurring transactions take 76 ms, nearly all in one query over a year of
+transactions, and recording a transaction takes 16 ms, mostly for adding up what the user has stored.

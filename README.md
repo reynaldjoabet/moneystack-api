@@ -562,6 +562,8 @@ Change these before the first time:
    high, and clients can choose the address that their limit counts for. HAProxy needs the PROXY protocol
    instead: `deploy/haproxy/platform/values.yaml`.
 5. The namespace of your Prometheus, if it is not `monitoring`, in `deploy/base/networkpolicy.yaml`.
+   The API cannot reach private addresses on port 443. If the authorization server or the bucket has one, add it
+   there.
 
 Then once, in this order. The gateway also needs the secret `wildcard-example-com` with the TLS
 certificate, in the namespace `infra`:
@@ -877,3 +879,6 @@ measures how many requests per second the server answers to `GET /me`. It takes 
 | The native library | 4,100 to 6,400 | over 36 to 82 ms |
 
 The database of this test does not wait for the disk, so a real one is slower.
+
+[bench](bench/README.md) measures the reports, with the data of a user who has nearly as much as one may store, and
+compares two versions.

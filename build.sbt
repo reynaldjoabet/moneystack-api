@@ -44,4 +44,20 @@ lazy val root = (project in file("."))
     Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
   )
 
+// Measures the running server and single calculations. Not part of the application, see bench/README.md
+lazy val bench = (project in file("bench"))
+  // The test kit starts the server and its database, and makes the tokens and proofs
+  .dependsOn(root % "compile->test")
+  .enablePlugins(JmhPlugin)
+  .settings(
+    name           := "moneystack-api-bench",
+    publish / skip := true,
+    // A JVM of its own, in the folder of the application, where the test kit finds the migrations
+    run / fork          := true,
+    run / baseDirectory := (root / baseDirectory).value,
+    // Large enough that the garbage collector is not what is measured, and the same on every computer
+    run / javaOptions ++= Seq("-Xms2g", "-Xmx2g", "--enable-native-access=ALL-UNNAMED"),
+    Jmh / javaOptions  += "--enable-native-access=ALL-UNNAMED"
+  )
+
 // See https://www.scala-sbt.org/1.x/docs/Using-Sonatype.html for instructions on how to publish to Sonatype.
