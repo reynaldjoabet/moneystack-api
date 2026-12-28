@@ -510,7 +510,7 @@ final class BudgetRoutes(
       authed(u =>
         QueryReader
           .period(req)
-          .flatMap((a, b) => money.exportCsv(u, a, b))
+          .flatMap((a, b) => money.exportCsv(u, a, b).mapError(refused))
           .map(csv =>
             Response(
               Status.Ok,

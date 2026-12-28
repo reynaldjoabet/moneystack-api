@@ -5,6 +5,7 @@ import java.time.{Instant, LocalDate}
 import zio.*
 
 import moneystack.model.budget.*
+import moneystack.model.usage.StorageUnits
 import moneystack.repository.budget.BudgetColumnCodecs.{given, *}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -80,20 +81,50 @@ final class TransactionRepository(database: CommonDatabase) {
     */
   def between(wallets: List[WalletId], from: LocalDate, to: LocalDate): UIO[List[Transaction]] =
     if (wallets.isEmpty) ZIO.succeed(Nil)
+    else database.runInTransaction(dated(wallets, from, to))
+
+  /**
+    * As [[between]], or `None`, without loading them, if they are more than `limit`. They are
+    * counted as in `UsageRepository`: splits and long notes count too.
+    */
+  def betweenWithin(
+      wallets: List[WalletId],
+      from: LocalDate,
+      to: LocalDate,
+      limit: StorageUnits
+  ): UIO[Option[List[Transaction]]] =
+    if (wallets.isEmpty) ZIO.succeed(Some(Nil))
     else
       database.runInTransaction {
-        val rows = sql"""SELECT $Cols FROM budget.transactions t WHERE ${touching(
-            wallets
-          )} AND t.tx_date BETWEEN $from AND $to
-                         ORDER BY tx_date, created_at""".query[TransactionRow].run()
-        val splits =
-          sql"""SELECT $SplitCols FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-                           WHERE ${touching(wallets)} AND t.tx_date BETWEEN $from AND $to
-                           ORDER BY s.transaction_id, s.position"""
-            .query[(TransactionId, Split)]
-            .run()
-        withSplits(rows, splits)
+        // Which rows the LIMIT leaves out doesn't matter: there are too many then
+        val size = sql"""
+          WITH asked AS (
+            SELECT t.id, octet_length(t.note) AS note_bytes FROM budget.transactions t
+            WHERE ${touching(wallets)} AND t.tx_date BETWEEN $from AND $to
+            LIMIT ${limit.value + 1}
+          )
+          SELECT (SELECT count(*) + coalesce(sum(note_bytes), 0) / 1000 FROM asked) +
+                 (SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
+                  FROM budget.transaction_splits s JOIN asked ON asked.id = s.transaction_id)"""
+          .query[Long]
+          .run()
+          .head
+        Option.when(StorageUnits.assume(size).fitsIn(limit))(dated(wallets, from, to))
       }
+
+  private def dated(wallets: List[WalletId], from: LocalDate, to: LocalDate)(using
+      DbCon
+  ): List[Transaction] = {
+    val rows =
+      sql"""SELECT $Cols FROM budget.transactions t
+            WHERE ${touching(wallets)} AND t.tx_date BETWEEN $from AND $to
+            ORDER BY tx_date, created_at""".query[TransactionRow].run()
+    val splits =
+      sql"""SELECT $SplitCols FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
+            WHERE ${touching(wallets)} AND t.tx_date BETWEEN $from AND $to
+            ORDER BY s.transaction_id, s.position""".query[(TransactionId, Split)].run()
+    withSplits(rows, splits)
+  }
 
   /**
     * The newest transactions that `asked` lets through.

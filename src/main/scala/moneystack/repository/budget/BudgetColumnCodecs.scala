@@ -25,6 +25,7 @@ object BudgetColumnCodecs {
   given walletId: DbCodec[WalletId]           = ColumnCodecs.uuidOf(WalletId.assume, _.value)
   given categoryId: DbCodec[CategoryId]       = ColumnCodecs.uuidOf(CategoryId.assume, _.value)
   given payeeId: DbCodec[PayeeId]             = ColumnCodecs.uuidOf(PayeeId.assume, _.value)
+  given payeeIds: SqlArrayCodec[PayeeId]      = ColumnCodecs.uuidArrayOf(PayeeId.assume, _.value)
   given tagId: DbCodec[TagId]                 = ColumnCodecs.uuidOf(TagId.assume, _.value)
   given transactionId: DbCodec[TransactionId] = ColumnCodecs.uuidOf(TransactionId.assume, _.value)
   given budgetId: DbCodec[BudgetId]           = ColumnCodecs.uuidOf(BudgetId.assume, _.value)

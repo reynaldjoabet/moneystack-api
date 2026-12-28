@@ -710,14 +710,23 @@ final class MoneyService(
     )
   }
 
-  def exportCsv(user: Subject, from: LocalDate, to: LocalDate): UIO[String] =
+  /**
+    * The transactions of all wallets that `user` can see, at most `MaxExport`. Of the categories,
+    * payees and tags only those are loaded that the transactions have: people who share a wallet
+    * may have many more.
+    */
+  def exportCsv(user: Subject, from: LocalDate, to: LocalDate): IO[BudgetError, String] =
     for {
       ws    <- accessible(user)
       owners = ws.map(_.ownerId).distinct
-      txs   <- txRepo.between(ws.map(_.id), from, to)
-      cs    <- catalog.categoriesOf(owners)
-      ps    <- catalog.payeesOf(owners)
-      ts    <- catalog.tagsOf(owners)
+      txs   <- txRepo
+               .betweenWithin(ws.map(_.id), from, to, MaxExport)
+               .someOrFail(
+                 BudgetError.Invalid("too many transactions for one file, ask for a shorter period")
+               )
+      cs <- catalog.categoriesAmong(owners, txs.flatMap(_.categoryId).distinct)
+      ps <- catalog.payeesAmong(owners, txs.flatMap(_.payeeId).distinct)
+      ts <- catalog.tagsAmong(owners, txs.flatMap(_.allTags).distinct)
     } yield BudgetCsv.write(
       txs.map(_.seenBy(user, ws.map(_.id).toSet)),
       ws.map(w => w.id -> w).toMap,

@@ -53,6 +53,17 @@ final class CatalogRepository(database: CommonDatabase) {
         .toList
     )
 
+  /**
+    * Those of `ids` that belong to one of `owners`.
+    */
+  def categoriesAmong(owners: List[Subject], ids: List[CategoryId]): UIO[List[Category]] =
+    database.run(
+      sql"SELECT $CatCols FROM budget.categories WHERE id = ANY($ids) AND owner_id = ANY($owners)"
+        .query[Category]
+        .run()
+        .toList
+    )
+
   def setCategoryArchived(
       owner: Subject,
       id: CategoryId,
@@ -107,11 +118,20 @@ final class CatalogRepository(database: CommonDatabase) {
         .head
     )
 
-  def payees(owner: Subject): UIO[List[Payee]] = payeesOf(List(owner))
-
-  def payeesOf(owners: List[Subject]): UIO[List[Payee]] =
+  def payees(owner: Subject): UIO[List[Payee]] =
     database.run(
-      sql"SELECT $PayeeCols FROM budget.payees WHERE owner_id = ANY($owners) ORDER BY owner_id, name"
+      sql"SELECT $PayeeCols FROM budget.payees WHERE owner_id = $owner ORDER BY name"
+        .query[Payee]
+        .run()
+        .toList
+    )
+
+  /**
+    * Those of `ids` that belong to one of `owners`.
+    */
+  def payeesAmong(owners: List[Subject], ids: List[PayeeId]): UIO[List[Payee]] =
+    database.run(
+      sql"SELECT $PayeeCols FROM budget.payees WHERE id = ANY($ids) AND owner_id = ANY($owners)"
         .query[Payee]
         .run()
         .toList
@@ -131,11 +151,20 @@ final class CatalogRepository(database: CommonDatabase) {
         .head
     )
 
-  def tags(owner: Subject): UIO[List[Tag]] = tagsOf(List(owner))
-
-  def tagsOf(owners: List[Subject]): UIO[List[Tag]] =
+  def tags(owner: Subject): UIO[List[Tag]] =
     database.run(
-      sql"SELECT $TagCols FROM budget.tags WHERE owner_id = ANY($owners) ORDER BY owner_id, name"
+      sql"SELECT $TagCols FROM budget.tags WHERE owner_id = $owner ORDER BY name"
+        .query[Tag]
+        .run()
+        .toList
+    )
+
+  /**
+    * Those of `ids` that belong to one of `owners`.
+    */
+  def tagsAmong(owners: List[Subject], ids: List[TagId]): UIO[List[Tag]] =
+    database.run(
+      sql"SELECT $TagCols FROM budget.tags WHERE id = ANY($ids) AND owner_id = ANY($owners)"
         .query[Tag]
         .run()
         .toList

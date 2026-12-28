@@ -199,13 +199,13 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                   )
         (eve, anna) = (User(server, "eve"), User(server, "anna"))
         main       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
-        // About 12 MB, more than the network holds by itself
+        // About 11 MB, more than the network holds by itself, and just less than an export may have
         _ <- database.transact {
                val _ =
                  sql"""INSERT INTO budget.transactions
                          (id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, created_by)
-                       SELECT gen_random_uuid(), 'eve', $main::uuid, 'expense', 1, date '2026-01-01', repeat('t', 100),
-                              repeat('n', 150), 'eve' FROM generate_series(1, 40000)""".update.run()
+                       SELECT gen_random_uuid(), 'eve', $main::uuid, 'expense', 1, date '2026-01-01', repeat('t', 200),
+                              repeat('n', 400), 'eve' FROM generate_series(1, 17000)""".update.run()
              }
         hangUp <- Scope.make
         status <-
@@ -399,6 +399,72 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         searched.body == "[]",
         tagged.body == "[]",
         own.body.contains("SECRET") // the owner still sees everything, also of one wallet
+      )
+    },
+    test("wallets that others share cannot make an export larger than the limit") {
+      def fill(user: String, wallet: String, day: String, count: Int, note: Int) =
+        sql"""INSERT INTO budget.transactions
+                (id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, created_by)
+              SELECT gen_random_uuid(), $user, $wallet::uuid, 'expense', 100, $day::date, 'T',
+                     nullif(repeat('n', $note), ''), $user FROM generate_series(1, $count)"""
+      def exported(user: User, from: String, to: String) =
+        user("GET", s"/budget/export?from=$from&to=$to")
+      for {
+        database   <- TestDatabase.scoped()
+        server     <- TestApiServer.start(Some(database))
+        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
+        mine       <- anna("POST", "/budget/wallets", wallet("Mine")).map(id)
+        _          <- eve("POST", s"/budget/wallets/$joint/shares", """{"userId":"anna"}""")
+        _          <- anna("POST", s"/budget/invitations/$joint/accept")
+        _          <- database.transact {
+               val _ = fill("anna", mine, "2026-01-01", 15000, 0).update.run()
+               val _ = fill("eve", joint, "2026-01-02", 10000, 0).update.run()
+               val _ = fill("eve", joint, "2026-01-03", 1, 0).update.run()
+               // Few, but with 8 kB each
+               val _ = fill("eve", joint, "2026-02-01", 3000, 8000).update.run()
+               // Few, but with 100 splits each
+               val _ = fill("eve", joint, "2026-03-01", 300, 0).update.run()
+               val _ =
+                 sql"""INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor)
+                       SELECT t.id, n, (SELECT id FROM budget.categories WHERE owner_id = 'eve' LIMIT 1), 1
+                       FROM budget.transactions t, generate_series(1, 100) n
+                       WHERE t.tx_date = '2026-03-01'""".update.run()
+             }
+        full   <- exported(anna, "2026-01-01", "2026-01-02")
+        more   <- exported(anna, "2026-01-01", "2026-01-03")
+        notes  <- exported(anna, "2026-02-01", "2026-02-01")
+        splits <- exported(anna, "2026-03-01", "2026-03-01")
+        owner  <- exported(eve, "2026-01-01", "2026-01-03")
+      } yield assertTrue(
+        full.status == 200,
+        full.body.linesIterator.size == 25001, // with the header
+        List(more, notes, splits).map(_.status) == List(400, 400, 400),
+        List(more, notes, splits).forall(_.body.contains("shorter period")),
+        owner.status == 200
+      )
+    },
+    test("an export names only the categories, payees and tags that its transactions have") {
+      for {
+        server     <- TestApiServer.start()
+        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
+        _          <- eve("POST", s"/budget/wallets/$joint/shares", """{"userId":"anna"}""")
+        _          <- anna("POST", s"/budget/invitations/$joint/accept")
+        category   <-
+          eve("POST", "/budget/categories", """{"name":"Trips","kind":"expense"}""").map(id)
+        payee <- eve("POST", "/budget/payees", """{"name":"Railway"}""").map(id)
+        tag   <- eve("POST", "/budget/tags", """{"name":"summer"}""").map(id)
+        _     <- eve("POST", "/budget/tags", """{"name":"unused"}""")
+        _     <- eve(
+               "POST",
+               "/budget/transactions",
+               spent(joint, s""","categoryId":"$category","payeeId":"$payee","tags":["$tag"]""")
+             )
+        csv <- anna("GET", "/budget/export?from=2026-01-01&to=2026-01-01")
+      } yield assertTrue(
+        csv.body.linesIterator.toList.drop(1) ==
+          List("2026-01-01,expense,Joint,0.01,USD,Trips,Railway,T,,summer")
       )
     },
     test("spending cannot be taken out of a budget of somebody else") {

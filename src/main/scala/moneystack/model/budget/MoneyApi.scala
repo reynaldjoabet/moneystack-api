@@ -4,6 +4,7 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.usage.StorageUnits
 
 /**
   * The request and response shapes of the money routes (wallets, catalogue, transactions, rules,
@@ -79,6 +80,13 @@ object MoneyApi {
     * How many pairs may be linked or rejected at once.
     */
   val MaxPairs = 200
+
+  /**
+    * The most that one CSV export may hold. The wallets that others share count too, so without it
+    * someone with many accounts could have the server load more than its memory holds. It is as
+    * much as one user can store by default, so one's own transactions fit.
+    */
+  val MaxExport: StorageUnits = StorageUnits(25000L)
 
   /**
     * `search` finds text in the title or note, or an exact amount (`12.50`, `$1,234.56`).
