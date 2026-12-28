@@ -67,5 +67,16 @@ On an Apple M1, one caller, the middle of all answers:
 - `amount == 0` on a `BigDecimal` with cents makes Scala throw and catch an exception. Use `amount.signum == 0`.
 - The keys of imported transactions were written with `"%02x".format`: 17 ms for 5,000, and 1.4 ms with `HexFormat`.
 
-Not changed: the suggestions for recurring transactions take 76 ms, nearly all in one query over a year of
-transactions, and recording a transaction takes 16 ms, mostly for adding up what the user has stored.
+Later, on another day, old and new measured in turn (old, new, new, old):
+
+| Request | Before | After |
+|---|---|---|
+| Suggestions for recurring transactions | 84 ms | 38 ms |
+| Recording a transaction | 17 ms | 14 ms |
+
+- The suggestions sorted whole transactions by account, kind and title, several times. Now each payee has a number,
+  only the needed columns go on, and what can't repeat is left out early. The transaction that is shown is looked up
+  at the end: a join to all transactions in the middle made it slower for a user with many subscriptions, and this
+  data has none, so check such a user too when that query changes.
+- What is left of recording a transaction is mostly `/me` (5 ms) and adding up what the user has stored, which reads
+  all of the user's transactions. A remembered total would be faster, but several servers could then pass the limit.

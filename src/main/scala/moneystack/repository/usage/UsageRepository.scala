@@ -17,6 +17,9 @@ final class UsageRepository(database: CommonDatabase) {
   /**
     * The weights are what a row costs when it is read and worked on, compared with a transaction. A
     * long text counts like a row for each 1000 bytes, and a list of ids for each 10 of them.
+    *
+    * `= ANY(ARRAY(...))` reads all transactions at once, where `IN (SELECT ...)` went through the
+    * index again for each account.
     */
   def storedBy(user: Subject): UIO[StorageUnits] =
     database
@@ -30,17 +33,17 @@ final class UsageRepository(database: CommonDatabase) {
                liability AS (SELECT id FROM portfolio.liabilities WHERE owner_id = $user)
           SELECT coalesce(sum(units), 0)::int8 FROM (
             SELECT count(*) * 100 AS units FROM budget_account
-            UNION ALL SELECT count(*) FROM budget.merged_accounts WHERE account_id IN (SELECT id FROM budget_account)
+            UNION ALL SELECT count(*) FROM budget.merged_accounts WHERE account_id = ANY(ARRAY(SELECT id FROM budget_account))
             UNION ALL SELECT count(*) * 100 FROM investment_account
             UNION ALL SELECT count(*) * 100 FROM asset
             UNION ALL SELECT count(*) * 100 FROM liability
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
                              + coalesce(sum(cardinality(tags) + cardinality(excluded_budgets)), 0) / 10
-              FROM budget.transactions WHERE account_id IN (SELECT id FROM budget_account)
+              FROM budget.transactions WHERE account_id = ANY(ARRAY(SELECT id FROM budget_account))
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
                              + coalesce(sum(cardinality(s.tags)), 0) / 10
               FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-              WHERE t.account_id IN (SELECT id FROM budget_account)
+              WHERE t.account_id = ANY(ARRAY(SELECT id FROM budget_account))
             UNION ALL SELECT count(*) + coalesce(sum(pg_column_size(data)), 0) / 1000
               FROM budget.transaction_trash WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.attachments WHERE owner_id = $user

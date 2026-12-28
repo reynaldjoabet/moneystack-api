@@ -52,32 +52,37 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                 WHERE t.account_id = ANY($budgetAccountIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
                   AND t.kind IN ('income', 'expense') AND t.recurring_transaction_id IS NULL
               ), counted AS (
-                SELECT u.*, count(*) OVER (PARTITION BY u.account_id, u.kind, u.payee_or_title) AS transaction_count,
-                       lag(u.amount_minor) OVER (PARTITION BY u.account_id, u.kind, u.payee_or_title
-                                                 ORDER BY u.amount_minor, u.id) AS next_lower_amount
-                FROM unlinked u
+                -- `payee_number` stands for the account, the kind and the payee or title: comparing numbers is faster
+                SELECT n.*, count(*) OVER same_payee AS transaction_count,
+                       max(n.amount_minor) OVER same_payee / 2 <= min(n.amount_minor) OVER same_payee AS close_amounts,
+                       count(*) OVER (PARTITION BY n.payee_number, n.amount_minor) AS equal_count,
+                       lag(n.amount_minor) OVER (PARTITION BY n.payee_number ORDER BY n.amount_minor, n.id) AS next_lower_amount
+                FROM (SELECT u.*, dense_rank() OVER (ORDER BY u.account_id, u.kind, u.payee_or_title COLLATE "C") AS payee_number
+                      FROM unlinked u) AS n
+                WINDOW same_payee AS (PARTITION BY n.payee_number)
               ), amounts_numbered AS (
                 -- Similar amounts have the same number: a new one starts more than a quarter above the amount below it
                 SELECT c.*, count(*) FILTER (WHERE c.amount_minor::numeric * 4 > c.next_lower_amount::numeric * 5)
-                              OVER (PARTITION BY c.account_id, c.kind, c.payee_or_title
-                                    ORDER BY c.amount_minor, c.id) AS similar_amount_number
+                              OVER (PARTITION BY c.payee_number ORDER BY c.amount_minor, c.id) AS similar_amount_number
                 FROM counted c
                 WHERE c.transaction_count >= ${RecurringTransactionSuggestions.MinCount}
               ), split AS (
                 -- Each transaction three times: with all of its payee or title, with similar amounts, with equal amounts
-                SELECT n.*, way.split_level, way.split_key
-                FROM amounts_numbered n CROSS JOIN LATERAL
-                  (VALUES (1, 0::int8), (2, n.similar_amount_number), (3, n.amount_minor)) AS way(split_level, split_key)
+                -- Without those that are too few, or too different, to repeat
+                SELECT n.id, n.payee_number, n.amount_minor, n.tx_date, way.split_level, way.split_key
+                FROM (SELECT a.*, count(*) OVER (PARTITION BY a.payee_number, a.similar_amount_number) AS similar_count
+                      FROM amounts_numbered a) AS n
+                CROSS JOIN LATERAL
+                  (VALUES (1, 0::int8, n.close_amounts), (2, n.similar_amount_number, n.similar_count >= ${RecurringTransactionSuggestions.MinCount}),
+                          (3, n.amount_minor, n.equal_count >= ${RecurringTransactionSuggestions.MinCount})) AS way(split_level, split_key, possible)
+                WHERE way.possible
               ), spaced AS (
-                SELECT x.*, x.tx_date - lag(x.tx_date) OVER (PARTITION BY x.account_id, x.kind, x.payee_or_title,
-                                                                          x.split_level, x.split_key
+                SELECT x.*, x.tx_date - lag(x.tx_date) OVER (PARTITION BY x.payee_number, x.split_level, x.split_key
                                                              ORDER BY x.tx_date, x.id) AS gap
                 FROM split x
               ), repeated AS (
-                SELECT s.account_id, s.kind, s.payee_id, s.payee_or_title, s.split_level,
-                       (array_agg(s.title ORDER BY s.tx_date DESC, s.id DESC))[1] AS title,
-                       (array_agg(s.category_id ORDER BY s.tx_date DESC, s.id DESC))[1] AS category_id,
-                       (array_agg(s.amount_minor ORDER BY s.tx_date DESC, s.id DESC))[1] AS amount_minor,
+                SELECT s.payee_number, s.split_level,
+                       (array_agg(s.id ORDER BY s.tx_date DESC, s.id DESC))[1] AS newest_id,
                        min(s.amount_minor) AS lowest_amount, max(s.amount_minor) AS highest_amount,
                        min(s.tx_date) AS first_date, max(s.tx_date) AS last_date, count(*)::int4 AS transaction_count,
                        array_agg(s.gap) FILTER (WHERE s.gap > 0) AS gaps,
@@ -85,7 +90,7 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                        (array_agg(s.id ORDER BY s.tx_date DESC, s.id DESC) FILTER (WHERE s.gap IS DISTINCT FROM 0))
                          [1:${RecurringTransactionSuggestions.MaxTransactions}] AS transaction_ids
                 FROM spaced s
-                GROUP BY s.account_id, s.kind, s.payee_id, s.payee_or_title, s.split_level, s.split_key
+                GROUP BY s.payee_number, s.split_level, s.split_key
                 HAVING count(*) >= ${RecurringTransactionSuggestions.MinCount} AND max(s.amount_minor) / 2 <= min(s.amount_minor)
               ), steady AS (
                 SELECT r.*, usual.shortest_gap, usual.longest_gap
@@ -102,15 +107,14 @@ final class BudgetPlanRepository(database: CommonDatabase) {
               ), one_plan AS (
                 -- Two amounts that each have a rhythm in the same months are two plans. When a price goes up, the new
                 -- amount only starts after the old one
-                SELECT s.* FROM steady s
+                SELECT s.*, newest.account_id, newest.kind, newest.payee_id, newest.title, newest.category_id, newest.amount_minor
+                FROM steady s JOIN budget.transactions newest ON newest.id = s.newest_id
                 WHERE s.split_level = 3 OR NOT EXISTS (
                   SELECT 1 FROM steady cheaper JOIN steady dearer
-                    ON dearer.account_id = cheaper.account_id AND dearer.kind = cheaper.kind
-                      AND dearer.payee_or_title = cheaper.payee_or_title AND dearer.split_level = 3
+                    ON dearer.payee_number = cheaper.payee_number AND dearer.split_level = 3
                       AND dearer.lowest_amount > cheaper.lowest_amount
                       AND dearer.first_date < cheaper.last_date AND cheaper.first_date < dearer.last_date
-                  WHERE cheaper.account_id = s.account_id AND cheaper.kind = s.kind
-                    AND cheaper.payee_or_title = s.payee_or_title AND cheaper.split_level = 3
+                  WHERE cheaper.payee_number = s.payee_number AND cheaper.split_level = 3
                     AND cheaper.lowest_amount >= s.lowest_amount AND dearer.highest_amount <= s.highest_amount)
               ), known_plans AS (
                 SELECT account_id, tx_kind AS kind, payee_id, ${plainTitle(
@@ -130,7 +134,7 @@ final class BudgetPlanRepository(database: CommonDatabase) {
               FROM one_plan p
               WHERE NOT EXISTS (
                 SELECT 1 FROM one_plan whole
-                WHERE whole.account_id = p.account_id AND whole.kind = p.kind AND whole.payee_or_title = p.payee_or_title
+                WHERE whole.payee_number = p.payee_number
                   AND whole.split_level < p.split_level
                   AND whole.lowest_amount <= p.lowest_amount AND whole.highest_amount >= p.highest_amount
               ) AND NOT EXISTS (
