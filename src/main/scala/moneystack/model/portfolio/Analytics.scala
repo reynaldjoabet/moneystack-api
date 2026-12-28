@@ -66,7 +66,8 @@ object Analytics {
   private def money(x: BigDecimal) = x.setScale(2, RoundingMode.HALF_EVEN)
 
   private def pct(part: BigDecimal, whole: BigDecimal) =
-    if (whole == 0) BigDecimal(0) else (part / whole * 100).setScale(4, RoundingMode.HALF_EVEN)
+    if (whole.signum == 0) BigDecimal(0)
+    else (part / whole * 100).setScale(4, RoundingMode.HALF_EVEN)
 
   val AssetKindTaxonomy = "asset_kind"
   val CurrencyTaxonomy  = "currency"
@@ -96,7 +97,7 @@ object Analytics {
           val rest = h.marketValueBase - shares.map(_._2).sum
           if (rest > 0) shares :+ (Unclassified -> rest) else shares
       }
-    } ++ Option.when(cash != 0)(CashCategory -> cash)
+    } ++ Option.when(cash.signum != 0)(CashCategory -> cash)
     val total = parts.map(_._2).sum
     parts
       .groupMapReduce(_._1)(_._2)(_ + _)
@@ -164,7 +165,7 @@ object Analytics {
           .toMap
         val need = shortfall.values.sum
         categories.map { c =>
-          val trade = if (need == 0) BigDecimal(0) else newCash * shortfall(c) / need
+          val trade = if (need.signum == 0) BigDecimal(0) else newCash * shortfall(c) / need
           RebalanceTrade(
             c,
             money(current.getOrElse(c, BigDecimal(0))),

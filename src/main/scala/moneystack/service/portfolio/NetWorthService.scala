@@ -9,6 +9,7 @@ import zio.*
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
 import moneystack.model.portfolio.PortfolioApi.money
+import moneystack.model.Period
 import moneystack.repository.portfolio.{
   BalanceSheetRepository,
   InvestmentAccountRepository,
@@ -317,6 +318,7 @@ final class NetWorthService(
   private def parts(
       owner: Subject,
       base: CurrencyCode,
+      period: Period,
       without: NetWorthExclusions
   ): UIO[BalanceSheetParts] =
     (balanceSheet.assets(owner) <&> balanceSheet.valuations(owner) <&> balanceSheet.liabilities(
@@ -329,9 +331,10 @@ final class NetWorthService(
           .fxRates(
             base,
             altAssets.map(_.currency) ++ liabilities.map(_.currency) ++
-              ventures.map(_.ventureDeal.currency)
+              ventures.map(_.ventureDeal.currency),
+            period
           )
-          .map(fxQuotes =>
+          .map(fxTable =>
             BalanceSheetParts(
               altAssets.filter(asset => asset.active && !without.altAssetKinds(asset.kind)),
               valuations.groupBy(_.assetId),
@@ -339,7 +342,7 @@ final class NetWorthService(
               statements.groupBy(_.liabilityId),
               payments.groupBy(_.liabilityId),
               ventures,
-              FxTable(fxQuotes)
+              fxTable
             )
           )
     )
@@ -396,7 +399,10 @@ final class NetWorthService(
                 )
                   .map(value => NetWorthLine(loan.id.value, loan.name, loan.kind.key, money(value)))
               )
-    } yield ((ownedLines ++ ventureLines).filter(_.value != 0), owed.filter(_.value != 0))
+    } yield (
+      (ownedLines ++ ventureLines).filter(_.value.signum != 0),
+      owed.filter(_.value.signum != 0)
+    )
 
   /**
     * Without what is in `without`; the loans that paid for it stay.
@@ -410,11 +416,11 @@ final class NetWorthService(
     for {
       values              <- portfolio.accountValues(owner, asOf, base)
       investmentAccounts  <- accounts.list(owner)
-      otherParts          <- parts(owner, base, without)
+      otherParts          <- parts(owner, base, Period(asOf, asOf), without)
       (ownedLines, owing) <- otherLines(otherParts, base, asOf)
     } yield {
       val accountLines = investmentAccounts
-        .filter(account => values.get(account.id).exists(_ != 0))
+        .filter(account => values.get(account.id).exists(_.signum != 0))
         .map(investmentAccount =>
           NetWorthLine(
             investmentAccount.id.value,
@@ -457,7 +463,7 @@ final class NetWorthService(
           .filter(date => !date.isAfter(to))
           .toList :+ to).distinct
       totals     <- portfolio.totalsOn(owner, SortedSet.from(dates), base)
-      otherParts <- parts(owner, base, without)
+      otherParts <- parts(owner, base, Period(from, to), without)
       points     <- ZIO.foreach(dates) { date =>
                   otherLines(otherParts, base, date).map { (ownedLines, owing) =>
                     val investments = totals.getOrElse(date, BigDecimal(0))

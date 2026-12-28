@@ -44,6 +44,16 @@ class CsvImportSuite extends munit.FunSuite {
     )
   }
 
+  test("a key never changes, because stored ones have to be found again") {
+    val activityCsvRow =
+      CsvImport.parse("date,type,currency,amount\n2026-01-01,deposit,USD,100.00").rows.head
+    // echo -n '00000000-0000-0001-0000-000000000001|2026-01-01|deposit||||100|0|USD' | shasum -a 256
+    assertEquals(
+      activityCsvRow.key(InvestmentAccountId.assume(UUID(1L, 1L))),
+      "3a958054dd7472289945d4de2a7fabd43652facf9d1305f7bdac050712f94d2b"
+    )
+  }
+
   test("splits CSV with doubled quotes") {
     assertEquals(CsvImport.splitLine("a,\"b \"\"q\"\" c\",d"), List("a", "b \"q\" c", "d"))
   }

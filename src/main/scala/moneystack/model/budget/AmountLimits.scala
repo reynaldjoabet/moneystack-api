@@ -3,6 +3,7 @@ package moneystack.model.budget
 import java.time.LocalDate
 
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.Period
 
 /**
   * The amounts of one currency that are within limits given in another. The rate changes from day

@@ -192,7 +192,7 @@ object VentureApi {
     val cashFlows = (ventureDeal.investmentDate -> -opening.costBasis) ::
       movements ::: List(asOf -> position.value)
     // On one day there is no yearly return, and the calculation would answer its first guess
-    if (cashFlows.filter(_._2 != 0).map(_._1).distinctBy(_.toEpochDay).sizeIs < 2) None
+    if (cashFlows.filter(_._2.signum != 0).map(_._1).distinctBy(_.toEpochDay).sizeIs < 2) None
     else Performance.xirr(cashFlows).map(rounded(_, 6))
   }
 

@@ -8,6 +8,7 @@ import scala.math.BigDecimal.RoundingMode
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.text.Title
 import moneystack.model.KeyedEnum
+import moneystack.model.Period
 import cats.syntax.all.*
 
 /**

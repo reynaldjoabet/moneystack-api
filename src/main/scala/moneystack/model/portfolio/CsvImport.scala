@@ -3,6 +3,7 @@ package moneystack.model.portfolio
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.util.HexFormat
 
 import moneystack.model.{Csv, InputLimits}
 import moneystack.model.money.{CurrencyCode, DecimalText}
@@ -40,7 +41,7 @@ final case class ActivityCsvRow(
       fee.bigDecimal.stripTrailingZeros.toPlainString,
       currency
     ).mkString("|")
-    MessageDigest.getInstance("SHA-256").digest(raw.getBytes(UTF_8)).map("%02x".format(_)).mkString
+    HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(raw.getBytes(UTF_8)))
   }
 
 }

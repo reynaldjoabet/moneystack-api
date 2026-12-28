@@ -5,8 +5,9 @@ import java.time.{Instant, LocalDate}
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.money.{FxQuote, FxTable}
+import moneystack.model.money.FxQuote
 import moneystack.model.text.Title
+import moneystack.model.Period
 import moneystack.repository.budget.{
   BudgetAccountRepository,
   BudgetPlanRepository,
@@ -333,8 +334,7 @@ final class MoneyService(
         targetCurrency.fold(Nil)(to =>
           budgetAccounts.filter(_.currency != to).groupMap(_.currency)(_.id).toList
         )
-      fxQuotes <- catalog.rates(targetCurrency.toList ++ foreign.map(_._1))
-      fxTable   = FxTable(fxQuotes)
+      fxTable  <- catalog.rates(targetCurrency.toList ++ foreign.map(_._1), period)
       converted = targetCurrency.toList.flatMap(toCurrency =>
                     foreign.map((from, ids) =>
                       (
@@ -567,11 +567,11 @@ final class MoneyService(
         transactionRepository.between(budgetAccounts.map(_.id), period.from, period.to)
       refunded <- transactionRepository.refundedAmong(transactions.map(_.id))
       rejected <- transactionRepository.rejectedTransfers(owner, MaxRejectedKept)
-      fxQuotes <- catalog.rates(budgetAccounts.map(_.currency))
+      fxTable  <- catalog.rates(budgetAccounts.map(_.currency), period)
     } yield Transfers.suggest(
       transactions.filter(_.ownerId == owner),
       budgetAccounts.map(a => a.id -> a).toMap,
-      FxTable(fxQuotes),
+      fxTable,
       refunded,
       rejected.map((e, i, _) => (e, i)).toSet,
       minScore

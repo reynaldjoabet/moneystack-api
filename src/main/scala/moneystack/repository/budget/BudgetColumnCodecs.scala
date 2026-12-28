@@ -5,7 +5,7 @@ import java.time.{Instant, LocalDate}
 import zio.json.JsonCodec
 
 import moneystack.model.budget.*
-import moneystack.model.money.{CurrencyCode, FxQuote}
+import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
 import moneystack.model.Frequency
 import moneystack.repository.ColumnCodecs
@@ -140,7 +140,6 @@ object BudgetColumnCodecs {
   given recurringTransaction: DbCodec[RecurringTransaction]                 = DbCodec.derived
   given rejectedRecurringTransaction: DbCodec[RejectedRecurringTransaction] = DbCodec.derived
   given objective: DbCodec[Objective]                                       = DbCodec.derived
-  given fxQuote: DbCodec[FxQuote]                                           = DbCodec.derived
   given transactionTemplate: DbCodec[TransactionTemplate]                   = DbCodec.derived
   given importRecord: DbCodec[ImportRecord]                                 = DbCodec.derived
 

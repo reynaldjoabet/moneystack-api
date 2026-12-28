@@ -4,7 +4,10 @@ import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxQuote}
+import moneystack.model.money.FxTable
+import moneystack.model.Period
 import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.money.FxRateQuery
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -200,18 +203,20 @@ final class CatalogRepository(database: CommonDatabase) {
     * The rates between any two of `currencies`, and between each and the euro, through which
     * [[FxTable]] converts a pair without a rate of its own.
     */
-  def rates(currencies: List[CurrencyCode]): UIO[List[FxQuote]] = {
-    val asked = currencies.distinct.map(c => c: String)
-    if (asked.sizeIs < 2) ZIO.succeed(Nil)
+  def rates(currencies: List[CurrencyCode], period: Period): UIO[FxTable] =
+    if (currencies.distinct.sizeIs < 2) ZIO.succeed(FxTable(Nil, period))
     else {
-      val withEuro = (CurrencyCode.EUR :: asked).distinct
-      database.connect(
-        sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM budget.fx_rates
-              WHERE from_ccy = ANY($withEuro) AND to_ccy = ANY($withEuro)
-              ORDER BY from_ccy, to_ccy, rate_date""".query[FxQuote].run().toList
-      )
+      val withEuro = (CurrencyCode.EUR :: currencies).distinct
+      database
+        .connect(
+          FxRateQuery.ratesFor(
+            FxRateQuery.BudgetRates,
+            withEuro.flatMap(from => withEuro.map(from -> _)),
+            period
+          )
+        )
+        .map(FxTable(_, period))
     }
-  }
 
 }
 

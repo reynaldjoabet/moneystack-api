@@ -6,7 +6,10 @@ import zio.*
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.money.FxQuote
+import moneystack.model.money.FxTable
 import moneystack.model.portfolio.*
+import moneystack.model.Period
+import moneystack.repository.money.FxRateQuery
 import moneystack.repository.portfolio.PortfolioColumnCodecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -141,29 +144,22 @@ final class MarketRepository(database: CommonDatabase) {
       )
     }
 
-  def quotes(assetIds: List[AssetId]): UIO[List[Quote]] =
-    if (assetIds.isEmpty) ZIO.succeed(Nil)
-    else
-      database.connect(
-        sql"SELECT asset_id, quote_date, close FROM portfolio.quotes WHERE asset_id = ANY($assetIds) ORDER BY asset_id, quote_date"
-          .query[Quote]
-          .run()
-          .toList
-      )
-
   /**
-    * Each asset's latest quote on or before `date`.
+    * What a `PriceTable` needs for the days of `period`: the quotes of those days, and each asset's
+    * last one before them.
     */
-  def latestQuotes(assetIds: List[AssetId], date: LocalDate): UIO[List[Quote]] =
+  def quotes(assetIds: List[AssetId], period: Period): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.connect(
-        sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
+        sql"""SELECT needed.asset_id, needed.quote_date, needed.close FROM unnest($assetIds) AS asset(id)
               CROSS JOIN LATERAL (
-                SELECT asset_id, quote_date, close FROM portfolio.quotes
-                WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT 1
-              ) q
-              WHERE a.id = ANY($assetIds)""".query[Quote].run().toList
+                (SELECT asset_id, quote_date, close FROM portfolio.quotes
+                 WHERE asset_id = asset.id AND quote_date BETWEEN ${period.from} AND ${period.to})
+                UNION ALL
+                (SELECT asset_id, quote_date, close FROM portfolio.quotes
+                 WHERE asset_id = asset.id AND quote_date < ${period.from} ORDER BY quote_date DESC LIMIT 1)
+              ) AS needed""".query[Quote].run().toList
       )
 
   /**
@@ -229,25 +225,20 @@ final class MarketRepository(database: CommonDatabase) {
     }
 
   /**
-    * The rates between `base` and each of `others`, in both directions, and those between each of
-    * them and the euro, through which [[FxTable]] converts a pair without a rate of its own.
+    * To convert between `base` and each of `others` on the days of `period`: their rates in both
+    * directions, and those between each of them and the euro, through which [[FxTable]] converts a
+    * pair without a rate of its own.
     */
-  def fxRates(base: CurrencyCode, others: List[CurrencyCode]): UIO[List[FxQuote]] = {
-    val foreign = others.distinct.map(c => c: String).filterNot(_ == (base: String))
-    if (foreign.isEmpty) ZIO.succeed(Nil)
+  def fxRates(base: CurrencyCode, others: List[CurrencyCode], period: Period): UIO[FxTable] = {
+    val foreign = others.distinct.filterNot(_ == base)
+    if (foreign.isEmpty) ZIO.succeed(FxTable(Nil, period))
     else {
-      val baseAndEuro = List[String](base, CurrencyCode.EUR).distinct
-      val all         = (baseAndEuro ++ foreign).distinct
-      database.connect(
-        sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
-              WHERE from_ccy = ANY($baseAndEuro) AND to_ccy = ANY($all)
-              UNION ALL
-              SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
-              WHERE from_ccy = ANY($foreign) AND from_ccy <> ALL($baseAndEuro) AND to_ccy = ANY($baseAndEuro)"""
-          .query[FxQuote]
-          .run()
-          .toList
-      )
+      val all   = (base :: CurrencyCode.EUR :: foreign).distinct
+      val pairs = List(base, CurrencyCode.EUR).distinct
+        .flatMap(one => all.flatMap(other => List(one -> other, other -> one)))
+      database
+        .connect(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
+        .map(FxTable(_, period))
     }
   }
 

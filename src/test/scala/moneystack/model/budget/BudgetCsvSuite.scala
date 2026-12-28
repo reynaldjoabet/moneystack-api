@@ -36,6 +36,15 @@ class BudgetCsvSuite extends munit.FunSuite {
     assertEquals(BudgetCsv.parse("date,amount\n").errors, List("missing columns: description"))
   }
 
+  test("a key never changes, because stored ones have to be found again") {
+    val statementRow = BudgetCsv.parse("date,title,amount\n2026-03-01,Coffee Shop,-4.50").rows.head
+    // echo -n '00000000-0000-0001-0000-000000000001|2026-03-01|expense|450|coffee shop' | shasum -a 256
+    assertEquals(
+      statementRow.key(BudgetAccountId.assume(UUID(1L, 1L))),
+      "5784e1e23040206f63995f30b95584d7068d4c8763dda4e88052187953e1450d"
+    )
+  }
+
   test("keys ignore title case and spacing; export quotes awkward cells") {
     val budgetAccountId   = BudgetAccountId.assume(UUID.randomUUID())
     val firstStatementRow =

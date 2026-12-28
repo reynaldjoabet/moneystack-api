@@ -2,6 +2,7 @@ package moneystack.model.money
 
 import java.time.LocalDate
 
+import moneystack.model.Period
 import munit.FunSuite
 
 class FxTableSuite extends FunSuite {
@@ -67,6 +68,16 @@ class FxTableSuite extends FunSuite {
         january(8) -> BigDecimal(2)
       )
     )
+  }
+
+  test("a table with the rates of some days refuses any other day") {
+    val fxTable = FxTable(ofEuro, Period(january(2), january(6)))
+    assertEquals(fxTable.rate(eur, usd, january(2)), Some(BigDecimal("1.25")))
+    assertEquals(fxTable.rate(eur, usd, january(6)), Some(BigDecimal("1.6")))
+    val _ = intercept[IllegalStateException](fxTable.rate(eur, usd, january(1)))
+    val _ = intercept[IllegalStateException](fxTable.rate(gbp, usd, january(7)))
+    // Needs no rate
+    assertEquals(fxTable.rate(usd, usd, january(7)), Some(BigDecimal(1)))
   }
 
 }

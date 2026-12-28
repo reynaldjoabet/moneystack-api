@@ -3,17 +3,7 @@ package moneystack.model.budget
 import java.time.temporal.{ChronoUnit, TemporalAdjusters}
 import java.time.LocalDate
 
-import moneystack.model.Frequency
-
-/**
-  * An inclusive date range.
-  */
-final case class Period(from: LocalDate, to: LocalDate) {
-
-  def contains(date: LocalDate): Boolean = !date.isBefore(from) && !date.isAfter(to)
-  def days: Long                         = ChronoUnit.DAYS.between(from, to) + 1
-
-}
+import moneystack.model.{Frequency, Period}
 
 object Periods {
 

@@ -2,9 +2,8 @@ package moneystack.model.portfolio
 
 import java.time.LocalDate
 
-import scala.collection.immutable.TreeMap
-
-import moneystack.model.money.{CurrencyCode, FxTable}
+import cats.syntax.all.*
+import moneystack.model.money.{CurrencyCode, DatedValues, FxTable}
 
 extension (fxTable: FxTable) {
 
@@ -18,15 +17,32 @@ extension (fxTable: FxTable) {
       .convertOpt(amount, fromCurrency, toCurrency, date)
       .toRight(PortfolioError.MissingFxRate(fromCurrency, toCurrency))
 
+  /**
+    * The rate of each of `fromCurrencies`, to convert many amounts of one day.
+    */
+  def ratesOn(
+      fromCurrencies: List[CurrencyCode],
+      toCurrency: CurrencyCode,
+      date: LocalDate
+  ): Either[PortfolioError, Map[CurrencyCode, BigDecimal]] =
+    fromCurrencies.distinct
+      .traverse(fromCurrency =>
+        fxTable
+          .rate(fromCurrency, toCurrency, date)
+          .map(fromCurrency -> _)
+          .toRight(PortfolioError.MissingFxRate(fromCurrency, toCurrency))
+      )
+      .map(_.toMap)
+
 }
 
 /**
   * Close prices by asset; a date uses the latest close on or before it.
   */
-final class PriceTable private (closes: Map[AssetId, TreeMap[LocalDate, BigDecimal]]) {
+final class PriceTable private (closes: Map[AssetId, DatedValues]) {
 
   def close(assetId: AssetId, date: LocalDate): Option[BigDecimal] =
-    closes.get(assetId).flatMap(_.rangeTo(date).lastOption.map(_._2))
+    closes.get(assetId).flatMap(_.on(date))
 
 }
 
@@ -39,7 +55,7 @@ object PriceTable {
       quotes
         .groupBy(_.assetId)
         .view
-        .mapValues(qs => TreeMap.from(qs.map(q => q.date -> q.close)))
+        .mapValues(qs => DatedValues(qs.map(q => q.date -> q.close)))
         .toMap
     )
 

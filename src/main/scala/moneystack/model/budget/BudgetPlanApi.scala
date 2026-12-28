@@ -2,9 +2,9 @@ package moneystack.model.budget
 
 import java.time.LocalDate
 
+import moneystack.model.{Frequency, Period}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
-import moneystack.model.Frequency
 
 /**
   * The request and response shapes of the planning routes (budgets, recurring transactions,

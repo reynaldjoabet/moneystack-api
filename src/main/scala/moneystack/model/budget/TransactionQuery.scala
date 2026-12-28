@@ -1,5 +1,6 @@
 package moneystack.model.budget
 
+import moneystack.model.Period
 import resourceserver.model.jose.Subject
 
 /**

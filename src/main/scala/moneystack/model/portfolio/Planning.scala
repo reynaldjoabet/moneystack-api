@@ -499,11 +499,13 @@ object Amortization {
       extra: BigDecimal,
       anchor: LocalDate,
       maxPayments: Int
-  ): List[LoanInstallment] =
+  ): Iterator[LoanInstallment] =
     rows(balance, annualRate, anchor, maxPayments)(interest => payment + extra - interest)
 
   /**
-    * `principalFor` says how much principal a month pays, given its interest.
+    * `principalFor` says how much principal a month pays, given its interest. Each month is only
+    * calculated when it is asked for: a balance needs those until its day, and a loan can have
+    * hundreds more.
     */
   private def rows(
       balance: BigDecimal,
@@ -512,38 +514,36 @@ object Amortization {
       maxPayments: Int
   )(
       principalFor: BigDecimal => BigDecimal
-  ): List[LoanInstallment] = {
+  ): Iterator[LoanInstallment] = {
     val r = annualRate / 12
-    @scala.annotation.tailrec
-    def loop(
-        month: Int,
-        balance: BigDecimal,
-        loanInstallments: Vector[LoanInstallment]
-    ): List[LoanInstallment] =
-      if (balance <= 0 || month > maxPayments) loanInstallments.toList
-      else {
-        val interest        = money(balance * r)
-        val principal       = principalFor(interest).min(balance).max(0)
-        val next            = money(balance - principal)
+
+    // The number of the month and what is owed before it, None after the last one
+    Iterator.unfold(Option(1 -> money(balance))) {
+      _.filter((month, owed) => owed.signum > 0 && month <= maxPayments).map { (month, owed) =>
+        val interest        = money(owed * r)
+        val principal       = principalFor(interest).min(owed).max(0)
         val loanInstallment = LoanInstallment(
           month,
           anchor.plusMonths(month.toLong),
           money(interest + principal),
           interest,
           money(principal),
-          next
+          money(owed - principal)
         )
-        if (principal == 0) (loanInstallments :+ loanInstallment).toList
-        else loop(month + 1, next, loanInstallments :+ loanInstallment)
+        // A loan that only pays interest never ends. `signum`, and not `principal == 0`: for an amount with cents, Scala
+        // answers that by catching an exception, which took longer than the rest of the month
+        val nextMonth =
+          Option.when(principal.signum != 0)((month + 1) -> loanInstallment.balance)
+        (loanInstallment, nextMonth)
       }
-    loop(1, money(balance), Vector.empty)
+    }
   }
 
   private def rowsFrom(
       loan: Liability,
       balance: BigDecimal,
       anchor: LocalDate
-  ): List[LoanInstallment] = {
+  ): Iterator[LoanInstallment] = {
     val max = loan.termMonths + 600
     loan.repayment match {
       case Repayment.Annuity =>
@@ -563,7 +563,7 @@ object Amortization {
   }
 
   def forLiability(loan: Liability): List[LoanInstallment] =
-    rowsFrom(loan, loan.principal, loan.startDate)
+    rowsFrom(loan, loan.principal, loan.startDate).toList
 
   /**
     * Balance on `date`, from the latest statement on or before it, else from origination. If
@@ -594,8 +594,7 @@ object Amortization {
       else
         rowsFrom(loan, balance, anchor)
           .takeWhile(!_.date.isAfter(date))
-          .lastOption
-          .fold(money(balance))(_.balance)
+          .foldLeft(money(balance))((_, loanInstallment) => loanInstallment.balance)
     }
 
   /**

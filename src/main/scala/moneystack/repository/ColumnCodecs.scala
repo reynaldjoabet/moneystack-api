@@ -86,4 +86,6 @@ object ColumnCodecs {
   given bps: DbCodec[Bps]                 = checked(DbCodec[Int], Bps.either, _.value)
   given quantity: DbCodec[Quantity]       = checked(DbCodec[BigDecimal], Quantity.positive, _.value)
 
+  given fxQuote: DbCodec[FxQuote] = DbCodec.derived
+
 }

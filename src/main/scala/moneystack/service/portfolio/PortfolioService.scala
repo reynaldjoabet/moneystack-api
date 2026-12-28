@@ -10,6 +10,7 @@ import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.model.text.Title
+import moneystack.model.Period
 import moneystack.repository.portfolio.{
   ActivityRepository,
   InvestmentAccountRepository,
@@ -301,9 +302,11 @@ final class PortfolioService(
 
   /**
     * The owner's accounts (optionally a subset), their data, and the pricing context in `base`.
-    * `valuedOn` is the one date a caller values positions on, if it only needs one: its latest
-    * prices are then enough. Only the assets and exchange rates that are used are loaded, however
-    * many there are.
+    * Only the assets, prices and exchange rates that are used are loaded, however many there are.
+    *
+    * @param valuedIn
+    *   the days a caller values positions on. None when it only needs the books: those have the
+    *   prices that were paid
     *
     * @param alsoIn
     *   currencies to convert to and from `base`, besides those of the data
@@ -312,7 +315,7 @@ final class PortfolioService(
       owner: Subject,
       subset: Option[List[InvestmentAccountId]],
       base: CurrencyCode,
-      valuedOn: Option[LocalDate] = None,
+      valuedIn: Option[Period],
       alsoIn: List[CurrencyCode] = Nil
   ): IO[PortfolioError, (ValuationScope, ActivityReplay.ReplayContext)] =
     for {
@@ -326,16 +329,20 @@ final class PortfolioService(
       ids                      = chosenInvestmentAccounts.map(_.id)
       (activities, snapshots) <-
         activityRepository.forAccounts(ids) <&> accountRepository.snapshots(ids)
-      held   = activities.flatMap(_.assetId).distinct
-      prices = valuedOn
-                 .filterNot(_ => activities.exists(ActivityReplay.needsQuoteHistory))
-                 .fold(market.quotes(held))(market.latestQuotes(held, _))
-      (assets, quotes) <- market.assetsById(owner, held) <&> prices
-      currencies        =
+      held              = activities.flatMap(_.assetId).distinct
+      valued            = valuedIn.toList.flatMap(period => List(period.from, period.to))
+      priced            = valued ++ activities.filter(ActivityReplay.needsQuote).map(_.date)
+      (assets, quotes) <-
+        market.assetsById(owner, held) <&>
+          Period.around(priced).fold(ZIO.succeed(Nil))(market.quotes(held, _))
+      currencies =
         chosenInvestmentAccounts.map(_.currency) ++ activities.map(_.currency) ++ assets.map(
           _.currency
         ) ++ alsoIn
-      fxQuotes <- market.fxRates(base, currencies)
+      converted = valued ++ activities.map(_.date) ++ snapshots.map(_.date)
+      fxTable  <- Period
+                   .around(converted)
+                   .fold(ZIO.succeed(FxTable.empty))(market.fxRates(base, currencies, _))
     } yield (
       ValuationScope(
         chosenInvestmentAccounts,
@@ -345,7 +352,7 @@ final class PortfolioService(
       ActivityReplay.ReplayContext(
         assets.map(a => a.id -> a).toMap,
         PriceTable(quotes),
-        FxTable(fxQuotes),
+        fxTable,
         base
       )
     )
@@ -444,7 +451,7 @@ final class PortfolioService(
       change: List[Activity] => List[Activity],
       createdAssets: List[Asset] = Nil
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD).flatMap {
+    loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD, None).flatMap {
       (_, replayContext) =>
         activityRepository.change(investmentAccountId) { currentActivities =>
           val changedActivities = change(currentActivities)
@@ -614,7 +621,7 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, Holdings] =
     for {
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base, Some(asOf))
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, Some(Period(asOf, asOf)))
       accountBooks                    <- books(valuationScope, replayContext, asOf)
       positions                       <- fromEither(Valuation.holdings(accountBooks, replayContext, asOf))
       day                             <- fromEither(Valuation.dailyValues(valuationScope, replayContext, asOf, asOf))
@@ -642,7 +649,7 @@ final class PortfolioService(
   ): IO[PortfolioError, List[DailyValue]] =
     for {
       _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, Some(Period(from, to)))
       series                          <-
         PortfolioChecks.fromEither(Valuation.dailyValues(valuationScope, replayContext, from, to))
     } yield series
@@ -657,7 +664,7 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, Map[LocalDate, BigDecimal]] =
     for {
-      (valuationScope, replayContext) <- loadScope(owner, None, base)
+      (valuationScope, replayContext) <- loadScope(owner, None, base, Period.around(dates))
       values                          <-
         PortfolioChecks.fromEither(Valuation.dailyValuesOn(valuationScope, replayContext, dates))
     } yield values.map(value => value.date -> value.total).toMap
@@ -682,7 +689,7 @@ final class PortfolioService(
   ): IO[PortfolioError, IncomeSummary] =
     for {
       _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, None)
       accountBooks                    <- books(valuationScope, replayContext, LocalDate.MAX)
     } yield Analytics.income(accountBooks.flatMap(_.income), from, to, to)
 
@@ -695,7 +702,7 @@ final class PortfolioService(
   ): IO[PortfolioError, RealizedReport] =
     for {
       _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, None)
       accountBooks                    <- books(valuationScope, replayContext, to)
     } yield {
       val disposals =
@@ -717,25 +724,26 @@ final class PortfolioService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, Map[InvestmentAccountId, BigDecimal]] =
-    loadScope(owner, None, base, Some(asOf)).flatMap { (valuationScope, replayContext) =>
-      ZIO
-        .foreach(valuationScope.accounts)(investmentAccount =>
-          fromEither(
-            Valuation
-              .dailyValues(
-                ValuationScope(
-                  List(investmentAccount),
-                  valuationScope.activities,
-                  valuationScope.snapshots
-                ),
-                replayContext,
-                asOf,
-                asOf
-              )
+    loadScope(owner, None, base, Some(Period(asOf, asOf))).flatMap {
+      (valuationScope, replayContext) =>
+        ZIO
+          .foreach(valuationScope.accounts)(investmentAccount =>
+            fromEither(
+              Valuation
+                .dailyValues(
+                  ValuationScope(
+                    List(investmentAccount),
+                    valuationScope.activities,
+                    valuationScope.snapshots
+                  ),
+                  replayContext,
+                  asOf,
+                  asOf
+                )
+            )
+              .map(series => investmentAccount.id -> series.lastOption.fold(BigDecimal(0))(_.total))
           )
-            .map(series => investmentAccount.id -> series.lastOption.fold(BigDecimal(0))(_.total))
-        )
-        .map(_.toMap)
+          .map(_.toMap)
     }
 
   // ---- allocation ----
@@ -852,7 +860,7 @@ final class PortfolioService(
     for {
       contributionLimits              <- portfolioPlanRepository.limits(owner)
       (valuationScope, replayContext) <-
-        loadScope(owner, None, base, alsoIn = contributionLimits.map(_.currency))
+        loadScope(owner, None, base, None, alsoIn = contributionLimits.map(_.currency))
       accountBooks    <- books(valuationScope, replayContext, LocalDate.MAX)
       limitProgresses <-
         ZIO.foreach(contributionLimits)(contributionLimit =>

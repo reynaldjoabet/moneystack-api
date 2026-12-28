@@ -3,7 +3,6 @@ package moneystack.repository.portfolio
 import java.time.{Instant, LocalDate}
 
 import moneystack.model.money.CurrencyCode
-import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.model.text.Title
 import moneystack.repository.ColumnCodecs
@@ -109,7 +108,6 @@ object PortfolioColumnCodecs {
   given asset: DbCodec[Asset]                     = DbCodec.derived
   given classification: DbCodec[Classification]   = DbCodec.derived
   given quote: DbCodec[Quote]                     = DbCodec.derived
-  given fxQuote: DbCodec[FxQuote]                 = DbCodec.derived
   given activity: DbCodec[Activity]               = DbCodec.derived
   given target: DbCodec[AllocationTarget]         = DbCodec.derived
   given funding: DbCodec[GoalFunding]             = DbCodec.derived

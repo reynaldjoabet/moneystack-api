@@ -4,9 +4,9 @@ import java.time.LocalDate
 
 import zio.*
 
+import moneystack.model.{Frequency, Period}
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
-import moneystack.model.Frequency
 import moneystack.repository.budget.{
   BudgetAccountRepository,
   BudgetPlanRepository,
@@ -124,8 +124,9 @@ final class BudgetPlanService(
       val byStart =
         marks.groupBy(_.budgetId).view.mapValues(_.map(m => m.periodStart -> m).toMap).toMap
       for {
-        budgetSnapshot <- loader.loadSnapshot(owner, ownBudgets.map(_.currency))
-        paid           <- span.fold(ZIO.succeed(Set.empty))(loader.paidOccurrences(budgetSnapshot, _))
+        budgetSnapshot <-
+          loader.loadSnapshot(owner, ownBudgets.map(_.currency), span.getOrElse(Period(asOf, asOf)))
+        paid <- span.fold(ZIO.succeed(Set.empty))(loader.paidOccurrences(budgetSnapshot, _))
         // Of each day, because a budget's pace looks at a part of its earlier periods
         byCurrency <- ZIO
                         .foreach(ownBudgets.map(_.currency).distinct)(c =>
@@ -259,19 +260,22 @@ final class BudgetPlanService(
           .take(count)
       )
       .sortBy(_.from)
-    loader.loadSnapshot(owner, List(budget.currency)).flatMap { budgetSnapshot =>
-      periods.headOption
-        .zip(periods.lastOption)
-        .fold(ZIO.succeed(Nil))((firstPeriod, lastPeriod) =>
-          loader.entries(
-            budgetSnapshot,
-            Period(firstPeriod.from, lastPeriod.to),
-            budget.currency,
-            EntryGroups(EntryDays.From(periods.map(_.from)))
+    val span =
+      periods.headOption.zip(periods.lastOption).map((first, last) => Period(first.from, last.to))
+    loader
+      .loadSnapshot(owner, List(budget.currency), span.getOrElse(Period(asOf, asOf)))
+      .flatMap(budgetSnapshot =>
+        span
+          .fold(ZIO.succeed(Nil))(
+            loader.entries(
+              budgetSnapshot,
+              _,
+              budget.currency,
+              EntryGroups(EntryDays.From(periods.map(_.from)))
+            )
           )
-        )
-        .map(budgetSnapshot -> _)
-    }
+          .map(budgetSnapshot -> _)
+      )
   }
 
   /**
@@ -305,7 +309,7 @@ final class BudgetPlanService(
           Periods.periodOf(currentBudget, asOf),
           BudgetError.Invalid(s"the budget isn't running on $asOf")
         )
-      budgetSnapshot <- loader.loadSnapshot(owner, List(currentBudget.currency))
+      budgetSnapshot <- loader.loadSnapshot(owner, List(currentBudget.currency), p)
       entries        <- loader.entriesByTransaction(budgetSnapshot, p, currentBudget.currency)
       countedEntries  =
         Reports.counted(currentBudget, entries.map(_._2), p, budgetSnapshot.categories).toSet
@@ -324,7 +328,7 @@ final class BudgetPlanService(
   ): IO[BudgetError, List[CategoryTotal]] =
     for {
       budgets        <- plans.budgets(owner)
-      budgetSnapshot <- loader.loadSnapshot(owner, List(currency))
+      budgetSnapshot <- loader.loadSnapshot(owner, List(currency), period)
       // Of each day, because a budget covers only the days it runs
       entries <- loader.entries(budgetSnapshot, period, currency, EntryGroups(EntryDays.Each))
     } yield Reports.unbudgeted(budgets, entries, period, budgetSnapshot.categories)
@@ -339,7 +343,7 @@ final class BudgetPlanService(
   ): IO[BudgetError, PeriodTransactions] =
     for {
       budgets        <- plans.budgets(owner)
-      budgetSnapshot <- loader.loadSnapshot(owner, List(currency))
+      budgetSnapshot <- loader.loadSnapshot(owner, List(currency), period)
       entries        <- loader.entriesByTransaction(budgetSnapshot, period, currency)
       countedEntries  =
         Reports
@@ -369,7 +373,7 @@ final class BudgetPlanService(
       ownBudgetAccounts     <- budgetAccounts.owned(owner).map(_.filterNot(_.archived))
       recurringTransactions <- plans.recurringTransactions(owner)
       budgetSnapshot        <-
-        loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct)
+        loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct, period)
       only   = Some(ownBudgetAccounts.map(_.id))
       moves <- loader.balanceChangesByDay(
                  ownBudgetAccounts,
@@ -804,7 +808,11 @@ final class BudgetPlanService(
     val nextOfEachLoan =
       loanPayments.map(_.groupBy(_.liabilityId).values.map(_.minBy(_.due)).toList)
     val loanCurrencies = nextOfEachLoan.toList.flatten.map(_.currency).distinct
-    (plans.recurringTransactions(owner) <&> loader.loadSnapshot(owner, currency :: loanCurrencies))
+    (plans.recurringTransactions(owner) <&> loader.loadSnapshot(
+      owner,
+      currency :: loanCurrencies,
+      Period(asOf, asOf)
+    ))
       .flatMap { (recurringTransactions, budgetSnapshot) =>
         val subs =
           recurringTransactions.filter(s =>
@@ -872,12 +880,11 @@ final class BudgetPlanService(
   def objectives(owner: Subject): IO[BudgetError, List[ObjectiveProgress]] =
     for {
       savedObjectives     <- plans.objectives(owner)
-      budgetSnapshot      <- loader.loadSnapshot(owner, savedObjectives.map(_.currency))
-      linked              <- loader.objectiveSums(budgetSnapshot)
+      (linked, fxTable)   <- loader.objectiveSums(owner, savedObjectives.map(_.currency))
       objectiveProgresses <- ZIO.fromEither(savedObjectives.traverse { objective =>
                                val sums = linked.getOrElse(objective.id, Nil)
                                sums
-                                 .traverse(_.convertedTo(objective.currency, budgetSnapshot.fx))
+                                 .traverse(_.convertedTo(objective.currency, fxTable))
                                  .map(Reports.objective(objective, _, sums.map(_.count).sum.toInt))
                              })
     } yield objectiveProgresses

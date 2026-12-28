@@ -4,6 +4,7 @@ import java.time.{LocalDate, YearMonth}
 
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.KeyedEnum
+import moneystack.model.Period
 
 /**
   * What the lines or the columns of a pivot table are.

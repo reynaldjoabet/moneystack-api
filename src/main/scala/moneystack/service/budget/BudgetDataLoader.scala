@@ -6,6 +6,7 @@ import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.Period
 import moneystack.repository.budget.{
   BudgetAccountRepository,
   CatalogRepository,
@@ -33,14 +34,19 @@ final class BudgetDataLoader(
     budgetAccounts.owned(user).zipWith(budgetAccounts.sharedWith(user))(_ ++ _)
 
   /**
-    * What the user sees, with the rates between their accounts and `currencies`.
+    * What the user sees, with the rates between their accounts and `currencies` on the days of
+    * `period`.
     */
-  def loadSnapshot(user: Subject, currencies: List[CurrencyCode]): UIO[BudgetSnapshot] =
+  def loadSnapshot(
+      user: Subject,
+      currencies: List[CurrencyCode],
+      period: Period
+  ): UIO[BudgetSnapshot] =
     budgetAccountsOf(user).flatMap(budgetAccounts =>
       catalog
         .categoriesOf(budgetAccounts.map(_.ownerId).appended(user).distinct)
-        .zipWithPar(catalog.rates(currencies ++ budgetAccounts.map(_.currency)))(
-          (categories, fxQuotes) => BudgetSnapshot(budgetAccounts, categories, FxTable(fxQuotes))
+        .zipWithPar(catalog.rates(currencies ++ budgetAccounts.map(_.currency), period))(
+          (categories, fxTable) => BudgetSnapshot(budgetAccounts, categories, fxTable)
         )
     )
 
@@ -194,10 +200,22 @@ final class BudgetDataLoader(
         )
       )
 
-  def objectiveSums(budgetSnapshot: BudgetSnapshot): UIO[Map[ObjectiveId, List[ObjectiveSum]]] =
-    reports
-      .objectiveSums(chosenBudgetAccountIds(budgetSnapshot, None))
-      .map(_.groupBy(_.objectiveId))
+  /**
+    * What was moved for each objective, and the rates to convert it to `currencies`.
+    */
+  def objectiveSums(
+      user: Subject,
+      currencies: List[CurrencyCode]
+  ): UIO[(Map[ObjectiveId, List[ObjectiveSum]], FxTable)] =
+    for {
+      visible       <- budgetAccountsOf(user)
+      objectiveSums <- reports.objectiveSums(visible.map(_.id))
+      // Any day at all, so only the sums say for which days
+      period  <- ZIO.succeed(Period.around(objectiveSums.flatMap(_.rateDay)))
+      fxTable <- period.fold(ZIO.succeed(FxTable.empty))(
+                   catalog.rates(currencies ++ objectiveSums.map(_.currency), _)
+                 )
+    } yield (objectiveSums.groupBy(_.objectiveId), fxTable)
 
   def paidOccurrences(
       budgetSnapshot: BudgetSnapshot,

@@ -111,9 +111,10 @@ object Performance {
       case Nil                                => Nil
       case firstDailyValue :: restDailyValues =>
         val opening =
-          if (firstDailyValue.total != 0) List(firstDailyValue.date -> -firstDailyValue.total)
+          if (firstDailyValue.total.signum != 0)
+            List(firstDailyValue.date -> -firstDailyValue.total)
           else Nil
-        opening ++ restDailyValues.filter(_.flow != 0).map(d => d.date -> -d.flow) ++ List(
+        opening ++ restDailyValues.filter(_.flow.signum != 0).map(d => d.date -> -d.flow) ++ List(
           series.last.date -> series.last.total
         )
     }
@@ -122,7 +123,7 @@ object Performance {
     * Annual internal rate of return: Newton's method, falling back to bisection.
     */
   def xirr(flows: List[(LocalDate, BigDecimal)]): Option[BigDecimal] = {
-    val nonZero = flows.filter(_._2 != 0)
+    val nonZero = flows.filter(_._2.signum != 0)
     if (nonZero.isEmpty || nonZero.forall(_._2 > 0) || nonZero.forall(_._2 < 0)) None
     else {
       val t0 = nonZero.map(_._1).min
@@ -178,7 +179,7 @@ object Performance {
     index
       .foldLeft((BigDecimal(0), BigDecimal(0))) { case ((peak, worst), v) =>
         val newPeak = peak.max(v)
-        (newPeak, if (newPeak == 0) worst else worst.min(v / newPeak - 1))
+        (newPeak, if (newPeak.signum == 0) worst else worst.min(v / newPeak - 1))
       }
       ._2
 

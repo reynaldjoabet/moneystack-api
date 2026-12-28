@@ -222,10 +222,9 @@ object ActivityReplay {
     activities.sortBy(a => (a.date, a.createdAt, a.id.value))
 
   /**
-    * Asset transfers are marked at the price on their own date, so replaying them needs quote
-    * history.
+    * Asset transfers are marked at the price on their own date.
     */
-  def needsQuoteHistory(activity: Activity): Boolean =
+  def needsQuote(activity: Activity): Boolean =
     (activity.kind == ActivityType.TransferIn || activity.kind == ActivityType.TransferOut) && activity.assetId.isDefined
 
   def replay(
@@ -490,7 +489,7 @@ object ActivityReplay {
   ): Vector[Disposal] = {
     val total                                         = lots.map(_.quantity).sum
     def split(amount: BigDecimal): Vector[BigDecimal] =
-      if (lots.isEmpty || total == 0) lots.map(_ => BigDecimal(0))
+      if (lots.isEmpty || total.signum == 0) lots.map(_ => BigDecimal(0))
       else {
         val init = lots.init.map(l => amount * l.quantity / total)
         init :+ (amount - init.sum)

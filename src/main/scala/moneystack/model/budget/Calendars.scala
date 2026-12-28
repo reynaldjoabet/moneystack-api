@@ -5,6 +5,7 @@ import java.time.LocalDate
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.portfolio.{LiabilityId, UpcomingLoanPayment}
 import moneystack.model.text.Title
+import moneystack.model.Period
 import cats.syntax.all.*
 
 /**

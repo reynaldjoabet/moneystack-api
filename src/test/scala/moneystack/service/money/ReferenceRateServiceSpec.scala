@@ -10,7 +10,8 @@ import zio.test.*
 
 import moneystack.config.ApplicationConfig.MigrationConfig
 import moneystack.europeancentralbank.EuropeanCentralBankClient
-import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
+import moneystack.model.money.{CurrencyCode, FxQuote}
+import moneystack.model.Period
 import moneystack.repository.budget.BudgetColumnCodecs.fxQuote
 import moneystack.repository.budget.CatalogRepository
 import moneystack.repository.money.ReferenceRateRepository
@@ -135,14 +136,11 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
         referenceRateService <- service(Answer(200, file(date, "1.25")))
         _                    <- referenceRateService.update(None)
         api                  <- ZIO.serviceWith[Databases](_.api)
-        ofBudget             <- CatalogRepository(api).rates(List(gbp, usd))
-        ofPortfolio          <- MarketRepository(api).fxRates(usd, List(gbp))
+        ofBudget             <- CatalogRepository(api).rates(List(gbp, usd), Period(date, date))
+        ofPortfolio          <- MarketRepository(api).fxRates(usd, List(gbp), Period(date, date))
       } yield assertTrue(
-        FxTable(ofBudget).rate(gbp, usd, date).contains(BigDecimal("2.5")),
-        FxTable(ofPortfolio).rate(gbp, usd, date).contains(BigDecimal("2.5")),
-        // No rate twice
-        ofBudget.size == 3,
-        ofPortfolio.size == 3
+        ofBudget.rate(gbp, usd, date).contains(BigDecimal("2.5")),
+        ofPortfolio.rate(gbp, usd, date).contains(BigDecimal("2.5"))
       )
     },
     test("tries again when the bank has a problem, and changes nothing when the file is wrong") {

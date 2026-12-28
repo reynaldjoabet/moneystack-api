@@ -10,6 +10,7 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.portfolio.PortfolioApi.ClosePrice
 import moneystack.model.text.Title
+import moneystack.model.Period
 import moneystack.prices.PriceClient
 import moneystack.prices.PriceClient.Failure
 import moneystack.repository.portfolio.{MarketRepository, PriceSourceRepository}
@@ -25,6 +26,7 @@ import resourceserver.model.jose.Subject
 object PriceUpdateServiceSpec extends ZIOSpecDefault {
 
   private val today: LocalDate = LocalDate.of(2026, 6, 15)
+  private val lastYears        = Period(today.minusYears(5), today)
   private val apple            = ProviderSymbol("AAPL")
 
   /**
@@ -110,7 +112,7 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
         asked        <- client.requests
         again        <- found.updateFrom(client)
         askedAgain   <- client.requests.map(_.drop(2))
-        quotes       <- found.market.quotes(List(shared.id, own.id, euros.id))
+        quotes       <- found.market.quotes(List(shared.id, own.id, euros.id), lastYears)
         sharedSource <- found.priceSources.find(shared.id)
         euroSource   <- found.priceSources.find(euros.id)
       } yield assertTrue(
@@ -142,7 +144,7 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
         _      <- price.set(BigDecimal(20))
         second <- found.updateFrom(client)
         asked  <- client.requests
-        quotes <- found.market.quotes(List(shared.id))
+        quotes <- found.market.quotes(List(shared.id), lastYears)
       } yield assertTrue(
         second == 1,
         asked.map(_.from.toString) == List("2025-06-15", "2026-06-05"),
@@ -182,7 +184,7 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
         badSource  <- found.priceSources.find(bad.id)
         down       <- testClient(_ => ZIO.fail(Failure.Refused(403)))
         failure    <- found.updateFrom(down).flip
-        kept       <- found.market.quotes(List(good.id))
+        kept       <- found.market.quotes(List(good.id), lastYears)
         goodSource <- found.priceSources.find(good.id)
       } yield assertTrue(
         changed == 1,

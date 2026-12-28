@@ -12,6 +12,7 @@ import moneystack.model.budget.*
 import moneystack.model.budget.MoneyApi.Filter
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Period
 import moneystack.repository.budget.*
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.database.PoolSize

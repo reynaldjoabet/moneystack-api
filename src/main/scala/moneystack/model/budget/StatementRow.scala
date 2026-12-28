@@ -3,6 +3,7 @@ package moneystack.model.budget
 import java.nio.charset.StandardCharsets.UTF_8
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.util.HexFormat
 
 import moneystack.model.{InputLimits, KeyedEnum}
 import moneystack.model.text.{FreeText, Title}
@@ -52,11 +53,9 @@ final case class StatementRow(
       case None     =>
         List(account, date.toString, kind.key, amountMinor.toString, title.trim.toLowerCase)
     }
-    MessageDigest
-      .getInstance("SHA-256")
-      .digest(raw.mkString("|").getBytes(UTF_8))
-      .map("%02x".format(_))
-      .mkString
+    HexFormat
+      .of()
+      .formatHex(MessageDigest.getInstance("SHA-256").digest(raw.mkString("|").getBytes(UTF_8)))
   }
 
 }

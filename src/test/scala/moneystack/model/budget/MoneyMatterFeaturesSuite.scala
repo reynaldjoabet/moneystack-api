@@ -4,9 +4,9 @@ import java.util.UUID
 
 import zio.json.*
 
+import moneystack.model.{Frequency, Period}
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.text.Title
-import moneystack.model.Frequency
 import Fixtures.*
 
 /**

@@ -7,6 +7,7 @@ import zio.*
 
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
+import moneystack.model.Period
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import BudgetChecks.check
@@ -34,7 +35,7 @@ final class InsightService(loader: BudgetDataLoader) {
       tags: Boolean = false
   ): IO[BudgetError, (BudgetSnapshot, List[Entry])] =
     loader
-      .loadSnapshot(user, List(currency))
+      .loadSnapshot(user, List(currency), period)
       .flatMap(budgetSnapshot =>
         loader
           .entries(
@@ -88,7 +89,7 @@ final class InsightService(loader: BudgetDataLoader) {
              lineDimension != columnDimension,
              BudgetError.Invalid("the lines and the columns must be different")
            )
-      budgetSnapshot <- loader.loadSnapshot(user, List(currency))
+      budgetSnapshot <- loader.loadSnapshot(user, List(currency), period)
       amounts         = (line: Option[PivotDimension], column: Option[PivotDimension]) =>
                   loader.pivotAmounts(
                     budgetSnapshot,
@@ -162,7 +163,7 @@ final class InsightService(loader: BudgetDataLoader) {
     )
 
   def balances(user: Subject, asOf: LocalDate, currency: CurrencyCode): IO[BudgetError, Balances] =
-    loader.loadSnapshot(user, List(currency)).flatMap { budgetSnapshot =>
+    loader.loadSnapshot(user, List(currency), Period(asOf, asOf)).flatMap { budgetSnapshot =>
       loader.balanceChanges(budgetSnapshot.budgetAccounts, asOf).flatMap { moved =>
         ZIO
           .fromEither(
@@ -181,7 +182,7 @@ final class InsightService(loader: BudgetDataLoader) {
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[(LocalDate, Long)]] =
-    loader.loadSnapshot(user, List(currency)).flatMap { budgetSnapshot =>
+    loader.loadSnapshot(user, List(currency), period).flatMap { budgetSnapshot =>
       val dates =
         (Iterator
           .iterate(YearMonth.from(period.from))(_.plusMonths(1))

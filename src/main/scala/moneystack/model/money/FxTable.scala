@@ -2,10 +2,9 @@ package moneystack.model.money
 
 import java.time.LocalDate
 
-import scala.collection.immutable.TreeMap
-
 import zio.json.{DeriveJsonCodec, JsonCodec}
 
+import moneystack.model.Period
 import io.github.iltotore.iron.zioJson.given
 
 /**
@@ -26,10 +25,14 @@ object FxQuote {
   * Exchange rates by pair and date. A pair converts directly, through its inverse, or, when neither
   * is there, through the euro: the European Central Bank only publishes rates of the euro. A date
   * uses the latest rate on or before it, and the earliest rate after it when history starts later.
+  *
+  * @param loadedFor
+  *   the only days it can be asked about, when it doesn't have all rates
   */
 final class FxTable private (
-    rates: Map[(CurrencyCode, CurrencyCode), TreeMap[LocalDate, BigDecimal]],
-    unit: Boolean
+    rates: Map[(CurrencyCode, CurrencyCode), DatedValues],
+    unit: Boolean,
+    loadedFor: Option[Period]
 ) {
 
   def rate(
@@ -38,6 +41,9 @@ final class FxTable private (
       date: LocalDate
   ): Option[BigDecimal] =
     if (fromCurrency == toCurrency || unit) Some(BigDecimal(1))
+    // A mistake of ours. The rate of another day would be a wrong amount that nobody notices
+    else if (loadedFor.exists(!_.contains(date)))
+      throw IllegalStateException(s"No exchange rates were loaded for $date")
     else
       ofPair(fromCurrency, toCurrency, date).orElse(
         for {
@@ -54,11 +60,13 @@ final class FxTable private (
       toCurrency: CurrencyCode,
       date: LocalDate
   ): Option[BigDecimal] =
-    FxTable
-      .at(rates.get((fromCurrency, toCurrency)), date)
+    rates
+      .get((fromCurrency, toCurrency))
+      .flatMap(_.onOrFirst(date))
       .orElse(
-        FxTable
-          .at(rates.get((toCurrency, fromCurrency)), date)
+        rates
+          .get((toCurrency, fromCurrency))
+          .flatMap(_.onOrFirst(date))
           .filter(_.signum != 0)
           .map(BigDecimal(1) / _)
       )
@@ -75,7 +83,7 @@ final class FxTable private (
     def changesOf(oneCurrency: CurrencyCode, otherCurrency: CurrencyCode) =
       List((oneCurrency, otherCurrency), (otherCurrency, oneCurrency))
         .flatMap(rates.get)
-        .flatMap(_.keysIterator)
+        .flatMap(_.days)
     val ofPair  = changesOf(fromCurrency, toCurrency)
     val changes =
       if (ofPair.nonEmpty) ofPair
@@ -96,27 +104,32 @@ final class FxTable private (
 
 object FxTable {
 
-  val empty: FxTable = new FxTable(Map.empty, unit = false)
+  val empty: FxTable = new FxTable(Map.empty, unit = false, None)
 
   /**
     * Every rate is 1: for checks that only care about quantities, such as validating an edit.
     */
-  val unity: FxTable = new FxTable(Map.empty, unit = true)
+  val unity: FxTable = new FxTable(Map.empty, unit = true, None)
 
-  def apply(fxQuotes: List[FxQuote]): FxTable =
+  /**
+    * With all rates there are.
+    */
+  def apply(fxQuotes: List[FxQuote]): FxTable = apply(fxQuotes, None)
+
+  /**
+    * With the rates that the days of `period` need.
+    */
+  def apply(fxQuotes: List[FxQuote], period: Period): FxTable = apply(fxQuotes, Some(period))
+
+  private def apply(fxQuotes: List[FxQuote], loadedFor: Option[Period]): FxTable =
     new FxTable(
       fxQuotes
         .groupBy(fxQuote => (fxQuote.from, fxQuote.to))
         .view
-        .mapValues(found => TreeMap.from(found.map(fxQuote => fxQuote.date -> fxQuote.rate)))
+        .mapValues(found => DatedValues(found.map(fxQuote => fxQuote.date -> fxQuote.rate)))
         .toMap,
-      unit = false
+      unit = false,
+      loadedFor
     )
-
-  private def at(
-      series: Option[TreeMap[LocalDate, BigDecimal]],
-      date: LocalDate
-  ): Option[BigDecimal] =
-    series.flatMap(rates => rates.rangeTo(date).lastOption.orElse(rates.headOption).map(_._2))
 
 }

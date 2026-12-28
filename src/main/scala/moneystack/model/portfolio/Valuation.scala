@@ -189,23 +189,16 @@ object Valuation {
       books: List[Book],
       replayContext: ActivityReplay.ReplayContext,
       day: LocalDate
-  ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
-    books
-      .flatMap(_.openPositions)
-      .foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
-        Right((BigDecimal(0), BigDecimal(0)))
-      ) { (acc, position) =>
-        for {
-          sum <- acc
-          mv  <-
-            replayContext.fx.convert(
-              position.quantity * priceOf(position, replayContext, day)._1,
-              position.currency,
-              replayContext.base,
-              day
-            )
-        } yield (sum._1 + mv, sum._2 + position.costBase)
-      }
+  ): Either[PortfolioError, (BigDecimal, BigDecimal)] = {
+    val positions = books.flatMap(_.openPositions)
+    // One look at the rates for each currency, and not for each position
+    replayContext.fx.ratesOn(positions.map(_.currency), replayContext.base, day).map { rates =>
+      val values = positions.map(position =>
+        position.quantity * priceOf(position, replayContext, day)._1 * rates(position.currency)
+      )
+      (values.sum, positions.map(_.costBase).sum)
+    }
+  }
 
   private def cashValue(
       books: List[Book],
@@ -293,7 +286,7 @@ object Valuation {
             round2(mvBase),
             round2(merged.costBase),
             round2(mvBase - merged.costBase),
-            Option.when(merged.costBase != 0)(
+            Option.when(merged.costBase.signum != 0)(
               ((mvBase - merged.costBase) / merged.costBase * 100).setScale(
                 4,
                 BigDecimal.RoundingMode.HALF_EVEN
@@ -308,7 +301,7 @@ object Valuation {
         holdings
           .map(h =>
             h.copy(weightPct =
-              if (total == 0) BigDecimal(0)
+              if (total.signum == 0) BigDecimal(0)
               else (h.marketValueBase / total * 100).setScale(4, BigDecimal.RoundingMode.HALF_EVEN)
             )
           )

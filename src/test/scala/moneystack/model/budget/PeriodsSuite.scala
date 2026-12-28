@@ -1,6 +1,6 @@
 package moneystack.model.budget
 
-import moneystack.model.Frequency
+import moneystack.model.{Frequency, Period}
 import Fixtures.*
 
 class PeriodsSuite extends munit.FunSuite {

@@ -4,10 +4,10 @@ import java.time.LocalDate
 
 import zio.json.*
 
+import moneystack.model.{Frequency, Period}
 import moneystack.model.budget.*
 import moneystack.model.text.Title
 import moneystack.model.EnumCodec
-import moneystack.model.Frequency
 import resourceserver.model.jose.Subject
 import io.github.iltotore.iron.zioJson.given
 export RuleJson.given
