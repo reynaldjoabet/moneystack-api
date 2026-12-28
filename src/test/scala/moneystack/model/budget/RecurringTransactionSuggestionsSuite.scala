@@ -8,7 +8,7 @@ import moneystack.model.text.Title
 import moneystack.model.Frequency
 
 /**
-  * How often a candidate comes back.
+  * How often a group of repeated transactions comes back.
   */
 class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
 
@@ -23,7 +23,7 @@ class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
     RecurringTransactionSuggestions
       .from(
         List(
-          RecurringTransactionCandidate(
+          RepeatedTransactionGroup(
             checking.id,
             TransactionKind.Expense,
             None,
