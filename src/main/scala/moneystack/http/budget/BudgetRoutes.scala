@@ -401,8 +401,8 @@ final class BudgetRoutes(
             ZIO
               .fail(badRequest("asOf is more than a year ahead"))
               .when(asOf.isAfter(today.plusYears(1)))
-          recorded <- plans.processDue(user, asOf)
-        } yield JsonBody.ok(Map("recorded" -> recorded))
+          paymentCount <- plans.processDue(user, asOf)
+        } yield JsonBody.ok(Map("recorded" -> paymentCount))
       )
     ),
     Method.POST / "budget" / "schedules" / uuid("id") / "active" -> handler(

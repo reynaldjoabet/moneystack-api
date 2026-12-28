@@ -632,17 +632,18 @@ final class PlanService(
                 .map((_, payment) => schedule.id -> payment)
             )
           )
-        recorded <- if (steps.isEmpty) ZIO.succeed(0)
-                    else
-                      database.transact {
-                        val movedScheduleIds = PlanRepository.advanceAll(steps)
-                        TransactionRepository.insertPayments(
-                          payments.flatten.collect {
-                            case (scheduleId, payment) if movedScheduleIds(scheduleId) => payment
+        paymentCount <- if (steps.isEmpty) ZIO.succeed(0)
+                        else
+                          database.transact {
+                            val movedScheduleIds = PlanRepository.advanceAll(steps)
+                            TransactionRepository.insertPayments(
+                              payments.flatten.collect {
+                                case (scheduleId, payment) if movedScheduleIds(scheduleId) =>
+                                  payment
+                              }
+                            )
                           }
-                        )
-                      }
-      } yield recorded
+      } yield paymentCount
     }
 
   def subscriptionCost(
