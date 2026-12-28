@@ -7,12 +7,12 @@ import zio.*
 import zio.test.*
 
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{CurrencyCode, PriceMinor}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.service.accounting.LedgerService
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.testkit.TestServices
+import resourceserver.model.jose.Subject
 
 /**
   * The ledger over Postgres: balanced postings, reversals once, rates, locks and statements.

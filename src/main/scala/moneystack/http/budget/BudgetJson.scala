@@ -5,9 +5,9 @@ import java.time.LocalDate
 import zio.json.*
 
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.text.Title
 import moneystack.model.EnumCodec
+import resourceserver.model.jose.Subject
 import io.github.iltotore.iron.zioJson.given
 
 object BudgetJson {

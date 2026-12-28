@@ -1,69 +1,25 @@
 import sbt._
-import sbt.Keys._
 
 object Dependencies {
 
   private object Version {
 
-    val accp           = "2.6.0"
-    val cats           = "2.13.0"
-    val hikari         = "7.1.0"
-    val iron           = "3.4.1"
-    val magnum         = "2.0.0"
-    val munit          = "1.3.7"
-    val nimbus         = "10.11.1"
-    val postgresql     = "42.7.15"
-    val testcontainers = "2.0.5"
-    val zio            = "2.1.28"
-    val zioCache       = "0.4.1"
-    val zioHttp        = "3.12.1"
-    val zioJson        = "1.1.3"
-    val zioLogging     = "2.5.5"
-    val zioMetrics     = "2.6.1"
+    // The same as in zio-http-resource-server
+    val accp   = "2.6.0"
+    val magnum = "2.0.0"
+
+    val cats = "2.13.0"
 
   }
-
-  // Types that check their value
-  lazy val iron = "io.github.iltotore" %% "iron" % Version.iron
-
-  // The JSON of the documents. iron-zio-json checks refined types when they are read. zio-json is a newer version than
-  // the one iron-zio-json asks for.
-  lazy val zioJson     = "dev.zio"            %% "zio-json"      % Version.zioJson
-  lazy val ironZioJson = "io.github.iltotore" %% "iron-zio-json" % Version.iron
 
   // For the ledger and the budget: steps over a list that stop at the first error (`traverse`, `foldLeftM`)
   lazy val catsCore = "org.typelevel" %% "cats-core" % Version.cats
 
-  lazy val zio = "dev.zio" %% "zio" % Version.zio
-
-  // The server, and the client for the calls to the authorization server
-  lazy val zioHttp = "dev.zio" %% "zio-http" % Version.zioHttp
-
-  // Keeps the answers about tokens for a few seconds
-  lazy val zioCache = "dev.zio" %% "zio-cache" % Version.zioCache
-
-  // Logs as JSON, those of Netty and Hikari (SLF4J) included
-  lazy val zioLogging            = "dev.zio" %% "zio-logging"               % Version.zioLogging
-  lazy val zioLoggingSlf4jBridge = "dev.zio" %% "zio-logging-slf4j2-bridge" % Version.zioLogging
-
-  // The metrics of ZIO in the text format of Prometheus
-  lazy val zioMetricsPrometheus =
-    "dev.zio" %% "zio-metrics-connectors-prometheus" % Version.zioMetrics
-
-  // The used proofs, shared by all servers
-  lazy val postgresql = "org.postgresql" % "postgresql" % Version.postgresql
-  lazy val hikari     = "com.zaxxer"     % "HikariCP"   % Version.hikari
-
-  // Runs the SQL, as ZIO effects
-  lazy val magnumZio = "com.augustnagro" %% "magnumzio" % Version.magnum
   // Arrays of PostgreSQL, for `= ANY(?)`
   lazy val magnumPg = "com.augustnagro" %% "magnumpg" % Version.magnum
 
-  // Reads signed JWTs and keys, and checks PS256 and ES256 signatures. Security relevant: keep it up to date
-  lazy val nimbusJoseJwt = "com.nimbusds" % "nimbus-jose-jwt" % Version.nimbus
-
   // Checks ES256 and PS256 signatures in native code. Security relevant: keep it up to date. A jar holds the library
-  // of one platform. This is the one of this computer, for `run` and the tests
+  // of one platform, so the resource server cannot bring it. This is the one of this computer, for `run` and the tests
   lazy val nativeCrypto = nativeCryptoFor(
     (sys.props("os.name"), sys.props("os.arch")) match {
       case (os, "aarch64") if os.startsWith("Mac") => "osx-aarch_64"
@@ -82,24 +38,5 @@ object Dependencies {
     ("software.amazon.cryptools" % "AmazonCorrettoCryptoProvider" % Version.accp).classifier(
       platform
     )
-
-  // For what runs in ZIO; the types in `model` are tested with munit
-  lazy val zioTest    = "dev.zio" %% "zio-test"     % Version.zio
-  lazy val zioTestSbt = "dev.zio" %% "zio-test-sbt" % Version.zio
-
-  // PostgreSQL in Docker
-  lazy val testcontainersPostgresql =
-    "org.testcontainers" % "testcontainers-postgresql" % Version.testcontainers
-
-  lazy val munit = "org.scalameta" %% "munit" % Version.munit
-
-  // For every module with tests
-  lazy val testSettings = Seq(
-    libraryDependencies ++= Seq(munit % Test, zioTest % Test, zioTestSbt % Test),
-    // A JVM of their own, so that Testcontainers removes its container when the tests end
-    Test / fork := true,
-    // The native crypto library. Without this, Java warns about it, and a later version will refuse it
-    Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
-  )
 
 }

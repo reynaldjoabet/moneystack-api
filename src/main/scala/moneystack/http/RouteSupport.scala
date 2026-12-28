@@ -6,10 +6,10 @@ import zio.*
 import zio.http.{Request, Response, Status}
 import zio.json.{JsonDecoder, JsonEncoder}
 
-import moneystack.http.error.ApiError
-import moneystack.model.jose.Subject
-import moneystack.model.token.AccessTokenClaims
 import moneystack.model.InputLimits
+import resourceserver.http.error.ApiError
+import resourceserver.model.jose.Subject
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * How the routes of a feature answer: they do something for the user of the token, and answer the

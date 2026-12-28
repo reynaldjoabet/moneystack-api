@@ -5,7 +5,6 @@ import java.util.UUID
 
 import zio.{Scope as _, *}
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
 import moneystack.model.text.Title
@@ -15,6 +14,7 @@ import moneystack.repository.portfolio.{
   MarketRepository,
   PlanRepository
 }
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
 import Checks.*
 

@@ -6,9 +6,9 @@ import scala.reflect.ClassTag
 
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
-import moneystack.model.jose.Subject
 import moneystack.model.money.*
 import moneystack.model.text.*
+import resourceserver.model.jose.Subject
 
 /**
   * How the types that several features share are kept in PostgreSQL. A value with a rule is checked

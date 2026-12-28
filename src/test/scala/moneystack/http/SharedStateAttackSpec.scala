@@ -6,8 +6,9 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
-import moneystack.testkit.TestHttpClient.Reply
+import moneystack.testkit.TestApiServer
+import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
+import resourceserver.testkit.TestHttpClient.Reply
 
 /**
   * What a user with a valid token can do to others, to the server or to the rules of the features
@@ -53,7 +54,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
         "/budget/wallets"
       )
       for {
-        users      <- TestResourceServer.start().map(Users(_))
+        users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
         _          <- anna("POST", "/budget/wallets", wallet("Mine"))
         // There is no rate for this currency, so a report with this wallet in it fails
@@ -98,7 +99,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     },
     test("an invitation can be declined, and taken back by the owner") {
       for {
-        users      <- TestResourceServer.start().map(Users(_))
+        users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
         offered    <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         offer       = eve("POST", s"/budget/wallets/$offered/shares", """{"userId":"anna"}""")
@@ -115,7 +116,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     },
     test("someone who may read a wallet cannot change it, or pass it on") {
       for {
-        users      <- TestResourceServer.start().map(Users(_))
+        users      <- TestApiServer.start().map(Users(_))
         (anna, ben) = (users.as("anna"), users.as("ben"))
         shared     <- anna("POST", "/budget/wallets", wallet("Joint")).map(id)
         spent      <-
@@ -151,7 +152,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     },
     test("the export of a shared wallet holds no formula for a spreadsheet") {
       for {
-        users      <- TestResourceServer.start().map(Users(_))
+        users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
         shared     <- eve("POST", "/budget/wallets", wallet("@SUM(A1)")).map(id)
         _          <-
@@ -178,7 +179,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       def trade(account: String, kind: String, day: String) =
         s"""{"accountId":"$account","symbol":"ABC","kind":"$kind","date":"$day","quantity":10,"unitPrice":10,"currency":"USD"}"""
       for {
-        anna <- TestResourceServer.start().map(Users(_).as("anna"))
+        anna <- TestApiServer.start().map(Users(_).as("anna"))
         _    <- anna(
                "POST",
                "/portfolio/assets",
@@ -202,7 +203,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     },
     test("a loan is paid off once") {
       for {
-        anna <- TestResourceServer.start().map(Users(_).as("anna"))
+        anna <- TestApiServer.start().map(Users(_).as("anna"))
         owed <-
           anna(
             "POST",
@@ -226,7 +227,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
   private val expensive = suite("input that is expensive to work on")(
     test("documents that are nested at any depth are refused, and the server goes on") {
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         call    = server.call("POST", "/budget/wallets", Scopes, _)
         // Closely spaced: the depth that breaks something depends on the size of the stack
         depths   = List(33, 100) ++ (250 to 6000 by 250) ++ List(16000, 32000)
@@ -255,7 +256,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     test("automatic payments are not recorded for years to come, nor without a limit") {
       for {
         database <- TestDatabase.scoped()
-        anna     <- TestResourceServer.start(database = Some(database)).map(Users(_).as("anna"))
+        anna     <- TestApiServer.start(database = Some(database)).map(Users(_).as("anna"))
         main     <- anna("POST", "/budget/wallets", wallet("Main")).map(id)
         _        <-
           anna(
@@ -277,7 +278,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
 
   private val headers = test("every answer tells browsers to treat it as data") {
     for {
-      server  <- TestResourceServer.start()
+      server  <- TestApiServer.start()
       refused <- TestHttpClient.send(server.port, "/budget/wallets")
       none    <- TestHttpClient.send(server.port, "/nothing")
       open    <- TestHttpClient.send(server.port, "/.well-known/oauth-protected-resource/v1")

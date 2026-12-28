@@ -2,8 +2,8 @@ package moneystack.config.money
 
 import zio.Config
 
-import moneystack.config.SettingReader
 import moneystack.model.money.CurrencyCode
+import resourceserver.config.SettingReader
 
 /**
   * @param baseCurrency

@@ -2,11 +2,11 @@ package moneystack.repository.portfolio
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.text.Title
 import moneystack.repository.ColumnCodecs
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
 

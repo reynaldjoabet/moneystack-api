@@ -8,12 +8,12 @@ import zio.test.*
 
 import moneystack.model.budget.*
 import moneystack.model.budget.MoneyApi.{Filter, TransferPair}
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
 import moneystack.service.budget.MoneyService.{NewTransaction, NewWallet}
 import moneystack.service.budget.PlanService.NewSchedule
 import moneystack.testkit.TestServices
+import resourceserver.model.jose.Subject
 
 /**
   * The budget module over Postgres: who may see and change what, and the writes that must happen

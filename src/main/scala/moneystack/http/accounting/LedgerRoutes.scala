@@ -8,8 +8,8 @@ import zio.http.*
 import moneystack.http.{JsonBody, QueryReader}
 import moneystack.model.accounting.*
 import moneystack.model.money.CurrencyCode
-import moneystack.model.token.AccessTokenClaims
 import moneystack.service.accounting.LedgerService
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Chart of accounts, journal, exchange rates, period lock, and the core statements.

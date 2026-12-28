@@ -4,7 +4,6 @@ import java.time.{LocalDate, YearMonth}
 
 import zio.{Schedule as _, *}
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
 import moneystack.model.portfolio.PortfolioApi.money
@@ -13,6 +12,7 @@ import moneystack.repository.portfolio.{
   InvestmentAccountRepository,
   MarketRepository
 }
+import resourceserver.model.jose.Subject
 import Checks.*
 
 /**

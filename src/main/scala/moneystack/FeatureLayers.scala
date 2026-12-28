@@ -7,7 +7,6 @@ import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
 import moneystack.http.portfolio.PortfolioRoutes
 import moneystack.http.FeatureRoutes
-import moneystack.infra.CommonDatabase
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
@@ -15,6 +14,9 @@ import moneystack.repository.portfolio as portfolioRepository
 import moneystack.service.accounting.*
 import moneystack.service.budget.{InsightService, Loader, MoneyService, PlanService}
 import moneystack.service.portfolio.{NetWorthService, PlanningService, PortfolioService}
+import resourceserver.http.profile.ProfileRoutes
+import resourceserver.http.ApiDefinition
+import resourceserver.infra.CommonDatabase
 
 /**
   * Puts the parts of portfolio, budget and accounting together, over one database.
@@ -42,6 +44,29 @@ private[moneystack] object FeatureLayers {
         accounting,
         ZLayer.derive[FeatureRoutes]
       )
+
+  /**
+    * `/me`, and the features when there is a database.
+    */
+  def api(
+      config: MoneyConfig,
+      database: Option[CommonDatabase]
+  ): ZIO[Scope, Throwable, ApiDefinition] = database match {
+    case Some(found) =>
+      layer(config).build.provideSomeEnvironment[Scope](_.add(found)).map { built =>
+        val features = built.get[FeatureRoutes]
+        ApiDefinition(
+          ProfileRoutes.api.scopes ++ FeatureRoutes.Scopes,
+          auth => ProfileRoutes.api.routes(auth) ++ features.protectedBy(auth)
+        )
+      }
+    case None =>
+      ZIO
+        .logWarning(
+          "Portfolio, budget and accounting are not served, because they need the database (PROOF_STORE=postgres)"
+        )
+        .as(ProfileRoutes.api)
+  }
 
   private val portfolio: URLayer[CommonDatabase & CurrencyCode, PortfolioRoutes] =
     ZLayer.makeSome[CommonDatabase & CurrencyCode, PortfolioRoutes](

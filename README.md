@@ -72,8 +72,7 @@ token, write `ApiRoutes.public(Routes(...))` and say why.
 `protect` checks who sends the request and the scope. It does not check whose data is asked for: each route
 does that itself, see [Whose data is it](#whose-data-is-it).
 
-`ProfileRoutes` (`GET /me`) is a complete example. A new feature gets a folder with its name in each
-package that it needs, such as `http/budget` for its routes, `service/budget`, `repository/budget` and
+`BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/budget` for its routes, `service/budget`, `repository/budget` and
 `model/budget`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
 on its tables in `deploy/migrations/afterMigrate.sql`.
 
@@ -194,44 +193,45 @@ with exactly this item. If an app may see less than its user, look that up too.
 
 ## Where things are
 
-There are two modules:
+The server itself is a library, the project `zio-http-resource-server`, with the package `resourceserver`. It
+checks access tokens and DPoP proofs, and starts, limits, measures and stops everything: `AuthMiddleware`,
+`ApiRoutes`, `ServerConfig`, `CommonDatabase`, and `ResourceServerApp`, which `Main` extends. Its tests, also
+those that attack it, are in that project. See [The server library](#the-server-library).
 
-| Module | What is in it |
-|---|---|
-| `modules/auth` | Who may use the API: access tokens, DPoP proofs, the keys, introspection, `AuthMiddleware`, `ApiRoutes` and the metadata. Also what it needs itself: `CommonHttpClient`, `LogContext`, `SettingReader`, `JsonReader` |
-| the root folder | The server, its features and everything that uses the database |
-
-The server depends on `modules/auth`, and never the other way round: code there that uses a feature or
-the database does not compile. `UsedProofRepository` is there, and `PostgresUsedProofRepository` in the
-root folder, next to the other tables and all migrations.
-
-Both use the package `moneystack`. The first folder says what a class does, and the one
-inside it what it is about, such as `config/dpop`, `service/dpop` and `repository/dpop`.
+Our own code has the package `moneystack`. The first folder says what a class does, and the one inside it
+what it is about, such as `http/budget`, `service/budget` and `repository/budget`.
 
 | Package | What is in it | Uses |
 |---|---|---|
-| `moneystack` | `Main`, and `ResourceServer`, which puts the parts together. `FeatureLayers` does that for the features | all |
-| `http` | `middleware` (`AuthMiddleware` and the limits), `error` (`AuthErrorResponse` and `ApiError` turn every error into its answer), the routes of the server itself (`health`, `metadata`, `metrics`), and those of the features (`profile`, `portfolio`, `budget`, `accounting`), which `FeatureRoutes` protects | `service` |
-| `service` | The decisions. `RequestVerifier` says whether a request may use the API; `portfolio`, `budget` and `accounting` have the rules of the features | `repository`, `client` |
-| `repository` | The used proofs, the signing keys and the data of the features, stored or kept in memory | `client`, `infra` |
-| `client` | Calls to the authorization server | `infra` |
-| `infra` | HTTP client, database connection, retries, logging, timing of calls | `config` |
-| `config` | `ServerConfig`: all settings, read and checked at startup. `SettingReader` reads one | `model` |
-| `model` | The values, documents and errors: those that the RFCs define and our own, without any effects | |
+| `moneystack` | `Main`, which starts the server with our API. `FeatureLayers` puts the parts of the features together | all |
+| `http` | The routes of `portfolio`, `budget` and `accounting`, which `FeatureRoutes` protects | `service` |
+| `service` | The rules of the features | `repository` |
+| `repository` | The data of the features, in PostgreSQL | `model` |
+| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`), read and checked at startup | `model` |
+| `model` | The values, documents and errors of the features, without any effects | |
 
 A package can also use what is below it in the table, but never what is above it.
 
-A type in `model` is in the folder of the topic that uses it, such as `model/token`. `model/jose` has
-what access tokens, DPoP proofs and client assertions share, because all three are signed JWTs. Only
-what several topics use, or the server itself, is directly in `model`.
+A type in `model` is in the folder of the topic that uses it, such as `model/budget`. A new setting goes in
+the folder of its topic in `config`, and in `ApplicationConfig`.
 
-A new setting goes in the folder of its part in `config`, and in `ServerConfig`.
+### The server library
 
-Each service and repository is a trait. When its implementation has nothing special to say, as for the
-services, it is a private `Live` class in the companion of the trait, next to its `layer`:
-`DpopNonceService.layer`. When the name says something, such as where the data is, it is a class of
-its own with its own `layer`: `PostgresUsedProofRepository`, `RemoteSigningKeyRepository`.
-`ResourceServer` provides the layers.
+It is not on the internet, so publish it on your computer before the first build here. In the folder of
+`zio-http-resource-server`:
+
+```
+sbt --client publishLocal
+```
+
+It brings its own libraries, such as ZIO and zio-http, and its test kit (`resourceserver.testkit`). Only the
+native crypto library is listed here, because its jar is a different one for each platform.
+
+- After a change there, raise `version` in its `build.sbt`, publish it again, and use the new version in ours.
+  Do that above all after a security fix.
+- GitHub cannot find it, so the workflow fails until it is published somewhere that GitHub can reach.
+- `accp` and `magnum` in `project/Dependencies.scala` must have the same versions as there.
+- When it needs a new migration, copy that to `src/main/resources/db/migration`.
 
 ## Settings
 
@@ -327,8 +327,8 @@ sbt --client Docker/publishLocal   # for the processor of this computer
 sbt --client Docker/publish        # for amd64 and arm64, and sends it to the registry
 ```
 
-For a release, set `version` and `dockerRepository` in `build.sbt`, log in with `docker login`, and look for known
-vulnerabilities before publishing. No workflow does that. The scan fails when a serious one has a fix:
+For a release, set `version` in `build.sbt` and `dockerRepository` in `project/ImageBuild.scala`, log in with
+`docker login`, and look for known vulnerabilities before publishing. No workflow does that. The scan fails when a serious one has a fix:
 
 ```
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
@@ -369,7 +369,7 @@ Change these before the first time:
    `deploy/base/deployment.yaml`.
 2. The addresses of the authorization server and the database in `deploy/base/deployment.yaml`, and that
    of the database in `deploy/migrations/job.yaml` too.
-3. The image in `deploy/image/kustomization.yaml`, and the registry in `dockerRepository` of `build.sbt`. See
+3. The image in `deploy/image/kustomization.yaml`, and the registry in `dockerRepository` of `project/ImageBuild.scala`. See
    [Image](#image). If the registry is private, the Pods need an `imagePullSecret`.
 4. `numTrustedHops` in `deploy/platform/clienttraffic.yaml`: how many proxies are in front of Envoy. Too
    high, and clients can choose the address that their limit counts for. HAProxy needs the PROXY protocol
@@ -502,8 +502,7 @@ The slowest 1% of the requests of each route:
 ## Development
 
 ```
-sbt --client test                  # both modules
-sbt --client auth/test             # only the protection, without Docker
+sbt --client test
 sbt --client run
 sbt --client Docker/publishLocal   # the Docker image
 ```
@@ -516,9 +515,8 @@ GitHub runs them on Java 21 and 25 for every push and pull request to `main`, an
 Nothing warns about known vulnerabilities in the libraries: GitHub cannot read an sbt build. The scan of
 the [image](#image) finds them, so run it regularly.
 
-`sbt --client "Test/runMain moneystack.ResourceServerLoadTest"` measures how many requests per
-second the whole server answers. It takes about a minute, and is not one of the tests. On an Apple M1
-that also ran the client and the database, with 64 connections:
+`sbt --client "Test/runMain resourceserver.ResourceServerLoadTest"`, in the project of the server library,
+measures how many requests per second the server answers to `GET /me`. It takes about a minute, and is not one of the tests. On an Apple M1 that also ran the client and the database, with 64 connections:
 
 | Signatures checked by | Requests per second | Slowest 1% |
 |---|---|---|

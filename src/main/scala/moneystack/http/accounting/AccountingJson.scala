@@ -6,11 +6,11 @@ import zio.json.*
 
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{CurrencyCode, Quantity}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.model.EnumCodec
 import moneystack.service.accounting.{FinancialReports, TradeReports}
+import resourceserver.model.jose.Subject
 import io.github.iltotore.iron.zioJson.given
 
 object AccountingJson {

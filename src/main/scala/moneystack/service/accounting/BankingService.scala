@@ -4,13 +4,13 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
 import moneystack.model.accounting.BankingApi
-import moneystack.model.jose.Subject
 import moneystack.model.money.PriceMinor
 import moneystack.model.text.FreeText
 import moneystack.repository.accounting.{BankingRepository, ContactRepository}
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
 import Steps.*
 

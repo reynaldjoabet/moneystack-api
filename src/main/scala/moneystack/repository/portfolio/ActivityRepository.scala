@@ -2,9 +2,9 @@ package moneystack.repository.portfolio
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.PortfolioColumnCodecs.given
+import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 
 /**

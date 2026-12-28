@@ -4,8 +4,9 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
-import moneystack.testkit.TestHttpClient.Reply
+import moneystack.testkit.TestApiServer
+import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
+import resourceserver.testkit.TestHttpClient.Reply
 
 /**
   * Portfolio, budget and accounting through the whole server: tokens, proofs, scopes and a
@@ -41,13 +42,13 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     for {
       database <- TestDatabase.scoped()
       _        <- isAccountant(database, "accountant-1")
-      server   <- TestResourceServer.start(database = Some(database))
+      server   <- TestApiServer.start(database = Some(database))
     } yield (database, server)
 
   private val access = suite("access")(
     test("refused without a token, in every feature") {
       for {
-        server  <- TestResourceServer.start()
+        server  <- TestApiServer.start()
         replies <- ZIO.foreach(
                      List("/portfolio/accounts", "/budget/wallets", "/accountant/ledger/accounts")
                    )(TestHttpClient.send(server.port, _))
@@ -101,7 +102,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("prices and rates of all users need a scope of their own") {
       val userScopes = s"$PortfolioAll $BudgetAll"
       for {
-        server  <- TestResourceServer.start()
+        server  <- TestApiServer.start()
         refused <-
           ZIO.foreach(
             List(
@@ -155,7 +156,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     },
     test("another user's rows are not found, and stay as they are") {
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         mine   <- server.call("POST", "/budget/wallets", BudgetAll, wallet, "anna")
         id      = field(mine, "id")
         theirs <- server.call("GET", "/budget/wallets", BudgetAll, user = "ben")
@@ -196,7 +197,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("an owner in the body or the address is ignored: the owner is the user of the token") {
       for {
         database <- TestDatabase.scoped()
-        server   <- TestResourceServer.start(database = Some(database))
+        server   <- TestApiServer.start(database = Some(database))
         _        <- server.call(
                "POST",
                "/budget/wallets?ownerId=anna&owner_id=anna",
@@ -215,7 +216,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("a portfolio: a watchlist, a loan and its payments, and the net worth") {
       val asset = """{"symbol":"WATCHR","name":"Watched","kind":"equity","currency":"USD"}"""
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         call    = server.call(_, _, PortfolioAll, _)
         made   <- call("POST", "/portfolio/assets", asset)
         twice  <- call("POST", "/portfolio/assets", asset)
@@ -244,7 +245,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("a budget: review, transfers, calendar, filters and the CSV export") {
       val unknown = "00000000-0000-0000-0000-000000000001"
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         get     = server.call("GET", _, BudgetAll)
         review <- get("/budget/review?limit=5")
         found  <- get("/budget/transfers/suggestions?from=2026-01-01&to=2026-12-31")
@@ -313,7 +314,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     },
     test("a body that is not the right JSON is refused without repeating it") {
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         broken <- server.call("POST", "/budget/wallets", BudgetAll, "{\"name\":")
         wrong  <-
           server.call("POST", "/budget/wallets", BudgetAll, wallet.replace("checking", "<script>"))
@@ -358,7 +359,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     },
     test("the metadata names every scope") {
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         reply  <-
           TestHttpClient.send(server.port, "/.well-known/oauth-protected-resource/v1")
       } yield assertTrue(FeatureRoutes.Scopes.forall(scope => reply.body.contains(s"\"$scope\"")))
@@ -369,14 +370,15 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("the server cannot change what was posted, nor who is an accountant") {
       for {
         database <- TestDatabase.scoped()
+        user      = database.config.user: String
         rights   <- database.transact(
                     sql"""SELECT t.name || ' ' || r.kind FROM unnest(ARRAY[
                             'journal_entries', 'journal_lines', 'inventory_moves', 'accountant']) AS t(name),
                             unnest(ARRAY['UPDATE', 'DELETE', 'TRUNCATE']) AS r(kind)
-                          WHERE has_table_privilege('moneystack_api', 'accounting.' || t.name, r.kind)
+                          WHERE has_table_privilege($user, 'accounting.' || t.name, r.kind)
                           UNION ALL
                           SELECT 'accountant INSERT'
-                          WHERE has_table_privilege('moneystack_api', 'accounting.accountant', 'INSERT')"""
+                          WHERE has_table_privilege($user, 'accounting.accountant', 'INSERT')"""
                       .query[String]
                       .run()
                       .toList
@@ -387,7 +389,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         _        <- database.transact(sql"DROP TABLE portfolio.watchlist".update.run())
-        found    <- TestResourceServer.start(database = Some(database)).either
+        found    <- TestApiServer.start(database = Some(database)).either
       } yield assertTrue(
         found.left.toOption.exists(failure => s"$failure".contains("portfolio.watchlist"))
       )
@@ -395,11 +397,11 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("the server does not start when the books are in another currency") {
       for {
         database <- TestDatabase.scoped()
-        _        <- ZIO.scoped(TestResourceServer.start(database = Some(database)))
+        _        <- ZIO.scoped(TestApiServer.start(database = Some(database)))
         _        <- database.transact(
                sql"UPDATE accounting.ledger_accounts SET currency = 'EUR'".update.run()
              )
-        found <- TestResourceServer.start(database = Some(database)).either
+        found <- TestApiServer.start(database = Some(database)).either
       } yield assertTrue(
         found.left.toOption.exists(failure => s"$failure".contains("kept in EUR"))
       )

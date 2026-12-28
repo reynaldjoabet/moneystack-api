@@ -2,13 +2,14 @@ package moneystack.testkit
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
-import moneystack.model.database.PoolSize
 import moneystack.model.money.CurrencyCode
 import moneystack.service.accounting.*
 import moneystack.service.budget.{InsightService, MoneyService, PlanService}
 import moneystack.service.portfolio.{NetWorthService, PortfolioService}
 import moneystack.FeatureLayers
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.database.PoolSize
+import resourceserver.testkit.TestDatabase
 
 /**
   * The services of each feature as the server puts them together, over an empty database of their

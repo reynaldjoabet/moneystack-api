@@ -4,9 +4,7 @@ import java.time.LocalDate
 
 import zio.{Schedule as _, *}
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.budget.{
   CatalogRepository,
@@ -14,6 +12,8 @@ import moneystack.repository.budget.{
   TransactionRepository,
   WalletRepository
 }
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import Checks.*
 

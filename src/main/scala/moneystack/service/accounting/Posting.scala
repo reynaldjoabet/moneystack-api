@@ -4,7 +4,6 @@ import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.FreeText
 import moneystack.repository.accounting.{
@@ -12,6 +11,7 @@ import moneystack.repository.accounting.{
   JournalRepository,
   LedgerAccountRepository
 }
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.{DbCon, DbTx}
 
 /**

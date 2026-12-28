@@ -6,15 +6,16 @@ import zio.test.*
 
 import com.augustnagro.magnum.*
 import moneystack.config.money.MoneyConfig
-import moneystack.http.middleware.AuthMiddleware
-import moneystack.infra.CommonDatabase
-import moneystack.model.{HttpsUrl, PublicUrl}
-import moneystack.model.error.AuthError
 import moneystack.model.money.CurrencyCode
-import moneystack.service.RequestVerifier
-import moneystack.testkit.{TestDatabase, TestResourceServer}
-import moneystack.testkit.TestHttpClient.Reply
+import moneystack.testkit.TestApiServer
 import moneystack.FeatureLayers
+import resourceserver.http.middleware.AuthMiddleware
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.{HttpsUrl, PublicUrl}
+import resourceserver.model.error.AuthError
+import resourceserver.service.RequestVerifier
+import resourceserver.testkit.{TestDatabase, TestResourceServer}
+import resourceserver.testkit.TestHttpClient.Reply
 
 /**
   * Ben has a valid token and knows the id of everything that Anna has. He sends each id to every
@@ -473,7 +474,7 @@ object OwnershipSpec extends ZIOSpecDefault {
     test("no id of somebody else works, in any route") {
       for {
         database    <- TestDatabase.scoped()
-        server      <- TestResourceServer.start(database = Some(database))
+        server      <- TestApiServer.start(database = Some(database))
         (anna, ben) <- make(server, "anna") <&> make(server, "ben")
         attacks      = inTheAddress(anna, ben) ++ elsewhere(anna, ben)
         before      <- rowsWith(database, idsOf(anna))
@@ -541,7 +542,7 @@ object OwnershipSpec extends ZIOSpecDefault {
     },
     test("the answer for something of somebody else is the one for something that is not there") {
       for {
-        server      <- TestResourceServer.start()
+        server      <- TestApiServer.start()
         (anna, ben) <- make(server, "anna") <&> make(server, "ben")
         hers         = inTheAddress(anna, ben)
         nobodys      = inTheAddress(
@@ -594,7 +595,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/budget/insights/balances"
       )
       for {
-        server <- TestResourceServer.start()
+        server <- TestApiServer.start()
         anna   <- make(server, "anna")
         ids     = idsOf(anna).filterNot(_ == anna.asset)
         seen   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "ben"))

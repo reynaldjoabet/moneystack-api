@@ -4,11 +4,11 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
 import moneystack.model.accounting.CatalogApi
 import moneystack.model.accounting.LedgerApi.SystemAccounts
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
+import resourceserver.infra.CommonDatabase
 import Steps.*
 
 /**

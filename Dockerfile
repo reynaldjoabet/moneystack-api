@@ -1,7 +1,7 @@
 # The image of the server, for amd64 and arm64.
 #
 # Build it with sbt, not with `docker build .`: `Docker/publishLocal` first puts the files that are copied here (libs,
-# crypto, app, migrations) next to a copy of this file. See `imageSettings` in build.sbt.
+# crypto, app, migrations) next to a copy of this file. See project/ImageBuild.scala.
 #
 # The base images are named by tag and digest. Dependabot proposes the new ones.
 
@@ -18,7 +18,7 @@ RUN jlink \
     --output /java
 
 # Not Alpine, where the native crypto library cannot run. The digest can be some weeks old, so add the security updates
-# since then: build.sbt makes Docker repeat this stage each time. No program may take the rights of another user (setuid)
+# since then: project/ImageBuild.scala makes Docker repeat this stage each time. No program may take the rights of another user (setuid)
 FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS system
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
@@ -37,6 +37,7 @@ COPY --from=java /java /opt/java
 # Everything belongs to root, so the server cannot change its own code. What changes least comes first, so that a new
 # version of the server is a small download
 WORKDIR /opt/docker
+# The jars of other projects, such as ZIO, which sbt collects in `libs`
 COPY --chmod=u=rwX,go=rX libs lib
 COPY --chmod=u=rwX,go=rX crypto/$TARGETARCH lib
 # For the job in deploy/migrations, so that the image always has the migrations that its version needs

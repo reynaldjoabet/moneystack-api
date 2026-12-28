@@ -2,9 +2,10 @@ package moneystack.http
 
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
-import moneystack.http.middleware.AuthMiddleware
 import moneystack.http.portfolio.PortfolioRoutes
-import moneystack.model.{Scope, ScopeToken}
+import resourceserver.http.middleware.AuthMiddleware
+import resourceserver.http.ApiRoutes
+import resourceserver.model.{Scope, ScopeToken}
 
 /**
   * The features that keep their data in the database, and the scope that each one needs.

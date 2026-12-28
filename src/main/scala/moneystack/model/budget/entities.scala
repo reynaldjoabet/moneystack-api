@@ -2,9 +2,9 @@ package moneystack.model.budget
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
+import resourceserver.model.jose.Subject
 
 private[model] trait Keyed[A] {
 

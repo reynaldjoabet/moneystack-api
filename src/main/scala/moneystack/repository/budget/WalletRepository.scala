@@ -2,10 +2,10 @@ package moneystack.repository.budget
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.repository.budget.BudgetColumnCodecs.given
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**

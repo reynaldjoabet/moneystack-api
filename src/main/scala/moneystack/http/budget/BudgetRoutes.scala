@@ -10,14 +10,14 @@ import zio.http.*
 import zio.json.JsonEncoder
 
 import moneystack.http.{JsonBody, QueryReader, RouteSupport}
-import moneystack.http.error.ApiError
 import moneystack.http.QueryReader.bad
 import moneystack.http.RouteSupport.Handled
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{CurrencyCode, FxQuote}
-import moneystack.model.token.AccessTokenClaims
 import moneystack.service.budget.*
+import resourceserver.http.error.ApiError
+import resourceserver.model.jose.Subject
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * The caller's budget under `/budget`; wallets that others shared, and the caller accepted, are

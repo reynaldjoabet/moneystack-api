@@ -6,9 +6,7 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{Bps, CurrencyCode, PriceMinor, Quantity}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.repository.accounting.AccountingColumnCodecs.given
@@ -21,6 +19,8 @@ import moneystack.service.accounting.TradeService.{
   NewSettlement
 }
 import moneystack.testkit.TestServices
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**

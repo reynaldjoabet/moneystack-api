@@ -7,11 +7,11 @@ import zio.*
 import zio.test.*
 
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.text.{FreeText, Title}
 import moneystack.service.accounting.BankingService.{NewRule, NewTransaction}
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.testkit.TestServices
+import resourceserver.model.jose.Subject
 
 /**
   * The bank feed over Postgres: import once, rules, categorising into the ledger and back.

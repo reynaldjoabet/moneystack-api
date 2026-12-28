@@ -5,8 +5,9 @@ import zio.http.{Body, Header, Headers, MediaType, Request, Response, Status}
 import zio.json.*
 import zio.json.ast.Json
 
-import moneystack.http.error.ApiError
-import moneystack.model.{InputLimits, JsonReader}
+import moneystack.model.InputLimits
+import resourceserver.http.error.ApiError
+import resourceserver.model.JsonReader
 
 /**
   * The JSON that the features read and answer.

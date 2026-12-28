@@ -1,10 +1,10 @@
-import com.typesafe.sbt.packager.docker.CmdLike
 import Dependencies._
+import ImageBuild._
 
 ThisBuild / scalaVersion     := "3.9.0"
 ThisBuild / version          := "0.1.0-SNAPSHOT"
-ThisBuild / organization     := "com.example"
-ThisBuild / organizationName := "example"
+ThisBuild / organization     := "moneystack"
+ThisBuild / organizationName := "MoneyStack"
 
 ThisBuild / scalacOptions := Seq(
   "-encoding",
@@ -23,103 +23,21 @@ ThisBuild / scalacOptions := Seq(
   "-Yexplicit-nulls"
 )
 
-// The native crypto of the image. Not on the classpath of the server here, because the jars of two processors cannot be
-// on one classpath
-lazy val ImageCrypto = config("image-crypto").hide
-
-// The image is described in `Dockerfile`. `Docker/publishLocal` builds it for the processor of this computer, and
-// `Docker/publish` builds it for both and sends it to the registry
-lazy val imageSettings = Seq(
-  ivyConfigurations    += ImageCrypto,
-  libraryDependencies ++= nativeCryptoOfImage.values.map(_ % ImageCrypto).toSeq,
-  // The same as in deploy/image/kustomization.yaml
-  dockerRepository      := Some("registry.example.com"),
-  dockerBuildxPlatforms := nativeCryptoOfImage.keys.map(processor => s"linux/$processor").toSeq,
-  dockerBuildOptions   ++= Seq(
-    s"--build-arg=VERSION=${version.value}",
-    // The stage with the security updates, which Docker would otherwise keep from the first time
-    "--no-cache-filter=system"
-  ),
-  dockerCommands := {
-    val dockerfile = IO.read(baseDirectory.value / "Dockerfile")
-    Seq(new CmdLike { def makeContent: String = dockerfile })
-  },
-  // Only to tell the plugin what the Dockerfile exposes: it warns about an image without ports
-  dockerExposedPorts := Seq(8080, 9464),
-  // The Dockerfile makes the layers, so the plugin does not have to sort the files
-  Docker / dockerGroupLayers := PartialFunction.empty,
-  // The files for the `COPY`s of the Dockerfile
-  Docker / mappings := {
-    val converter = fileConverter.value
-    val ownJars   = Set((Compile / packageBin).value, (auth / Compile / packageBin).value)
-    val crypto    = nativeCryptoOfImage.toSeq.map { case (processor, module) =>
-      val classifier = module.explicitArtifacts.flatMap(_.classifier).mkString
-      val jars       = update.value
-        .select(configurationFilter(ImageCrypto.name))
-        .filter(_.getName.endsWith(s"-$classifier.jar"))
-      jars match {
-        case Seq(jar) => converter.toVirtualFile(jar.toPath) -> s"crypto/$processor/${jar.getName}"
-        case _        => sys.error(s"Expected one jar of the native crypto for $processor, found $jars")
-      }
-    }
-    val jars = (Universal / mappings).value.collect {
-      case (jar, path) if ownJars(jar)                                                 => jar -> s"app/${path.stripPrefix("lib/")}"
-      case (jar, path) if path.startsWith("lib/") && !path.contains(nativeCrypto.name) =>
-        jar -> s"libs/${path.stripPrefix("lib/")}"
-    }
-    val migrations = ((Compile / resourceDirectory).value / "db" / "migration" ** "*.sql")
-      .get()
-      .map(file => converter.toVirtualFile(file.toPath) -> s"migrations/${file.getName}")
-    jars ++ crypto ++ migrations
-  }
-)
-
-// Who may use the API: access tokens, DPoP proofs, their keys, and the check in front of the routes. Nothing here can use
-// the features or the database, because it does not depend on `root`
-lazy val auth = (project in file("modules/auth"))
-  .settings(
-    testSettings,
-    name                 := "moneystack-auth",
-    libraryDependencies ++= Seq(
-      iron,
-      ironZioJson,
-      zio,
-      zioHttp,
-      zioJson,
-      zioCache,
-      nimbusJoseJwt,
-      nativeCrypto
-    )
-  )
-
-// The server with its features: portfolio, budget and accounting
 lazy val root = (project in file("."))
   .enablePlugins(JavaAppPackaging, DockerPlugin)
-  // So that `testFull` and `scalafmtCheckAll` are for both
-  .aggregate(auth)
-  // Its tests use the test kit of `auth` too
-  .dependsOn(auth % "compile->compile;test->test")
   .settings(
     imageSettings,
-    testSettings,
-    name                 := "moneystack-api",
-    libraryDependencies ++= Seq(
-      iron,
-      ironZioJson,
-      catsCore,
-      zio,
-      zioHttp,
-      zioJson,
-      zioLogging,
-      zioLoggingSlf4jBridge,
-      zioMetricsPrometheus,
-      magnumZio,
-      magnumPg,
-      postgresql,
-      hikari,
-      testcontainersPostgresql % Test
-    ),
-    Compile / mainClass := Some("moneystack.Main")
+    name := "moneystack-api",
+    // Checks access tokens and DPoP proofs, and runs the server around our API. It brings ZIO, zio-http and the other
+    // libraries. `sbt --client publishLocal` in the project zio-http-resource-server puts it on this computer
+    // The last part: our code uses its code, and our tests also use its test kit
+    libraryDependencies  += "moneystack" %% "zio-http-resource-server" % "0.1.0-SNAPSHOT" % "compile->compile;test->test",
+    libraryDependencies ++= Seq(catsCore, magnumPg, nativeCrypto),
+    Compile / mainClass  := Some("moneystack.Main"),
+    // A JVM of their own, so that Testcontainers removes its container when the tests end
+    Test / fork := true,
+    // The native crypto library. Without this, Java warns about it, and a later version will refuse it
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
   )
 
 // See https://www.scala-sbt.org/1.x/docs/Using-Sonatype.html for instructions on how to publish to Sonatype.

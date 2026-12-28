@@ -5,9 +5,9 @@ import java.time.LocalDate
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.FxTable
 import moneystack.repository.budget.{CatalogRepository, TransactionRepository, WalletRepository}
+import resourceserver.model.jose.Subject
 
 /**
   * Loads what the reading services work on: the wallets a user can see, their transactions,

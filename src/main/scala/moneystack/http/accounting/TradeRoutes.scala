@@ -9,8 +9,8 @@ import zio.json.JsonEncoder
 import moneystack.http.{JsonBody, QueryReader}
 import moneystack.http.RouteSupport.Handled
 import moneystack.model.accounting.*
-import moneystack.model.token.AccessTokenClaims
 import moneystack.service.accounting.{CatalogService, TradeService}
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Contacts, tax rates, items and inventory, invoices and bills, receipts and bill payments, and

@@ -3,9 +3,9 @@ package moneystack.model.portfolio
 import java.time.LocalDate
 import java.util.UUID
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.text.Title
+import resourceserver.model.jose.Subject
 
 class AnalyticsSuite extends munit.FunSuite {
 

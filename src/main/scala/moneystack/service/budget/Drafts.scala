@@ -4,7 +4,7 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.budget.*
 import moneystack.model.budget.MoneyApi.NewTransaction
-import moneystack.model.jose.Subject
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
 /**

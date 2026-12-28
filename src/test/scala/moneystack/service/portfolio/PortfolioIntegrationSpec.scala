@@ -6,13 +6,13 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.{Bps, CurrencyCode}
 import moneystack.model.portfolio.*
 import moneystack.model.portfolio.NetWorthApi
 import moneystack.model.text.Title
 import moneystack.service.portfolio.PortfolioService.{NewAccount, NewActivity, NewAsset}
 import moneystack.testkit.TestServices
+import resourceserver.model.jose.Subject
 
 /**
   * The portfolio module over Postgres: activities replayed into holdings, imports once, and owners

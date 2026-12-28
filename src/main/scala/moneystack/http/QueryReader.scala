@@ -8,9 +8,9 @@ import scala.util.Try
 import zio.*
 import zio.http.{Request, Response}
 
-import moneystack.http.error.ApiError
 import moneystack.model.money.DecimalText
 import moneystack.model.InputLimits
+import resourceserver.http.error.ApiError
 
 /**
   * Reads the query parameters of the features. A wrong one is refused with 400, which is why the

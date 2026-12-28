@@ -2,10 +2,10 @@ package moneystack.repository.accounting
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
 import moneystack.model.text.FreeText
 import moneystack.repository.accounting.AccountingColumnCodecs.given
+import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 
 /**

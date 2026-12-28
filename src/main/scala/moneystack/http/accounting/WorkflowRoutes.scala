@@ -7,8 +7,8 @@ import zio.http.*
 
 import moneystack.http.{JsonBody, QueryReader}
 import moneystack.model.accounting.*
-import moneystack.model.token.AccessTokenClaims
 import moneystack.service.accounting.{CashService, TradeService, WorkflowService}
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Drafts, document history, recurring documents, direct income and expense, transfers and

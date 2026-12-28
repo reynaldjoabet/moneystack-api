@@ -7,8 +7,8 @@ import zio.http.*
 
 import moneystack.http.{JsonBody, QueryReader}
 import moneystack.model.accounting.*
-import moneystack.model.token.AccessTokenClaims
 import moneystack.service.accounting.BankingService
+import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Bank rules and the bank feed.

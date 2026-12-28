@@ -3,9 +3,9 @@ package moneystack.repository.accounting
 import java.time.{Instant, LocalDate}
 
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.text.{FreeText, Title}
 import moneystack.repository.ColumnCodecs
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
 

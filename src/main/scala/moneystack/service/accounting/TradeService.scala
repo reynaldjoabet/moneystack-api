@@ -5,11 +5,9 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
 import moneystack.model.accounting.LedgerApi.SystemAccounts
 import moneystack.model.accounting.TradeApi
-import moneystack.model.jose.Subject
 import moneystack.model.money.{AmountMinor, PriceMinor}
 import moneystack.model.text.FreeText
 import moneystack.repository.accounting.{
@@ -21,6 +19,8 @@ import moneystack.repository.accounting.{
   SettlementRepository,
   TaxRateRepository
 }
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbTx
 import Steps.*

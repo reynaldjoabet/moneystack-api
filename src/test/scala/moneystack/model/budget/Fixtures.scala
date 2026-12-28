@@ -3,9 +3,9 @@ package moneystack.model.budget
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
+import resourceserver.model.jose.Subject
 
 /**
   * Builders for the domain tests.

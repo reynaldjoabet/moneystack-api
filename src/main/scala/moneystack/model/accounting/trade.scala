@@ -5,9 +5,9 @@ import java.util.UUID
 
 import scala.math.BigDecimal.RoundingMode
 
-import moneystack.model.jose.Subject
 import moneystack.model.money.{AmountMinor, Bps, CurrencyCode, PriceMinor, Quantity}
 import moneystack.model.text.{Email, FreeText, Title}
+import resourceserver.model.jose.Subject
 
 // ---------- Contacts ----------
 

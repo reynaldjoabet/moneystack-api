@@ -3,8 +3,8 @@ package moneystack.model.accounting
 import java.time.{Instant, LocalDate}
 import java.time.temporal.ChronoUnit
 
-import moneystack.model.jose.Subject
 import moneystack.model.text.FreeText
+import resourceserver.model.jose.Subject
 
 // ---------- Drafts, history and recurring documents (after Akaunting's document lifecycle) ----------
 

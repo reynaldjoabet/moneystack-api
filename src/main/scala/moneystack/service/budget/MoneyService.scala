@@ -5,7 +5,6 @@ import java.time.LocalDate
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{FxQuote, FxTable}
 import moneystack.model.text.Title
 import moneystack.repository.budget.{
@@ -15,6 +14,7 @@ import moneystack.repository.budget.{
   TransactionRepository,
   WalletRepository
 }
+import resourceserver.model.jose.Subject
 import Checks.*
 
 /**

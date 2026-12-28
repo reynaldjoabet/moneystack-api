@@ -7,13 +7,13 @@ import zio.*
 import zio.test.*
 
 import moneystack.model.accounting.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.{CurrencyCode, PriceMinor, Quantity}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.service.accounting.{CashService, CatalogService, LedgerService, WorkflowService}
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.service.accounting.TradeService.{NewDocument, NewLine}
 import moneystack.testkit.TestServices
+import resourceserver.model.jose.Subject
 
 /**
   * Drafts, recurring documents, cash movements and reconciliation over Postgres.

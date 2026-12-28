@@ -4,7 +4,8 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.testkit.{TestDatabase, TestResourceServer}
+import moneystack.testkit.TestApiServer
+import resourceserver.testkit.{TestDatabase, TestResourceServer}
 
 /**
   * Extreme values in every field of a valid request: the answer may be a refusal, but never a 5xx,
@@ -378,7 +379,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       _        <- database.transact(
              sql"INSERT INTO accounting.accountant (subject) VALUES ('user-1')".update.run()
            )
-      server <- TestResourceServer.start(database = Some(database))
+      server <- TestApiServer.start(database = Some(database))
       bodies <- valid(server, database)
       honest <-
         ZIO.foreach(bodies)(one => server.call(one.method, one.path, Scopes, one.body(one.fields)))
@@ -448,7 +449,7 @@ object HostileInputSpec extends ZIOSpecDefault {
         "2026-01-01,income,,,,9223372036854775807,USD,T,"
       )
       for {
-        server  <- TestResourceServer.start()
+        server  <- TestApiServer.start()
         account <- server.call(
                      "POST",
                      "/portfolio/accounts",

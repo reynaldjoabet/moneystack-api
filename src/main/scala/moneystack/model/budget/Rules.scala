@@ -2,8 +2,8 @@ package moneystack.model.budget
 
 import java.time.Instant
 
-import moneystack.model.jose.Subject
 import moneystack.model.text.{FreeText, Title}
+import resourceserver.model.jose.Subject
 
 // ---------- Automation rules ----------
 

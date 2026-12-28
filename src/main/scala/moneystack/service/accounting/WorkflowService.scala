@@ -6,12 +6,12 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.infra.CommonDatabase
 import moneystack.model.accounting.*
 import moneystack.model.accounting.{TradeApi, WorkflowApi}
-import moneystack.model.jose.Subject
 import moneystack.model.text.FreeText
 import moneystack.repository.accounting.{ContactRepository, DocumentRepository, OfficeRepository}
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbCon
 import Steps.*

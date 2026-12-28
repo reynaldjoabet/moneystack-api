@@ -5,8 +5,8 @@ import java.time.{LocalDate, YearMonth}
 import zio.*
 
 import moneystack.model.budget.*
-import moneystack.model.jose.Subject
 import moneystack.model.money.CurrencyCode
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
 /**
