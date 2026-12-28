@@ -4,15 +4,16 @@ import java.util.concurrent.TimeUnit.SECONDS
 import java.util.UUID
 
 import zio.*
-import zio.http.Client
+import zio.http.{Client, ClientSSLConfig}
 import zio.test.*
 
+import moneystack.http.PublicHttpClient
 import moneystack.model.notification.*
 import moneystack.model.text.Email
 import moneystack.resend.ResendClient
 import moneystack.testkit.TestPushKeys
 import moneystack.webpush.WebPushClient
-import resourceserver.infra.{CommonHttpClient, OutgoingAddresses}
+import resourceserver.infra.CommonHttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
@@ -32,7 +33,7 @@ object NotificationClientSpec extends ZIOSpecDefault {
 
   private def connected(
       status: Int,
-      outgoingAddresses: OutgoingAddresses = OutgoingAddresses.Unrestricted
+      verifying: ClientSSLConfig => TaskLayer[Client] = CommonHttpClient.verifying(_)
   ) =
     for {
       received        <- ZIO.succeed(java.util.concurrent.ConcurrentLinkedQueue[Received]())
@@ -40,7 +41,7 @@ object NotificationClientSpec extends ZIOSpecDefault {
                            val _ = received.add(got)
                            Some(Answer(status, "{}"))
                          }
-      client <- CommonHttpClient.verifying(testHttpsServer.trust, outgoingAddresses).build
+      client <- verifying(testHttpsServer.trust).build
     } yield Connection(
       CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(1000)),
       testHttpsServer,
@@ -133,7 +134,7 @@ object NotificationClientSpec extends ZIOSpecDefault {
     },
     test("with the client of the worker, nothing is sent to an address in our network") {
       for {
-        connection <- connected(201, OutgoingAddresses.PublicOnly)
+        connection <- connected(201, PublicHttpClient.verifying(_))
         failure    <- push(connection).flip
       } yield assertTrue(
         failure.toString.startsWith("Unreachable"),

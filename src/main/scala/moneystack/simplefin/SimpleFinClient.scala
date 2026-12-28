@@ -135,7 +135,7 @@ object SimpleFinClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]] with `OutgoingAddresses.PublicOnly`
+    *   from [[moneystack.http.PublicHttpClient.verifying]], because users say where their server is
     */
   def withLimits(client: Client): SimpleFinClient =
     SimpleFinClient(CommonHttpClient(client, Timeout, MaxBytes))

@@ -7,6 +7,7 @@ import moneystack.akahu.AkahuClient
 import moneystack.attachments.{AttachmentStorage, DirectoryAttachmentStorage}
 import moneystack.banks.BankTokenCipher
 import moneystack.config.{ApplicationConfig, AttachmentConfig}
+import moneystack.http.PublicHttpClient
 import moneystack.lunchflow.LunchFlowClient
 import moneystack.model.budget.BankProvider
 import moneystack.monobank.MonobankClient
@@ -15,7 +16,7 @@ import moneystack.service.budget.{AttachmentService, BankConnectionService}
 import moneystack.simplefin.SimpleFinClient
 import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
-import resourceserver.infra.{CommonDatabase, CommonHttpClient, OutgoingAddresses}
+import resourceserver.infra.{CommonDatabase, CommonHttpClient}
 import resourceserver.ResourceServerApp
 
 object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.config, _.server) {
@@ -50,9 +51,9 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
     }
 
   private def bankAccess(cipher: BankTokenCipher): RIO[Scope, BankConnectionService.BankAccess] =
-    CommonHttpClient
+    PublicHttpClient
       // Users say where their SimpleFIN server is
-      .verifying(outgoingAddresses = OutgoingAddresses.PublicOnly)
+      .verifying()
       .build
       .map(_.get[Client])
       .map(client =>

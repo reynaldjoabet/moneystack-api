@@ -95,7 +95,7 @@ object WebPushClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]], for public addresses only
+    *   from [[moneystack.http.PublicHttpClient.verifying]]
     */
   def withLimits(client: Client, vapidKeys: VapidKeys): WebPushClient =
     WebPushClient(CommonHttpClient(client, Timeout, MaxBytes), vapidKeys)

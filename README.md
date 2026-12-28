@@ -349,7 +349,7 @@ what it is about, such as `http/budget`, `service/budget` and `repository/budget
 | Package | What is in it | Uses |
 |---|---|---|
 | `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications, each in a process of its own (`JobApp`). `FeatureLayers` puts the parts of the features together | all |
-| `http` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects | `service` |
+| `http` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects. `PublicHttpClient` is the client for addresses that users choose | `service` |
 | `service` | The rules of the features | `repository`, and the packages of other systems below |
 | `repository` | The data of the features, in PostgreSQL | `model` |
 | `europeancentralbank` | Loads the exchange rates of the European Central Bank | `model` |
@@ -720,6 +720,7 @@ Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yam
 - Keep the key as you keep the database: with another one, every user has to enter their tokens again. Whoever has both
   the key and the database can read the tokens.
 - The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
+  Use `PublicHttpClient` for every address that a user can choose, and never `CommonHttpClient.verifying`.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
   goes in parts: Monobank answers one request a minute, and one account for a month at a time.
 - An account that can't be loaded, such as a closed one, is left out until the next round, and the others go on. The

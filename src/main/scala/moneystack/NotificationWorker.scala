@@ -4,11 +4,12 @@ import zio.*
 import zio.http.Client
 
 import moneystack.config.NotificationConfig
+import moneystack.http.PublicHttpClient
 import moneystack.repository.notification.{DeliveryRepository, ReminderRepository}
 import moneystack.resend.ResendClient
 import moneystack.service.notification.{DeliveryService, ReminderService}
 import moneystack.webpush.WebPushClient
-import resourceserver.infra.{CommonDatabase, CommonHttpClient, LogContext, OutgoingAddresses}
+import resourceserver.infra.{CommonDatabase, LogContext}
 
 /**
   * Sends emails and push messages as long as it runs (`deploy/notifications`), and looks for
@@ -21,8 +22,8 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
       database <- CommonDatabase.scoped(notificationConfig.database)
       _        <- database.requireTables(List("notification.deliveries", "portfolio.price_alerts"))
       // Users say where their push messages go
-      client <- CommonHttpClient
-                  .verifying(outgoingAddresses = OutgoingAddresses.PublicOnly)
+      client <- PublicHttpClient
+                  .verifying()
                   .build
                   .map(_.get[Client])
       deliveryService = DeliveryService(

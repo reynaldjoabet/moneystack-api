@@ -6,16 +6,17 @@ import java.util.concurrent.TimeUnit.SECONDS
 import java.util.Base64
 
 import zio.*
-import zio.http.Client
+import zio.http.{Client, ClientSSLConfig}
 import zio.test.*
 
 import moneystack.akahu.AkahuClient
 import moneystack.banks.BankClient.{Failure, WantedAccount}
+import moneystack.http.PublicHttpClient
 import moneystack.lunchflow.LunchFlowClient
 import moneystack.model.budget.*
 import moneystack.monobank.MonobankClient
 import moneystack.simplefin.SimpleFinClient
-import resourceserver.infra.{CommonHttpClient, OutgoingAddresses}
+import resourceserver.infra.CommonHttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
@@ -40,7 +41,9 @@ object BankClientSpec extends ZIOSpecDefault {
 
   }
 
-  private def fixture(outgoingAddresses: OutgoingAddresses = OutgoingAddresses.Unrestricted)(
+  private def fixture(
+      verifying: ClientSSLConfig => TaskLayer[Client] = CommonHttpClient.verifying(_)
+  )(
       answer: Received => Answer
   ) =
     for {
@@ -49,7 +52,7 @@ object BankClientSpec extends ZIOSpecDefault {
                            val _ = received.add(got)
                            Some(answer(got))
                          }
-      client <- CommonHttpClient.verifying(testHttpsServer.trust, outgoingAddresses).build
+      client <- verifying(testHttpsServer.trust).build
     } yield Fixture(
       testHttpsServer.url(""),
       CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(100000)),
@@ -124,7 +127,7 @@ object BankClientSpec extends ZIOSpecDefault {
     },
     test("an address inside our network is never called, neither for the claim nor afterwards") {
       for {
-        found        <- fixture(OutgoingAddresses.PublicOnly)(_ => Answer(200, "secret"))
+        found        <- fixture(PublicHttpClient.verifying(_))(_ => Answer(200, "secret"))
         client        = SimpleFinClient(found.httpClient)
         claim        <- tokens(encoded(s"${found.address}/claim/abc"))
         access       <- tokens(found.address.replace("https://", "https://user:pass@"))
