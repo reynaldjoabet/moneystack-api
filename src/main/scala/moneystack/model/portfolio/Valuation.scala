@@ -46,7 +46,7 @@ final case class HoldingView(
 /**
   * What a valuation covers: accounts plus their activities or balance snapshots.
   */
-final case class Scope(
+final case class ValuationScope(
     accounts: List[InvestmentAccount],
     activities: Map[InvestmentAccountId, List[Activity]],
     snapshots: Map[InvestmentAccountId, List[BalanceSnapshot]]
@@ -57,7 +57,8 @@ final case class Scope(
   /**
     * A transfer is a flow unless its other side is inside the scope.
     */
-  def counts(flow: Flow): Boolean = !(flow.transfer && flow.counterAccount.exists(ids.contains))
+  def isExternal(cashFlow: CashFlow): Boolean =
+    !(cashFlow.transfer && cashFlow.counterAccount.exists(ids.contains))
 
 }
 
@@ -68,25 +69,30 @@ object Valuation {
   /**
     * Market price of a position on `date`, and whether it came from a quote.
     */
-  def priceOf(pos: Position, context: Engine.Context, date: LocalDate): (BigDecimal, Boolean) =
-    context.prices.close(pos.assetId, date) match {
+  def priceOf(
+      position: Position,
+      replayContext: ActivityReplay.ReplayContext,
+      date: LocalDate
+  ): (BigDecimal, Boolean) =
+    replayContext.prices.close(position.assetId, date) match {
       case Some(p) => (p, true)
-      case None    => (pos.lastTradePrice.orElse(pos.averageCost).getOrElse(BigDecimal(0)), false)
+      case None    =>
+        (position.lastTradePrice.orElse(position.averageCost).getOrElse(BigDecimal(0)), false)
     }
 
   /**
     * Daily values from `from` to `to`. History before `from` is replayed for books and flows, but
     * not valued.
     */
-  def series(
-      scope: Scope,
-      context: Engine.Context,
+  def dailyValues(
+      valuationScope: ValuationScope,
+      replayContext: ActivityReplay.ReplayContext,
       from: LocalDate,
       to: LocalDate
   ): Either[PortfolioError, List[DailyValue]] =
-    on(
-      scope,
-      context,
+    dailyValuesOn(
+      valuationScope,
+      replayContext,
       SortedSet.from(Iterator.iterate(from)(_.plusDays(1)).takeWhile(!_.isAfter(to)))
     )
 
@@ -94,20 +100,26 @@ object Valuation {
     * The values on `dates` only. Between them, just the days on which something happened are
     * replayed. A date's `flow` is still that of its own day.
     */
-  def on(
-      scope: Scope,
-      context: Engine.Context,
+  def dailyValuesOn(
+      valuationScope: ValuationScope,
+      replayContext: ActivityReplay.ReplayContext,
       dates: SortedSet[LocalDate]
   ): Either[PortfolioError, List[DailyValue]] = {
-    val tracked  = scope.accounts.filter(_.tracking == Tracking.Activities)
-    val balanced = scope.accounts.filter(_.tracking == Tracking.Balances)
+    val tracked  = valuationScope.accounts.filter(_.tracking == Tracking.Activities)
+    val balanced = valuationScope.accounts.filter(_.tracking == Tracking.Balances)
     val byDay    = tracked
-      .map(a => a.id -> Engine.ordered(scope.activities.getOrElse(a.id, Nil)).groupBy(_.date))
+      .map(a =>
+        a.id -> ActivityReplay
+          .ordered(valuationScope.activities.getOrElse(a.id, Nil))
+          .groupBy(_.date)
+      )
       .toMap
-    val snaps = balanced
-      .map(a => a.id -> TreeMap.from(scope.snapshots.getOrElse(a.id, Nil).map(s => s.date -> s)))
+    val snapshotsByAccount = balanced
+      .map(a =>
+        a.id -> TreeMap.from(valuationScope.snapshots.getOrElse(a.id, Nil).map(s => s.date -> s))
+      )
       .toMap
-    val eventful = (byDay.values.flatMap(_.keys) ++ snaps.values.flatMap(_.keys))
+    val eventful = (byDay.values.flatMap(_.keys) ++ snapshotsByAccount.values.flatMap(_.keys))
       .filter(day => dates.lastOption.exists(!day.isAfter(_)))
 
     if (eventful.isEmpty) Right(Nil)
@@ -121,37 +133,39 @@ object Valuation {
         .foldLeft[Either[PortfolioError, State]](Right(init)) { (acc, day) =>
           acc.flatMap { case (books, contributed, dailyValues) =>
             for {
-              stepped <- tracked.foldLeft[Either[PortfolioError, Map[InvestmentAccountId, Book]]](
-                           Right(books)
-                         ) { (booksSoFar, investmentAccount) =>
-                           booksSoFar.flatMap { m =>
-                             byDay(investmentAccount.id)
-                               .getOrElse(day, Nil)
-                               .foldLeft[Either[PortfolioError, Book]](
-                                 Right(m(investmentAccount.id))
-                               )((b, a) => b.flatMap(Engine.step(_, a, context)))
-                               .map(m.updated(investmentAccount.id, _))
-                           }
-                         }
+              stepped <-
+                tracked.foldLeft[Either[PortfolioError, Map[InvestmentAccountId, Book]]](
+                  Right(books)
+                ) { (booksSoFar, investmentAccount) =>
+                  booksSoFar.flatMap { m =>
+                    byDay(investmentAccount.id)
+                      .getOrElse(day, Nil)
+                      .foldLeft[Either[PortfolioError, Book]](
+                        Right(m(investmentAccount.id))
+                      )((b, a) => b.flatMap(ActivityReplay.applyActivity(_, a, replayContext)))
+                      .map(m.updated(investmentAccount.id, _))
+                  }
+                }
               openBooks = stepped.values.toList
               reported  = dates(day)
               // Only a book that changed today has new flows.
               changedBooks = openBooks.filter(b => b ne books(b.accountId))
               todayFlow    = changedBooks
                             .flatMap(b => b.flows.drop(books(b.accountId).flows.size))
-                            .filter(scope.counts)
+                            .filter(valuationScope.isExternal)
                             .map(_.amountBase)
                             .sum
-              invested <- if (reported) positionsValue(openBooks, context, day)
+              invested <- if (reported) positionsValue(openBooks, replayContext, day)
                           else Right((BigDecimal(0), BigDecimal(0)))
-              cash <- if (reported) cashValue(openBooks, context, day) else Right(BigDecimal(0))
+              cash <-
+                if (reported) cashValue(openBooks, replayContext, day) else Right(BigDecimal(0))
               // A snapshot on a day not asked for still changes what was contributed.
               balances <-
-                if (reported || snaps.values.exists(_.contains(day)))
-                  balancedValue(balanced, snaps, context, day)
+                if (reported || snapshotsByAccount.values.exists(_.contains(day)))
+                  balancedValue(balanced, snapshotsByAccount, replayContext, day)
                 else Right((BigDecimal(0), BigDecimal(0)))
               (balValue, balFlow) = balances
-              flow                = todayFlow + balFlow
+              cashFlow            = todayFlow + balFlow
               updatedDailyValues  =
                 if (reported)
                   DailyValue(
@@ -160,11 +174,11 @@ object Valuation {
                     round2(cash),
                     round2(invested._1 + cash + balValue),
                     round2(invested._2),
-                    round2(contributed + flow),
-                    round2(flow)
+                    round2(contributed + cashFlow),
+                    round2(cashFlow)
                   ) :: dailyValues
                 else dailyValues
-            } yield (stepped, contributed + flow, updatedDailyValues)
+            } yield (stepped, contributed + cashFlow, updatedDailyValues)
           }
         }
         .map(_._3.reverse)
@@ -173,36 +187,38 @@ object Valuation {
 
   private def positionsValue(
       books: List[Book],
-      context: Engine.Context,
+      replayContext: ActivityReplay.ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
     books
       .flatMap(_.openPositions)
       .foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
         Right((BigDecimal(0), BigDecimal(0)))
-      ) { (acc, pos) =>
+      ) { (acc, position) =>
         for {
           sum <- acc
           mv  <-
-            context.fx.convert(
-              pos.quantity * priceOf(pos, context, day)._1,
-              pos.currency,
-              context.base,
+            replayContext.fx.convert(
+              position.quantity * priceOf(position, replayContext, day)._1,
+              position.currency,
+              replayContext.base,
               day
             )
-        } yield (sum._1 + mv, sum._2 + pos.costBase)
+        } yield (sum._1 + mv, sum._2 + position.costBase)
       }
 
   private def cashValue(
       books: List[Book],
-      context: Engine.Context,
+      replayContext: ActivityReplay.ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, BigDecimal] =
     books
       .flatMap(_.cash.toList)
       .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) {
         case (acc, (ccy, amt)) =>
-          acc.flatMap(sum => context.fx.convert(amt, ccy, context.base, day).map(sum + _))
+          acc.flatMap(sum =>
+            replayContext.fx.convert(amt, ccy, replayContext.base, day).map(sum + _)
+          )
       }
 
   /**
@@ -210,16 +226,16 @@ object Valuation {
     */
   private def balancedValue(
       investmentAccounts: List[InvestmentAccount],
-      snaps: Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]],
-      context: Engine.Context,
+      snapshotsByAccount: Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]],
+      replayContext: ActivityReplay.ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
     investmentAccounts.foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
       Right((BigDecimal(0), BigDecimal(0)))
     ) { (acc, a) =>
-      val series                = snaps(a.id)
+      val series                = snapshotsByAccount(a.id)
       val latestBalanceSnapshot = series.rangeTo(day).lastOption.map(_._2)
-      val flow                  = series
+      val cashFlow              = series
         .get(day)
         .map { s =>
           s.invested - series.rangeUntil(day).lastOption.map(_._2.invested).getOrElse(BigDecimal(0))
@@ -228,13 +244,13 @@ object Valuation {
       for {
         sum   <- acc
         value <-
-          context.fx.convert(
+          replayContext.fx.convert(
             latestBalanceSnapshot.map(_.balance).getOrElse(BigDecimal(0)),
             a.currency,
-            context.base,
+            replayContext.base,
             day
           )
-        f <- context.fx.convert(flow, a.currency, context.base, day)
+        f <- replayContext.fx.convert(cashFlow, a.currency, replayContext.base, day)
       } yield (sum._1 + value, sum._2 + f)
     }
 
@@ -243,25 +259,26 @@ object Valuation {
     */
   def holdings(
       books: List[Book],
-      context: Engine.Context,
+      replayContext: ActivityReplay.ReplayContext,
       asOf: LocalDate
   ): Either[PortfolioError, List[HoldingView]] = {
     val byAsset = books.flatMap(b => b.openPositions.map(b.accountId -> _)).groupBy(_._2.assetId)
     byAsset.toList
       .foldLeft[Either[PortfolioError, List[HoldingView]]](Right(Nil)) {
         case (acc, (assetId, held)) =>
-          val asset  = context.assets(assetId)
+          val asset  = replayContext.assets(assetId)
           val merged = Position.of(
             assetId,
             asset.currency,
             held.flatMap(_._2.lots).toVector,
             held.flatMap(_._2.lastTradePrice).lastOption
           )
-          val (price, priced) = priceOf(merged, context, asOf)
+          val (price, priced) = priceOf(merged, replayContext, asOf)
           val marketValue     = merged.quantity * price
           for {
             holdingViews <- acc
-            mvBase       <- context.fx.convert(marketValue, asset.currency, context.base, asOf)
+            mvBase       <-
+              replayContext.fx.convert(marketValue, asset.currency, replayContext.base, asOf)
           } yield HoldingView(
             assetId,
             asset.symbol,

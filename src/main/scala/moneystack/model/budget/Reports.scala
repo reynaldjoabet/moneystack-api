@@ -7,6 +7,7 @@ import scala.math.BigDecimal.RoundingMode
 
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.text.Title
+import moneystack.model.KeyedEnum
 import cats.syntax.all.*
 
 /**
@@ -53,7 +54,7 @@ enum Bucket(val key: String) derives CanEqual {
 
 }
 
-object Bucket extends Keyed[Bucket] { def key(a: Bucket) = a.key }
+object Bucket extends KeyedEnum[Bucket] { def key(a: Bucket) = a.key }
 
 final case class TrendPoint(start: LocalDate, incomeMinor: Long, expenseMinor: Long, netMinor: Long)
 
@@ -376,9 +377,9 @@ object Reports {
     * Signed effect of a transaction on each wallet it touches, in the wallet's own currency.
     */
   def effects(transaction: Transaction): List[(WalletId, Long)] = transaction.kind match {
-    case TxKind.Income   => List(transaction.walletId -> transaction.amountMinor)
-    case TxKind.Expense  => List(transaction.walletId -> -transaction.amountMinor)
-    case TxKind.Transfer =>
+    case TransactionKind.Income   => List(transaction.walletId -> transaction.amountMinor)
+    case TransactionKind.Expense  => List(transaction.walletId -> -transaction.amountMinor)
+    case TransactionKind.Transfer =>
       (transaction.walletId -> -transaction.amountMinor) :: transaction.toWalletId
         .map(_ -> transaction.toAmountMinor.getOrElse(transaction.amountMinor))
         .toList
@@ -465,7 +466,10 @@ object Reports {
   /**
     * A category filter covers its subcategories too.
     */
-  private def expand(categoryIds: List[CategoryId], categories: List[Category]): Set[CategoryId] =
+  private def withSubcategories(
+      categoryIds: List[CategoryId],
+      categories: List[Category]
+  ): Set[CategoryId] =
     categoryIds.toSet ++ categories.filter(c => c.parentId.exists(categoryIds.contains)).map(_.id)
 
   /**
@@ -493,8 +497,8 @@ object Reports {
       period: Period,
       categories: List[Category]
   ): List[Entry] = {
-    val included = expand(budget.categoryIds, categories)
-    val excluded = expand(budget.excludedCategoryIds, categories)
+    val included = withSubcategories(budget.categoryIds, categories)
+    val excluded = withSubcategories(budget.excludedCategoryIds, categories)
     within(entries, period).filter(covers(budget, _, included, excluded))
   }
 
@@ -526,7 +530,13 @@ object Reports {
   ): List[Entry] = {
     val spending = budgets
       .filter(b => !b.income && !b.archived)
-      .map(b => (b, expand(b.categoryIds, categories), expand(b.excludedCategoryIds, categories)))
+      .map(b =>
+        (
+          b,
+          withSubcategories(b.categoryIds, categories),
+          withSubcategories(b.excludedCategoryIds, categories)
+        )
+      )
     within(entries, period).filter(e =>
       e.kind == CategoryKind.Expense &&
         !spending.exists { case (b, includedCategoryIds, excludedCategoryIds) =>
@@ -723,11 +733,11 @@ object Reports {
       wallets: Map[WalletId, Wallet],
       fxTable: FxTable
   ): Either[BudgetError, List[ScheduledBill]] = {
-    val txKind       = if (budget.income) TxKind.Income else TxKind.Expense
-    val included     = expand(budget.categoryIds, categories)
-    val excluded     = expand(budget.excludedCategoryIds, categories)
-    val ownSchedules = schedules.filter { s =>
-      s.txKind == txKind &&
+    val transactionKind = if (budget.income) TransactionKind.Income else TransactionKind.Expense
+    val included        = withSubcategories(budget.categoryIds, categories)
+    val excluded        = withSubcategories(budget.excludedCategoryIds, categories)
+    val ownSchedules    = schedules.filter { s =>
+      s.txKind == transactionKind &&
       (budget.walletIds.isEmpty || budget.walletIds.contains(s.walletId)) &&
       (budget.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
       !s.categoryId.exists(excluded.contains)
@@ -826,11 +836,13 @@ object Reports {
     */
   def objective(
       objective: Objective,
-      linked: List[(TxKind, Long)],
+      linked: List[(TransactionKind, Long)],
       transactions: Int
   ): ObjectiveProgress = {
-    val incoming                    = linked.collect { case (TxKind.Income, a) => a }.sum
-    val outgoing                    = linked.collect { case (TxKind.Expense | TxKind.Transfer, a) => a }.sum
+    val incoming = linked.collect { case (TransactionKind.Income, a) => a }.sum
+    val outgoing = linked.collect { case (TransactionKind.Expense | TransactionKind.Transfer, a) =>
+      a
+    }.sum
     val (principal, repaid, amount) = objective.kind match {
       case ObjectiveKind.Goal     => (outgoing, incoming, outgoing - incoming)
       case ObjectiveKind.Lent     => (outgoing, incoming, outgoing - incoming)

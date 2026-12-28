@@ -51,7 +51,7 @@ object MoneyApi {
     */
   final case class NewTransaction(
       walletId: WalletId,
-      kind: TxKind,
+      kind: TransactionKind,
       amountMinor: Long,
       date: LocalDate,
       title: Title,
@@ -159,7 +159,7 @@ object MoneyApi {
     * `importId` names the import in the history, to undo it; a dry run, or one that added nothing,
     * has none.
     */
-  final case class ImportReport(
+  final case class TransactionImportReport(
       rows: Int,
       imported: Int,
       duplicates: Int,

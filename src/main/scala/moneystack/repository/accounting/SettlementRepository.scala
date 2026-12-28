@@ -12,31 +12,31 @@ import com.augustnagro.magnum.*
   */
 object SettlementRepository {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     """id, kind, number, contact_id, settle_date, currency, exchange_rate, account_id, reference, memo,
        total_minor, entry_id, fx_entry_id, voided_on, created_by, created_at"""
   )
 
-  private val AllocationCols = SqlLiteral(
+  private val AllocationColumns = SqlLiteral(
     "document_id, amount_minor, base_minor, document_base_minor"
   )
 
   def insert(settlement: Settlement, allocations: List[Allocation])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.settlements ($Cols) VALUES ($settlement)".update.run()
+    val _ = sql"INSERT INTO accounting.settlements ($Columns) VALUES ($settlement)".update.run()
     val _ = batchUpdate(allocations)(a =>
-      sql"INSERT INTO accounting.settlement_allocations (settlement_id, $AllocationCols) VALUES (${settlement.id}, $a)".update
+      sql"INSERT INTO accounting.settlement_allocations (settlement_id, $AllocationColumns) VALUES (${settlement.id}, $a)".update
     )
   }
 
   def find(settlementId: SettlementId)(using DbCon): Option[SettlementDetails] =
-    sql"SELECT $Cols FROM accounting.settlements WHERE id = $settlementId"
+    sql"SELECT $Columns FROM accounting.settlements WHERE id = $settlementId"
       .query[Settlement]
       .run()
       .headOption
       .map(withAllocations)
 
   def findForUpdate(settlementId: SettlementId)(using DbTx): Option[SettlementDetails] =
-    sql"SELECT $Cols FROM accounting.settlements WHERE id = $settlementId FOR NO KEY UPDATE"
+    sql"SELECT $Columns FROM accounting.settlements WHERE id = $settlementId FOR NO KEY UPDATE"
       .query[Settlement]
       .run()
       .headOption
@@ -45,7 +45,7 @@ object SettlementRepository {
   private def withAllocations(settlement: Settlement)(using DbCon): SettlementDetails =
     SettlementDetails(
       settlement,
-      sql"SELECT $AllocationCols FROM accounting.settlement_allocations WHERE settlement_id = ${settlement.id} ORDER BY document_id"
+      sql"SELECT $AllocationColumns FROM accounting.settlement_allocations WHERE settlement_id = ${settlement.id} ORDER BY document_id"
         .query[Allocation]
         .run()
         .toList
@@ -54,11 +54,11 @@ object SettlementRepository {
   def list(documentKind: DocumentKind, from: LocalDate, to: LocalDate, limit: Int)(using
       DbCon
   ): List[Settlement] =
-    sql"""SELECT $Cols FROM accounting.settlements WHERE kind = $documentKind AND settle_date BETWEEN $from AND $to
+    sql"""SELECT $Columns FROM accounting.settlements WHERE kind = $documentKind AND settle_date BETWEEN $from AND $to
           ORDER BY settle_date DESC, number DESC LIMIT $limit""".query[Settlement].run().toList
 
   def markVoided(settlementId: SettlementId, on: LocalDate)(using DbTx): Unit =
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"UPDATE accounting.settlements SET voided_on = $on WHERE id = $settlementId".update.run()
     )
 

@@ -27,13 +27,13 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private val eve = Subject.assume("eve")
   private val day = LocalDate.of(2026, 1, 1)
 
-  private val books = ZIO.service[TestServices.Accounting]
+  private val books = ZIO.service[TestServices.AccountingServices]
 
   /**
     * What PostgreSQL says about the work of the server's user; empty when it lets it through.
     */
   private def refusal(work: DbTx ?=> Any): URIO[CommonDatabase, String] =
-    ZIO.serviceWithZIO[CommonDatabase](_.transact { val _ = work }).fold(messages, _ => "")
+    ZIO.serviceWithZIO[CommonDatabase](_.attemptTransact { val _ = work }).fold(messages, _ => "")
 
   private def messages(failure: Throwable): String =
     Iterator
@@ -142,8 +142,8 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
         _               <- accounting.cash.setCleared(reconciliationId, line, cleared = true)
         locked          <- Promise.make[Nothing, Unit]
         // Somebody closes it, and has not finished yet
-        closing <- database.runInTransaction {
-                     val _ = OfficeRepository.close(reconciliationId, java.time.Instant.EPOCH)
+        closing <- database.transact {
+                     val _ = WorkflowRepository.close(reconciliationId, java.time.Instant.EPOCH)
                      Unsafe.unsafe { implicit unsafe =>
                        val _ = Runtime.default.unsafe.run(locked.succeed(()))
                      }

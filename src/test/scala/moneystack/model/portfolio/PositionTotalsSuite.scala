@@ -8,6 +8,7 @@ import scala.util.chaining.scalaUtilChainingOps
 import scala.util.Random
 
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.money.FxQuote
 import moneystack.model.text.Title
 import resourceserver.model.jose.Subject
 
@@ -24,7 +25,7 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   private def uuid(random: Random) = UUID(random.nextLong(), random.nextLong())
 
-  private def generate(seed: Int): (Scope, Engine.Context) = {
+  private def generate(seed: Int): (ValuationScope, ActivityReplay.ReplayContext) = {
     val random = Random(seed)
     val assets = List(usd, usd, eur, eur).zipWithIndex.map((currency, i) =>
       Asset(
@@ -143,11 +144,16 @@ class PositionTotalsSuite extends munit.FunSuite {
     )
     val fxQuotes =
       (0 to 400 by 11).toList.map(day =>
-        FxRate(eur, usd, start.plusDays(day.toLong), number(20000, 4))
+        FxQuote(eur, usd, start.plusDays(day.toLong), number(20000, 4))
       )
     (
-      Scope(investmentAccounts, activities, snapshots),
-      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(fxQuotes), usd)
+      ValuationScope(investmentAccounts, activities, snapshots),
+      ActivityReplay.ReplayContext(
+        assets.map(a => a.id -> a).toMap,
+        PriceTable(quotes),
+        FxTable(fxQuotes),
+        usd
+      )
     )
   }
 
@@ -156,13 +162,13 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   test("a position's totals are those of its lots after every activity") {
     (1 to 20).foreach { seed =>
-      val (scope, context) = generate(seed)
-      scope.activities.foreach { (investmentAccountId, activities) =>
-        val books = Engine
+      val (valuationScope, replayContext) = generate(seed)
+      valuationScope.activities.foreach { (investmentAccountId, activities) =>
+        val books = ActivityReplay
           .ordered(activities)
           .scanLeft(Book.empty(investmentAccountId))((book, activity) =>
-            Engine
-              .step(book, activity, context)
+            ActivityReplay
+              .applyActivity(book, activity, replayContext)
               .fold(error => fail(s"seed $seed: $error"), identity)
           )
         books.flatMap(_.positions.values).foreach { position =>
@@ -178,11 +184,11 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   test("the values on a few dates are those of the daily series") {
     (1 to 20).foreach { seed =>
-      val (scope, context) = generate(seed)
-      val daily            = Valuation.series(scope, context, start, last).toOption.get
-      val dates            = SortedSet.from((0L to 400L by 30L).map(start.plusDays))
+      val (valuationScope, replayContext) = generate(seed)
+      val daily                           = Valuation.dailyValues(valuationScope, replayContext, start, last).toOption.get
+      val dates                           = SortedSet.from((0L to 400L by 30L).map(start.plusDays))
       assertEquals(
-        Valuation.on(scope, context, dates),
+        Valuation.dailyValuesOn(valuationScope, replayContext, dates),
         Right(daily.filter(value => dates(value.date))),
         s"seed $seed"
       )

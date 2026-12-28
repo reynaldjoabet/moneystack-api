@@ -9,7 +9,7 @@ import zio.*
 import moneystack.model.accounting.*
 import moneystack.model.accounting.{TradeApi, WorkflowApi}
 import moneystack.model.text.FreeText
-import moneystack.repository.accounting.{ContactRepository, DocumentRepository, OfficeRepository}
+import moneystack.repository.accounting.{ContactRepository, DocumentRepository, WorkflowRepository}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
@@ -23,7 +23,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
 
   import WorkflowService.*
 
-  private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using DbCon): R[Unit] =
+  private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using
+      DbCon
+  ): LedgerResult[Unit] =
     ContactRepository.find(contactId) match {
       case None                                          => Left(LedgerError.UnknownContact(contactId))
       case Some(c) if c.kind != documentKind.contactKind =>
@@ -31,7 +33,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       case Some(_) => unit
     }
 
-  private def view(draft: Draft): R[DraftView] =
+  private def view(draft: Draft): LedgerResult[DraftView] =
     Payload.read(draft.payload).map(DraftView(draft, _))
 
   def saveDraft(
@@ -41,18 +43,18 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         for {
           _             <- checkContact(documentKind, newDocument.contactId)
           existingDraft <-
             draftId.traverse(i =>
-              OfficeRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
+              WorkflowRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
             )
           _ <- check(
                  existingDraft.forall(_.kind == documentKind),
                  LedgerError.InvalidDraft("a draft can't change between invoice and bill")
                )
-          savedDraft = OfficeRepository.saveDraft(
+          savedDraft = WorkflowRepository.saveDraft(
                          Draft(
                            existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
                            documentKind,
@@ -71,11 +73,13 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     * Drafts whose stored request can't be read any more are left out.
     */
   def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
-    database.run(OfficeRepository.drafts(documentKind)).map(_.flatMap(d => view(d).toOption))
+    database
+      .connect(WorkflowRepository.drafts(documentKind))
+      .map(_.flatMap(d => view(d).toOption))
 
   def deleteDraft(draftId: DraftId): IO[LedgerError, Unit] =
     database
-      .run(OfficeRepository.deleteDraft(draftId))
+      .connect(WorkflowRepository.deleteDraft(draftId))
       .filterOrFail(identity)(LedgerError.DraftNotFound(draftId))
       .unit
 
@@ -84,11 +88,11 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     */
   def issueDraft(draftId: DraftId, by: Subject): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         for {
-          draft       <- OfficeRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
+          draft       <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
           newDocument <- Payload.read(draft.payload)
-          issued      <- trade.createDocumentIn(draft.kind, newDocument, by, now)
+          issued      <- trade.createDocumentInTransaction(draft.kind, newDocument, by, now)
         } yield issued
       }
     }
@@ -100,13 +104,13 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, DocumentEvent] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         for {
           document <-
             DocumentRepository.find(documentId).toRight(LedgerError.DocumentNotFound(documentId))
           _                 <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
           addedDocumentEvent = DocumentEvent(documentId, documentEventKind, note, Some(by), now)
-          _                  = OfficeRepository.addEvent(addedDocumentEvent)
+          _                  = WorkflowRepository.addEvent(addedDocumentEvent)
         } yield addedDocumentEvent
       }
     }
@@ -126,11 +130,11 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     event(documentId, DocumentEventKind.Reminder, note, by)
 
   def history(documentId: DocumentId): IO[LedgerError, List[DocumentEvent]] =
-    database.runOrRollback(
+    database.transactOrRollback(
       DocumentRepository
         .find(documentId)
         .toRight(LedgerError.DocumentNotFound(documentId))
-        .map(_ => OfficeRepository.events(documentId))
+        .map(_ => WorkflowRepository.events(documentId))
     )
 
   private def recurringView(recurring: Recurring): Option[RecurringView] =
@@ -151,7 +155,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, RecurringView] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         for {
           _ <- checkContact(documentKind, newRecurring.document.contactId)
           _ <- check(
@@ -167,7 +171,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                  LedgerError.InvalidDraft("the end date is before the first issue")
                )
           _        <- check(newRecurring.document.lines.nonEmpty, LedgerError.NoLines)
-          recurring = OfficeRepository.createRecurring(
+          recurring = WorkflowRepository.createRecurring(
                         Recurring(
                           RecurringId.assume(UUID.randomUUID()),
                           documentKind,
@@ -189,11 +193,11 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     }
 
   def recurring: UIO[List[RecurringView]] =
-    database.run(OfficeRepository.recurring).map(_.flatMap(recurringView))
+    database.connect(WorkflowRepository.recurring).map(_.flatMap(recurringView))
 
   def setRecurringActive(recurringId: RecurringId, active: Boolean): UIO[Option[RecurringView]] =
     database
-      .run(OfficeRepository.setRecurringActive(recurringId, active))
+      .connect(WorkflowRepository.setRecurringActive(recurringId, active))
       .map(_.flatMap(recurringView))
 
   /**
@@ -203,7 +207,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     * first failure, so no occurrence is skipped.
     */
   def runRecurring(asOf: LocalDate, by: Subject): UIO[RunReport] =
-    database.run(OfficeRepository.recurring).flatMap { allRecurrings =>
+    database.connect(WorkflowRepository.recurring).flatMap { allRecurrings =>
       ZIO.foldLeft(allRecurrings.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
         Payload.read(r.payload) match {
           case Left(ledgerError) =>
@@ -216,21 +220,21 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
               */
             val issueNext: IO[LedgerError, Option[DocumentId]] =
               Clock.instant.flatMap { now =>
-                database.runOrRollback {
-                  OfficeRepository
+                database.transactOrRollback {
+                  WorkflowRepository
                     .nextIndexForUpdate(r.id)
                     .flatMap(n => r.due(n).filter(!_.isAfter(asOf)).map(n -> _)) match {
                     case None            => Right(None)
                     case Some((n, date)) =>
                       trade
-                        .createDocumentIn(
+                        .createDocumentInTransaction(
                           r.kind,
                           template.copy(date = date, dueDate = terms.map(date.plusDays)),
                           by,
                           now
                         )
                         .map { documentDetails =>
-                          OfficeRepository.recordRun(r.id, n, documentDetails.document.id)
+                          WorkflowRepository.recordRun(r.id, n, documentDetails.document.id)
                           Some(documentDetails.document.id)
                         }
                   }

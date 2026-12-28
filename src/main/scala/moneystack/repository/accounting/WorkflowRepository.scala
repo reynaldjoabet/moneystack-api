@@ -26,19 +26,19 @@ final case class AccountLine(
 /**
   * Document drafts, history and recurring templates, and bank reconciliations.
   */
-object OfficeRepository {
+object WorkflowRepository {
 
-  private val DraftCols = SqlLiteral(
+  private val DraftColumns = SqlLiteral(
     "id, kind, contact_id, payload, created_by, created_at, updated_at"
   )
 
   def saveDraft(draft: Draft)(using DbCon): Draft =
-    sql"""INSERT INTO accounting.document_drafts ($DraftCols) VALUES ($draft)
+    sql"""INSERT INTO accounting.document_drafts ($DraftColumns) VALUES ($draft)
           ON CONFLICT (id) DO UPDATE SET contact_id = EXCLUDED.contact_id, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
-          RETURNING $DraftCols""".returning[Draft].run().head
+          RETURNING $DraftColumns""".returning[Draft].run().head
 
   def drafts(documentKind: DocumentKind)(using DbCon): List[Draft] =
-    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE kind = $documentKind ORDER BY updated_at DESC"
+    sql"SELECT $DraftColumns FROM accounting.document_drafts WHERE kind = $documentKind ORDER BY updated_at DESC"
       .query[Draft]
       .run()
       .toList
@@ -47,7 +47,7 @@ object OfficeRepository {
     * Locked, so that a draft being issued can't be saved again at the same moment.
     */
   def findDraftForUpdate(draftId: DraftId)(using DbTx): Option[Draft] =
-    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE id = $draftId FOR NO KEY UPDATE"
+    sql"SELECT $DraftColumns FROM accounting.document_drafts WHERE id = $draftId FOR NO KEY UPDATE"
       .query[Draft]
       .run()
       .headOption
@@ -60,7 +60,7 @@ object OfficeRepository {
     * it.
     */
   def takeDraft(draftId: DraftId)(using DbTx): Option[Draft] =
-    sql"DELETE FROM accounting.document_drafts WHERE id = $draftId RETURNING $DraftCols"
+    sql"DELETE FROM accounting.document_drafts WHERE id = $draftId RETURNING $DraftColumns"
       .returning[Draft]
       .run()
       .headOption
@@ -77,18 +77,18 @@ object OfficeRepository {
       .run()
       .toList
 
-  private val RecurringCols = SqlLiteral(
+  private val RecurringColumns = SqlLiteral(
     "id, kind, contact_id, payload, every, every_n, start_date, end_date, max_occurrences, next_index, active, created_by, created_at"
   )
 
   def createRecurring(recurring: Recurring)(using DbCon): Recurring =
-    sql"INSERT INTO accounting.recurring_documents ($RecurringCols) VALUES ($recurring) RETURNING $RecurringCols"
+    sql"INSERT INTO accounting.recurring_documents ($RecurringColumns) VALUES ($recurring) RETURNING $RecurringColumns"
       .returning[Recurring]
       .run()
       .head
 
   def recurring(using DbCon): List[Recurring] =
-    sql"SELECT $RecurringCols FROM accounting.recurring_documents ORDER BY created_at"
+    sql"SELECT $RecurringColumns FROM accounting.recurring_documents ORDER BY created_at"
       .query[Recurring]
       .run()
       .toList
@@ -96,7 +96,7 @@ object OfficeRepository {
   def setRecurringActive(recurringId: RecurringId, active: Boolean)(using
       DbCon
   ): Option[Recurring] =
-    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $recurringId RETURNING $RecurringCols"
+    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $recurringId RETURNING $RecurringColumns"
       .returning[Recurring]
       .run()
       .headOption
@@ -120,13 +120,13 @@ object OfficeRepository {
     val _    =
       sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($recurringId, $n, $documentId)".update
         .run()
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $recurringId AND next_index = $n".update
         .run()
     )
   }
 
-  private val ReconCols =
+  private val ReconciliationColumns =
     SqlLiteral("id, account_id, period_start, period_end, opening_minor, closing_minor, status, created_by, created_at, closed_at")
 
   /**
@@ -134,14 +134,14 @@ object OfficeRepository {
     * moment.
     */
   def createReconciliation(reconciliation: Reconciliation)(using DbCon): Option[Reconciliation] =
-    sql"""INSERT INTO accounting.reconciliations ($ReconCols) VALUES ($reconciliation)
-          ON CONFLICT (account_id) WHERE status = 'open' DO NOTHING RETURNING $ReconCols"""
+    sql"""INSERT INTO accounting.reconciliations ($ReconciliationColumns) VALUES ($reconciliation)
+          ON CONFLICT (account_id) WHERE status = 'open' DO NOTHING RETURNING $ReconciliationColumns"""
       .returning[Reconciliation]
       .run()
       .headOption
 
   def reconciliation(reconciliationId: ReconciliationId)(using DbCon): Option[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $reconciliationId"
+    sql"SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE id = $reconciliationId"
       .query[Reconciliation]
       .run()
       .headOption
@@ -152,19 +152,19 @@ object OfficeRepository {
   def reconciliationForUpdate(
       reconciliationId: ReconciliationId
   )(using DbTx): Option[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $reconciliationId FOR NO KEY UPDATE"
+    sql"SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE id = $reconciliationId FOR NO KEY UPDATE"
       .query[Reconciliation]
       .run()
       .headOption
 
   def reconciliations(accountId: AccountId)(using DbCon): List[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $accountId ORDER BY period_end DESC"
+    sql"SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $accountId ORDER BY period_end DESC"
       .query[Reconciliation]
       .run()
       .toList
 
   def lastClosed(accountId: AccountId)(using DbCon): Option[Reconciliation] =
-    sql"""SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $accountId AND status = 'closed'
+    sql"""SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $accountId AND status = 'closed'
           ORDER BY period_end DESC, closed_at DESC LIMIT 1""".query[Reconciliation].run().headOption
 
   /**

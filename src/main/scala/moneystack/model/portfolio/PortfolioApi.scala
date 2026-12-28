@@ -45,7 +45,7 @@ object PortfolioApi {
     )
   }
 
-  final case class NewAccount(
+  final case class NewInvestmentAccount(
       name: Title,
       kind: AccountKind,
       tracking: Option[Tracking],
@@ -93,7 +93,7 @@ object PortfolioApi {
     * Unknown symbols in an import become new assets of the user, of kind `other`, in the row's
     * currency.
     */
-  final case class ImportReport(
+  final case class ActivityImportReport(
       rows: Int,
       imported: Int,
       duplicates: Int,

@@ -7,20 +7,20 @@ import moneystack.model.text.Title
 
 // ---------- Bank feed ----------
 
-enum BankTxStatus(val key: String) derives CanEqual {
+enum BankTransactionStatus(val key: String) derives CanEqual {
 
-  case Uncategorized extends BankTxStatus("uncategorized")
-  case Categorized   extends BankTxStatus("categorized")
-  case Excluded      extends BankTxStatus("excluded")
+  case Uncategorized extends BankTransactionStatus("uncategorized")
+  case Categorized   extends BankTransactionStatus("categorized")
+  case Excluded      extends BankTransactionStatus("excluded")
 
 }
 
-object BankTxStatus {
+object BankTransactionStatus {
 
-  def parse(s: String): Either[String, BankTxStatus] =
+  def parse(s: String): Either[String, BankTransactionStatus] =
     values.find(_.key == s.toLowerCase).toRight(s"unknown bank transaction status: $s")
 
-  def render(s: BankTxStatus): String = s.key
+  def render(s: BankTransactionStatus): String = s.key
 
 }
 
@@ -36,7 +36,7 @@ final case class BankTransaction(
     description: Title,
     amountMinor: Long,
     externalId: Option[String],
-    status: BankTxStatus,
+    status: BankTransactionStatus,
     ruleId: Option[BankRuleId],
     categoryAccountId: Option[AccountId],
     contactId: Option[ContactId],
@@ -165,7 +165,7 @@ object BankRules {
     else
       ruleConditions.iterator
         .map(check)
-        .collectFirst { case Some(msg) => LedgerError.InvalidRule(msg) }
+        .collectFirst { case Some(message) => LedgerError.InvalidRule(message) }
         .toLeft(())
   }
 

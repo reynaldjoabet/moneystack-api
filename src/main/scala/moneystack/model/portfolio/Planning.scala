@@ -256,7 +256,8 @@ object Fire {
     (1 + nominal) / (1 + inflation) - 1
 
   def validate(fireInput: FireInput): Either[PortfolioError, Unit] = {
-    def need(ok: Boolean, msg: String) = Either.cond(ok, (), PortfolioError.InvalidInput(msg))
+    def need(ok: Boolean, message: String) =
+      Either.cond(ok, (), PortfolioError.InvalidInput(message))
     for {
       _ <- need(
              fireInput.withdrawalRate > 0 && fireInput.withdrawalRate < 1,
@@ -300,8 +301,8 @@ object Fire {
 
     val projection = simulatePath(fireInput, retireAt, List.fill(years)(real))
 
-    val random = new scala.util.Random(fireInput.seed)
-    val sims   = (1 to fireInput.simulations).toList.map { _ =>
+    val random        = new scala.util.Random(fireInput.seed)
+    val simulatedRuns = (1 to fireInput.simulations).toList.map { _ =>
       simulateEnds(
         fireInput,
         retireAt,
@@ -310,17 +311,18 @@ object Fire {
       )
     }
     val success =
-      if (sims.isEmpty) BigDecimal(0) else BigDecimal(sims.count(_.lasted).toDouble / sims.size)
+      if (simulatedRuns.isEmpty) BigDecimal(0)
+      else BigDecimal(simulatedRuns.count(_.lasted).toDouble / simulatedRuns.size)
     val reachedFi =
-      if (sims.isEmpty) BigDecimal(0)
+      if (simulatedRuns.isEmpty) BigDecimal(0)
       else
         BigDecimal(
-          sims
+          simulatedRuns
             .count(_.reachedFi(fireNumber.toDouble, retireAt - fireInput.currentAge))
-            .toDouble / sims.size
+            .toDouble / simulatedRuns.size
         )
     val pct = (0 until years).toList.map { i =>
-      val ends         = sims.map(_.ends(i)).sorted
+      val ends         = simulatedRuns.map(_.ends(i)).sorted
       def q(p: Double) =
         if (ends.isEmpty) BigDecimal(0) else money(ends(((ends.size - 1) * p).round.toInt))
       FirePercentiles(fireInput.currentAge + i + 1, q(0.1), q(0.5), q(0.9))
@@ -345,7 +347,7 @@ object Fire {
   /**
     * The balance at the end of each year. Not the rows: thousands of runs would fill the memory.
     */
-  private final class Ends(val ends: Array[Double], val lasted: Boolean) {
+  private final class SimulatedRun(val ends: Array[Double], val lasted: Boolean) {
 
     def reachedFi(fireNumber: Double, yearsToRetire: Int): Boolean =
       yearsToRetire <= 0 || ends.lift(yearsToRetire - 1).exists(_ >= fireNumber)
@@ -355,15 +357,21 @@ object Fire {
   /**
     * One year: saves until `retireAt`, then withdraws expenses. Below zero when the money runs out.
     */
-  private final class Step(in: FireInput, retireAt: Int, index: Int, start: Double, r: Double) {
+  private final class SimulatedYear(
+      in: FireInput,
+      retireAt: Int,
+      index: Int,
+      start: Double,
+      r: Double
+  ) {
 
-    val retired: Boolean   = in.currentAge + index >= retireAt
-    val contrib: Double    = if (retired) 0.0 else in.annualSavings.toDouble
-    val withdrawal: Double = if (retired) in.annualExpenses.toDouble else 0.0
-    val growth: Double     = start * r
-    val left: Double       = start + growth + contrib - withdrawal
-    val end: Double        = left.max(0.0)
-    val lasted: Boolean    = !retired || left > 0
+    val retired: Boolean     = in.currentAge + index >= retireAt
+    val contribution: Double = if (retired) 0.0 else in.annualSavings.toDouble
+    val withdrawal: Double   = if (retired) in.annualExpenses.toDouble else 0.0
+    val growth: Double       = start * r
+    val left: Double         = start + growth + contribution - withdrawal
+    val end: Double          = left.max(0.0)
+    val lasted: Boolean      = !retired || left > 0
 
   }
 
@@ -372,17 +380,17 @@ object Fire {
       retireAt: Int,
       years: Int,
       nextReturn: () => Double
-  ): Ends = {
+  ): SimulatedRun = {
     val ends    = new Array[Double](years)
     var balance = fireInput.currentPortfolio.toDouble
     var lasted  = true
     (0 until years).foreach { i =>
-      val step = Step(fireInput, retireAt, i, balance, nextReturn())
-      balance = step.end
-      lasted = lasted && step.lasted
+      val simulatedYear = SimulatedYear(fireInput, retireAt, i, balance, nextReturn())
+      balance = simulatedYear.end
+      lasted = lasted && simulatedYear.lasted
       ends(i) = money(balance).toDouble
     }
-    Ends(ends, lasted)
+    SimulatedRun(ends, lasted)
   }
 
   private def simulatePath(
@@ -393,17 +401,17 @@ object Fire {
     returns.zipWithIndex
       .foldLeft((Vector.empty[FireYear], fireInput.currentPortfolio.toDouble)) {
         case ((fireYears, bal), (r, i)) =>
-          val step = Step(fireInput, retireAt, i, bal, r)
+          val simulatedYear = SimulatedYear(fireInput, retireAt, i, bal, r)
           (
             fireYears :+ FireYear(
               fireInput.currentAge + i,
               money(bal),
-              money(step.contrib),
-              money(step.growth),
-              money(step.withdrawal),
-              money(step.end)
+              money(simulatedYear.contribution),
+              money(simulatedYear.growth),
+              money(simulatedYear.withdrawal),
+              money(simulatedYear.end)
             ),
-            step.end
+            simulatedYear.end
           )
       }
       ._1
@@ -512,7 +520,7 @@ object Amortization {
     loop(1, money(balance), Vector.empty)
   }
 
-  private def from(
+  private def rowsFrom(
       loan: Liability,
       balance: BigDecimal,
       anchor: LocalDate
@@ -536,7 +544,7 @@ object Amortization {
   }
 
   def forLiability(loan: Liability): List[AmortizationRow] =
-    from(loan, loan.principal, loan.startDate)
+    rowsFrom(loan, loan.principal, loan.startDate)
 
   /**
     * Balance on `date`, from the latest statement on or before it, else from origination. If
@@ -565,7 +573,7 @@ object Amortization {
       if (since.nonEmpty)
         money((balance - since.filter(!_.date.isAfter(date)).map(_.principal).sum).max(0))
       else
-        from(loan, balance, anchor)
+        rowsFrom(loan, balance, anchor)
           .takeWhile(!_.date.isAfter(date))
           .lastOption
           .fold(money(balance))(_.balance)
@@ -593,7 +601,7 @@ object Amortization {
     * out: no fees, a month's interest on `balance`, and the rest is principal. `None` if the parts
     * don't add up to the amount, one is negative, or more principal is paid than is owed.
     */
-  def split(
+  def splitPayment(
       loan: Liability,
       balance: BigDecimal,
       amount: BigDecimal,
@@ -628,7 +636,7 @@ object Depreciation {
   def value(
       purchasePrice: BigDecimal,
       purchased: LocalDate,
-      cls: VehicleClass,
+      vehicleClass: VehicleClass,
       depreciationPace: DepreciationPace,
       on: LocalDate
   ): BigDecimal =
@@ -638,7 +646,7 @@ object Depreciation {
       val fullYears       = (days / 365.25).toInt
       val partial         = days / 365.25 - fullYears
       def rate(year: Int) =
-        cls.curve
+        vehicleClass.curve
           .lift(year)
           .getOrElse(TailRatePct)
           .toDouble / 100 * depreciationPace.multiplier.toDouble

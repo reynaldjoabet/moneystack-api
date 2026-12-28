@@ -67,7 +67,7 @@ class ValuationSuite extends munit.FunSuite {
       Instant.EPOCH.plusSeconds(i.toLong)
     )
 
-  private val scope = Scope(
+  private val scope = ValuationScope(
     List(broker, pension),
     Map(
       broker.id -> List(
@@ -87,19 +87,19 @@ class ValuationSuite extends munit.FunSuite {
     )
   )
 
-  private val context = Engine.Context(
+  private val context = ActivityReplay.ReplayContext(
     Map(aapl.id -> aapl),
     PriceTable((0 to 40 by 3).toList.map(i => Quote(aapl.id, day(i), BigDecimal(100 + i)))),
     FxTable.empty,
     usd
   )
 
-  private val whole = Valuation.series(scope, context, day(0), day(30)).toOption.get
+  private val whole = Valuation.dailyValues(scope, context, day(0), day(30)).toOption.get
 
   test("a series that starts late equals the same days of a full one") {
     (1 to 30).foreach { start =>
       assertEquals(
-        Valuation.series(scope, context, day(start), day(30)),
+        Valuation.dailyValues(scope, context, day(start), day(30)),
         Right(whole.drop(start)),
         s"from day $start"
       )
@@ -107,7 +107,7 @@ class ValuationSuite extends munit.FunSuite {
   }
 
   test("a single day carries what was contributed before it") {
-    val only = Valuation.series(scope, context, day(30), day(30)).toOption.get
+    val only = Valuation.dailyValues(scope, context, day(30), day(30)).toOption.get
     assertEquals(only, List(whole.last))
     assert(only.head.netContribution > 0)
   }

@@ -22,12 +22,15 @@ object AccountingJson {
   given JsonCodec[ContactKind]   = EnumCodec(ContactKind.render, ContactKind.parse)
   given JsonCodec[ItemKind]      = EnumCodec(ItemKind.render, ItemKind.parse)
   given JsonCodec[DocumentKind]  = EnumCodec(DocumentKind.render, DocumentKind.parse)
-  given JsonCodec[BankTxStatus]  = EnumCodec(BankTxStatus.render, BankTxStatus.parse)
-  given JsonCodec[RuleApplyTo]   = EnumCodec(RuleApplyTo.render, RuleApplyTo.parse)
-  given JsonCodec[Conjunction]   = EnumCodec(Conjunction.render, Conjunction.parse)
-  given JsonCodec[RuleField]     = EnumCodec(RuleField.render, RuleField.parse)
-  given JsonCodec[RuleOperator]  = EnumCodec(RuleOperator.render, RuleOperator.parse)
-  given JsonEncoder[RootType]    = JsonEncoder.string.contramap(_.toString.toLowerCase)
+
+  given JsonCodec[BankTransactionStatus] =
+    EnumCodec(BankTransactionStatus.render, BankTransactionStatus.parse)
+
+  given JsonCodec[RuleApplyTo]  = EnumCodec(RuleApplyTo.render, RuleApplyTo.parse)
+  given JsonCodec[Conjunction]  = EnumCodec(Conjunction.render, Conjunction.parse)
+  given JsonCodec[RuleField]    = EnumCodec(RuleField.render, RuleField.parse)
+  given JsonCodec[RuleOperator] = EnumCodec(RuleOperator.render, RuleOperator.parse)
+  given JsonEncoder[RootType]   = JsonEncoder.string.contramap(_.toString.toLowerCase)
 
   given JsonEncoder[DocumentStatus] = JsonEncoder.string.contramap {
     case DocumentStatus.Open          => "open"
@@ -58,8 +61,11 @@ object AccountingJson {
   given JsonEncoder[FxRate]     = DeriveJsonEncoder.gen[FxRate]
   given JsonEncoder[LedgerLock] = DeriveJsonEncoder.gen[LedgerLock]
 
-  given JsonEncoder[FinancialReports.Line]    = DeriveJsonEncoder.gen[FinancialReports.Line]
-  given JsonEncoder[FinancialReports.Section] = DeriveJsonEncoder.gen[FinancialReports.Section]
+  given JsonEncoder[FinancialReports.ReportLine] =
+    DeriveJsonEncoder.gen[FinancialReports.ReportLine]
+
+  given JsonEncoder[FinancialReports.ReportSection] =
+    DeriveJsonEncoder.gen[FinancialReports.ReportSection]
 
   given JsonEncoder[FinancialReports.TrialBalanceRow] =
     DeriveJsonEncoder.gen[FinancialReports.TrialBalanceRow]
@@ -133,9 +139,6 @@ object AccountingJson {
 
   given JsonDecoder[CreateAccountBody] = DeriveJsonDecoder.gen[CreateAccountBody]
 
-  final case class ActiveBody(active: Boolean)
-  given JsonDecoder[ActiveBody] = DeriveJsonDecoder.gen[ActiveBody]
-
   final case class DateBody(date: LocalDate)
   given JsonDecoder[DateBody] = DeriveJsonDecoder.gen[DateBody]
 
@@ -173,8 +176,10 @@ object AccountingJson {
   given JsonDecoder[TradeApi.NewSettlement] = DeriveJsonDecoder.gen[TradeApi.NewSettlement]
   given JsonDecoder[TradeApi.NewAdjustment] = DeriveJsonDecoder.gen[TradeApi.NewAdjustment]
 
-  given JsonDecoder[BankingApi.NewRule]        = DeriveJsonDecoder.gen[BankingApi.NewRule]
-  given JsonDecoder[BankingApi.NewTransaction] = DeriveJsonDecoder.gen[BankingApi.NewTransaction]
+  given JsonDecoder[BankingApi.NewBankRule] = DeriveJsonDecoder.gen[BankingApi.NewBankRule]
+
+  given JsonDecoder[BankingApi.NewBankTransaction] =
+    DeriveJsonDecoder.gen[BankingApi.NewBankTransaction]
 
   final case class CategorizeBody(accountId: AccountId, contactId: Option[ContactId])
   given JsonDecoder[CategorizeBody] = DeriveJsonDecoder.gen[CategorizeBody]
@@ -247,7 +252,7 @@ object AccountingJson {
   }
 
   given JsonEncoder[Reconciliation]     = DeriveJsonEncoder.gen[Reconciliation]
-  given JsonEncoder[ReconLine]          = DeriveJsonEncoder.gen[ReconLine]
+  given JsonEncoder[ReconciliationLine] = DeriveJsonEncoder.gen[ReconciliationLine]
   given JsonEncoder[ReconciliationView] = DeriveJsonEncoder.gen[ReconciliationView]
 
   given JsonDecoder[WorkflowApi.NewRecurring]  = DeriveJsonDecoder.gen[WorkflowApi.NewRecurring]

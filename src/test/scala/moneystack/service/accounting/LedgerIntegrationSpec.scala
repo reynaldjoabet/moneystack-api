@@ -29,14 +29,14 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
     JournalLine(systemAccount.id, Side.Credit, price(amount), None)
 
   private def draft(date: LocalDate, journalLine: JournalLine*) =
-    LedgerService.Draft(date, None, None, CurrencyCode.USD, None, journalLine.toList)
+    LedgerService.NewJournalEntry(date, None, None, CurrencyCode.USD, None, journalLine.toList)
 
   /**
     * The acting accountant.
     */
   private val accountant = Subject.assume(UUID.randomUUID().toString)
 
-  private val ledger = ZIO.serviceWith[TestServices.Accounting](_.ledger)
+  private val ledger = ZIO.serviceWith[TestServices.AccountingServices](_.ledger)
 
   private def capital(on: LocalDate, minor: Long) =
     draft(on, debit(SystemAccounts.Cash, minor), credit(SystemAccounts.OwnersEquity, minor))

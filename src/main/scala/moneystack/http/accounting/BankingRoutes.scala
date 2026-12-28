@@ -6,6 +6,7 @@ import zio.*
 import zio.http.*
 
 import moneystack.http.{JsonBody, QueryReader}
+import moneystack.http.ActiveBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.BankingService
 import resourceserver.model.token.AccessTokenClaims
@@ -22,21 +23,21 @@ final class BankingRoutes(banking: BankingService) {
 
   private val rules = Routes(
     Method.GET / "accountant" / "banking" / "rules" -> handler((_: Request) =>
-      run(_ => banking.rules)
+      respond(_ => banking.rules)
     ),
     Method.POST / "accountant" / "banking" / "rules" -> handler((req: Request) =>
-      withBody[BankingService.NewRule, BankRule](req, Status.Created)((_, newRule) =>
-        banking.createRule(newRule)
+      withBody[BankingService.NewBankRule, BankRule](req, Status.Created)((_, newBankRule) =>
+        banking.createRule(newBankRule)
       )
     ),
     Method.POST / "accountant" / "banking" / "rules" / "run" -> handler((_: Request) =>
-      run(user => banking.runRules(user))
+      respond(user => banking.runRules(user))
     ),
     Method.POST / "accountant" / "banking" / "rules" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
-        authed(_ =>
+        withUser(_ =>
           JsonBody
-            .read[AccountingJson.ActiveBody](req)
+            .read[ActiveBody](req)
             .flatMap(activeBody =>
               banking
                 .setRuleActive(BankRuleId.assume(id), activeBody.active)
@@ -51,18 +52,18 @@ final class BankingRoutes(banking: BankingService) {
   private val feed = Routes(
     Method.POST / "accountant" / "banking" / "accounts" / uuid("id") / "transactions" -> handler(
       (id: UUID, req: Request) =>
-        withBody[List[BankingService.NewTransaction], BankingService.ImportResult](req)(
+        withBody[List[BankingService.NewBankTransaction], BankingService.ImportResult](req)(
           (user, rows) => banking.importTransactions(AccountId.assume(id), rows, user)
         )
     ),
     Method.GET / "accountant" / "banking" / "transactions" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         for {
           account <-
             QueryReader.optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
-          bankTxStatus     <- QueryReader.optional(req, "status")(BankTxStatus.parse)
-          limit            <- QueryReader.limit(req)
-          bankTransactions <- banking.transactions(account, bankTxStatus, limit)
+          bankTransactionStatus <- QueryReader.optional(req, "status")(BankTransactionStatus.parse)
+          limit                 <- QueryReader.limit(req)
+          bankTransactions      <- banking.transactions(account, bankTransactionStatus, limit)
         } yield JsonBody.ok(bankTransactions)
       )
     ),
@@ -76,13 +77,13 @@ final class BankingRoutes(banking: BankingService) {
     Method.POST / "accountant" / "banking" / "transactions" / uuid(
       "id"
     ) / "uncategorize" -> handler((id: UUID, _: Request) =>
-      authed(user => reply(banking.uncategorize(transaction(id), user)))
+      withUser(user => responseOf(banking.uncategorize(transaction(id), user)))
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "exclude" -> handler(
-      (id: UUID, _: Request) => authed(_ => reply(banking.exclude(transaction(id))))
+      (id: UUID, _: Request) => withUser(_ => responseOf(banking.exclude(transaction(id))))
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "restore" -> handler(
-      (id: UUID, _: Request) => authed(_ => reply(banking.restore(transaction(id))))
+      (id: UUID, _: Request) => withUser(_ => responseOf(banking.restore(transaction(id))))
     )
   )
 

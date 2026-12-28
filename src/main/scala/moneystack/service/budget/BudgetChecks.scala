@@ -20,6 +20,6 @@ private[service] object BudgetChecks {
   /**
     * A new row id.
     */
-  val uuid: UIO[UUID] = ZIO.succeed(UUID.randomUUID())
+  val newId: UIO[UUID] = ZIO.succeed(UUID.randomUUID())
 
 }

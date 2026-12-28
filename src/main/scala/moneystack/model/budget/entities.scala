@@ -4,19 +4,8 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.KeyedEnum
 import resourceserver.model.jose.Subject
-
-private[model] trait Keyed[A] {
-
-  def values: Array[A]
-  def key(a: A): String
-
-  def parse(s: String): Either[String, A] =
-    values.find(key(_) == s.toLowerCase).toRight(s"unknown value: $s")
-
-  def render(a: A): String = key(a)
-
-}
 
 // ---------- Wallets ----------
 
@@ -32,7 +21,7 @@ enum WalletKind(val key: String) derives CanEqual {
 
 }
 
-object WalletKind extends Keyed[WalletKind] { def key(a: WalletKind) = a.key }
+object WalletKind extends KeyedEnum[WalletKind] { def key(a: WalletKind) = a.key }
 
 /**
   * A place money sits. Amounts are minor units of `currency`; credit cards and loans run negative.
@@ -72,7 +61,7 @@ enum CategoryKind(val key: String) derives CanEqual {
 
 }
 
-object CategoryKind extends Keyed[CategoryKind] { def key(a: CategoryKind) = a.key }
+object CategoryKind extends KeyedEnum[CategoryKind] { def key(a: CategoryKind) = a.key }
 
 /**
   * One level of nesting: a subcategory's totals roll up into its parent. An archived category keeps
@@ -126,15 +115,15 @@ object Tag {
 
 // ---------- Transactions ----------
 
-enum TxKind(val key: String) derives CanEqual {
+enum TransactionKind(val key: String) derives CanEqual {
 
-  case Income   extends TxKind("income")
-  case Expense  extends TxKind("expense")
-  case Transfer extends TxKind("transfer")
+  case Income   extends TransactionKind("income")
+  case Expense  extends TransactionKind("expense")
+  case Transfer extends TransactionKind("transfer")
 
 }
 
-object TxKind extends Keyed[TxKind] { def key(a: TxKind) = a.key }
+object TransactionKind extends KeyedEnum[TransactionKind] { def key(a: TransactionKind) = a.key }
 
 /**
   * Who set a transaction's category, so rules never overwrite a person's choice.
@@ -149,7 +138,7 @@ enum CategorySource(val key: String) derives CanEqual {
 
 }
 
-object CategorySource extends Keyed[CategorySource] { def key(a: CategorySource) = a.key }
+object CategorySource extends KeyedEnum[CategorySource] { def key(a: CategorySource) = a.key }
 
 /**
   * One part of a transaction. Its `tags` cover only this part; the transaction's own tags cover all
@@ -174,7 +163,7 @@ final case class Transaction(
     id: TransactionId,
     ownerId: Subject,
     walletId: WalletId,
-    kind: TxKind,
+    kind: TransactionKind,
     amountMinor: Long,
     date: LocalDate,
     title: Title,
@@ -294,7 +283,7 @@ enum Recurrence(val key: String) derives CanEqual {
 
 }
 
-object Recurrence extends Keyed[Recurrence] { def key(a: Recurrence) = a.key }
+object Recurrence extends KeyedEnum[Recurrence] { def key(a: Recurrence) = a.key }
 
 /**
   * A spending (or, with `income`, earning) target per period. Periods are `periodLength` units of
@@ -336,7 +325,7 @@ enum ScheduleKind(val key: String) derives CanEqual {
 
 }
 
-object ScheduleKind extends Keyed[ScheduleKind] { def key(a: ScheduleKind) = a.key }
+object ScheduleKind extends KeyedEnum[ScheduleKind] { def key(a: ScheduleKind) = a.key }
 
 enum Frequency(val key: String) derives CanEqual {
 
@@ -347,7 +336,7 @@ enum Frequency(val key: String) derives CanEqual {
 
 }
 
-object Frequency extends Keyed[Frequency] { def key(a: Frequency) = a.key }
+object Frequency extends KeyedEnum[Frequency] { def key(a: Frequency) = a.key }
 
 /**
   * A recurring transaction. Occurrence n is due `n x interval` units after `startDate` (monthly
@@ -362,7 +351,7 @@ final case class Schedule(
     kind: ScheduleKind,
     title: Title,
     walletId: WalletId,
-    txKind: TxKind,
+    txKind: TransactionKind,
     amountMinor: Long,
     categoryId: Option[CategoryId],
     payeeId: Option[PayeeId],
@@ -408,7 +397,7 @@ enum ObjectiveKind(val key: String) derives CanEqual {
 
 }
 
-object ObjectiveKind extends Keyed[ObjectiveKind] { def key(a: ObjectiveKind) = a.key }
+object ObjectiveKind extends KeyedEnum[ObjectiveKind] { def key(a: ObjectiveKind) = a.key }
 
 final case class Objective(
     id: ObjectiveId,

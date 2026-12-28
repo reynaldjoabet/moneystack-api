@@ -49,7 +49,8 @@ object BudgetColumnCodecs {
   given categoryKind: DbCodec[CategoryKind] =
     ColumnCodecs.enumOf(CategoryKind.parse, CategoryKind.render)
 
-  given txKind: DbCodec[TxKind] = ColumnCodecs.enumOf(TxKind.parse, TxKind.render)
+  given transactionKind: DbCodec[TransactionKind] =
+    ColumnCodecs.enumOf(TransactionKind.parse, TransactionKind.render)
 
   given categorySource: DbCodec[CategorySource] =
     ColumnCodecs.enumOf(CategorySource.parse, CategorySource.render)
@@ -120,7 +121,7 @@ object BudgetColumnCodecs {
       id: TransactionId,
       ownerId: Subject,
       walletId: WalletId,
-      kind: TxKind,
+      kind: TransactionKind,
       amountMinor: Long,
       date: LocalDate,
       title: Title,

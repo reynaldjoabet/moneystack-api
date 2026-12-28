@@ -24,7 +24,7 @@ object LedgerApi {
   /**
     * `exchangeRate` overrides the stored daily rate; ignored for base-currency entries.
     */
-  final case class Draft(
+  final case class NewJournalEntry(
       date: LocalDate,
       reference: Option[JournalRef],
       memo: Option[FreeText],

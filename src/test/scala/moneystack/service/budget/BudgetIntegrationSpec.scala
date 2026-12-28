@@ -27,7 +27,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val module = ZIO.service[TestServices.Budget]
+  private val module = ZIO.service[TestServices.BudgetServices]
 
   private def wallet(owner: Subject, name: Title, opening: Long = 0L) =
     module.flatMap(
@@ -37,7 +37,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
   private def expense(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
     NewTransaction(
       wallet.id,
-      TxKind.Expense,
+      TransactionKind.Expense,
       amount,
       date,
       title,
@@ -56,7 +56,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
   private def all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
 
   private def income(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
-    expense(wallet, amount, date, title).copy(kind = TxKind.Income)
+    expense(wallet, amount, date, title).copy(kind = TransactionKind.Income)
 
   private def csv(rows: String*) = ("date,description,amount" +: rows).mkString("", "\n", "\n")
 
@@ -125,7 +125,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
           budgetServices.money.addTransaction(
             me,
             expense(checking, 10_000, date(3, 2), Title("To savings"))
-              .copy(kind = TxKind.Transfer, toWalletId = Some(savings.id))
+              .copy(kind = TransactionKind.Transfer, toWalletId = Some(savings.id))
           )
         balance <- budgetServices.insights.balances(me, date(3, 31), usd)
       } yield assertTrue(
@@ -169,7 +169,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
                         ScheduleKind.Bill,
                         Title("Rent"),
                         mainWallet.id,
-                        TxKind.Expense,
+                        TransactionKind.Expense,
                         120_000,
                         None,
                         None,
@@ -207,20 +207,22 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       val me  = newUser
       val csv = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
       for {
-        budgetServices        <- module
-        mainWallet            <- wallet(me, Title("Main"))
-        firstImportReport     <- budgetServices.money.importCsv(me, mainWallet.id, csv, dryRun = false)
-        secondImportReport    <- budgetServices.money.importCsv(me, mainWallet.id, csv, dryRun = false)
-        undone                <- budgetServices.money.undoImport(me, firstImportReport.importId.get)
+        budgetServices         <- module
+        mainWallet             <- wallet(me, Title("Main"))
+        firstTransactionReport <-
+          budgetServices.money.importCsv(me, mainWallet.id, csv, dryRun = false)
+        secondTransactionReport <-
+          budgetServices.money.importCsv(me, mainWallet.id, csv, dryRun = false)
+        undone                <- budgetServices.money.undoImport(me, firstTransactionReport.importId.get)
         remainingTransactions <- budgetServices.money.transactions(
                                    me,
                                    moneystack.service.budget.MoneyService
                                      .Filter(None, None, None, date(1, 1), date(12, 31), 100)
                                  )
       } yield assertTrue(
-        firstImportReport.imported == 2,
-        secondImportReport.imported == 0,
-        secondImportReport.duplicates == 2,
+        firstTransactionReport.imported == 2,
+        secondTransactionReport.imported == 0,
+        secondTransactionReport.duplicates == 2,
         undone == 2,
         remainingTransactions.isEmpty
       )
@@ -328,20 +330,23 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         theirWallet       <- wallet(other, Title("Theirs"))
         importReport      <- budgetServices.money.importCsv(me, savings.id, statement, dryRun = false)
         incomeTransaction <- budgetServices.money.transactions(me, all).map(_.head)
-        existingTransfer  <- budgetServices.money.addTransaction(
-                              me,
-                              expense(checking, 100, date(3, 3), Title("T"))
-                                .copy(kind = TxKind.Transfer, toWalletId = Some(savings.id))
-                            )
+        existingTransfer  <-
+          budgetServices.money.addTransaction(
+            me,
+            expense(checking, 100, date(3, 3), Title("T"))
+              .copy(kind = TransactionKind.Transfer, toWalletId = Some(savings.id))
+          )
         transactionIds      = List(incomeTransaction.id, existingTransfer.id)
         refusedBudgetError <-
-          budgetServices.money.toTransfers(me, transactionIds, theirWallet.id, dryRun = false).flip
+          budgetServices.money
+            .convertToTransfers(me, transactionIds, theirWallet.id, dryRun = false)
+            .flip
         previewBulkTransfer <-
-          budgetServices.money.toTransfers(me, transactionIds, checking.id, dryRun = true)
+          budgetServices.money.convertToTransfers(me, transactionIds, checking.id, dryRun = true)
         unchangedTransaction <-
           budgetServices.money.transactions(me, all).map(_.find(_.id == incomeTransaction.id).get)
         finishedBulkTransfer <-
-          budgetServices.money.toTransfers(me, transactionIds, checking.id, dryRun = false)
+          budgetServices.money.convertToTransfers(me, transactionIds, checking.id, dryRun = false)
         afterTransaction <-
           budgetServices.money.transactions(me, all).map(_.find(_.id == incomeTransaction.id).get)
         repeatedImportReport <-
@@ -358,10 +363,10 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
           Map("already_transfer" -> 1),
           false
         ),
-        unchangedTransaction.kind == TxKind.Income,
+        unchangedTransaction.kind == TransactionKind.Income,
         (finishedBulkTransfer.converted, finishedBulkTransfer.applied) == (1, true),
         (afterTransaction.kind, afterTransaction.walletId, afterTransaction.toWalletId) == (
-          TxKind.Transfer,
+          TransactionKind.Transfer,
           checking.id,
           Some(savings.id)
         ),
@@ -448,7 +453,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
                         ScheduleKind.Bill,
                         Title("Rent"),
                         mainWallet.id,
-                        TxKind.Expense,
+                        TransactionKind.Expense,
                         6_000,
                         None,
                         None,

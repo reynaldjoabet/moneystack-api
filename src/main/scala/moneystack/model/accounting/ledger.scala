@@ -65,7 +65,7 @@ enum AccountType(val root: RootType, val key: String) derives CanEqual {
   /**
     * The side on which a positive balance accrues.
     */
-  def normal: Side = root match {
+  def normalBalance: Side = root match {
     case RootType.Asset | RootType.Expense                      => Side.Debit
     case RootType.Liability | RootType.Equity | RootType.Income => Side.Credit
   }
@@ -381,7 +381,7 @@ object Ledger {
     * Balance in the account's normal direction (positive = the usual state).
     */
   def balance(accountType: AccountType, debitMinor: Long, creditMinor: Long): Long =
-    accountType.normal match {
+    accountType.normalBalance match {
       case Side.Debit  => debitMinor - creditMinor
       case Side.Credit => creditMinor - debitMinor
     }

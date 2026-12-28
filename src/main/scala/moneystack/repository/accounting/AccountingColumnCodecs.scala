@@ -78,8 +78,8 @@ object AccountingColumnCodecs {
   given documentKind: DbCodec[DocumentKind] =
     ColumnCodecs.enumOf(DocumentKind.parse, DocumentKind.render)
 
-  given bankTxStatus: DbCodec[BankTxStatus] =
-    ColumnCodecs.enumOf(BankTxStatus.parse, BankTxStatus.render)
+  given bankTransactionStatus: DbCodec[BankTransactionStatus] =
+    ColumnCodecs.enumOf(BankTransactionStatus.parse, BankTransactionStatus.render)
 
   given ruleApplyTo: DbCodec[RuleApplyTo] =
     ColumnCodecs.enumOf(RuleApplyTo.parse, RuleApplyTo.render)

@@ -48,7 +48,7 @@ object Fixtures {
 
   def transaction(
       wallet: Wallet,
-      txKind: TxKind,
+      transactionKind: TransactionKind,
       amount: Long,
       date: LocalDate,
       category: Option[Category] = None,
@@ -63,7 +63,7 @@ object Fixtures {
       TransactionId.assume(UUID.randomUUID()),
       owner,
       wallet.id,
-      txKind,
+      transactionKind,
       amount,
       date,
       Title.assume(title),
@@ -114,7 +114,7 @@ object Fixtures {
     )
 
   def schedule(
-      freq: Frequency,
+      frequency: Frequency,
       start: LocalDate,
       interval: Int = 1,
       max: Option[Int] = None,
@@ -126,12 +126,12 @@ object Fixtures {
       ScheduleKind.Subscription,
       Title("Netflix"),
       WalletId.assume(UUID.randomUUID()),
-      TxKind.Expense,
+      TransactionKind.Expense,
       1599L,
       None,
       None,
       None,
-      freq,
+      frequency,
       interval,
       start,
       end,

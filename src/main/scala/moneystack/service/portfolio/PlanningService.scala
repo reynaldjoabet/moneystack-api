@@ -5,7 +5,7 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.model.portfolio.*
-import moneystack.repository.portfolio.{InvestmentAccountRepository, PlanRepository}
+import moneystack.repository.portfolio.{InvestmentAccountRepository, PlanningRepository}
 import resourceserver.model.jose.Subject
 import PortfolioChecks.*
 
@@ -15,7 +15,7 @@ import PortfolioChecks.*
 final class PlanningService(
     portfolio: PortfolioService,
     accounts: InvestmentAccountRepository,
-    plans: PlanRepository
+    planningRepository: PlanningRepository
 ) {
 
   import PlanningService.*
@@ -46,9 +46,9 @@ final class PlanningService(
                PortfolioError.AccountNotFound(f.accountId)
              )
            )
-      id   <- uuid
+      id   <- newId
       now  <- Clock.instant
-      goal <- plans.createGoal(
+      goal <- planningRepository.createGoal(
                 Goal(
                   GoalId.assume(id),
                   owner,
@@ -65,7 +65,7 @@ final class PlanningService(
     } yield goal
 
   def deleteGoal(owner: Subject, goalId: GoalId): IO[PortfolioError, Unit] =
-    plans
+    planningRepository
       .deleteGoal(owner, goalId)
       .flatMap(deleted => check(deleted, PortfolioError.GoalNotFound(goalId)))
 
@@ -75,7 +75,7 @@ final class PlanningService(
     */
   def goals(owner: Subject, asOf: LocalDate): IO[PortfolioError, List[GoalProgress]] =
     for {
-      savedGoals <- plans.goals(owner)
+      savedGoals <- planningRepository.goals(owner)
       values     <- ZIO
                   .foreach(savedGoals.map(_.currency).distinct)(ccy =>
                     portfolio.accountValues(owner, asOf, ccy).map(ccy -> _)
@@ -130,8 +130,10 @@ object PlanningService {
 
   export moneystack.model.portfolio.PlanningApi.*
 
-  val layer
-      : URLayer[PortfolioService & InvestmentAccountRepository & PlanRepository, PlanningService] =
+  val layer: URLayer[
+    PortfolioService & InvestmentAccountRepository & PlanningRepository,
+    PlanningService
+  ] =
     ZLayer.derive[PlanningService]
 
 }

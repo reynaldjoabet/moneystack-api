@@ -167,7 +167,7 @@ final case class IncomeEvent(
   * Money crossing the account boundary, in base currency (positive in). `counterAccount` is set for
   * transfers, which only count as flows when the other side is outside the measured scope.
   */
-final case class Flow(
+final case class CashFlow(
     date: LocalDate,
     amountBase: BigDecimal,
     transfer: Boolean,
@@ -183,7 +183,7 @@ final case class Book(
     cash: Map[CurrencyCode, BigDecimal],
     disposals: Vector[Disposal],
     income: Vector[IncomeEvent],
-    flows: Vector[Flow]
+    flows: Vector[CashFlow]
 ) {
 
   def openPositions: List[Position] = positions.values.filter(_.quantity > 0).toList
@@ -206,9 +206,9 @@ object Book {
 /**
   * Replays activities into positions, cash, realised gains, income and flows.
   */
-object Engine {
+object ActivityReplay {
 
-  final case class Context(
+  final case class ReplayContext(
       assets: Map[AssetId, Asset],
       prices: PriceTable,
       fx: FxTable,
@@ -231,20 +231,20 @@ object Engine {
   def replay(
       investmentAccountId: InvestmentAccountId,
       activities: List[Activity],
-      context: Context
+      replayContext: ReplayContext
   ): Either[PortfolioError, Book] =
     ordered(activities).foldLeft[Either[PortfolioError, Book]](
       Right(Book.empty(investmentAccountId))
-    )((acc, a) => acc.flatMap(step(_, a, context)))
+    )((acc, a) => acc.flatMap(applyActivity(_, a, replayContext)))
 
   /**
     * Checks an activity's shape before it is applied.
     */
   def validate(activity: Activity, assets: Map[AssetId, Asset]): Either[PortfolioError, Unit] = {
-    def need(ok: Boolean, msg: => String) =
-      Either.cond(ok, (), PortfolioError.InvalidActivity(s"${activity.kind.key}: $msg"))
-    val qty    = activity.quantity.getOrElse(BigDecimal(0))
-    val amount = activity.amount.getOrElse(BigDecimal(0))
+    def need(ok: Boolean, message: => String) =
+      Either.cond(ok, (), PortfolioError.InvalidActivity(s"${activity.kind.key}: $message"))
+    val quantity = activity.quantity.getOrElse(BigDecimal(0))
+    val amount   = activity.amount.getOrElse(BigDecimal(0))
     for {
       asset <- activity.assetId.traverseAsset(assets)
       _     <- need(!activity.kind.needsAsset || asset.isDefined, "an asset is required")
@@ -259,31 +259,35 @@ object Engine {
       _ <- activity.kind match {
              case ActivityType.Buy | ActivityType.Sell =>
                need(
-                 qty > 0 && activity.unitPrice.exists(_ >= 0),
+                 quantity > 0 && activity.unitPrice.exists(_ >= 0),
                  "needs a positive quantity and a unit price"
                )
              case ActivityType.TransferIn | ActivityType.TransferOut =>
                if (asset.isDefined)
                  need(
-                   qty > 0 && activity.unitPrice.exists(_ >= 0),
+                   quantity > 0 && activity.unitPrice.exists(_ >= 0),
                    "an asset transfer needs a positive quantity and a unit cost"
                  )
                else need(amount > 0, "a cash transfer needs a positive amount")
              case ActivityType.Split      => need(amount > 0, "needs a positive split ratio in amount")
-             case ActivityType.Adjustment => need(qty != 0, "needs a non-zero quantity change")
+             case ActivityType.Adjustment => need(quantity != 0, "needs a non-zero quantity change")
              case ActivityType.Fee        => need(amount > 0 || activity.fee > 0, "needs an amount")
              case _                       => need(amount > 0, "needs a positive amount")
            }
     } yield ()
   }
 
-  def step(book: Book, activity: Activity, context: Context): Either[PortfolioError, Book] =
-    validate(activity, context.assets).flatMap { _ =>
-      val qty                   = activity.quantity.getOrElse(BigDecimal(0))
+  def applyActivity(
+      book: Book,
+      activity: Activity,
+      replayContext: ReplayContext
+  ): Either[PortfolioError, Book] =
+    validate(activity, replayContext.assets).flatMap { _ =>
+      val quantity              = activity.quantity.getOrElse(BigDecimal(0))
       val price                 = activity.unitPrice.getOrElse(BigDecimal(0))
       val amount                = activity.amount.getOrElse(BigDecimal(0))
       def toBase(x: BigDecimal) =
-        context.fx.convert(x, activity.currency, context.base, activity.date)
+        replayContext.fx.convert(x, activity.currency, replayContext.base, activity.date)
       def cash(delta: BigDecimal) =
         book.cash.updated(
           activity.currency,
@@ -291,7 +295,7 @@ object Engine {
         )
       def flow(x: BigDecimal, transfer: Boolean) =
         toBase(x).map(b =>
-          book.flows :+ Flow(
+          book.flows :+ CashFlow(
             activity.date,
             b,
             transfer,
@@ -301,27 +305,27 @@ object Engine {
 
       activity.kind match {
         case ActivityType.Buy =>
-          val cost = qty * price + activity.fee
+          val cost = quantity * price + activity.fee
           for {
             costBase <- toBase(cost)
-            pos       = position(book, activity)
+            position  = positionOf(book, activity)
           } yield book.copy(
             positions = book.positions.updated(
-              pos.assetId,
-              pos.add(Lot(activity.id, activity.date, qty, cost, costBase)).traded(price)
+              position.assetId,
+              position.add(Lot(activity.id, activity.date, quantity, cost, costBase)).traded(price)
             ),
             cash = cash(-cost)
           )
 
         case ActivityType.Sell =>
-          val proceeds = qty * price - activity.fee
+          val proceeds = quantity * price - activity.fee
           for {
-            taken        <- take(book, activity, qty, context)
-            (pos, lots)   = taken
-            proceedsBase <- toBase(proceeds)
-            disposals     = allocateProceeds(book.accountId, activity, lots, proceeds, proceedsBase)
+            taken           <- take(book, activity, quantity, replayContext)
+            (position, lots) = taken
+            proceedsBase    <- toBase(proceeds)
+            disposals        = allocateProceeds(book.accountId, activity, lots, proceeds, proceedsBase)
           } yield book.copy(
-            positions = book.positions.updated(pos.assetId, pos.traded(price)),
+            positions = book.positions.updated(position.assetId, position.traded(price)),
             cash = cash(proceeds),
             disposals = book.disposals ++ disposals
           )
@@ -353,17 +357,19 @@ object Engine {
           )
 
         case ActivityType.TransferIn if activity.assetId.isDefined =>
-          val cost   = qty * price
+          val cost   = quantity * price
           val marked =
-            context.prices.close(activity.assetId.get, activity.date).getOrElse(price) * qty
+            replayContext.prices
+              .close(activity.assetId.get, activity.date)
+              .getOrElse(price) * quantity
           for {
             costBase <- toBase(cost)
             flows    <- flow(marked, transfer = true)
-            pos       = position(book, activity)
+            position  = positionOf(book, activity)
           } yield book.copy(
             positions = book.positions.updated(
-              pos.assetId,
-              pos.add(Lot(activity.id, activity.date, qty, cost, costBase))
+              position.assetId,
+              position.add(Lot(activity.id, activity.date, quantity, cost, costBase))
             ),
             cash = cash(-activity.fee),
             flows = flows
@@ -371,13 +377,15 @@ object Engine {
 
         case ActivityType.TransferOut if activity.assetId.isDefined =>
           val marked =
-            context.prices.close(activity.assetId.get, activity.date).getOrElse(price) * qty
+            replayContext.prices
+              .close(activity.assetId.get, activity.date)
+              .getOrElse(price) * quantity
           for {
-            taken   <- take(book, activity, qty, context)
-            (pos, _) = taken
-            flows   <- flow(-marked, transfer = true)
+            taken        <- take(book, activity, quantity, replayContext)
+            (position, _) = taken
+            flows        <- flow(-marked, transfer = true)
           } yield book.copy(
-            positions = book.positions.updated(pos.assetId, pos),
+            positions = book.positions.updated(position.assetId, position),
             cash = cash(-activity.fee),
             flows = flows
           )
@@ -402,32 +410,32 @@ object Engine {
         case ActivityType.Tax => Right(book.copy(cash = cash(-amount - activity.fee)))
 
         case ActivityType.Split =>
-          val pos = position(book, activity)
+          val position = positionOf(book, activity)
           Either.cond(
-            pos.splits < Position.MaxSplits,
-            book.copy(positions = book.positions.updated(pos.assetId, pos.split(amount))),
+            position.splits < Position.MaxSplits,
+            book.copy(positions = book.positions.updated(position.assetId, position.split(amount))),
             PortfolioError.InvalidActivity(
               s"${activity.kind.key}: at most ${Position.MaxSplits} splits of an open position"
             )
           )
 
         case ActivityType.Adjustment =>
-          if (qty > 0) {
-            val cost = qty * price
+          if (quantity > 0) {
+            val cost = quantity * price
             toBase(cost).map { costBase =>
-              val pos = position(book, activity)
+              val position = positionOf(book, activity)
               book.copy(
                 positions = book.positions.updated(
-                  pos.assetId,
-                  pos.add(Lot(activity.id, activity.date, qty, cost, costBase))
+                  position.assetId,
+                  position.add(Lot(activity.id, activity.date, quantity, cost, costBase))
                 ),
                 cash = cash(-activity.fee)
               )
             }
           } else
-            take(book, activity, -qty, context).map { case (pos, lots) =>
+            take(book, activity, -quantity, replayContext).map { case (position, lots) =>
               book.copy(
-                positions = book.positions.updated(pos.assetId, pos),
+                positions = book.positions.updated(position.assetId, position),
                 cash = cash(-activity.fee),
                 disposals = book.disposals ++ allocateProceeds(
                   book.accountId,
@@ -441,32 +449,32 @@ object Engine {
       }
     }
 
-  private def position(book: Book, activity: Activity): Position = {
+  private def positionOf(book: Book, activity: Activity): Position = {
     val assetId = activity.assetId.get
     book.positions.getOrElse(assetId, Position.empty(assetId, activity.currency))
   }
 
   /**
-    * Removes `qty` FIFO; returns the remaining position and the lot slices taken.
+    * Removes `quantity` FIFO; returns the remaining position and the lot slices taken.
     */
   private def take(
       book: Book,
       activity: Activity,
-      qty: BigDecimal,
-      context: Context
+      quantity: BigDecimal,
+      replayContext: ReplayContext
   ): Either[PortfolioError, (Position, Vector[Lot])] = {
-    val pos = position(book, activity)
-    if (pos.quantity < qty)
+    val position = positionOf(book, activity)
+    if (position.quantity < quantity)
       Left(
         PortfolioError
           .InsufficientQuantity(
-            context.assets(pos.assetId).symbol,
-            pos.quantity,
-            qty,
+            replayContext.assets(position.assetId).symbol,
+            position.quantity,
+            quantity,
             activity.date
           )
       )
-    else Right(pos.take(qty))
+    else Right(position.take(quantity))
   }
 
   /**

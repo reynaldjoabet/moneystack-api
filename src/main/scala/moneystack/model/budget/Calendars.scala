@@ -13,7 +13,7 @@ final case class CalendarPayment(
     scheduleId: ScheduleId,
     title: Title,
     walletId: WalletId,
-    txKind: TxKind,
+    txKind: TransactionKind,
     due: LocalDate,
     amountMinor: Long,
     currency: CurrencyCode
@@ -108,7 +108,7 @@ object Calendars {
         )
     )
     def signed(payment: CalendarPayment) =
-      if (payment.txKind == TxKind.Income) payment.amountMinor else -payment.amountMinor
+      if (payment.txKind == TransactionKind.Income) payment.amountMinor else -payment.amountMinor
     val tomorrow = today.plusDays(1)
     val expected =
       plannedCalendarPayments.groupBy(payment =>
@@ -148,7 +148,9 @@ object Calendars {
                 val cause =
                   expected
                     .getOrElse(day, Nil)
-                    .filter(payment => payment.walletId == w.id && payment.txKind == TxKind.Expense)
+                    .filter(payment =>
+                      payment.walletId == w.id && payment.txKind == TransactionKind.Expense
+                    )
                     .maxByOption(_.amountMinor)
                 LowBalance(w.id, w.name, w.currency, day, balance, cause)
             }
@@ -196,8 +198,8 @@ object Calendars {
       currency,
       days,
       lows,
-      converted.collect { case (TxKind.Income, a) => a }.sum,
-      converted.collect { case (TxKind.Expense, a) => a }.sum,
+      converted.collect { case (TransactionKind.Income, a) => a }.sum,
+      converted.collect { case (TransactionKind.Expense, a) => a }.sum,
       days.lastOption.fold(0L)(_.balanceMinor)
     )
   }

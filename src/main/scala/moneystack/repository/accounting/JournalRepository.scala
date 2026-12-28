@@ -22,14 +22,14 @@ object JournalRepository {
 
   }
 
-  private val HeaderCols =
+  private val HeaderColumns =
     SqlLiteral("id, entry_date, reference, memo, currency, exchange_rate, source, source_id, created_by, created_at")
 
-  private val LineCols = SqlLiteral(
+  private val LineColumns = SqlLiteral(
     "line_no, account_id, side, amount_minor, base_amount_minor, contact_id"
   )
 
-  private val LockCols = SqlLiteral(
+  private val LockColumns = SqlLiteral(
     "lock_through, unlock_from, unlock_to, reason, updated_by, updated_at"
   )
 
@@ -39,7 +39,7 @@ object JournalRepository {
     */
   def post(journalEntry: JournalEntry)(using DbTx): Outcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
-    sql"SELECT $LockCols FROM accounting.ledger_lock WHERE id FOR SHARE"
+    sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id FOR SHARE"
       .query[LockRow]
       .run()
       .headOption
@@ -48,7 +48,7 @@ object JournalRepository {
       case _                                            =>
         val header = journalEntry.header
         // One statement answers both cases: our new id, or the id already posted for this source (PostgreSQL 19).
-        sql"""INSERT INTO accounting.journal_entries ($HeaderCols) VALUES ($header)
+        sql"""INSERT INTO accounting.journal_entries ($HeaderColumns) VALUES ($header)
               ON CONFLICT (source, source_id) DO SELECT
               RETURNING id, old.id IS NULL"""
           .returning[(JournalEntryId, Boolean)]
@@ -56,7 +56,7 @@ object JournalRepository {
           .head match {
           case (_, true) =>
             val _ = batchUpdate(journalEntry.lines)(l =>
-              sql"INSERT INTO accounting.journal_lines (entry_id, $LineCols) VALUES (${header.id}, $l)".update
+              sql"INSERT INTO accounting.journal_lines (entry_id, $LineColumns) VALUES (${header.id}, $l)".update
             )
             Outcome.Posted(journalEntry)
           case (existing, false) => Outcome.Duplicate(existing)
@@ -64,14 +64,14 @@ object JournalRepository {
     }
 
   def find(journalEntryId: JournalEntryId)(using DbCon): Option[JournalEntry] =
-    sql"SELECT $HeaderCols FROM accounting.journal_entries WHERE id = $journalEntryId"
+    sql"SELECT $HeaderColumns FROM accounting.journal_entries WHERE id = $journalEntryId"
       .query[JournalHeader]
       .run()
       .headOption
       .map { h =>
         JournalEntry(
           h,
-          sql"SELECT $LineCols FROM accounting.journal_lines WHERE entry_id = $journalEntryId ORDER BY line_no"
+          sql"SELECT $LineColumns FROM accounting.journal_lines WHERE entry_id = $journalEntryId ORDER BY line_no"
             .query[PostedLine]
             .run()
             .toList
@@ -89,7 +89,7 @@ object JournalRepository {
     */
   def list(from: LocalDate, to: LocalDate, limit: Int)(using DbCon): List[JournalEntry] = {
     val headers =
-      sql"""SELECT $HeaderCols FROM accounting.journal_entries WHERE entry_date BETWEEN $from AND $to
+      sql"""SELECT $HeaderColumns FROM accounting.journal_entries WHERE entry_date BETWEEN $from AND $to
                         ORDER BY entry_date DESC, created_at DESC LIMIT $limit"""
         .query[JournalHeader]
         .run()
@@ -98,14 +98,14 @@ object JournalRepository {
     val lines =
       if (ids.isEmpty) Vector.empty
       else
-        sql"SELECT entry_id, $LineCols FROM accounting.journal_lines WHERE entry_id = ANY($ids) ORDER BY entry_id, line_no"
+        sql"SELECT entry_id, $LineColumns FROM accounting.journal_lines WHERE entry_id = ANY($ids) ORDER BY entry_id, line_no"
           .query[(JournalEntryId, PostedLine)]
           .run()
     val byEntry = lines.groupMap(_._1)(_._2)
     headers.map(h => JournalEntry(h, byEntry.getOrElse(h.id, Vector.empty).toList))
   }
 
-  private val Sums = SqlLiteral(
+  private val AccountSums = SqlLiteral(
     """SELECT l.account_id,
               COALESCE(SUM(l.base_amount_minor) FILTER (WHERE l.side = 'debit'), 0)::int8,
               COALESCE(SUM(l.base_amount_minor) FILTER (WHERE l.side = 'credit'), 0)::int8
@@ -113,13 +113,13 @@ object JournalRepository {
   )
 
   def totalsThrough(to: LocalDate)(using DbCon): List[AccountTotals] =
-    sql"$Sums WHERE e.entry_date <= $to GROUP BY l.account_id ORDER BY l.account_id"
+    sql"$AccountSums WHERE e.entry_date <= $to GROUP BY l.account_id ORDER BY l.account_id"
       .query[AccountTotals]
       .run()
       .toList
 
   def totalsBetween(from: LocalDate, to: LocalDate)(using DbCon): List[AccountTotals] =
-    sql"$Sums WHERE e.entry_date BETWEEN $from AND $to GROUP BY l.account_id ORDER BY l.account_id"
+    sql"$AccountSums WHERE e.entry_date BETWEEN $from AND $to GROUP BY l.account_id ORDER BY l.account_id"
       .query[AccountTotals]
       .run()
       .toList
@@ -131,19 +131,19 @@ object JournalRepository {
           ORDER BY e.entry_date, e.created_at, e.id, l.line_no""".query[LedgerRow].run().toList
 
   def lock(using DbCon): Option[LedgerLock] =
-    sql"SELECT $LockCols FROM accounting.ledger_lock WHERE id"
+    sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id"
       .query[LockRow]
       .run()
       .headOption
       .flatMap(_.toLock)
 
   def setLock(lock: LedgerLock)(using DbCon): Unit =
-    CommonDatabase.expectOne(
-      sql"UPDATE accounting.ledger_lock SET ($LockCols) = ($lock) WHERE id".update.run()
+    CommonDatabase.expectOneRow(
+      sql"UPDATE accounting.ledger_lock SET ($LockColumns) = ($lock) WHERE id".update.run()
     )
 
   def clearLock(using DbCon): Unit =
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"""UPDATE accounting.ledger_lock SET lock_through = NULL, unlock_from = NULL, unlock_to = NULL,
                    reason = NULL, updated_by = NULL, updated_at = NULL
             WHERE id""".update.run()

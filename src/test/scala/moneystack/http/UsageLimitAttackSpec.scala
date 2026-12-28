@@ -10,7 +10,7 @@ import com.augustnagro.magnum.*
 import moneystack.config.ApplicationConfig.UsageConfig
 import moneystack.model.usage.StorageUnits
 import moneystack.repository.portfolio.MarketRepository
-import moneystack.testkit.{HeavySuite, TestApiServer}
+import moneystack.testkit.{HeavySuite, TestApiServer, TestUser}
 import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
@@ -22,13 +22,6 @@ import resourceserver.testkit.TestHttpClient.Reply
 object UsageLimitAttackSpec extends ZIOSpecDefault {
 
   private val Scopes = "portfolio:read portfolio:write budget:read budget:write"
-
-  private final class User(server: TestResourceServer, name: String) {
-
-    def apply(method: String, path: String, body: String = ""): Task[Reply] =
-      server.call(method, path, Scopes, body, name)
-
-  }
 
   /**
     * Asks, and reads only the first line of the answer.
@@ -93,7 +86,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             Some(database),
             UsageConfig(ConcurrentRequestLimit(2), StorageUnits(50000L), ConcurrentRequestLimit(50))
           )
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         _          <- eve("GET", "/budget/wallets")
         _          <- anna("GET", "/budget/wallets")
         locked     <- Promise.make[Nothing, Unit]
@@ -139,7 +132,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             Some(database),
             UsageConfig(ConcurrentRequestLimit(50), StorageUnits(50000L), ConcurrentRequestLimit(2))
           )
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         _          <- eve("GET", "/budget/wallets")
         _          <- anna("GET", "/budget/wallets")
         _          <- eve(
@@ -220,7 +213,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             Some(database),
             UsageConfig(ConcurrentRequestLimit(1), StorageUnits(50000L), ConcurrentRequestLimit(50))
           )
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         main       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         // About 11 MB, more than the network holds by itself, and just less than an export may have
         _ <- database.transact {
@@ -253,7 +246,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("making the same thing twice at the same moment is a conflict, and no mistake of ours") {
       for {
         server <- TestApiServer.start()
-        eve     = User(server, "eve")
+        eve     = TestUser(server, "eve", Scopes)
         found  <- ZIO.foreach(
                    List(
                      "/budget/tags"       -> """{"name":"T"}""",
@@ -279,7 +272,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
           TestApiServer.start(usageConfig =
             UsageConfig(ConcurrentRequestLimit(50), StorageUnits(302L), ConcurrentRequestLimit(50))
           )
-        eve     = User(server, "eve")
+        eve     = TestUser(server, "eve", Scopes)
         main   <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         one    <- eve("POST", "/budget/transactions", spent(main))
         two    <- eve("POST", "/budget/transactions", spent(main))
@@ -300,7 +293,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                     )
                   )((method, path, body) => eve(method, path, body))
         read    <- eve("GET", "/budget/transactions")
-        other   <- User(server, "anna")("POST", "/budget/wallets", wallet("W"))
+        other   <- TestUser(server, "anna", Scopes)("POST", "/budget/wallets", wallet("W"))
         deleted <- eve("DELETE", s"/budget/transactions/${id(one)}")
         trashed <- eve("POST", "/budget/transactions", spent(main))
         emptied <- eve("DELETE", "/budget/trash")
@@ -333,8 +326,8 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             Some(database),
             UsageConfig(ConcurrentRequestLimit(50), StorageUnits(500L), ConcurrentRequestLimit(50))
           )
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
-        ben         = User(server, "ben")
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
+        ben         = TestUser(server, "ben", Scopes)
         many       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         few        <- anna("POST", "/budget/wallets", wallet("W")).map(id)
         _          <- ben("POST", "/budget/wallets", wallet("W"))
@@ -372,7 +365,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             usageConfig =
               UsageConfig(ConcurrentRequestLimit(50), StorageUnits(50L), ConcurrentRequestLimit(50))
           )
-        eve    = User(server, "eve")
+        eve    = TestUser(server, "eve", Scopes)
         asset <- eve(
                    "POST",
                    "/portfolio/assets",
@@ -387,7 +380,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         server   <- TestApiServer.start(Some(database))
-        eve       = User(server, "eve")
+        eve       = TestUser(server, "eve", Scopes)
         main     <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         tags     <- database.transact(
                   sql"""INSERT INTO budget.tags (id, owner_id, name)
@@ -442,7 +435,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("a search is short, and a transaction has few splits") {
       for {
         server   <- TestApiServer.start()
-        eve       = User(server, "eve")
+        eve       = TestUser(server, "eve", Scopes)
         main     <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         longest  <- eve("GET", s"/budget/transactions?q=${"a" * 100}")
         longer   <- eve("GET", s"/budget/transactions?q=${"a" * 101}")
@@ -468,10 +461,10 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
           (1 to to).map(n => s"2026-01-01,buy,$prefix$n,1,1,USD").toList).mkString("\n")
       for {
         server <- TestApiServer.start()
-        eve     = User(server, "eve")
+        eve     = TestUser(server, "eve", Scopes)
         account = """{"name":"A","kind":"brokerage","currency":"USD"}"""
         mine   <- eve("POST", "/portfolio/accounts", account).map(id)
-        add     = (user: User, account: String, csv: String) =>
+        add     = (user: TestUser, account: String, csv: String) =>
                 user("POST", s"/portfolio/accounts/$account/import", csv)
         // The last line sells what is not there, so nothing of this file may stay
         refused <- add(eve, mine, file("BAD", 5) + "\n2026-01-02,sell,BAD1,9,1,USD")
@@ -484,7 +477,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
             "/portfolio/assets",
             """{"symbol":"C","name":"C","kind":"equity","currency":"USD"}"""
           )
-        anna   = User(server, "anna")
+        anna   = TestUser(server, "anna", Scopes)
         hers  <- anna("POST", "/portfolio/accounts", account).map(id)
         other <- add(anna, hers, file("D", 1))
       } yield assertTrue(
@@ -500,7 +493,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
           (1 to 300).map(n => s"2026-01-01,buy,$prefix$n,1,1,USD").toList).mkString("\n")
       for {
         server <- TestApiServer.start()
-        eve     = User(server, "eve")
+        eve     = TestUser(server, "eve", Scopes)
         mine   <- ZIO.foreach(List("A", "B", "C", "D"))(name =>
                   eve(
                     "POST",
@@ -517,12 +510,12 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
 
   private val sharing = suite("sharing")(
     test("nobody can fill the invitations of a stranger") {
-      def offer(user: User, wallet: String, to: String) =
+      def offer(user: TestUser, wallet: String, to: String) =
         user("POST", s"/budget/wallets/$wallet/shares", s"""{"userId":"$to"}""").map(_.status)
       for {
         server     <- TestApiServer.start()
-        (eve, ben)  = (User(server, "eve"), User(server, "ben"))
-        anna        = User(server, "anna")
+        (eve, ben)  = (TestUser(server, "eve", Scopes), TestUser(server, "ben", Scopes))
+        anna        = TestUser(server, "anna", Scopes)
         wallets    <- ZIO.foreach(1 to 8)(n => eve("POST", "/budget/wallets", wallet(s"W$n")).map(id))
         offered    <- ZIO.foreachPar(wallets)(offer(eve, _, "anna"))
         again      <- ZIO.foreach(wallets)(offer(eve, _, "anna"))
@@ -546,7 +539,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         server   <- TestApiServer.start(Some(database))
-        anna      = User(server, "anna")
+        anna      = TestUser(server, "anna", Scopes)
         offered  <-
           database.transact {
             // 49 that she has, and 3 more invitations, each from somebody else
@@ -584,7 +577,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       val year = "from=2026-01-01&to=2026-12-31"
       for {
         server     <- TestApiServer.start()
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         hidden     <- eve("POST", "/budget/wallets", wallet("Hidden")).map(id)
         joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
         tag        <- eve("POST", "/budget/tags", """{"name":"SECRET"}""").map(id)
@@ -619,12 +612,12 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                 (id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, created_by)
               SELECT gen_random_uuid(), $user, $wallet::uuid, 'expense', 100, $day::date, 'T',
                      nullif(repeat('n', $note), ''), $user FROM generate_series(1, $count)"""
-      def exported(user: User, from: String, to: String) =
+      def exported(user: TestUser, from: String, to: String) =
         user("GET", s"/budget/export?from=$from&to=$to")
       for {
         database   <- TestDatabase.scoped()
         server     <- TestApiServer.start(Some(database))
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
         mine       <- anna("POST", "/budget/wallets", wallet("Mine")).map(id)
         _          <- eve("POST", s"/budget/wallets/$joint/shares", """{"userId":"anna"}""")
@@ -659,7 +652,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("an export names only the categories, payees and tags that its transactions have") {
       for {
         server     <- TestApiServer.start()
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
         _          <- eve("POST", s"/budget/wallets/$joint/shares", """{"userId":"anna"}""")
         _          <- anna("POST", s"/budget/invitations/$joint/accept")
@@ -684,7 +677,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         """{"name":"B","amountMinor":100,"currency":"USD","recurrence":"monthly","startDate":"2026-01-01"}"""
       for {
         server     <- TestApiServer.start()
-        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        (eve, anna) = (TestUser(server, "eve", Scopes), TestUser(server, "anna", Scopes))
         joint      <- eve("POST", "/budget/wallets", wallet("Joint")).map(id)
         hers       <- anna("POST", "/budget/budgets", plan).map(id)
         own        <- eve("POST", "/budget/budgets", plan).map(id)

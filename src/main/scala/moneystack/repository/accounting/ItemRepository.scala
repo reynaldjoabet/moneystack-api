@@ -13,7 +13,7 @@ import com.augustnagro.magnum.*
   */
 object ItemRepository {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     """id, sku, name, kind, sell_price_minor, cost_price_minor,
        income_account_id, expense_account_id, inventory_account_id, active, created_at"""
   )
@@ -24,7 +24,7 @@ object ItemRepository {
     * key decides).
     */
   def create(item: Item)(using DbTx): Option[Item] =
-    sql"INSERT INTO accounting.items ($Cols) VALUES ($item) ON CONFLICT (sku) DO NOTHING RETURNING $Cols"
+    sql"INSERT INTO accounting.items ($Columns) VALUES ($item) ON CONFLICT (sku) DO NOTHING RETURNING $Columns"
       .returning[Item]
       .run()
       .headOption
@@ -36,10 +36,10 @@ object ItemRepository {
       }
 
   def list(using DbCon): List[Item] =
-    sql"SELECT $Cols FROM accounting.items ORDER BY sku".query[Item].run().toList
+    sql"SELECT $Columns FROM accounting.items ORDER BY sku".query[Item].run().toList
 
   def setActive(itemId: ItemId, active: Boolean)(using DbCon): Option[Item] =
-    sql"UPDATE accounting.items SET active = $active WHERE id = $itemId RETURNING $Cols"
+    sql"UPDATE accounting.items SET active = $active WHERE id = $itemId RETURNING $Columns"
       .returning[Item]
       .run()
       .headOption
@@ -60,7 +60,7 @@ object ItemRepository {
     val _ =
       sql"""INSERT INTO accounting.inventory_moves (item_id, move_date, quantity, value_minor, source, source_id)
                   VALUES ($inventoryMove)""".update.run()
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"UPDATE accounting.item_stock SET quantity = ${afterStock.quantity}, value_minor = ${afterStock.valueMinor} WHERE item_id = ${afterStock.itemId}".update
         .run()
     )
@@ -73,17 +73,17 @@ object ItemRepository {
       .run()
       .toList
 
-  private val AdjustmentCols =
+  private val AdjustmentColumns =
     SqlLiteral("id, item_id, adjust_date, quantity, value_minor, account_id, reason, entry_id, created_by, created_at")
 
   def insertAdjustment(adjustment: InventoryAdjustment)(using DbTx): Unit = {
     val _ =
-      sql"INSERT INTO accounting.inventory_adjustments ($AdjustmentCols) VALUES ($adjustment)".update
+      sql"INSERT INTO accounting.inventory_adjustments ($AdjustmentColumns) VALUES ($adjustment)".update
         .run()
   }
 
   def adjustments(limit: Int)(using DbCon): List[InventoryAdjustment] =
-    sql"SELECT $AdjustmentCols FROM accounting.inventory_adjustments ORDER BY adjust_date DESC, created_at DESC LIMIT $limit"
+    sql"SELECT $AdjustmentColumns FROM accounting.inventory_adjustments ORDER BY adjust_date DESC, created_at DESC LIMIT $limit"
       .query[InventoryAdjustment]
       .run()
       .toList

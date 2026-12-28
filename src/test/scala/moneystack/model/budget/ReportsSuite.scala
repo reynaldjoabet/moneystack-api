@@ -25,23 +25,24 @@ class ReportsSuite extends munit.FunSuite {
   private val fx      = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal("1.10"))))
   private val wallets = List(checking, euros, card).map(w => w.id -> w).toMap
 
-  private val shop = transaction(checking, TxKind.Expense, 10_000, date(3, 3), Some(groceries))
+  private val shop =
+    transaction(checking, TransactionKind.Expense, 10_000, date(3, 3), Some(groceries))
 
   private val transactions = List(
-    transaction(checking, TxKind.Income, 300_000, date(3, 1), Some(salary)),
+    transaction(checking, TransactionKind.Income, 300_000, date(3, 1), Some(salary)),
     shop,
-    transaction(checking, TxKind.Expense, 120_000, date(3, 5), Some(rent)),
-    transaction(euros, TxKind.Expense, 5_000, date(3, 6), Some(dining)), // 55.00 USD
+    transaction(checking, TransactionKind.Expense, 120_000, date(3, 5), Some(rent)),
+    transaction(euros, TransactionKind.Expense, 5_000, date(3, 6), Some(dining)), // 55.00 USD
     transaction(
       checking,
-      TxKind.Expense,
+      TransactionKind.Expense,
       8_000,
       date(3, 7),
       splits = List(Split(groceries.id, 6_000, None), Split(dining.id, 2_000, None))
     ),
-    transaction(checking, TxKind.Income, 2_500, date(3, 8), refundOf = Some(shop)), // refund lowers groceries
-    transaction(checking, TxKind.Transfer, 50_000, date(3, 9), toWallet = Some(card)),
-    transaction(checking, TxKind.Expense, 9_000, date(2, 10), Some(groceries))
+    transaction(checking, TransactionKind.Income, 2_500, date(3, 8), refundOf = Some(shop)), // refund lowers groceries
+    transaction(checking, TransactionKind.Transfer, 50_000, date(3, 9), toWallet = Some(card)),
+    transaction(checking, TransactionKind.Expense, 9_000, date(2, 10), Some(groceries))
   )
 
   private val march   = Period(date(3, 1), date(3, 31))
@@ -155,7 +156,11 @@ class ReportsSuite extends munit.FunSuite {
     val objectiveProgress =
       Reports.objective(
         objective(ObjectiveKind.Goal),
-        List(TxKind.Expense -> 30_000L, TxKind.Transfer -> 20_000L, TxKind.Income -> 5_000L),
+        List(
+          TransactionKind.Expense  -> 30_000L,
+          TransactionKind.Transfer -> 20_000L,
+          TransactionKind.Income   -> 5_000L
+        ),
         3
       )
     assertEquals(
@@ -164,7 +169,7 @@ class ReportsSuite extends munit.FunSuite {
     )
     val lent = Reports.objective(
       objective(ObjectiveKind.Lent),
-      List(TxKind.Expense -> 40_000L, TxKind.Income -> 10_000L),
+      List(TransactionKind.Expense -> 40_000L, TransactionKind.Income -> 10_000L),
       2
     )
     assertEquals(
@@ -173,7 +178,7 @@ class ReportsSuite extends munit.FunSuite {
     )
     val borrowed = Reports.objective(
       objective(ObjectiveKind.Borrowed),
-      List(TxKind.Income -> 40_000L, TxKind.Expense -> 40_000L),
+      List(TransactionKind.Income -> 40_000L, TransactionKind.Expense -> 40_000L),
       2
     )
     assertEquals((borrowed.amountMinor, borrowed.pct), (0L, BigDecimal("100.00")))

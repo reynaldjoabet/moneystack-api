@@ -6,6 +6,7 @@ import zio.*
 import zio.http.*
 
 import moneystack.http.{JsonBody, QueryReader}
+import moneystack.http.ActiveBody
 import moneystack.model.accounting.*
 import moneystack.model.money.CurrencyCode
 import moneystack.service.accounting.LedgerService
@@ -23,7 +24,7 @@ final class LedgerRoutes(ledger: LedgerService) {
 
   private val accounts = Routes(
     Method.GET / "accountant" / "ledger" / "accounts" -> handler((_: Request) =>
-      run(_ => ledger.accounts)
+      respond(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
       withBody[AccountingJson.CreateAccountBody, Account](req, Status.Created)(
@@ -42,9 +43,9 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.POST / "accountant" / "ledger" / "accounts" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
-        authed(_ =>
+        withUser(_ =>
           JsonBody
-            .read[AccountingJson.ActiveBody](req)
+            .read[ActiveBody](req)
             .flatMap(body => ledger.setActive(AccountId.assume(id), body.active).map(orNotFound))
         )
     )
@@ -52,7 +53,7 @@ final class LedgerRoutes(ledger: LedgerService) {
 
   private val journal = Routes(
     Method.GET / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         for {
           (from, to)     <- QueryReader.period(req)
           limit          <- QueryReader.limit(req)
@@ -61,13 +62,14 @@ final class LedgerRoutes(ledger: LedgerService) {
       )
     ),
     Method.GET / "accountant" / "ledger" / "entries" / uuid("id") -> handler(
-      (id: UUID, _: Request) => authed(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
+      (id: UUID, _: Request) =>
+        withUser(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
       withBody[AccountingJson.PostJournalBody, JournalEntry](req, Status.Created)(
         (user, postJournalBody) =>
           ledger.post(
-            LedgerService.Draft(
+            LedgerService.NewJournalEntry(
               postJournalBody.date,
               postJournalBody.reference,
               postJournalBody.memo,
@@ -89,7 +91,7 @@ final class LedgerRoutes(ledger: LedgerService) {
 
   private val rates = Routes(
     Method.PUT / "accountant" / "ledger" / "rates" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         JsonBody
           .read[AccountingJson.SetRateBody](req)
           .flatMap(setRateBody =>
@@ -101,10 +103,10 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.GET / "accountant" / "ledger" / "rates" / string("currency") -> handler(
       (currency: String, _: Request) =>
-        authed(_ =>
+        withUser(_ =>
           ZIO
             .fromEither(CurrencyCode.either(currency))
-            .mapError(QueryReader.bad)
+            .mapError(QueryReader.badRequest)
             .flatMap(c => ledger.rates(c).map(JsonBody.ok(_)))
         )
     )
@@ -112,16 +114,16 @@ final class LedgerRoutes(ledger: LedgerService) {
 
   private val lock = Routes(
     Method.GET / "accountant" / "ledger" / "lock" -> handler((_: Request) =>
-      authed(_ => ledger.lock.map(_.fold(Response.status(Status.NoContent))(JsonBody.ok(_))))
+      withUser(_ => ledger.lock.map(_.fold(Response.status(Status.NoContent))(JsonBody.ok(_))))
     ),
     Method.PUT / "accountant" / "ledger" / "lock" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         JsonBody.read[AccountingJson.SetLockBody](req).flatMap { b =>
           (b.unlockFrom, b.unlockTo) match {
             case (Some(f), Some(t)) if f.isAfter(t) =>
-              ZIO.fail(QueryReader.bad("unlockFrom must not be after unlockTo"))
+              ZIO.fail(QueryReader.badRequest("unlockFrom must not be after unlockTo"))
             case (Some(_), None) | (None, Some(_)) =>
-              ZIO.fail(QueryReader.bad("unlockFrom and unlockTo must be given together"))
+              ZIO.fail(QueryReader.badRequest("unlockFrom and unlockTo must be given together"))
             case _ =>
               for {
                 now       <- Clock.instant
@@ -134,30 +136,32 @@ final class LedgerRoutes(ledger: LedgerService) {
       )
     ),
     Method.DELETE / "accountant" / "ledger" / "lock" -> handler((_: Request) =>
-      authed(_ => ledger.clearLock.as(Response.status(Status.NoContent)))
+      withUser(_ => ledger.clearLock.as(Response.status(Status.NoContent)))
     )
   )
 
   private val statements = Routes(
     Method.GET / "accountant" / "reports" / "trial-balance" -> handler((req: Request) =>
-      authed(_ => QueryReader.asOf(req).flatMap(ledger.trialBalance).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(ledger.trialBalance).map(JsonBody.ok(_)))
     ),
     Method.GET / "accountant" / "reports" / "balance-sheet" -> handler((req: Request) =>
-      authed(_ => QueryReader.asOf(req).flatMap(ledger.balanceSheet).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(ledger.balanceSheet).map(JsonBody.ok(_)))
     ),
     Method.GET / "accountant" / "reports" / "profit-and-loss" -> handler((req: Request) =>
-      authed(_ => QueryReader.period(req).flatMap((f, t) => reply(ledger.profitAndLoss(f, t))))
+      withUser(_ =>
+        QueryReader.period(req).flatMap((f, t) => responseOf(ledger.profitAndLoss(f, t)))
+      )
     ),
     // `from` defaults to the first of this month here, not of the year.
     Method.GET / "accountant" / "reports" / "general-ledger" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         for {
           today   <- QueryReader.today
           from    <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
           to      <- QueryReader.withDefault(req, "to", today)(QueryReader.date)
           account <-
             QueryReader.optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
-          out <- reply(ledger.generalLedger(from, to, account))
+          out <- responseOf(ledger.generalLedger(from, to, account))
         } yield out
       )
     )

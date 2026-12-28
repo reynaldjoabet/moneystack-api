@@ -8,7 +8,7 @@ import zio.test.*
 
 import moneystack.model.accounting.*
 import moneystack.model.text.{FreeText, Title}
-import moneystack.service.accounting.BankingService.{NewRule, NewTransaction}
+import moneystack.service.accounting.BankingService.{NewBankRule, NewBankTransaction}
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
@@ -23,10 +23,10 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
   private val farFuture                  = LocalDate.of(2030, 1, 1)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.Accounting]
+  private val books = ZIO.service[TestServices.AccountingServices]
 
   private def row(day: Int, description: Title, amount: Long, externalId: String) =
-    NewTransaction(date(7, day), description, amount, Some(externalId))
+    NewBankTransaction(date(7, day), description, amount, Some(externalId))
 
   private def rule(
       name: Title,
@@ -35,7 +35,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       accountId: AccountId,
       ruleCondition: RuleCondition*
   ) =
-    NewRule(
+    NewBankRule(
       name,
       Some(priority),
       RuleApplyTo.Both,
@@ -133,9 +133,9 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
           firstImportResult.categorized
         ) == (3, 0, 2, 1),
         (secondImportResult.imported, secondImportResult.duplicates) == (0, 1),
-        awsTx.status == BankTxStatus.Categorized,
+        awsTx.status == BankTransactionStatus.Categorized,
         awsTx.categoryAccountId.contains(SystemAccounts.GeneralExpenses.id),
-        payout.status == BankTxStatus.Uncategorized,
+        payout.status == BankTransactionStatus.Uncategorized,
         payout.ruleId.isDefined,
         coffee.ruleId.isEmpty,
         balance == -12_000L
@@ -175,15 +175,15 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
         restoredBankTransaction <- accountingServices.banking.restore(coffee.id)
         repeatedLedgerError     <- accountingServices.banking.restore(coffee.id).flip
       } yield assertTrue(
-        categorized.status == BankTxStatus.Categorized,
+        categorized.status == BankTransactionStatus.Categorized,
         twice == LedgerError.InvalidTransactionState("categorized", "categorize"),
         before == 50_000L,
-        uncategorized.status == BankTxStatus.Uncategorized,
+        uncategorized.status == BankTransactionStatus.Uncategorized,
         uncategorized.entryId.isEmpty,
         after == 0L,
-        excludedBankTransaction.status == BankTxStatus.Excluded,
+        excludedBankTransaction.status == BankTransactionStatus.Excluded,
         exclCat == LedgerError.InvalidTransactionState("excluded", "categorize"),
-        restoredBankTransaction.status == BankTxStatus.Uncategorized,
+        restoredBankTransaction.status == BankTransactionStatus.Uncategorized,
         repeatedLedgerError == LedgerError.InvalidTransactionState("uncategorized", "restore")
       )
     },
@@ -202,7 +202,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
              )
         ran    <- accountingServices.banking.runRules(accountant)
         coffee <- byExt("tx-3")
-      } yield assertTrue(ran.categorized == 1, coffee.status == BankTxStatus.Categorized)
+      } yield assertTrue(ran.categorized == 1, coffee.status == BankTransactionStatus.Categorized)
     },
     test("refused: a bank feed into an account that doesn't hold money") {
       books
@@ -241,7 +241,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
           1
         ),
         csvImportResult.failed.head._2.contains("PeriodLocked"),
-        bankTransaction.status == BankTxStatus.Uncategorized
+        bankTransaction.status == BankTransactionStatus.Uncategorized
       )
     }
   ).provideLayer(TestServices.accounting) @@ TestAspect.timeout(3.minutes)

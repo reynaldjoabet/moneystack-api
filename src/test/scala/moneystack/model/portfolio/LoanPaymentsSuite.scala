@@ -115,7 +115,7 @@ class LoanPaymentsSuite extends munit.FunSuite {
       fees: Option[Int] = None
   ) =
     Amortization
-      .split(
+      .splitPayment(
         loan,
         BigDecimal(12_000),
         BigDecimal(amount),

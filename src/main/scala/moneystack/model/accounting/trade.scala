@@ -97,14 +97,17 @@ final case class Item(
 final case class Stock(itemId: ItemId, quantity: BigDecimal, valueMinor: Long) {
 
   /**
-    * Cost of issuing `qty`; issuing everything takes the remaining value exactly.
+    * Cost of issuing `usedQuantity`; issuing everything takes the remaining value exactly.
     */
-  def costOf(qty: BigDecimal): Long =
-    if (qty == quantity) valueMinor
-    else (BigDecimal(valueMinor) * qty / quantity).setScale(0, RoundingMode.HALF_EVEN).toLongExact
+  def costOf(usedQuantity: BigDecimal): Long =
+    if (usedQuantity == quantity) valueMinor
+    else
+      (BigDecimal(valueMinor) * usedQuantity / quantity)
+        .setScale(0, RoundingMode.HALF_EVEN)
+        .toLongExact
 
-  def add(qty: BigDecimal, value: Long): Stock =
-    copy(quantity = quantity + qty, valueMinor = valueMinor + value)
+  def add(addedQuantity: BigDecimal, value: Long): Stock =
+    copy(quantity = quantity + addedQuantity, valueMinor = valueMinor + value)
 
 }
 

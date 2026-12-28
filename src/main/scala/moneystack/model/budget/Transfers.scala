@@ -74,7 +74,7 @@ object Transfers {
       transaction: Transaction,
       refunded: Set[TransactionId]
   ): Option[NotATransfer] =
-    if (transaction.kind == TxKind.Transfer) Some(NotATransfer.AlreadyTransfer)
+    if (transaction.kind == TransactionKind.Transfer) Some(NotATransfer.AlreadyTransfer)
     else if (transaction.refunded.nonEmpty || refunded(transaction.id)) Some(NotATransfer.Refund)
     else if (transaction.splits.nonEmpty) Some(NotATransfer.HasSplits)
     else if (transaction.scheduleId.isDefined || transaction.objectiveId.isDefined)
@@ -83,7 +83,7 @@ object Transfers {
 
   private def uncategorised(transaction: Transaction): Transaction =
     transaction.copy(
-      kind = TxKind.Transfer,
+      kind = TransactionKind.Transfer,
       categoryId = None,
       categorySource = CategorySource.Unset,
       payeeId = None,
@@ -105,7 +105,7 @@ object Transfers {
         case Some(reason)                                       => Left(reason)
         case None if ownWallet.id == otherWallet.id             => Left(NotATransfer.SameWallet)
         case None if ownWallet.currency != otherWallet.currency => Left(NotATransfer.OtherCurrency)
-        case None if transaction.kind == TxKind.Income          =>
+        case None if transaction.kind == TransactionKind.Income =>
           Right(
             uncategorised(transaction).copy(
               walletId = otherWallet.id,
@@ -140,7 +140,9 @@ object Transfers {
       .orElse(blocked(income, refunded))
       .orElse(Option.when(expense.walletId == income.walletId)(NotATransfer.SameWallet))
       .orElse(
-        Option.when(expense.kind != TxKind.Expense || income.kind != TxKind.Income)(
+        Option.when(
+          expense.kind != TransactionKind.Expense || income.kind != TransactionKind.Income
+        )(
           NotATransfer.NotFound
         )
       )
@@ -205,11 +207,12 @@ object Transfers {
   ): List[TransferMatch] = {
     val openTransactions                           = transactions.filter(blocked(_, refunded).isEmpty)
     val incomes: Map[LocalDate, List[Transaction]] =
-      openTransactions.filter(_.kind == TxKind.Income).groupBy(_.date)
+      openTransactions.filter(_.kind == TransactionKind.Income).groupBy(_.date)
     val compared = for {
-      expense <- openTransactions.filter(_.kind == TxKind.Expense).sortBy(_.date).reverseIterator
-      days    <- (-MaxDaysApart to MaxDaysApart).iterator
-      income  <- incomes.getOrElse(expense.date.plusDays(days.toLong), Nil).iterator
+      expense <-
+        openTransactions.filter(_.kind == TransactionKind.Expense).sortBy(_.date).reverseIterator
+      days   <- (-MaxDaysApart to MaxDaysApart).iterator
+      income <- incomes.getOrElse(expense.date.plusDays(days.toLong), Nil).iterator
     } yield (expense, income)
     val pairs = compared
       .take(MaxCompared)

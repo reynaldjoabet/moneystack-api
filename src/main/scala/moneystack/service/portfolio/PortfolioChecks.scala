@@ -20,7 +20,7 @@ private[service] object PortfolioChecks {
   /**
     * A domain result that is already computed.
     */
-  inline def from[A](result: Either[PortfolioError, A]): IO[PortfolioError, A] =
+  inline def fromEither[A](result: Either[PortfolioError, A]): IO[PortfolioError, A] =
     ZIO.fromEither(result)
 
   /**
@@ -38,6 +38,6 @@ private[service] object PortfolioChecks {
   /**
     * A new row id.
     */
-  val uuid: UIO[UUID] = ZIO.succeed(UUID.randomUUID())
+  val newId: UIO[UUID] = ZIO.succeed(UUID.randomUUID())
 
 }

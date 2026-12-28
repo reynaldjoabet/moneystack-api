@@ -38,7 +38,7 @@ final class EntryRepository(database: CommonDatabase) {
       }
       val tags        = if (by.tags) SqlLiteral("e.tags") else SqlLiteral("'{}'::uuid[]")
       val transaction = if (by.transactions) SqlLiteral("e.id") else SqlLiteral("NULL::uuid")
-      database.run(
+      database.connect(
         sql"""SELECT transaction, day, wallet_id, kind, category_id, excluded_budgets, tags, currency,
                      rate_day, single, sum(amount)::int8, count(*)::int8
               FROM (SELECT $transaction AS transaction, $day AS day, e.wallet_id, e.kind, e.category_id,
@@ -57,10 +57,10 @@ final class EntryRepository(database: CommonDatabase) {
   /**
     * How many transactions are behind the entries of each day.
     */
-  def recorded(walletIds: List[WalletId], period: Period): UIO[Map[LocalDate, Int]] =
+  def transactionCounts(walletIds: List[WalletId], period: Period): UIO[Map[LocalDate, Int]] =
     if (walletIds.isEmpty) ZIO.succeed(Map.empty)
     else
-      database.run(
+      database.connect(
         sql"""SELECT e.tx_date, count(DISTINCT e.id)::int4 FROM (${entries(walletIds, period)}) AS e
               GROUP BY e.tx_date""".query[(LocalDate, Int)].run().toMap
       )
@@ -69,14 +69,14 @@ final class EntryRepository(database: CommonDatabase) {
     * The transaction with the most spending for each currency, and for each day too when it is not
     * `currency`: one of them is the largest after the conversion.
     */
-  def largest(
+  def largestExpenses(
       walletIds: List[WalletId],
       period: Period,
       currency: CurrencyCode
   ): UIO[List[LargestExpense]] =
     if (walletIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT DISTINCT ON (currency, rate_day) id, currency, tx_date, amount
               FROM (SELECT e.id, e.currency, e.tx_date, sum(e.amount)::int8 AS amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day
@@ -95,7 +95,7 @@ final class EntryRepository(database: CommonDatabase) {
   ): UIO[List[EntrySum]] =
     if (walletIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT NULL::uuid, ${period.from}::date, wallet_id, 'expense', NULL::uuid, '{}'::uuid[], tags, currency,
                      rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.wallet_id, t.tags, w.currency, t.amount_minor,
@@ -112,10 +112,10 @@ final class EntryRepository(database: CommonDatabase) {
     * What was moved for each objective out of or into `walletIds`. An amount in another currency
     * than the objective's is not added to others, as in [[sums]].
     */
-  def linked(walletIds: List[WalletId]): UIO[List[ObjectiveSum]] =
+  def objectiveSums(walletIds: List[WalletId]): UIO[List[ObjectiveSum]] =
     if (walletIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT objective_id, kind, currency, rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.objective_id, t.kind, w.currency, t.amount_minor,
                            CASE WHEN w.currency <> o.currency THEN t.tx_date END AS rate_day,
@@ -134,10 +134,13 @@ final class EntryRepository(database: CommonDatabase) {
   /**
     * The scheduled payments recorded in `period`, by schedule and due date.
     */
-  def paid(walletIds: List[WalletId], period: Period): UIO[Set[(ScheduleId, LocalDate)]] =
+  def paidOccurrences(
+      walletIds: List[WalletId],
+      period: Period
+  ): UIO[Set[(ScheduleId, LocalDate)]] =
     if (walletIds.isEmpty) ZIO.succeed(Set.empty)
     else
-      database.run(
+      database.connect(
         sql"""SELECT schedule_id, due_date FROM budget.transactions WHERE wallet_id = ANY($walletIds)
                 AND tx_date BETWEEN ${period.from} AND ${period.to} AND schedule_id IS NOT NULL"""
           .query[(ScheduleId, LocalDate)]

@@ -14,21 +14,21 @@ import com.augustnagro.magnum.*
   */
 final class InvestmentAccountRepository(database: CommonDatabase) {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     "id, owner_id, name, kind, tracking, currency, account_group, active, created_at"
   )
 
   def create(investmentAccount: InvestmentAccount): UIO[InvestmentAccount] =
-    database.run(
-      sql"INSERT INTO portfolio.accounts ($Cols) VALUES ($investmentAccount) RETURNING $Cols"
+    database.connect(
+      sql"INSERT INTO portfolio.accounts ($Columns) VALUES ($investmentAccount) RETURNING $Columns"
         .returning[InvestmentAccount]
         .run()
         .head
     )
 
   def list(owner: Subject): UIO[List[InvestmentAccount]] =
-    database.run(
-      sql"SELECT $Cols FROM portfolio.accounts WHERE owner_id = $owner ORDER BY name"
+    database.connect(
+      sql"SELECT $Columns FROM portfolio.accounts WHERE owner_id = $owner ORDER BY name"
         .query[InvestmentAccount]
         .run()
         .toList
@@ -39,8 +39,8 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
       investmentAccountId: InvestmentAccountId,
       active: Boolean
   ): UIO[Option[InvestmentAccount]] =
-    database.run(
-      sql"UPDATE portfolio.accounts SET active = $active WHERE id = $investmentAccountId AND owner_id = $owner RETURNING $Cols"
+    database.connect(
+      sql"UPDATE portfolio.accounts SET active = $active WHERE id = $investmentAccountId AND owner_id = $owner RETURNING $Columns"
         .returning[InvestmentAccount]
         .run()
         .headOption
@@ -48,7 +48,7 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
 
   def upsertSnapshot(balanceSnapshot: BalanceSnapshot): UIO[Unit] =
     database
-      .run(
+      .connect(
         sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($balanceSnapshot)
             ON CONFLICT (account_id, snapshot_date) DO UPDATE SET balance = EXCLUDED.balance, invested = EXCLUDED.invested""".update
           .run()
@@ -58,7 +58,7 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
   def snapshots(investmentAccountIds: List[InvestmentAccountId]): UIO[List[BalanceSnapshot]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT account_id, snapshot_date, balance, invested FROM portfolio.balance_snapshots
               WHERE account_id = ANY($investmentAccountIds) ORDER BY snapshot_date"""
           .query[BalanceSnapshot]

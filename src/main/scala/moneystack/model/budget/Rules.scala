@@ -3,6 +3,7 @@ package moneystack.model.budget
 import java.time.Instant
 
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.KeyedEnum
 import resourceserver.model.jose.Subject
 
 // ---------- Automation rules ----------
@@ -14,31 +15,31 @@ enum TextField(val key: String) derives CanEqual {
 
 }
 
-object TextField extends Keyed[TextField] { def key(a: TextField) = a.key }
+object TextField extends KeyedEnum[TextField] { def key(a: TextField) = a.key }
 
-enum TextOp(val key: String) derives CanEqual {
+enum TextOperator(val key: String) derives CanEqual {
 
-  case ContainsAny    extends TextOp("contains_any")
-  case NotContainsAny extends TextOp("not_contains_any")
-  case StartsWithAny  extends TextOp("starts_with_any")
-  case EndsWithAny    extends TextOp("ends_with_any")
-  case EqualsAny      extends TextOp("equals_any")
-  case IsEmpty        extends TextOp("is_empty")
-
-}
-
-object TextOp extends Keyed[TextOp] { def key(a: TextOp) = a.key }
-
-enum AmountOp(val key: String) derives CanEqual {
-
-  case Gte     extends AmountOp("gte")
-  case Lte     extends AmountOp("lte")
-  case Between extends AmountOp("between")
-  case Equals  extends AmountOp("equals")
+  case ContainsAny    extends TextOperator("contains_any")
+  case NotContainsAny extends TextOperator("not_contains_any")
+  case StartsWithAny  extends TextOperator("starts_with_any")
+  case EndsWithAny    extends TextOperator("ends_with_any")
+  case EqualsAny      extends TextOperator("equals_any")
+  case IsEmpty        extends TextOperator("is_empty")
 
 }
 
-object AmountOp extends Keyed[AmountOp] { def key(a: AmountOp) = a.key }
+object TextOperator extends KeyedEnum[TextOperator] { def key(a: TextOperator) = a.key }
+
+enum AmountOperator(val key: String) derives CanEqual {
+
+  case Gte     extends AmountOperator("gte")
+  case Lte     extends AmountOperator("lte")
+  case Between extends AmountOperator("between")
+  case Equals  extends AmountOperator("equals")
+
+}
+
+object AmountOperator extends KeyedEnum[AmountOperator] { def key(a: AmountOperator) = a.key }
 
 enum NoteMode(val key: String) derives CanEqual {
 
@@ -48,17 +49,17 @@ enum NoteMode(val key: String) derives CanEqual {
 
 }
 
-object NoteMode extends Keyed[NoteMode] { def key(a: NoteMode) = a.key }
+object NoteMode extends KeyedEnum[NoteMode] { def key(a: NoteMode) = a.key }
 
 /**
   * Text tests are case-insensitive; amounts are minor units of the transaction's currency.
   */
 enum Condition derives CanEqual {
 
-  case Text(field: TextField, op: TextOp, values: List[String])
+  case Text(field: TextField, op: TextOperator, values: List[String])
   case Payee(in: Boolean, ids: List[PayeeId])
-  case Amount(op: AmountOp, min: Option[Long], max: Option[Long])
-  case Kind(kind: TxKind)
+  case Amount(op: AmountOperator, min: Option[Long], max: Option[Long])
+  case Kind(kind: TransactionKind)
   case Wallet(in: Boolean, ids: List[WalletId])
   case DayOfMonth(min: Int, max: Int)
 
@@ -100,21 +101,22 @@ object Rules {
   val MaxActions    = 4
   val MaxKeywords   = 20
 
-  private val SearchesText = Set(TextOp.ContainsAny, TextOp.NotContainsAny)
+  private val SearchesText = Set(TextOperator.ContainsAny, TextOperator.NotContainsAny)
 
   def validate(conditions: List[Condition], actions: List[Action]): Either[BudgetError, Unit] = {
-    def bad(msg: String) = Left(BudgetError.Invalid(msg))
-    val conditionErrors  = conditions.collectFirst {
-      case Condition.Text(_, textOp, vs)
-          if textOp != TextOp.IsEmpty && (vs.isEmpty || vs.exists(_.trim.isEmpty)) =>
+    def bad(message: String) = Left(BudgetError.Invalid(message))
+    val conditionErrors      = conditions.collectFirst {
+      case Condition.Text(_, textOperator, vs)
+          if textOperator != TextOperator.IsEmpty && (vs.isEmpty || vs.exists(_.trim.isEmpty)) =>
         "text conditions need non-blank keywords"
       case Condition.Text(_, _, vs) if vs.size > MaxKeywords || vs.exists(_.length > 64) =>
         s"at most $MaxKeywords keywords of 64 characters"
-      case Condition.Amount(AmountOp.Between, min, max)
+      case Condition.Amount(AmountOperator.Between, min, max)
           if min.isEmpty || max.isEmpty || min.exists(m => max.exists(m > _)) =>
         "between needs min <= max"
-      case Condition.Amount(AmountOp.Gte | AmountOp.Equals, None, _)          => "gte and equals need min"
-      case Condition.Amount(AmountOp.Lte, _, None)                            => "lte needs max"
+      case Condition.Amount(AmountOperator.Gte | AmountOperator.Equals, None, _) =>
+        "gte and equals need min"
+      case Condition.Amount(AmountOperator.Lte, _, None)                      => "lte needs max"
       case Condition.DayOfMonth(min, max) if min < 1 || max > 31 || min > max =>
         "day of month must be within 1-31, min <= max"
       case Condition.Payee(_, ids) if ids.isEmpty  => "payee conditions need ids"
@@ -149,9 +151,9 @@ object Rules {
     }
 
   private def prepared(condition: Condition): Transaction => Boolean = condition match {
-    case Condition.Text(textField, textOp, values) if SearchesText(textOp) =>
+    case Condition.Text(textField, textOperator, values) if SearchesText(textOperator) =>
       val keywordSearch = KeywordSearch(values.map(_.toLowerCase))
-      tx => keywordSearch.isIn(textOf(textField, tx)) == (textOp == TextOp.ContainsAny)
+      tx => keywordSearch.isIn(textOf(textField, tx)) == (textOperator == TextOperator.ContainsAny)
     case other => holds(other, _)
   }
 
@@ -161,25 +163,25 @@ object Rules {
   }).toLowerCase
 
   private def holds(condition: Condition, transaction: Transaction): Boolean = condition match {
-    case Condition.Text(textField, textOp, values) =>
+    case Condition.Text(textField, textOperator, values) =>
       val text   = textOf(textField, transaction)
       val wanted = values.map(_.toLowerCase)
-      textOp match {
-        case TextOp.ContainsAny    => KeywordSearch(wanted).isIn(text)
-        case TextOp.NotContainsAny => !KeywordSearch(wanted).isIn(text)
-        case TextOp.StartsWithAny  => wanted.exists(text.startsWith)
-        case TextOp.EndsWithAny    => wanted.exists(text.endsWith)
-        case TextOp.EqualsAny      => wanted.contains(text)
-        case TextOp.IsEmpty        => text.trim.isEmpty
+      textOperator match {
+        case TextOperator.ContainsAny    => KeywordSearch(wanted).isIn(text)
+        case TextOperator.NotContainsAny => !KeywordSearch(wanted).isIn(text)
+        case TextOperator.StartsWithAny  => wanted.exists(text.startsWith)
+        case TextOperator.EndsWithAny    => wanted.exists(text.endsWith)
+        case TextOperator.EqualsAny      => wanted.contains(text)
+        case TextOperator.IsEmpty        => text.trim.isEmpty
       }
-    case Condition.Payee(in, ids)             => transaction.payeeId.exists(ids.contains) == in
-    case Condition.Amount(amountOp, min, max) =>
+    case Condition.Payee(in, ids)                   => transaction.payeeId.exists(ids.contains) == in
+    case Condition.Amount(amountOperator, min, max) =>
       val amount = transaction.amountMinor
-      amountOp match {
-        case AmountOp.Gte     => min.exists(amount >= _)
-        case AmountOp.Lte     => max.exists(amount <= _)
-        case AmountOp.Between => min.exists(amount >= _) && max.exists(amount <= _)
-        case AmountOp.Equals  => min.contains(amount)
+      amountOperator match {
+        case AmountOperator.Gte     => min.exists(amount >= _)
+        case AmountOperator.Lte     => max.exists(amount <= _)
+        case AmountOperator.Between => min.exists(amount >= _) && max.exists(amount <= _)
+        case AmountOperator.Equals  => min.contains(amount)
       }
     case Condition.Kind(k)            => transaction.kind == k
     case Condition.Wallet(in, ids)    => ids.contains(transaction.walletId) == in
@@ -196,7 +198,7 @@ object Rules {
       action match {
         case Action.SetCategory(categoryId) =>
           if (
-            t.categorySource == CategorySource.Manual || t.categorySource == CategorySource.Schedule || t.kind == TxKind.Transfer ||
+            t.categorySource == CategorySource.Manual || t.categorySource == CategorySource.Schedule || t.kind == TransactionKind.Transfer ||
             t.splits.nonEmpty
           ) t
           else t.copy(categoryId = Some(categoryId), categorySource = CategorySource.Rule)

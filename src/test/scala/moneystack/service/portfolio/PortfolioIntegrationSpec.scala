@@ -7,10 +7,11 @@ import zio.*
 import zio.test.*
 
 import moneystack.model.money.{Bps, CurrencyCode}
+import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.model.portfolio.NetWorthApi
 import moneystack.model.text.Title
-import moneystack.service.portfolio.PortfolioService.{NewAccount, NewActivity, NewAsset}
+import moneystack.service.portfolio.PortfolioService.{NewActivity, NewAsset, NewInvestmentAccount}
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
 
@@ -25,13 +26,13 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val portfolio = ZIO.serviceWith[TestServices.Portfolio](_.portfolio)
+  private val portfolio = ZIO.serviceWith[TestServices.PortfolioServices](_.portfolio)
 
   private def account(owner: Subject, name: Title) =
     portfolio.flatMap(
       _.createAccount(
         owner,
-        NewAccount(name, AccountKind.Brokerage, Some(Tracking.Activities), usd, None)
+        NewInvestmentAccount(name, AccountKind.Brokerage, Some(Tracking.Activities), usd, None)
       )
     )
 
@@ -84,7 +85,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                Taxonomy.Region,
                List(Title("US") -> Bps(6000), Title("Europe") -> Bps(4000))
              )
-        _ <- portfolio.addFxRates(List(FxRate(eur, usd, date(1, 1), BigDecimal("1.10"))))
+        _ <- portfolio.addFxRates(List(FxQuote(eur, usd, date(1, 1), BigDecimal("1.10"))))
         _ <- portfolio.addSharedQuotes(
                List(
                  Quote(aapl.id, date(1, 2), BigDecimal(150)),
@@ -253,24 +254,27 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     test("CSV import creates unknown assets and is idempotent") {
       val me = newUser
       for {
-        portfolio           <- portfolio
-        investmentAccount   <- account(me, Title("Imported"))
-        previewImportReport <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = true)
-        firstImportReport   <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
-        secondImportReport  <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
-        acts                <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
-        newest              <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 2)
-        badPortfolioError   <-
+        portfolio             <- portfolio
+        investmentAccount     <- account(me, Title("Imported"))
+        previewActivityReport <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = true)
+        firstActivityReport   <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
+        secondActivityReport  <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
+        acts                  <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
+        newest                <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 2)
+        badPortfolioError     <-
           portfolio
             .importCsv(me, investmentAccount.id, "date,type\n2026-01-01,buy", dryRun = false)
             .flip
       } yield assertTrue(
-        (previewImportReport.imported, previewImportReport.createdAssets.map(s => s: String)) == (
+        (
+          previewActivityReport.imported,
+          previewActivityReport.createdAssets.map(s => s: String)
+        ) == (
           3,
           List("NVDA")
         ),
-        firstImportReport.imported == 3,
-        (secondImportReport.imported, secondImportReport.duplicates) == (0, 3),
+        firstActivityReport.imported == 3,
+        (secondActivityReport.imported, secondActivityReport.duplicates) == (0, 3),
         acts.size == 3,
         newest.map(_.id.value.toString) == acts.take(2).map(_.id.value.toString),
         acts.map(_.date.toString) == acts.map(_.date.toString).sorted.reverse,
@@ -319,7 +323,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       def pay(date: LocalDate, amount: Int) =
         NetWorthApi.NewLoanPayment(date, BigDecimal(amount), None, None, None)
       for {
-        netWorth <- ZIO.serviceWith[TestServices.Portfolio](_.netWorth)
+        netWorth <- ZIO.serviceWith[TestServices.PortfolioServices](_.netWorth)
         loan     <- netWorth.createLiability(
                   me,
                   NetWorthApi.NewLiability(
@@ -335,17 +339,17 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                     Some(Repayment.FixedPrincipal)
                   )
                 )
-        sched                   <- netWorth.schedule(me, loan.id)
+        loanSchedule            <- netWorth.schedule(me, loan.id)
         otherUserPortfolioError <- netWorth.addPayment(you, loan.id, pay(date(2, 1), 1_000)).flip
         tooMuch                 <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 13_000)).either
         paidLoanPayment         <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 1_000))
-        worth                   <- netWorth.on(me, date(6, 1), usd)
+        worth                   <- netWorth.netWorthOn(me, date(6, 1), usd)
         refusedPortfolioError   <- netWorth.deletePayment(you, loan.id, paidLoanPayment.id).flip
         loanPayments            <- netWorth.payments(me, loan.id)
         _                       <- netWorth.deletePayment(me, loan.id, paidLoanPayment.id)
         noLoanPayments          <- netWorth.payments(me, loan.id)
       } yield assertTrue(
-        sched.rows.map(_.principal).distinct == List(BigDecimal(1_000)),
+        loanSchedule.rows.map(_.principal).distinct == List(BigDecimal(1_000)),
         otherUserPortfolioError == PortfolioError.LiabilityNotFound(loan.id),
         tooMuch.isLeft,
         (paidLoanPayment.principal, paidLoanPayment.interest) == (BigDecimal(880), BigDecimal(120)),
@@ -387,7 +391,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     test("net worth can leave out kinds of assets") {
       val me = newUser
       for {
-        netWorth <- ZIO.serviceWith[TestServices.Portfolio](_.netWorth)
+        netWorth <- ZIO.serviceWith[TestServices.PortfolioServices](_.netWorth)
         _        <- netWorth.createAltAsset(
                me,
                NetWorthApi.NewAltAsset(
@@ -403,8 +407,9 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                  None
                )
              )
-        totalNetWorth           <- netWorth.on(me, date(2, 1), usd)
-        netWorthWithoutProperty <- netWorth.on(me, date(2, 1), usd, Set(AltAssetKind.RealEstate))
+        totalNetWorth           <- netWorth.netWorthOn(me, date(2, 1), usd)
+        netWorthWithoutProperty <-
+          netWorth.netWorthOn(me, date(2, 1), usd, Set(AltAssetKind.RealEstate))
       } yield assertTrue(
         totalNetWorth.totalAssets == BigDecimal(1_000),
         netWorthWithoutProperty.totalAssets == BigDecimal(0)

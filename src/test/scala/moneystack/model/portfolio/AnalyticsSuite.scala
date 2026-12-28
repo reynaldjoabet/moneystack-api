@@ -107,7 +107,7 @@ class AnalyticsSuite extends munit.FunSuite {
         transfer: Boolean = false,
         counterAccountId: Option[InvestmentAccountId] = None
     ) =
-      Flow(LocalDate.of(2026, month, 1), BigDecimal(amount), transfer, counterAccountId)
+      CashFlow(LocalDate.of(2026, month, 1), BigDecimal(amount), transfer, counterAccountId)
     val book = Book
       .empty(account)
       .copy(flows =

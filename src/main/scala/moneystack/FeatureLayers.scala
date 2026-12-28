@@ -108,7 +108,7 @@ private[moneystack] object FeatureLayers {
       portfolioRepository.InvestmentAccountRepository.layer,
       portfolioRepository.MarketRepository.layer,
       portfolioRepository.ActivityRepository.layer,
-      portfolioRepository.PlanRepository.layer,
+      portfolioRepository.PlanningRepository.layer,
       portfolioRepository.BalanceSheetRepository.layer,
       PortfolioService.layer,
       PlanningService.layer,

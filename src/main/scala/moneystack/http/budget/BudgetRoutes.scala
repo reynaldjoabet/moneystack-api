@@ -10,7 +10,8 @@ import zio.http.*
 import zio.json.JsonEncoder
 
 import moneystack.http.{JsonBody, QueryReader, RouteSupport}
-import moneystack.http.QueryReader.bad
+import moneystack.http.ActiveBody
+import moneystack.http.QueryReader.badRequest
 import moneystack.http.RouteSupport.Handled
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxQuote}
@@ -43,20 +44,20 @@ final class BudgetRoutes(
 
   private def walletFilter(req: Request): IO[Response, Option[List[WalletId]]] =
     QueryReader
-      .all(req, "wallet")(QueryReader.uuid("wallet id", WalletId.assume))
+      .repeated(req, "wallet")(QueryReader.uuid("wallet id", WalletId.assume))
       .map(walletIds => Option.when(walletIds.nonEmpty)(walletIds))
 
   /**
     * Period, currency and wallet filter, the arguments most insight routes share.
     */
-  private def scoped(
+  private def reportFilters(
       req: Request,
       wallets: Boolean
   ): IO[Response, (Period, CurrencyCode, Option[List[WalletId]])] =
     for {
       walletIds  <- if (wallets) walletFilter(req) else ZIO.none
       (from, to) <- QueryReader.period(req)
-      _          <- ZIO.fail(bad("from must not be after to")).when(from.isAfter(to))
+      _          <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
       ccy        <- currency(req)
     } yield (Period(from, to), ccy, walletIds)
 
@@ -69,7 +70,9 @@ final class BudgetRoutes(
   // ---- routes ----
 
   private val wallets = Routes(
-    Method.GET / "budget" / "wallets"  -> handler((_: Request) => run(user => money.wallets(user))),
+    Method.GET / "budget" / "wallets" -> handler((_: Request) =>
+      respond(user => money.wallets(user))
+    ),
     Method.POST / "budget" / "wallets" -> handler((req: Request) =>
       withBody[MoneyService.NewWallet, Wallet](req, Status.Created)((user, newWallet) =>
         money.createWallet(user, newWallet)
@@ -77,7 +80,7 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "wallets" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           JsonBody
             .read[BudgetJson.ArchiveBody](req)
             .flatMap(archiveBody =>
@@ -89,26 +92,26 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "wallets" / uuid("id") / "shares" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           JsonBody
             .read[BudgetJson.ShareBody](req)
             .flatMap(shareBody =>
               money
                 .shareWallet(user, WalletId.assume(id), shareBody.userId)
-                .mapBoth(refused, _ => Response.status(Status.NoContent))
+                .mapBoth(errorResponse, _ => Response.status(Status.NoContent))
             )
         )
     ),
     Method.DELETE / "budget" / "wallets" / uuid("id") / "shares" / string("member") ->
       handler((id: UUID, member: String, _: Request) =>
         QueryReader
-          .refuseLeft(Subject.either(member))
+          .orBadRequest(Subject.either(member))
           .flatMap(other =>
             noContent(user => money.unshareWallet(user, WalletId.assume(id), other))
           )
       ),
     Method.GET / "budget" / "invitations" -> handler((_: Request) =>
-      run(user => money.invitations(user))
+      respond(user => money.invitations(user))
     ),
     // To decline, or to leave later: DELETE /budget/wallets/{id}/shares/{own user id}
     Method.POST / "budget" / "invitations" / uuid("id") / "accept" -> handler(
@@ -118,7 +121,7 @@ final class BudgetRoutes(
 
   private val catalogue = Routes(
     Method.GET / "budget" / "categories" -> handler((_: Request) =>
-      run(user => money.categories(user))
+      respond(user => money.categories(user))
     ),
     Method.POST / "budget" / "categories" -> handler((req: Request) =>
       withBody[MoneyService.NewCategory, Category](req, Status.Created)((user, newCategory) =>
@@ -127,7 +130,7 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "categories" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           JsonBody
             .read[BudgetJson.ArchiveBody](req)
             .flatMap(archiveBody =>
@@ -149,13 +152,15 @@ final class BudgetRoutes(
             )
         )
     ),
-    Method.GET / "budget" / "payees"  -> handler((_: Request) => run(user => money.payees(user))),
+    Method.GET / "budget" / "payees" -> handler((_: Request) =>
+      respond(user => money.payees(user))
+    ),
     Method.POST / "budget" / "payees" -> handler((req: Request) =>
       withBody[MoneyService.NewPayee, Payee](req, Status.Created)((user, newPayee) =>
         money.createPayee(user, newPayee)
       )
     ),
-    Method.GET / "budget" / "tags"  -> handler((_: Request) => run(user => money.tags(user))),
+    Method.GET / "budget" / "tags"  -> handler((_: Request) => respond(user => money.tags(user))),
     Method.POST / "budget" / "tags" -> handler((req: Request) =>
       withBody[BudgetJson.TagBody, Tag](req, Status.Created)((user, tagBody) =>
         money.createTag(user, tagBody.name)
@@ -181,7 +186,7 @@ final class BudgetRoutes(
 
   private val transactions = Routes(
     Method.GET / "budget" / "transactions" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           walletIds <- walletFilter(req)
           cat       <- QueryReader.optional(req, "category")(
@@ -190,8 +195,8 @@ final class BudgetRoutes(
           text         <- QueryReader.optional(req, "q")(QueryReader.textUpTo(TransactionSearch.MaxLength))
           (from, to)   <- QueryReader.period(req)
           limit        <- QueryReader.limit(req)
-          tags         <- QueryReader.all(req, "tag")(QueryReader.uuid("tag id", TagId.assume))
-          not          <- QueryReader.all(req, "excludeTag")(QueryReader.uuid("tag id", TagId.assume))
+          tags         <- QueryReader.repeated(req, "tag")(QueryReader.uuid("tag id", TagId.assume))
+          not          <- QueryReader.repeated(req, "excludeTag")(QueryReader.uuid("tag id", TagId.assume))
           min          <- QueryReader.optional(req, "minAmountMinor")(QueryReader.long)
           max          <- QueryReader.optional(req, "maxAmountMinor")(QueryReader.long)
           ccy          <- QueryReader.optional(req, "currency")(s => CurrencyCode.either(s.toUpperCase))
@@ -213,7 +218,7 @@ final class BudgetRoutes(
                                   ccy
                                 )
                             )
-                            .mapError(refused)
+                            .mapError(errorResponse)
         } yield JsonBody.ok(transactions)
       )
     ),
@@ -241,22 +246,24 @@ final class BudgetRoutes(
     )
   )
 
-  private def updated(n: Int): Map[String, Int] = Map("updated" -> n)
+  private def updatedCount(n: Int): Map[String, Int] = Map("updated" -> n)
 
   private val reviewAndTransfers = Routes(
     Method.GET / "budget" / "review" -> handler((req: Request) =>
-      authed(user => QueryReader.limit(req).flatMap(l => money.review(user, l)).map(JsonBody.ok(_)))
+      withUser(user =>
+        QueryReader.limit(req).flatMap(l => money.review(user, l)).map(JsonBody.ok(_))
+      )
     ),
     Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
       withBody[BudgetJson.ReviewedBody, Map[String, Int]](req)((user, reviewedBody) =>
-        money.markReviewed(user, reviewedBody.ids).map(updated)
+        money.markReviewed(user, reviewedBody.ids).map(updatedCount)
       )
     ),
     // Bulk: makes the listed expenses transfers to a wallet, and the listed income transfers from it.
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
       withBody[BudgetJson.ToTransfersBody, MoneyService.BulkTransfer](req)(
         (user, toTransfersBody) =>
-          money.toTransfers(
+          money.convertToTransfers(
             user,
             toTransfersBody.ids,
             toTransfersBody.walletId,
@@ -270,11 +277,11 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "transfers" / "rejected" -> handler((_: Request) =>
-      run(user => money.rejectedTransfers(user))
+      respond(user => money.rejectedTransfers(user))
     ),
     Method.POST / "budget" / "transfers" / "rejected" -> handler((req: Request) =>
       withBody[BudgetJson.TransferPairsBody, Map[String, Int]](req)((user, transferPairsBody) =>
-        money.rejectTransfers(user, transferPairsBody.pairs).map(updated)
+        money.rejectTransfers(user, transferPairsBody.pairs).map(updatedCount)
       )
     ),
     Method.DELETE / "budget" / "transfers" / "rejected" / uuid("expense") / uuid("income") ->
@@ -289,7 +296,7 @@ final class BudgetRoutes(
   )
 
   private val rules = Routes(
-    Method.GET / "budget" / "rules"  -> handler((_: Request) => run(user => money.rules(user))),
+    Method.GET / "budget" / "rules"  -> handler((_: Request) => respond(user => money.rules(user))),
     Method.POST / "budget" / "rules" -> handler((req: Request) =>
       withBody[MoneyService.NewRule, Rule](req, Status.Created)((user, newRule) =>
         money.createRule(user, newRule)
@@ -301,26 +308,30 @@ final class BudgetRoutes(
   )
 
   private val importsAndTrash = Routes(
-    Method.GET / "budget" / "imports"                 -> handler((_: Request) => run(user => money.imports(user))),
-    Method.DELETE / "budget" / "imports" / uuid("id") -> handler((id: UUID, _: Request) =>
-      run(user => money.undoImport(user, ImportId.assume(id)).map(n => Map("deleted" -> n)))
+    Method.GET / "budget" / "imports" -> handler((_: Request) =>
+      respond(user => money.imports(user))
     ),
-    Method.GET / "budget" / "trash"                           -> handler((_: Request) => run(user => money.trash(user))),
+    Method.DELETE / "budget" / "imports" / uuid("id") -> handler((id: UUID, _: Request) =>
+      respond(user => money.undoImport(user, ImportId.assume(id)).map(n => Map("deleted" -> n)))
+    ),
+    Method.GET / "budget" / "trash"                           -> handler((_: Request) => respond(user => money.trash(user))),
     Method.POST / "budget" / "trash" / uuid("id") / "restore" -> handler((id: UUID, _: Request) =>
-      run(user => money.restoreTransaction(user, TransactionId.assume(id)))
+      respond(user => money.restoreTransaction(user, TransactionId.assume(id)))
     ),
     Method.DELETE / "budget" / "trash" -> handler((_: Request) =>
-      run(user => money.emptyTrash(user).map(n => Map("deleted" -> n)))
+      respond(user => money.emptyTrash(user).map(n => Map("deleted" -> n)))
     )
   )
 
   private def periodStart(text: String): IO[Response, LocalDate] =
-    ZIO.fromEither(QueryReader.date(text)).mapError(bad)
+    ZIO.fromEither(QueryReader.date(text)).mapError(badRequest)
 
   private val budgets = Routes(
     Method.GET / "budget" / "budgets" -> handler((req: Request) =>
-      authed(user =>
-        QueryReader.asOf(req).flatMap(d => plans.budgets(user, d).mapBoth(refused, JsonBody.ok(_)))
+      withUser(user =>
+        QueryReader
+          .asOf(req)
+          .flatMap(d => plans.budgets(user, d).mapBoth(errorResponse, JsonBody.ok(_)))
       )
     ),
     Method.POST / "budget" / "budgets" -> handler((req: Request) =>
@@ -351,18 +362,22 @@ final class BudgetRoutes(
       ),
     Method.GET / "budget" / "budgets" / uuid("id") / "history" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           (QueryReader.asOf(req) <*> optionalInt(req, "periods", 6)).flatMap((d, n) =>
-            plans.budgetHistory(user, BudgetId.assume(id), d, n).mapBoth(refused, JsonBody.ok(_))
+            plans
+              .budgetHistory(user, BudgetId.assume(id), d, n)
+              .mapBoth(errorResponse, JsonBody.ok(_))
           )
         )
     ),
     Method.GET / "budget" / "budgets" / uuid("id") / "averages" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           (QueryReader.asOf(req) <*> optionalInt(req, "periods", PlanService.MaxAveragePeriods))
             .flatMap((d, n) =>
-              plans.budgetAverages(user, BudgetId.assume(id), d, n).mapBoth(refused, JsonBody.ok(_))
+              plans
+                .budgetAverages(user, BudgetId.assume(id), d, n)
+                .mapBoth(errorResponse, JsonBody.ok(_))
             )
         )
     )
@@ -370,7 +385,7 @@ final class BudgetRoutes(
 
   private val schedules = Routes(
     Method.GET / "budget" / "schedules" -> handler((_: Request) =>
-      run(user => plans.schedules(user))
+      respond(user => plans.schedules(user))
     ),
     Method.POST / "budget" / "schedules" -> handler((req: Request) =>
       withBody[PlanService.NewSchedule, Schedule](req, Status.Created)((user, newSchedule) =>
@@ -378,21 +393,23 @@ final class BudgetRoutes(
       )
     ),
     Method.POST / "budget" / "schedules" / "process" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           today <- QueryReader.today
           asOf  <- QueryReader.asOf(req)
           _     <-
-            ZIO.fail(bad("asOf is more than a year ahead")).when(asOf.isAfter(today.plusYears(1)))
+            ZIO
+              .fail(badRequest("asOf is more than a year ahead"))
+              .when(asOf.isAfter(today.plusYears(1)))
           limit <- plans.processDue(user, asOf)
         } yield JsonBody.ok(Map("recorded" -> limit))
       )
     ),
     Method.POST / "budget" / "schedules" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           JsonBody
-            .read[BudgetJson.ActiveBody](req)
+            .read[ActiveBody](req)
             .flatMap(activeBody =>
               plans
                 .setScheduleActive(user, ScheduleId.assume(id), activeBody.active)
@@ -406,7 +423,7 @@ final class BudgetRoutes(
       )
     ),
     Method.POST / "budget" / "schedules" / uuid("id") / "skip" -> handler((id: UUID, _: Request) =>
-      run(user => plans.skip(user, ScheduleId.assume(id)).map(next => Map("nextDue" -> next)))
+      respond(user => plans.skip(user, ScheduleId.assume(id)).map(next => Map("nextDue" -> next)))
     ),
     Method.PUT / "budget" / "schedules" / uuid("id") / "next-date" -> handler(
       (id: UUID, req: Request) =>
@@ -416,30 +433,32 @@ final class BudgetRoutes(
     ),
     // From the first to the last day of this month, unless the caller says otherwise.
     Method.GET / "budget" / "calendar" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           today <- QueryReader.today
           from  <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
           to    <-
             QueryReader.withDefault(req, "to", YearMonth.from(from).atEndOfMonth)(QueryReader.date)
-          _     <- ZIO.fail(bad("from must not be after to")).when(from.isAfter(to))
+          _     <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
           ccy   <- currency(req)
           found <-
-            plans.calendar(user, Period(from, to), today, ccy).mapBoth(refused, JsonBody.ok(_))
+            plans
+              .calendar(user, Period(from, to), today, ccy)
+              .mapBoth(errorResponse, JsonBody.ok(_))
         } yield found
       )
     ),
     Method.GET / "budget" / "upcoming" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         (QueryReader.today <*> optionalInt(req, "days", 30))
           .flatMap((today, days) => plans.upcoming(user, today, days.max(0).min(366)))
           .map(JsonBody.ok(_))
       )
     ),
     Method.GET / "budget" / "subscriptions" / "cost" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         (currency(req) <*> QueryReader.today).flatMap((ccy, today) =>
-          plans.subscriptionCost(user, ccy, today).mapBoth(refused, JsonBody.ok(_))
+          plans.subscriptionCost(user, ccy, today).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     )
@@ -447,7 +466,7 @@ final class BudgetRoutes(
 
   private val objectives = Routes(
     Method.GET / "budget" / "objectives" -> handler((_: Request) =>
-      run(user => plans.objectives(user))
+      respond(user => plans.objectives(user))
     ),
     Method.POST / "budget" / "objectives" -> handler((req: Request) =>
       withBody[PlanService.NewObjective, Objective](req, Status.Created)((user, newObjective) =>
@@ -456,7 +475,7 @@ final class BudgetRoutes(
     ),
     Method.POST / "budget" / "objectives" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           JsonBody
             .read[BudgetJson.ArchiveBody](req)
             .flatMap(archiveBody =>
@@ -469,14 +488,14 @@ final class BudgetRoutes(
   )
 
   /**
-    * An insight over `scoped` parameters, answered as JSON.
+    * An insight over the [[reportFilters]], answered as JSON.
     */
   private def insight[A: JsonEncoder](req: Request, wallets: Boolean = true)(
       report: (Subject, Period, CurrencyCode, Option[List[WalletId]]) => IO[BudgetError, A]
   ): Handled =
-    authed(user =>
-      scoped(req, wallets).flatMap((period, ccy, walletIds) =>
-        report(user, period, ccy, walletIds).mapBoth(refused, JsonBody.ok(_))
+    withUser(user =>
+      reportFilters(req, wallets).flatMap((period, ccy, walletIds) =>
+        report(user, period, ccy, walletIds).mapBoth(errorResponse, JsonBody.ok(_))
       )
     )
 
@@ -510,9 +529,9 @@ final class BudgetRoutes(
       insight(req, wallets = false)((user, period, ccy, _) => insights.cashflow(user, period, ccy))
     ),
     Method.GET / "budget" / "insights" / "balances" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         (QueryReader.asOf(req) <*> currency(req)).flatMap((d, ccy) =>
-          insights.balances(user, d, ccy).mapBoth(refused, JsonBody.ok(_))
+          insights.balances(user, d, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     ),
@@ -522,10 +541,12 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "insights" / "streak" -> handler((_: Request) =>
-      authed(user => QueryReader.today.flatMap(insights.streak(user, _)).map(JsonBody.ok(_)))
+      withUser(user => QueryReader.today.flatMap(insights.streak(user, _)).map(JsonBody.ok(_)))
     ),
     Method.GET / "budget" / "insights" / "tags" -> handler((req: Request) =>
-      (QueryReader.all(req, "tag")(QueryReader.uuid("tag id", TagId.assume)) <*> optionalBoolean(
+      (QueryReader.repeated(req, "tag")(
+        QueryReader.uuid("tag id", TagId.assume)
+      ) <*> optionalBoolean(
         req,
         "transfers"
       )).flatMap((tags, tr) =>
@@ -538,7 +559,7 @@ final class BudgetRoutes(
       insight(req, wallets = false)((user, period, ccy, _) => plans.unbudgeted(user, period, ccy))
     ),
     Method.GET / "budget" / "insights" / "recap" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           today <- QueryReader.today
           month <-
@@ -546,7 +567,7 @@ final class BudgetRoutes(
               Try(YearMonth.parse(s)).toOption.toRight(s"invalid month: $s (expected YYYY-MM)")
             )
           ccy   <- currency(req)
-          found <- insights.recap(user, month, ccy).mapBoth(refused, JsonBody.ok(_))
+          found <- insights.recap(user, month, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         } yield found
       )
     )
@@ -559,20 +580,22 @@ final class BudgetRoutes(
   val heavyRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.POST / "budget" / "wallets" / uuid("id") / "import" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           for {
             dry   <- optionalBoolean(req, "dryRun")
-            body  <- text(req)
+            body  <- bodyText(req)
             found <-
-              money.importCsv(user, WalletId.assume(id), body, dry).mapBoth(refused, JsonBody.ok(_))
+              money
+                .importCsv(user, WalletId.assume(id), body, dry)
+                .mapBoth(errorResponse, JsonBody.ok(_))
           } yield found
         )
     ),
     Method.GET / "budget" / "export" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         QueryReader
           .period(req)
-          .flatMap((from, to) => money.exportCsv(user, from, to).mapError(refused))
+          .flatMap((from, to) => money.exportCsv(user, from, to).mapError(errorResponse))
           .map(csv =>
             Response(
               Status.Ok,
@@ -583,7 +606,7 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "transfers" / "suggestions" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           (from, to)           <- QueryReader.period(req)
           score                <- optionalInt(req, "minScore", 0)
@@ -593,21 +616,23 @@ final class BudgetRoutes(
       )
     ),
     Method.POST / "budget" / "rules" / uuid("id") / "run" -> handler((id: UUID, req: Request) =>
-      authed(user =>
+      withUser(user =>
         optionalBoolean(req, "apply").flatMap(apply =>
-          money.runRuleOnHistory(user, RuleId.assume(id), apply).mapBoth(refused, JsonBody.ok(_))
+          money
+            .runRuleOnHistory(user, RuleId.assume(id), apply)
+            .mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     ),
     Method.GET / "budget" / "budgets" / uuid("id") / "transactions" -> handler(
       (id: UUID, req: Request) =>
-        authed(user =>
+        withUser(user =>
           QueryReader
             .asOf(req)
             .flatMap(d =>
               plans
                 .budgetTransactions(user, BudgetId.assume(id), d)
-                .mapBoth(refused, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonBody.ok(_))
             )
         )
     ),

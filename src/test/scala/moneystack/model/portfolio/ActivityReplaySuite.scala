@@ -4,9 +4,10 @@ import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.money.FxQuote
 import moneystack.model.text.Title
 
-class EngineSuite extends munit.FunSuite {
+class ActivityReplaySuite extends munit.FunSuite {
 
   private val usd       = CurrencyCode.USD
   private val eur       = CurrencyCode.EUR
@@ -27,11 +28,11 @@ class EngineSuite extends munit.FunSuite {
   private val aapl = asset("AAPL", usd)
   private val sap  = asset("SAP.DE", eur)
 
-  private def context(fxRates: List[FxRate] = Nil, quotes: List[Quote] = Nil) =
-    Engine.Context(
+  private def context(fxQuotes: List[FxQuote] = Nil, quotes: List[Quote] = Nil) =
+    ActivityReplay.ReplayContext(
       List(aapl, sap).map(a => a.id -> a).toMap,
       PriceTable(quotes),
-      FxTable(fxRates),
+      FxTable(fxQuotes),
       usd
     )
 
@@ -69,8 +70,10 @@ class EngineSuite extends munit.FunSuite {
     )
   }
 
-  private def replay(activities: Activity*)(using context: Engine.Context = context()) =
-    Engine.replay(accountId, activities.toList, context)
+  private def replay(activities: Activity*)(using
+      replayContext: ActivityReplay.ReplayContext = context()
+  ) =
+    ActivityReplay.replay(accountId, activities.toList, replayContext)
 
   test("buys include fees in cost; sells are FIFO with fees netted from proceeds") {
     val book = replay(
@@ -80,9 +83,9 @@ class EngineSuite extends munit.FunSuite {
       activity(ActivityType.Sell, 4, Some(aapl), "15", "150", fee = "3")
     ).toOption.get
 
-    val pos = book.positions(aapl.id)
-    assertEquals(pos.quantity, BigDecimal(5))
-    assertEquals(pos.cost, BigDecimal(600)) // half of the 1,200 lot remains
+    val position = book.positions(aapl.id)
+    assertEquals(position.quantity, BigDecimal(5))
+    assertEquals(position.cost, BigDecimal(600)) // half of the 1,200 lot remains
     assertEquals(book.cash(usd), BigDecimal(10000 - 1005 - 1200 + 2250 - 3))
     val realized = book.disposals.map(_.realized).sum
     assertEquals(realized, BigDecimal(2247) - BigDecimal(1005) - BigDecimal(600))
@@ -114,10 +117,10 @@ class EngineSuite extends munit.FunSuite {
   }
 
   test("foreign lots carry base cost at the acquisition-date rate") {
-    given Engine.Context = context(fxRates =
+    given ActivityReplay.ReplayContext = context(fxQuotes =
       List(
-        FxRate(eur, usd, LocalDate.of(2026, 1, 1), BigDecimal("1.10")),
-        FxRate(eur, usd, LocalDate.of(2026, 1, 10), BigDecimal("1.20"))
+        FxQuote(eur, usd, LocalDate.of(2026, 1, 1), BigDecimal("1.10")),
+        FxQuote(eur, usd, LocalDate.of(2026, 1, 10), BigDecimal("1.20"))
       )
     )
     val book = replay(
@@ -161,7 +164,7 @@ class EngineSuite extends munit.FunSuite {
     assertEquals(book.netContribution, BigDecimal(300))
     assertEquals(book.flows.size, 3)
     assertEquals(book.positions(aapl.id).cost, BigDecimal(200))
-    assert(Scope(Nil, Map.empty, Map.empty).counts(book.flows.head))
+    assert(ValuationScope(Nil, Map.empty, Map.empty).isExternal(book.flows.head))
   }
 
   test("negative adjustments dispose at zero proceeds, booking the cost as a loss") {
@@ -178,7 +181,7 @@ class EngineSuite extends munit.FunSuite {
     assert(replay(activity(ActivityType.Deposit, 2)).isLeft)
     val wrongCcy = activity(ActivityType.Buy, 2, Some(aapl), "1", "1").copy(currency = eur)
     assertEquals(
-      Engine.validate(wrongCcy, Map(aapl.id -> aapl)),
+      ActivityReplay.validate(wrongCcy, Map(aapl.id -> aapl)),
       Left(PortfolioError.CurrencyMismatch(usd, eur))
     )
   }
@@ -191,7 +194,7 @@ class EngineSuite extends munit.FunSuite {
     val laterActivity    = activity(ActivityType.Split, 5, Some(aapl), amount = "1")
 
     def replayed(activities: List[Activity]) =
-      Engine.replay(accountId, activities, context())
+      ActivityReplay.replay(accountId, activities, context())
 
     assert(replayed(boughtActivity :: List.fill(100)(splitActivity)).isRight)
     assertEquals(

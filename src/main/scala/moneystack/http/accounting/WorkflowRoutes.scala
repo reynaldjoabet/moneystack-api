@@ -6,6 +6,7 @@ import zio.*
 import zio.http.*
 
 import moneystack.http.{JsonBody, QueryReader}
+import moneystack.http.ActiveBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CashService, TradeService, WorkflowService}
 import resourceserver.model.token.AccessTokenClaims
@@ -26,7 +27,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     */
   private def byKind(segment: String, documentKind: DocumentKind) = Routes(
     Method.GET / "accountant" / segment / "drafts" -> handler((_: Request) =>
-      run(_ => workflow.drafts(documentKind))
+      respond(_ => workflow.drafts(documentKind))
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
       withBody[TradeService.NewDocument, WorkflowService.DraftView](req, Status.Created)(
@@ -52,7 +53,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
         )
     ),
     Method.GET / "accountant" / segment / uuid("id") / "history" -> handler(
-      (id: UUID, _: Request) => run(_ => workflow.history(DocumentId.assume(id)))
+      (id: UUID, _: Request) => respond(_ => workflow.history(DocumentId.assume(id)))
     ),
     Method.POST / "accountant" / segment / "recurring" -> handler((req: Request) =>
       withBody[WorkflowService.NewRecurring, WorkflowService.RecurringView](req, Status.Created)(
@@ -67,19 +68,19 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / "drafts" / uuid("id") / "issue" -> handler(
       (id: UUID, _: Request) =>
-        authed(user => reply(workflow.issueDraft(DraftId.assume(id), user), Status.Created))
+        withUser(user => responseOf(workflow.issueDraft(DraftId.assume(id), user), Status.Created))
     )
   )
 
   private val recurring = Routes(
     Method.GET / "accountant" / "recurring" -> handler((_: Request) =>
-      run(_ => workflow.recurring)
+      respond(_ => workflow.recurring)
     ),
     Method.POST / "accountant" / "recurring" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
-        authed(_ =>
+        withUser(_ =>
           JsonBody
-            .read[AccountingJson.ActiveBody](
+            .read[ActiveBody](
               req
             )
             .flatMap(body => workflow.setRecurringActive(RecurringId.assume(id), body.active))
@@ -87,12 +88,12 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
         )
     ),
     Method.POST / "accountant" / "recurring" / "run" -> handler((req: Request) =>
-      authed(user =>
+      withUser(user =>
         for {
           today <- QueryReader.today
           asOf  <- QueryReader.asOf(req)
           _     <- ZIO
-                 .fail(QueryReader.bad("asOf is more than a year ahead"))
+                 .fail(QueryReader.badRequest("asOf is more than a year ahead"))
                  .when(asOf.isAfter(today.plusYears(1)))
           runReport <- workflow.runRecurring(asOf, user)
         } yield JsonBody.ok(runReport)
@@ -100,7 +101,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     )
   )
 
-  private val money = Routes(
+  private val cashMovements = Routes(
     Method.POST / "accountant" / "banking" / "money-in" -> handler((req: Request) =>
       withBody[CashService.NewMovement, JournalEntry](req, Status.Created)((user, newMovement) =>
         cash.moneyIn(newMovement, user)
@@ -122,12 +123,12 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
 
   private val reconciliations = Routes(
     Method.GET / "accountant" / "reconciliations" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         QueryReader
           .optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
           .flatMap {
             case Some(a) => cash.reconciliations(a).map(JsonBody.ok(_))
-            case None    => ZIO.fail(QueryReader.bad("account is required"))
+            case None    => ZIO.fail(QueryReader.badRequest("account is required"))
           }
       )
     ),
@@ -137,7 +138,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       )
     ),
     Method.GET / "accountant" / "reconciliations" / uuid("id") -> handler((id: UUID, _: Request) =>
-      authed(_ => reply(cash.reconciliation(reconciliation(id))))
+      withUser(_ => responseOf(cash.reconciliation(reconciliation(id))))
     ),
     Method.POST / "accountant" / "reconciliations" / uuid("id") / "lines" -> handler(
       (id: UUID, req: Request) =>
@@ -150,7 +151,8 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
         )
     ),
     Method.POST / "accountant" / "reconciliations" / uuid("id") / "close" -> handler(
-      (id: UUID, _: Request) => authed(_ => reply(cash.closeReconciliation(reconciliation(id))))
+      (id: UUID, _: Request) =>
+        withUser(_ => responseOf(cash.closeReconciliation(reconciliation(id))))
     )
   )
 
@@ -158,6 +160,6 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     byKind("invoices", DocumentKind.Invoice) ++ byKind(
       "bills",
       DocumentKind.Bill
-    ) ++ drafts ++ recurring ++ money ++ reconciliations
+    ) ++ drafts ++ recurring ++ cashMovements ++ reconciliations
 
 }

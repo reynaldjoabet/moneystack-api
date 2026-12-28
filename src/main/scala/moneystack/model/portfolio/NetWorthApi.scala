@@ -41,7 +41,7 @@ object NetWorthApi {
   )
 
   /**
-    * A payment of `amount`; the parts left out are worked out (see `Amortization.split`).
+    * A payment of `amount`; the parts left out are worked out (see `Amortization.splitPayment`).
     */
   final case class NewLoanPayment(
       date: LocalDate,
@@ -51,7 +51,7 @@ object NetWorthApi {
       fees: Option[BigDecimal]
   )
 
-  final case class Schedule(
+  final case class LoanSchedule(
       liability: Liability,
       monthlyPayment: BigDecimal,
       totalInterest: BigDecimal,
@@ -59,20 +59,20 @@ object NetWorthApi {
       rows: List[AmortizationRow]
   )
 
-  final case class Line(id: UUID, name: Title, kind: String, value: BigDecimal)
+  final case class NetWorthLine(id: UUID, name: Title, kind: String, value: BigDecimal)
 
   final case class NetWorth(
       asOf: LocalDate,
       currency: CurrencyCode,
-      accounts: List[Line],
-      assets: List[Line],
-      liabilities: List[Line],
+      accounts: List[NetWorthLine],
+      assets: List[NetWorthLine],
+      liabilities: List[NetWorthLine],
       totalAssets: BigDecimal,
       totalLiabilities: BigDecimal,
       netWorth: BigDecimal
   )
 
-  final case class Point(
+  final case class NetWorthPoint(
       date: LocalDate,
       investments: BigDecimal,
       otherAssets: BigDecimal,

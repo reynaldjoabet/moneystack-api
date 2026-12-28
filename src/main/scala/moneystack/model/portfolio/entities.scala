@@ -4,19 +4,8 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.money.{Bps, CurrencyCode}
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.KeyedEnum
 import resourceserver.model.jose.Subject
-
-private[model] trait Keyed[A] {
-
-  def values: Array[A]
-  def key(a: A): String
-
-  def parse(s: String): Either[String, A] =
-    values.find(key(_) == s.toLowerCase).toRight(s"unknown value: $s")
-
-  def render(a: A): String = key(a)
-
-}
 
 // ---------- Accounts ----------
 
@@ -32,7 +21,7 @@ enum AccountKind(val key: String) derives CanEqual {
 
 }
 
-object AccountKind extends Keyed[AccountKind] { def key(a: AccountKind) = a.key }
+object AccountKind extends KeyedEnum[AccountKind] { def key(a: AccountKind) = a.key }
 
 /**
   * How an account is valued: `Activities` replays its activities against quotes; `Balances` reads
@@ -46,7 +35,7 @@ enum Tracking(val key: String) derives CanEqual {
 
 }
 
-object Tracking extends Keyed[Tracking] { def key(a: Tracking) = a.key }
+object Tracking extends KeyedEnum[Tracking] { def key(a: Tracking) = a.key }
 
 final case class InvestmentAccount(
     id: InvestmentAccountId,
@@ -85,7 +74,7 @@ enum AssetKind(val key: String) derives CanEqual {
 
 }
 
-object AssetKind extends Keyed[AssetKind] { def key(a: AssetKind) = a.key }
+object AssetKind extends KeyedEnum[AssetKind] { def key(a: AssetKind) = a.key }
 
 /**
   * @param shared
@@ -141,7 +130,7 @@ enum ActivityType(val key: String) derives CanEqual {
 
 }
 
-object ActivityType extends Keyed[ActivityType] { def key(a: ActivityType) = a.key }
+object ActivityType extends KeyedEnum[ActivityType] { def key(a: ActivityType) = a.key }
 
 /**
   * A portfolio event. Amounts are in `currency` (the asset's for trades).
@@ -230,7 +219,7 @@ enum AltAssetKind(val key: String) derives CanEqual {
 
 }
 
-object AltAssetKind extends Keyed[AltAssetKind] { def key(a: AltAssetKind) = a.key }
+object AltAssetKind extends KeyedEnum[AltAssetKind] { def key(a: AltAssetKind) = a.key }
 
 enum VehicleClass(val key: String, val curve: List[Int]) derives CanEqual {
 
@@ -244,7 +233,7 @@ enum VehicleClass(val key: String, val curve: List[Int]) derives CanEqual {
 
 }
 
-object VehicleClass extends Keyed[VehicleClass] { def key(a: VehicleClass) = a.key }
+object VehicleClass extends KeyedEnum[VehicleClass] { def key(a: VehicleClass) = a.key }
 
 enum DepreciationPace(val key: String, val multiplier: BigDecimal) derives CanEqual {
 
@@ -254,7 +243,7 @@ enum DepreciationPace(val key: String, val multiplier: BigDecimal) derives CanEq
 
 }
 
-object DepreciationPace extends Keyed[DepreciationPace] { def key(a: DepreciationPace) = a.key }
+object DepreciationPace extends KeyedEnum[DepreciationPace] { def key(a: DepreciationPace) = a.key }
 
 /**
   * Property, vehicles, collectibles, private businesses. Valued from manual valuations; vehicles
@@ -299,7 +288,7 @@ enum LiabilityKind(val key: String) derives CanEqual {
 
 }
 
-object LiabilityKind extends Keyed[LiabilityKind] { def key(a: LiabilityKind) = a.key }
+object LiabilityKind extends KeyedEnum[LiabilityKind] { def key(a: LiabilityKind) = a.key }
 
 /**
   * How a loan is paid back each month.
@@ -319,7 +308,7 @@ enum Repayment(val key: String) derives CanEqual {
 
 }
 
-object Repayment extends Keyed[Repayment] { def key(a: Repayment) = a.key }
+object Repayment extends KeyedEnum[Repayment] { def key(a: Repayment) = a.key }
 
 /**
   * An amortising loan: `principal` at `annualRate` over `termMonths` from `startDate`, with

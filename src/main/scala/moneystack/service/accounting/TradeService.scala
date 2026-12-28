@@ -15,9 +15,9 @@ import moneystack.repository.accounting.{
   DocumentRepository,
   ItemRepository,
   JournalRepository,
-  OfficeRepository,
   SettlementRepository,
-  TaxRateRepository
+  TaxRateRepository,
+  WorkflowRepository
 }
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -44,20 +44,20 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap(now =>
-      database.runOrRollback(createDocumentIn(documentKind, newDocument, by, now))
+      database.transactOrRollback(createDocumentInTransaction(documentKind, newDocument, by, now))
     )
 
   /**
     * Issues a document inside the caller's transaction, with its Issued event.
     */
-  def createDocumentIn(
+  def createDocumentInTransaction(
       documentKind: DocumentKind,
       newDocument: NewDocument,
       by: Subject,
       now: Instant
   )(using
       DbTx
-  ): R[DocumentDetails] = {
+  ): LedgerResult[DocumentDetails] = {
     val itemMap = ItemRepository.list.map(i => i.id -> i).toMap
     val due     = newDocument.dueDate.getOrElse(newDocument.date.plusDays(30))
     for {
@@ -95,7 +95,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                            now
                          )
       _ =
-        OfficeRepository.addEvent(
+        WorkflowRepository.addEvent(
           DocumentEvent(documentDetails.document.id, DocumentEventKind.Issued, None, Some(by), now)
         )
     } yield documentDetails
@@ -113,7 +113,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
-  )(using DbTx): R[DocumentDetails] = {
+  )(using DbTx): LedgerResult[DocumentDetails] = {
     val subtotal = documentLines.map(_.amountMinor).total
     val taxMinor = documentLines.map(_.taxMinor).total
     val number   = f"${documentKind.prefix}-${DocumentRepository.nextNumber(documentKind.key)}%06d"
@@ -179,7 +179,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
-  )(using DbTx): R[Unit] = {
+  )(using DbTx): LedgerResult[Unit] = {
     val stocked = documentLines.flatMap(l =>
       l.itemId.flatMap(itemMap.get).filter(_.kind == ItemKind.Inventory).map(l -> _)
     )
@@ -211,18 +211,18 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
           for {
             issued <- stocked.foldLeftM((stocks, List.empty[(Item, Long)])) {
                         case ((st, acc), (l, item)) =>
-                          val stock = st(item.id)
-                          val qty   = l.quantity.value
-                          if (stock.quantity < qty)
-                            Left(LedgerError.InsufficientStock(item.sku, stock.quantity, qty))
+                          val stock    = st(item.id)
+                          val quantity = l.quantity.value
+                          if (stock.quantity < quantity)
+                            Left(LedgerError.InsufficientStock(item.sku, stock.quantity, quantity))
                           else {
-                            val cost       = stock.costOf(qty)
-                            val afterStock = stock.add(-qty, -cost)
+                            val cost       = stock.costOf(quantity)
+                            val afterStock = stock.add(-quantity, -cost)
                             ItemRepository.move(
                               InventoryMove(
                                 item.id,
                                 document.date,
-                                -qty,
+                                -quantity,
                                 -cost,
                                 JournalSource.InventoryIssue,
                                 document.id.value
@@ -265,7 +265,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   }
 
   def document(documentId: DocumentId): UIO[Option[DocumentDetails]] =
-    database.runInTransaction {
+    database.transact {
       DocumentRepository.find(documentId).map { document =>
         val (paid, _) = DocumentRepository.paid(documentId)
         DocumentDetails(
@@ -285,7 +285,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       limit: Int
   ): UIO[List[DocumentSummary]] =
     database
-      .run(DocumentRepository.list(documentKind, from, to, contactId, limit))
+      .connect(DocumentRepository.list(documentKind, from, to, contactId, limit))
       .map(_.map { (document, paid) =>
         DocumentSummary(document, AmountMinor.assume(paid), Trade.status(document, paid))
       })
@@ -296,7 +296,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         val chart = posting.chart
         for {
           document <- DocumentRepository
@@ -318,7 +318,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                  case DocumentKind.Bill => restock(document, JournalSource.Bill, date)
                }
           _ = DocumentRepository.markVoided(documentId, date)
-          _ = OfficeRepository.addEvent(
+          _ = WorkflowRepository.addEvent(
                 DocumentEvent(
                   documentId,
                   DocumentEventKind.Voided,
@@ -344,7 +344,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       document: Document,
       journalSource: JournalSource,
       date: LocalDate
-  )(using DbTx): R[Unit] = {
+  )(using DbTx): LedgerResult[Unit] = {
     val moves = ItemRepository.movesFor(journalSource, document.id.value)
     if (moves.isEmpty) unit
     else {
@@ -390,7 +390,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         val chart = posting.chart
         val ids   = newSettlement.allocations.map(_.documentId)
         for {
@@ -416,7 +416,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
           exchangeRate <-
             posting.rate(contact.currency, newSettlement.exchangeRate, newSettlement.date)
           details <-
-            record(
+            recordSettlement(
               documentKind,
               SettlementId.assume(UUID.randomUUID()),
               contact,
@@ -427,7 +427,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
               now
             )
           _ = details.allocations.foreach(a =>
-                OfficeRepository.addEvent(
+                WorkflowRepository.addEvent(
                   DocumentEvent(
                     a.documentId,
                     DocumentEventKind.Payment,
@@ -441,7 +441,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       }
     }
 
-  private def record(
+  private def recordSettlement(
       documentKind: DocumentKind,
       settlementId: SettlementId,
       contact: Contact,
@@ -450,7 +450,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
-  )(using DbTx): R[SettlementDetails] =
+  )(using DbTx): LedgerResult[SettlementDetails] =
     for {
       // Documents are locked in id order, so two settlements of the same documents can't deadlock.
       allocs <- newSettlement.allocations
@@ -550,7 +550,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       requested: NewAllocation
   )(using
       DbTx
-  ): R[Allocation] =
+  ): LedgerResult[Allocation] =
     for {
       document <- DocumentRepository
                     .findForUpdate(requested.documentId)
@@ -584,7 +584,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     )
 
   def settlement(settlementId: SettlementId): UIO[Option[SettlementDetails]] =
-    database.runInTransaction(SettlementRepository.find(settlementId))
+    database.transact(SettlementRepository.find(settlementId))
 
   def settlements(
       documentKind: DocumentKind,
@@ -592,7 +592,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       to: LocalDate,
       limit: Int
   ): UIO[List[Settlement]] =
-    database.run(SettlementRepository.list(documentKind, from, to, limit))
+    database.connect(SettlementRepository.list(documentKind, from, to, limit))
 
   def voidSettlement(
       settlementId: SettlementId,
@@ -600,7 +600,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         val chart = posting.chart
         for {
           details <-
@@ -624,7 +624,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
 
   def adjustStock(newAdjustment: NewAdjustment, by: Subject): IO[LedgerError, InventoryAdjustment] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         for {
           item <-
             ItemRepository.list
@@ -655,7 +655,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       now: Instant
   )(using
       DbTx
-  ): R[InventoryAdjustment] = {
+  ): LedgerResult[InventoryAdjustment] = {
     val stock = ItemRepository.lockStock(List(item.id))(item.id)
     for {
       value <-
@@ -717,12 +717,12 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   }
 
   def adjustments(limit: Int): UIO[List[InventoryAdjustment]] =
-    database.run(ItemRepository.adjustments(limit))
+    database.connect(ItemRepository.adjustments(limit))
 
   // ---- reports ----
 
   def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[TradeReports.Aging] =
-    database.runInTransaction(
+    database.transact(
       TradeReports.aging(
         documentKind,
         asOf,
@@ -733,8 +733,8 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     )
 
   def salesTax(from: LocalDate, to: LocalDate): IO[LedgerError, TradeReports.SalesTax] =
-    ZIO.fromEither(period(from, to)) *>
-      database.runInTransaction(
+    ZIO.fromEither(checkPeriod(from, to)) *>
+      database.transact(
         TradeReports.salesTax(
           from,
           to,
@@ -745,7 +745,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       )
 
   def inventoryValuation(asOf: LocalDate): UIO[TradeReports.InventoryValuation] =
-    database.runInTransaction(
+    database.transact(
       TradeReports.inventoryValuation(
         asOf,
         base,

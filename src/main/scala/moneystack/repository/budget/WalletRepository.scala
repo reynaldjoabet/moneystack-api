@@ -13,24 +13,24 @@ import com.augustnagro.magnum.*
   */
 final class WalletRepository(database: CommonDatabase) {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     "id, owner_id, name, kind, currency, opening_balance_minor, archived, created_at"
   )
 
-  private val WCols =
+  private val WalletColumns =
     SqlLiteral("w.id, w.owner_id, w.name, w.kind, w.currency, w.opening_balance_minor, w.archived, w.created_at")
 
   def create(wallet: Wallet): UIO[Wallet] =
-    database.run(
-      sql"INSERT INTO budget.wallets ($Cols) VALUES ($wallet) RETURNING $Cols"
+    database.connect(
+      sql"INSERT INTO budget.wallets ($Columns) VALUES ($wallet) RETURNING $Columns"
         .returning[Wallet]
         .run()
         .head
     )
 
   def owned(owner: Subject): UIO[List[Wallet]] =
-    database.run(
-      sql"SELECT $Cols FROM budget.wallets WHERE owner_id = $owner ORDER BY archived, name"
+    database.connect(
+      sql"SELECT $Columns FROM budget.wallets WHERE owner_id = $owner ORDER BY archived, name"
         .query[Wallet]
         .run()
         .toList
@@ -40,14 +40,14 @@ final class WalletRepository(database: CommonDatabase) {
     * Wallets other users shared with `user`.
     */
   def sharedWith(user: Subject): UIO[List[Wallet]] =
-    database.run(
-      sql"""SELECT $WCols FROM budget.wallets w JOIN budget.wallet_shares s ON s.wallet_id = w.id
+    database.connect(
+      sql"""SELECT $WalletColumns FROM budget.wallets w JOIN budget.wallet_shares s ON s.wallet_id = w.id
             WHERE s.user_id = $user ORDER BY w.name""".query[Wallet].run().toList
     )
 
   def setArchived(owner: Subject, walletId: WalletId, archived: Boolean): UIO[Option[Wallet]] =
-    database.run(
-      sql"UPDATE budget.wallets SET archived = $archived WHERE id = $walletId AND owner_id = $owner RETURNING $Cols"
+    database.connect(
+      sql"UPDATE budget.wallets SET archived = $archived WHERE id = $walletId AND owner_id = $owner RETURNING $Columns"
         .returning[Wallet]
         .run()
         .headOption
@@ -59,7 +59,7 @@ final class WalletRepository(database: CommonDatabase) {
     * the invitations that they wait for.
     */
   def invite(owner: Subject, walletShare: WalletShare): UIO[Boolean] =
-    database.runInTransaction {
+    database.transact {
       // Of two requests of one owner, the second one waits and then counts the invitation of the first
       val _ =
         sql"SELECT id FROM budget.wallets WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
@@ -89,7 +89,7 @@ final class WalletRepository(database: CommonDatabase) {
     * The newest wallets that are offered to `user`.
     */
   def invitations(user: Subject): UIO[List[WalletInvitation]] =
-    database.run(
+    database.connect(
       sql"""SELECT w.id, w.name, w.owner_id, i.created_at FROM budget.wallet_invitations i
             JOIN budget.wallets w ON w.id = i.wallet_id WHERE i.user_id = $user
             ORDER BY i.created_at DESC, w.id LIMIT ${WalletRepository.InvitationLimit}"""
@@ -103,7 +103,7 @@ final class WalletRepository(database: CommonDatabase) {
     * many: reports read the categories of everybody who shares something with them.
     */
   def accept(walletShare: WalletShare): UIO[Either[BudgetError, Unit]] =
-    database.runOrRollback {
+    database.transactOrRollback {
       // One at a time for each user, or several at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('wallet_shares:' || ${walletShare.userId}, 0))) AS l"
@@ -131,7 +131,7 @@ final class WalletRepository(database: CommonDatabase) {
     * Ends the share or the invitation. False if there was neither.
     */
   def unshare(walletId: WalletId, user: Subject): UIO[Boolean] =
-    database.runInTransaction {
+    database.transact {
       // In this order: it waits for someone who is accepting, and then finds the new share
       val invitations =
         sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = $walletId AND user_id = $user".update
@@ -143,7 +143,7 @@ final class WalletRepository(database: CommonDatabase) {
     }
 
   def shares(owner: Subject): UIO[List[WalletShare]] =
-    database.run(
+    database.connect(
       sql"""SELECT s.wallet_id, s.user_id, s.created_at FROM budget.wallet_shares s
             JOIN budget.wallets w ON w.id = s.wallet_id WHERE w.owner_id = $owner ORDER BY s.created_at"""
         .query[WalletShare]

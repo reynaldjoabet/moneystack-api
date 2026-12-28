@@ -6,7 +6,7 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.testkit.TestApiServer
+import moneystack.testkit.{TestApiServer, TestUser}
 import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
@@ -25,15 +25,8 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       .flatMap(found => Option(found.group(1)))
       .getOrElse("")
 
-  private final class User(server: TestResourceServer, name: String) {
-
-    def apply(method: String, path: String, body: String = ""): Task[Reply] =
-      server.call(method, path, Scopes, body, name)
-
-  }
-
   private final class Users(server: TestResourceServer) {
-    def as(name: String): User = User(server, name)
+    def as(name: String): TestUser = TestUser(server, name, Scopes)
   }
 
   private def encoded(text: String): String =
@@ -228,7 +221,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     ) {
       def aapl(currency: String) =
         s"""{"symbol":"AAPL","name":"Apple","kind":"equity","currency":"$currency"}"""
-      def imported(user: User, account: String, currency: String) =
+      def imported(user: TestUser, account: String, currency: String) =
         user(
           "POST",
           s"/portfolio/accounts/$account/import",

@@ -135,7 +135,7 @@ final case class Reconciliation(
   * A ledger line on the reconciled account, signed in its normal direction (debits increase a bank
   * account).
   */
-final case class ReconLine(
+final case class ReconciliationLine(
     entryId: JournalEntryId,
     lineNo: Int,
     date: LocalDate,
@@ -147,7 +147,7 @@ final case class ReconLine(
 
 final case class ReconciliationView(
     reconciliation: Reconciliation,
-    lines: List[ReconLine],
+    lines: List[ReconciliationLine],
     clearedMinor: Long,
     differenceMinor: Long
 )
@@ -158,8 +158,11 @@ object Reconcile {
     * Statement closing balance less opening balance and ticked lines; zero means the statement
     * agrees.
     */
-  def difference(reconciliation: Reconciliation, reconLines: List[ReconLine]): (Long, Long) = {
-    val cleared = reconLines.filter(_.cleared).map(_.amountMinor).sum
+  def difference(
+      reconciliation: Reconciliation,
+      reconciliationLines: List[ReconciliationLine]
+  ): (Long, Long) = {
+    val cleared = reconciliationLines.filter(_.cleared).map(_.amountMinor).sum
     (cleared, reconciliation.closingMinor - reconciliation.openingMinor - cleared)
   }
 

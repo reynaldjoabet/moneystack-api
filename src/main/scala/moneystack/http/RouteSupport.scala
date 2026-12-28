@@ -23,7 +23,7 @@ final class RouteSupport[E](failed: E => ApiError) {
 
   import RouteSupport.*
 
-  def authed(work: Subject => IO[Response, Response]): Handled =
+  def withUser(work: Subject => IO[Response, Response]): Handled =
     ZIO.serviceWithZIO[AccessTokenClaims](claims =>
       refuseOverflow(refuseCollision(refuseSlow(work(claims.sub))))
     )
@@ -91,10 +91,14 @@ final class RouteSupport[E](failed: E => ApiError) {
       .flatten
       .toList
 
-  def reply[A: JsonEncoder](work: IO[E, A], status: Status = Status.Ok): IO[Response, Response] =
-    work.mapBoth(refused, JsonBody.respond(status, _))
+  def responseOf[A: JsonEncoder](
+      work: IO[E, A],
+      status: Status = Status.Ok
+  ): IO[Response, Response] =
+    work.mapBoth(errorResponse, JsonBody.respond(status, _))
 
-  def run[A: JsonEncoder](work: Subject => IO[E, A]): Handled = authed(user => reply(work(user)))
+  def respond[A: JsonEncoder](work: Subject => IO[E, A]): Handled =
+    withUser(user => responseOf(work(user)))
 
   /**
     * The body is read first.
@@ -102,16 +106,18 @@ final class RouteSupport[E](failed: E => ApiError) {
   def withBody[B: JsonDecoder, A: JsonEncoder](request: Request, status: Status = Status.Ok)(
       work: (Subject, B) => IO[E, A]
   ): Handled =
-    authed(user => JsonBody.read[B](request).flatMap(body => reply(work(user, body), status)))
+    withUser(user =>
+      JsonBody.read[B](request).flatMap(body => responseOf(work(user, body), status))
+    )
 
   def noContent(work: Subject => IO[E, Unit]): Handled =
-    authed(user => work(user).mapBoth(refused, _ => Response.status(Status.NoContent)))
+    withUser(user => work(user).mapBoth(errorResponse, _ => Response.status(Status.NoContent)))
 
   /**
     * For a result that was only calculated.
     */
-  def answer[A: JsonEncoder](result: Either[E, A]): Response =
-    result.fold(refused, JsonBody.ok(_))
+  def eitherResponse[A: JsonEncoder](result: Either[E, A]): Response =
+    result.fold(errorResponse, JsonBody.ok(_))
 
   def orNotFound[A: JsonEncoder](found: Option[A]): Response =
     found.fold(ApiError.NotFound.response)(JsonBody.ok(_))
@@ -119,12 +125,12 @@ final class RouteSupport[E](failed: E => ApiError) {
   /**
     * The body as text, such as a CSV file.
     */
-  def text(request: Request): IO[Response, String] =
+  def bodyText(request: Request): IO[Response, String] =
     request.body.asString
       .mapError(_ => ApiError.Invalid("The body could not be read").response)
-      .flatMap(body => QueryReader.refuseLeft(InputLimits.text(body)))
+      .flatMap(body => QueryReader.orBadRequest(InputLimits.text(body)))
 
-  def refused(error: E): Response = failed(error).response
+  def errorResponse(error: E): Response = failed(error).response
 
 }
 

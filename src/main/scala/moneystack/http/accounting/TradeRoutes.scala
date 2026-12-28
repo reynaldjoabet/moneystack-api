@@ -7,6 +7,7 @@ import zio.http.*
 import zio.json.JsonEncoder
 
 import moneystack.http.{JsonBody, QueryReader}
+import moneystack.http.ActiveBody
 import moneystack.http.RouteSupport.Handled
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CatalogService, TradeService}
@@ -26,17 +27,17 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
   /**
     * `POST .../{id}/active` with `{"active": ...}`: 200 with the row, 404 without one.
     */
-  private def toggle[A: JsonEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
-    authed(_ =>
+  private def setActive[A: JsonEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
+    withUser(_ =>
       JsonBody
-        .read[AccountingJson.ActiveBody](req)
+        .read[ActiveBody](req)
         .flatMap(body => set(body.active))
         .map(orNotFound)
     )
 
   private val catalogue = Routes(
     Method.GET / "accountant" / "contacts" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         QueryReader
           .optional(req, "kind")(ContactKind.parse)
           .flatMap(k => catalog.contacts(k))
@@ -49,28 +50,30 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.POST / "accountant" / "contacts" / uuid("id") / "active" -> handler(
-      (id: UUID, req: Request) => toggle(req)(catalog.setContactActive(ContactId.assume(id), _))
+      (id: UUID, req: Request) => setActive(req)(catalog.setContactActive(ContactId.assume(id), _))
     ),
-    Method.GET / "accountant" / "tax-rates"  -> handler((_: Request) => run(_ => catalog.taxRates)),
+    Method.GET / "accountant" / "tax-rates" -> handler((_: Request) =>
+      respond(_ => catalog.taxRates)
+    ),
     Method.POST / "accountant" / "tax-rates" -> handler((req: Request) =>
       withBody[CatalogService.NewTaxRate, TaxRate](req, Status.Created)((_, newTaxRate) =>
         catalog.createTaxRate(newTaxRate)
       )
     ),
     Method.POST / "accountant" / "tax-rates" / uuid("id") / "active" -> handler(
-      (id: UUID, req: Request) => toggle(req)(catalog.setTaxRateActive(TaxRateId.assume(id), _))
+      (id: UUID, req: Request) => setActive(req)(catalog.setTaxRateActive(TaxRateId.assume(id), _))
     ),
-    Method.GET / "accountant" / "items"  -> handler((_: Request) => run(_ => catalog.items)),
+    Method.GET / "accountant" / "items"  -> handler((_: Request) => respond(_ => catalog.items)),
     Method.POST / "accountant" / "items" -> handler((req: Request) =>
       withBody[CatalogService.NewItem, Item](req, Status.Created)((_, newItem) =>
         catalog.createItem(newItem)
       )
     ),
     Method.POST / "accountant" / "items" / uuid("id") / "active" -> handler(
-      (id: UUID, req: Request) => toggle(req)(catalog.setItemActive(ItemId.assume(id), _))
+      (id: UUID, req: Request) => setActive(req)(catalog.setItemActive(ItemId.assume(id), _))
     ),
     Method.GET / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
-      authed(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonBody.ok(_)))
     ),
     Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
       withBody[TradeService.NewAdjustment, InventoryAdjustment](req, Status.Created)(
@@ -84,7 +87,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     */
   private def documents(segment: String, documentKind: DocumentKind) = Routes(
     Method.GET / "accountant" / segment -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         for {
           contact <-
             QueryReader.optional(req, "contact")(QueryReader.uuid("contact id", ContactId.assume))
@@ -100,7 +103,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
-      authed(_ =>
+      withUser(_ =>
         trade
           .document(DocumentId.assume(id))
           .map(d => orNotFound(d.filter(_.document.kind == documentKind)))
@@ -119,7 +122,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     */
   private def settlements(segment: String, documentKind: DocumentKind) = Routes(
     Method.GET / "accountant" / segment -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         for {
           (from, to)  <- QueryReader.period(req)
           limit       <- QueryReader.limit(req)
@@ -133,7 +136,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
-      authed(_ =>
+      withUser(_ =>
         trade
           .settlement(SettlementId.assume(id))
           .map(s => orNotFound(s.filter(_.settlement.kind == documentKind)))
@@ -149,20 +152,20 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
 
   private val reports = Routes(
     Method.GET / "accountant" / "reports" / "ar-aging" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Invoice, _)).map(JsonBody.ok(_))
       )
     ),
     Method.GET / "accountant" / "reports" / "ap-aging" -> handler((req: Request) =>
-      authed(_ =>
+      withUser(_ =>
         QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Bill, _)).map(JsonBody.ok(_))
       )
     ),
     Method.GET / "accountant" / "reports" / "sales-tax" -> handler((req: Request) =>
-      authed(_ => QueryReader.period(req).flatMap((f, t) => reply(trade.salesTax(f, t))))
+      withUser(_ => QueryReader.period(req).flatMap((f, t) => responseOf(trade.salesTax(f, t))))
     ),
     Method.GET / "accountant" / "reports" / "inventory-valuation" -> handler((req: Request) =>
-      authed(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonBody.ok(_)))
     )
   )
 

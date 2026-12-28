@@ -30,7 +30,7 @@ object QueryReader {
   ): IO[Response, Option[A]] =
     request.url.queryParams.getAll(name).headOption match {
       case None       => ZIO.none
-      case Some(text) => refuseLeft(InputLimits.text(text).flatMap(parse)).map(Some(_))
+      case Some(text) => orBadRequest(InputLimits.text(text).flatMap(parse)).map(Some(_))
     }
 
   def withDefault[A](request: Request, name: String, default: => A)(
@@ -40,17 +40,17 @@ object QueryReader {
   /**
     * Every value of a parameter that can be repeated, as in `?wallet=a&wallet=b`.
     */
-  def all[A](request: Request, name: String)(
+  def repeated[A](request: Request, name: String)(
       parse: String => Either[String, A]
   ): IO[Response, List[A]] =
     ZIO.foreach(request.url.queryParams.getAll(name).toList)(text =>
-      refuseLeft(InputLimits.text(text).flatMap(parse))
+      orBadRequest(InputLimits.text(text).flatMap(parse))
     )
 
-  def bad(problem: String): Response = ApiError.Invalid(problem).response
+  def badRequest(problem: String): Response = ApiError.Invalid(problem).response
 
-  def refuseLeft[A](value: Either[String, A]): IO[Response, A] =
-    ZIO.fromEither(value).mapError(bad)
+  def orBadRequest[A](value: Either[String, A]): IO[Response, A] =
+    ZIO.fromEither(value).mapError(badRequest)
 
   def text(value: String): Either[String, String] = Right(value)
 
@@ -92,7 +92,9 @@ object QueryReader {
       from <- withDefault(request, "from", now.withDayOfYear(1))(date)
       to   <- withDefault(request, "to", now)(date)
       _    <-
-        ZIO.fail(bad("the period is longer than 100 years")).when(from.plusYears(100).isBefore(to))
+        ZIO
+          .fail(badRequest("the period is longer than 100 years"))
+          .when(from.plusYears(100).isBefore(to))
     } yield (from, to)
 
   /**

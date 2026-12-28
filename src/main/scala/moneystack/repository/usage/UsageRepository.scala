@@ -20,7 +20,7 @@ final class UsageRepository(database: CommonDatabase) {
     */
   def storedBy(user: Subject): UIO[StorageUnits] =
     database
-      .run(
+      .connect(
         sql"""
           WITH wallet AS (SELECT id FROM budget.wallets WHERE owner_id = $user),
                account AS (SELECT id FROM portfolio.accounts WHERE owner_id = $user),

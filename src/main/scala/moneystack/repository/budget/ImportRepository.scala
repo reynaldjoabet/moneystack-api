@@ -28,7 +28,7 @@ final class ImportRepository(database: CommonDatabase) {
       transactions: List[Transaction],
       at: Instant
   ): UIO[Option[ImportRecord]] =
-    database.runInTransaction {
+    database.transact {
       val addedTransactions = transactions.flatMap(TransactionRepository.insertIfNew)
       Option.when(addedTransactions.nonEmpty) {
         val duplicates = rows - addedTransactions.size
@@ -45,7 +45,7 @@ final class ImportRepository(database: CommonDatabase) {
     }
 
   def list(owner: Subject): UIO[List[ImportRecord]] =
-    database.run(
+    database.connect(
       sql"""SELECT i.id, i.wallet_id, i.rows, i.imported, i.duplicates,
                    (SELECT count(*) FROM budget.import_transactions x WHERE x.import_id = i.id)::int4, i.created_at
             FROM budget.imports i WHERE i.owner_id = $owner ORDER BY i.created_at DESC, i.id LIMIT ${ImportRepository.ListLimit}"""
@@ -59,7 +59,7 @@ final class ImportRepository(database: CommonDatabase) {
     * if `owner` has no such import.
     */
   def undo(owner: Subject, importId: ImportId): UIO[Option[Int]] =
-    database.runInTransaction {
+    database.transact {
       // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
       sql"SELECT id FROM budget.imports WHERE id = $importId AND owner_id = $owner FOR UPDATE"
         .query[ImportId]
@@ -71,7 +71,7 @@ final class ImportRepository(database: CommonDatabase) {
           val deleted = sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
                             WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.wallet_id IN (t.wallet_id, t.to_wallet_id)
                             AND i.id = $importId""".update.run()
-          CommonDatabase.expectOne(
+          CommonDatabase.expectOneRow(
             sql"DELETE FROM budget.imports WHERE id = $importId".update.run()
           )
           deleted

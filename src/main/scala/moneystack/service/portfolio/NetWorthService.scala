@@ -4,7 +4,7 @@ import java.time.{LocalDate, YearMonth}
 
 import scala.collection.immutable.SortedSet
 
-import zio.{Schedule as _, *}
+import zio.*
 
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
@@ -46,7 +46,7 @@ final class NetWorthService(
              newAltAsset.ownershipBps.forall(share => share.value > 0 && share.value <= 10_000),
              PortfolioError.InvalidInput("ownership must be between 1 and 10000 bps")
            )
-      id              <- uuid
+      id              <- newId
       now             <- Clock.instant
       createdAltAsset <- balanceSheet.createAsset(
                            AltAsset(
@@ -113,7 +113,7 @@ final class NetWorthService(
       _         <- ZIO.foreachDiscard(newLiability.securedBy)(id =>
              found(altAssets.find(_.id == id), PortfolioError.AltAssetNotFound(id))
            )
-      id               <- uuid
+      id               <- newId
       now              <- Clock.instant
       createdLiability <- balanceSheet.createLiability(
                             Liability(
@@ -187,7 +187,7 @@ final class NetWorthService(
              !newLoanPayment.date.isBefore(loan.startDate),
              PortfolioError.InvalidInput("the payment is before the loan starts")
            )
-      paymentId           <- uuid
+      paymentId           <- newId
       now                 <- Clock.instant
       recordedLoanPayment <- balanceSheet.addPayment(liabilityId) { (statements, payments) =>
                                val owed = Amortization.owedBefore(
@@ -197,7 +197,7 @@ final class NetWorthService(
                                  payments
                                )
                                Amortization
-                                 .split(
+                                 .splitPayment(
                                    loan,
                                    owed,
                                    newLoanPayment.amount,
@@ -233,10 +233,10 @@ final class NetWorthService(
       .deletePayment(owner, liabilityId, paymentId)
       .flatMap(deleted => check(deleted, PortfolioError.LoanPaymentNotFound(paymentId)))
 
-  def schedule(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, Schedule] =
+  def schedule(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, LoanSchedule] =
     liability(owner, liabilityId).map { loan =>
       val amortizationRows = Amortization.forLiability(loan)
-      Schedule(
+      LoanSchedule(
         loan,
         Amortization.monthlyPayment(loan),
         money(amortizationRows.map(_.interest).sum),
@@ -245,7 +245,7 @@ final class NetWorthService(
       )
     }
 
-  private final case class Parts(
+  private final case class BalanceSheetParts(
       altAssets: List[AltAsset],
       valuations: Map[AltAssetId, List[AltValuation]],
       liabilities: List[Liability],
@@ -257,7 +257,11 @@ final class NetWorthService(
   /**
     * Leaves out assets of the kinds in `without`.
     */
-  private def parts(owner: Subject, base: CurrencyCode, without: Set[AltAssetKind]): UIO[Parts] =
+  private def parts(
+      owner: Subject,
+      base: CurrencyCode,
+      without: Set[AltAssetKind]
+  ): UIO[BalanceSheetParts] =
     (balanceSheet.assets(owner) <&> balanceSheet.valuations(owner) <&> balanceSheet.liabilities(
       owner
     ) <&>
@@ -265,26 +269,26 @@ final class NetWorthService(
       (altAssets, valuations, liabilities, statements, payments) =>
         market
           .fxRates(base, altAssets.map(_.currency) ++ liabilities.map(_.currency))
-          .map(fxRates =>
-            Parts(
+          .map(fxQuotes =>
+            BalanceSheetParts(
               altAssets.filter(asset => asset.active && !without(asset.kind)),
               valuations.groupBy(_.assetId),
               liabilities.filter(_.active),
               statements.groupBy(_.liabilityId),
               payments.groupBy(_.liabilityId),
-              FxTable(fxRates)
+              FxTable(fxQuotes)
             )
           )
     )
 
   private def otherLines(
-      parts: Parts,
+      parts: BalanceSheetParts,
       base: CurrencyCode,
       date: LocalDate
-  ): IO[PortfolioError, (List[Line], List[Line])] =
+  ): IO[PortfolioError, (List[NetWorthLine], List[NetWorthLine])] =
     for {
       ownedLines <- ZIO.foreach(parts.altAssets)(altAsset =>
-                      from(
+                      fromEither(
                         parts.fx.convert(
                           assetValue(altAsset, parts.valuations.getOrElse(altAsset.id, Nil), date),
                           altAsset.currency,
@@ -292,11 +296,16 @@ final class NetWorthService(
                           date
                         )
                       ).map(value =>
-                        Line(altAsset.id.value, altAsset.name, altAsset.kind.key, money(value))
+                        NetWorthLine(
+                          altAsset.id.value,
+                          altAsset.name,
+                          altAsset.kind.key,
+                          money(value)
+                        )
                       )
                     )
       owed <- ZIO.foreach(parts.liabilities)(loan =>
-                from(
+                fromEither(
                   parts.fx.convert(
                     Amortization.balanceOn(
                       loan,
@@ -309,14 +318,14 @@ final class NetWorthService(
                     date
                   )
                 )
-                  .map(value => Line(loan.id.value, loan.name, loan.kind.key, money(value)))
+                  .map(value => NetWorthLine(loan.id.value, loan.name, loan.kind.key, money(value)))
               )
     } yield (ownedLines.filter(_.value != 0), owed.filter(_.value != 0))
 
   /**
     * Without the other assets of the kinds in `without`; the loans that paid for them stay.
     */
-  def on(
+  def netWorthOn(
       owner: Subject,
       asOf: LocalDate,
       base: CurrencyCode,
@@ -331,7 +340,7 @@ final class NetWorthService(
       val accountLines = investmentAccounts
         .filter(account => values.get(account.id).exists(_ != 0))
         .map(investmentAccount =>
-          Line(
+          NetWorthLine(
             investmentAccount.id.value,
             investmentAccount.name,
             investmentAccount.kind.key,
@@ -361,7 +370,7 @@ final class NetWorthService(
       to: LocalDate,
       base: CurrencyCode,
       without: Set[AltAssetKind] = Set.empty
-  ): IO[PortfolioError, List[Point]] =
+  ): IO[PortfolioError, List[NetWorthPoint]] =
     for {
       _    <- check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
       dates =
@@ -378,7 +387,7 @@ final class NetWorthService(
                     val investments = totals.getOrElse(date, BigDecimal(0))
                     val otherAssets = ownedLines.map(_.value).sum
                     val liabilities = owing.map(_.value).sum
-                    Point(
+                    NetWorthPoint(
                       date,
                       money(investments),
                       money(otherAssets),

@@ -23,7 +23,7 @@ object InMemoryReports {
     def excluded(transaction: Transaction) =
       transaction.excludeFromStats || ofExcluded(transaction.refundOf)
     transactions
-      .filter(t => t.kind != TxKind.Transfer && !excluded(t))
+      .filter(t => t.kind != TransactionKind.Transfer && !excluded(t))
       .foldLeft[Either[BudgetError, List[(TransactionId, Entry)]]](Right(Nil)) {
         (collected, transaction) =>
           val walletCurrency         = wallets.get(transaction.walletId).map(_.currency).getOrElse(currency)
@@ -31,7 +31,7 @@ object InMemoryReports {
             Reports.convert(fxTable, minor, walletCurrency, currency, transaction.date)
           collected.flatMap { list =>
             (transaction.kind, transaction.refundOf) match {
-              case (TxKind.Income, Some(original)) =>
+              case (TransactionKind.Income, Some(original)) =>
                 converted(-transaction.amountMinor).map(a =>
                   transaction.id -> Entry(
                     transaction.date,
@@ -43,9 +43,10 @@ object InMemoryReports {
                     transaction.tags
                   ) :: list
                 )
-              case (txKind, _) =>
+              case (transactionKind, _) =>
                 val categoryKind =
-                  if (txKind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
+                  if (transactionKind == TransactionKind.Income) CategoryKind.Income
+                  else CategoryKind.Expense
                 def entry(
                     categoryKind: CategoryKind,
                     categoryId: Option[CategoryId],
@@ -105,7 +106,7 @@ object InMemoryReports {
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] =
     transactions
-      .filter(t => t.kind == TxKind.Transfer && t.tags.nonEmpty && !t.excludeFromStats)
+      .filter(t => t.kind == TransactionKind.Transfer && t.tags.nonEmpty && !t.excludeFromStats)
       .flatMap(t => wallets.get(t.walletId).map(t -> _))
       .traverse { case (transaction, wallet) =>
         Reports

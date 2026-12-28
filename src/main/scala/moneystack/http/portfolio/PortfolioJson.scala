@@ -70,11 +70,13 @@ object PortfolioJson {
     DeriveJsonEncoder.gen[IncomeSummary]
   }
 
-  given JsonEncoder[Slice]                     = DeriveJsonEncoder.gen[Slice]
-  given JsonEncoder[DriftRow]                  = DeriveJsonEncoder.gen[DriftRow]
-  given JsonEncoder[RebalanceRow]              = DeriveJsonEncoder.gen[RebalanceRow]
-  given JsonEncoder[LimitProgress]             = DeriveJsonEncoder.gen[LimitProgress]
-  given JsonEncoder[PortfolioApi.ImportReport] = DeriveJsonEncoder.gen[PortfolioApi.ImportReport]
+  given JsonEncoder[Slice]         = DeriveJsonEncoder.gen[Slice]
+  given JsonEncoder[DriftRow]      = DeriveJsonEncoder.gen[DriftRow]
+  given JsonEncoder[RebalanceRow]  = DeriveJsonEncoder.gen[RebalanceRow]
+  given JsonEncoder[LimitProgress] = DeriveJsonEncoder.gen[LimitProgress]
+
+  given JsonEncoder[PortfolioApi.ActivityImportReport] =
+    DeriveJsonEncoder.gen[PortfolioApi.ActivityImportReport]
 
   given JsonEncoder[SaveUpPoint]              = DeriveJsonEncoder.gen[SaveUpPoint]
   given JsonEncoder[SaveUpOverview]           = DeriveJsonEncoder.gen[SaveUpOverview]
@@ -83,16 +85,18 @@ object PortfolioJson {
   given JsonEncoder[FirePercentiles]          = DeriveJsonEncoder.gen[FirePercentiles]
   given JsonEncoder[FireResult]               = DeriveJsonEncoder.gen[FireResult]
 
-  given JsonEncoder[AmortizationRow]      = DeriveJsonEncoder.gen[AmortizationRow]
-  given JsonEncoder[NetWorthApi.Schedule] = DeriveJsonEncoder.gen[NetWorthApi.Schedule]
-  given JsonEncoder[NetWorthApi.Line]     = DeriveJsonEncoder.gen[NetWorthApi.Line]
-  given JsonEncoder[NetWorthApi.NetWorth] = DeriveJsonEncoder.gen[NetWorthApi.NetWorth]
-  given JsonEncoder[NetWorthApi.Point]    = DeriveJsonEncoder.gen[NetWorthApi.Point]
+  given JsonEncoder[AmortizationRow]           = DeriveJsonEncoder.gen[AmortizationRow]
+  given JsonEncoder[NetWorthApi.LoanSchedule]  = DeriveJsonEncoder.gen[NetWorthApi.LoanSchedule]
+  given JsonEncoder[NetWorthApi.NetWorthLine]  = DeriveJsonEncoder.gen[NetWorthApi.NetWorthLine]
+  given JsonEncoder[NetWorthApi.NetWorth]      = DeriveJsonEncoder.gen[NetWorthApi.NetWorth]
+  given JsonEncoder[NetWorthApi.NetWorthPoint] = DeriveJsonEncoder.gen[NetWorthApi.NetWorthPoint]
 
   given JsonEncoder[PortfolioApi.WatchedAsset] = DeriveJsonEncoder.gen[PortfolioApi.WatchedAsset]
 
   // ---- request bodies ----
-  given JsonDecoder[PortfolioApi.NewAccount]    = DeriveJsonDecoder.gen[PortfolioApi.NewAccount]
+  given JsonDecoder[PortfolioApi.NewInvestmentAccount] =
+    DeriveJsonDecoder.gen[PortfolioApi.NewInvestmentAccount]
+
   given JsonDecoder[PortfolioApi.NewAsset]      = DeriveJsonDecoder.gen[PortfolioApi.NewAsset]
   given JsonDecoder[PortfolioApi.ClosePrice]    = DeriveJsonDecoder.gen[PortfolioApi.ClosePrice]
   given JsonDecoder[PortfolioApi.NewActivity]   = DeriveJsonDecoder.gen[PortfolioApi.NewActivity]
@@ -114,9 +118,6 @@ object PortfolioJson {
 
   final case class StatementBody(date: LocalDate, balance: BigDecimal)
   given JsonDecoder[StatementBody] = DeriveJsonDecoder.gen[StatementBody]
-
-  final case class ActiveBody(active: Boolean)
-  given JsonDecoder[ActiveBody] = DeriveJsonDecoder.gen[ActiveBody]
 
   /**
     * FIRE inputs with defaults: 7% return, 15% volatility, 2.5% inflation, 4% withdrawal, age 90,

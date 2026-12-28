@@ -24,16 +24,19 @@ object BudgetJson {
   given JsonCodec[ObjectiveKind]  = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
   given JsonCodec[Bucket]         = EnumCodec(Bucket.render, Bucket.parse)
 
-  given JsonEncoder[Wallet]                    = DeriveJsonEncoder.gen[Wallet]
-  given JsonEncoder[MoneyApi.WalletView]       = DeriveJsonEncoder.gen[MoneyApi.WalletView]
-  given JsonEncoder[WalletInvitation]          = DeriveJsonEncoder.gen[WalletInvitation]
-  given JsonEncoder[Category]                  = DeriveJsonEncoder.gen[Category]
-  given JsonEncoder[Payee]                     = DeriveJsonEncoder.gen[Payee]
-  given JsonEncoder[Tag]                       = DeriveJsonEncoder.gen[Tag]
-  given JsonEncoder[Transaction]               = DeriveJsonEncoder.gen[Transaction]
-  given JsonEncoder[Rule]                      = DeriveJsonEncoder.gen[Rule]
-  given JsonEncoder[MoneyApi.RuleRun]          = DeriveJsonEncoder.gen[MoneyApi.RuleRun]
-  given JsonEncoder[MoneyApi.ImportReport]     = DeriveJsonEncoder.gen[MoneyApi.ImportReport]
+  given JsonEncoder[Wallet]              = DeriveJsonEncoder.gen[Wallet]
+  given JsonEncoder[MoneyApi.WalletView] = DeriveJsonEncoder.gen[MoneyApi.WalletView]
+  given JsonEncoder[WalletInvitation]    = DeriveJsonEncoder.gen[WalletInvitation]
+  given JsonEncoder[Category]            = DeriveJsonEncoder.gen[Category]
+  given JsonEncoder[Payee]               = DeriveJsonEncoder.gen[Payee]
+  given JsonEncoder[Tag]                 = DeriveJsonEncoder.gen[Tag]
+  given JsonEncoder[Transaction]         = DeriveJsonEncoder.gen[Transaction]
+  given JsonEncoder[Rule]                = DeriveJsonEncoder.gen[Rule]
+  given JsonEncoder[MoneyApi.RuleRun]    = DeriveJsonEncoder.gen[MoneyApi.RuleRun]
+
+  given JsonEncoder[MoneyApi.TransactionImportReport] =
+    DeriveJsonEncoder.gen[MoneyApi.TransactionImportReport]
+
   given JsonEncoder[MoneyApi.DefaultTags]      = DeriveJsonEncoder.gen[MoneyApi.DefaultTags]
   given JsonEncoder[TransferMatch]             = DeriveJsonEncoder.gen[TransferMatch]
   given JsonEncoder[MoneyApi.ReviewItem]       = DeriveJsonEncoder.gen[MoneyApi.ReviewItem]
@@ -124,9 +127,6 @@ object BudgetJson {
 
   final case class ArchiveBody(archived: Boolean)
   given JsonDecoder[ArchiveBody] = DeriveJsonDecoder.gen[ArchiveBody]
-
-  final case class ActiveBody(active: Boolean)
-  given JsonDecoder[ActiveBody] = DeriveJsonDecoder.gen[ActiveBody]
 
   final case class ShareBody(userId: Subject)
   given JsonDecoder[ShareBody] = DeriveJsonDecoder.gen[ShareBody]

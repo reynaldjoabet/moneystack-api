@@ -12,12 +12,12 @@ class CsvImportSuite extends munit.FunSuite {
         |buy,2026-01-02,AAPL,10,150.5,1,USD,"first, lot"
         |deposit,2026-01-01,,,,0,usd,
         |""".stripMargin
-    val parsed = CsvImport.parse(csv)
-    assertEquals(parsed.errors, Nil)
-    assertEquals(parsed.rows.map(_.kind), List(ActivityType.Buy, ActivityType.Deposit))
-    assertEquals(parsed.rows.head.unitPrice, Some(BigDecimal("150.5")))
-    assertEquals(parsed.rows.head.note.map(n => n: String), Some("first, lot"))
-    assertEquals(parsed.rows(1).currency, CurrencyCode.USD)
+    val parsedActivityCsv = CsvImport.parse(csv)
+    assertEquals(parsedActivityCsv.errors, Nil)
+    assertEquals(parsedActivityCsv.rows.map(_.kind), List(ActivityType.Buy, ActivityType.Deposit))
+    assertEquals(parsedActivityCsv.rows.head.unitPrice, Some(BigDecimal("150.5")))
+    assertEquals(parsedActivityCsv.rows.head.note.map(n => n: String), Some("first, lot"))
+    assertEquals(parsedActivityCsv.rows(1).currency, CurrencyCode.USD)
   }
 
   test("reports every bad line and missing columns") {
@@ -25,10 +25,10 @@ class CsvImportSuite extends munit.FunSuite {
       CsvImport.parse("date,type\n2026-01-01,buy").errors,
       List("missing columns: currency")
     )
-    val parsed =
+    val parsedActivityCsv =
       CsvImport.parse("date,type,currency,quantity\n2026-13-01,buy,USD,1\n2026-01-01,teleport,USD,1\n2026-01-01,buy,USD,ten")
-    assertEquals(parsed.errors.size, 3)
-    assert(parsed.errors.head.startsWith("line 2"))
+    assertEquals(parsedActivityCsv.errors.size, 3)
+    assert(parsedActivityCsv.errors.head.startsWith("line 2"))
   }
 
   test("import keys are stable per account and ignore number formatting") {
@@ -45,7 +45,7 @@ class CsvImportSuite extends munit.FunSuite {
   }
 
   test("splits CSV with doubled quotes") {
-    assertEquals(CsvImport.split("a,\"b \"\"q\"\" c\",d"), List("a", "b \"q\" c", "d"))
+    assertEquals(CsvImport.splitLine("a,\"b \"\"q\"\" c\",d"), List("a", "b \"q\" c", "d"))
   }
 
 }

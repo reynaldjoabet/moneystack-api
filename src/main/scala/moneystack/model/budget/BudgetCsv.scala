@@ -14,7 +14,7 @@ import moneystack.model.text.{FreeText, Title}
 final case class CsvRow(
     line: Int,
     date: LocalDate,
-    kind: TxKind,
+    kind: TransactionKind,
     amountMinor: Long,
     title: Title,
     category: Option[String],
@@ -46,21 +46,25 @@ final case class CsvRow(
   */
 object BudgetCsv {
 
-  final case class Parsed(rows: List[CsvRow], errors: List[String])
+  final case class ParsedBudgetCsv(rows: List[CsvRow], errors: List[String])
 
-  def parse(csv: String): Parsed =
+  def parse(csv: String): ParsedBudgetCsv =
     csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList match {
-      case Nil                 => Parsed(Nil, List("the file is empty"))
+      case Nil                 => ParsedBudgetCsv(Nil, List("the file is empty"))
       case (header, _) :: body =>
-        val cols     = Csv.split(header).map(_.trim.toLowerCase.replace(' ', '_'))
-        val titleCol = if (cols.contains("title")) "title" else "description"
-        val missing  = List("date", "amount", titleCol).filterNot(cols.contains)
-        if (missing.nonEmpty) Parsed(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
+        val columns  = Csv.splitLine(header).map(_.trim.toLowerCase.replace(' ', '_'))
+        val titleCol = if (columns.contains("title")) "title" else "description"
+        val missing  = List("date", "amount", titleCol).filterNot(columns.contains)
+        if (missing.nonEmpty)
+          ParsedBudgetCsv(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
         else {
           val results = body.map { case (text, idx) =>
-            row(cols, Csv.split(text), idx + 1, titleCol)
+            row(columns, Csv.splitLine(text), idx + 1, titleCol)
           }
-          Parsed(results.collect { case Right(r) => r }, results.collect { case Left(e) => e })
+          ParsedBudgetCsv(
+            results.collect { case Right(r) => r },
+            results.collect { case Left(e) => e }
+          )
         }
     }
 
@@ -124,12 +128,13 @@ object BudgetCsv {
   }
 
   private def row(
-      cols: List[String],
+      columns: List[String],
       cells: List[String],
       line: Int,
       titleCol: String
   ): Either[String, CsvRow] = {
-    val cellOf = cols.zip(cells.map(cell => Csv.original(cell.trim))).toMap.filter(_._2.nonEmpty)
+    val cellOf =
+      columns.zip(cells.map(cell => Csv.unescapeFormula(cell.trim))).toMap.filter(_._2.nonEmpty)
     for {
       date <- cellOf
                 .get("date")
@@ -146,17 +151,22 @@ object BudgetCsv {
                .get("amount")
                .toRight(s"line $line: amount is required")
                .flatMap(a => amount(a).toRight(s"line $line: amount is not a number: $a"))
-      minor   = (raw.abs * 100).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toLong
-      _      <- Either.cond(minor != 0, (), s"line $line: amount must not be zero")
-      txKind <-
+      minor            = (raw.abs * 100).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toLong
+      _               <- Either.cond(minor != 0, (), s"line $line: amount must not be zero")
+      transactionKind <-
         cellOf
           .get("type")
-          .fold[Either[String, TxKind]](Right(if (raw < 0) TxKind.Expense else TxKind.Income))(t =>
-            TxKind
+          .fold[Either[String, TransactionKind]](
+            Right(if (raw < 0) TransactionKind.Expense else TransactionKind.Income)
+          )(t =>
+            TransactionKind
               .parse(t)
               .left
               .map(e => s"line $line: $e")
-              .filterOrElse(_ != TxKind.Transfer, s"line $line: transfers can't be imported")
+              .filterOrElse(
+                _ != TransactionKind.Transfer,
+                s"line $line: transfers can't be imported"
+              )
           )
       title <- cellOf
                  .get(titleCol)
@@ -165,7 +175,7 @@ object BudgetCsv {
     } yield CsvRow(
       line,
       date,
-      txKind,
+      transactionKind,
       minor,
       title,
       cellOf.get("category"),
@@ -189,7 +199,7 @@ object BudgetCsv {
 
   /**
     * One CSV line per transaction; amounts in major units, transfers shown from the source wallet.
-    * Every text goes through `Csv.inert`, because the owner of a shared wallet chose it.
+    * Every text goes through `Csv.escapeFormula`, because the owner of a shared wallet chose it.
     */
   def write(
       transactions: List[Transaction],
@@ -205,14 +215,14 @@ object BudgetCsv {
         List(
           t.date.toString,
           t.kind.key,
-          w.fold("")(w => Csv.inert(w.name)),
+          w.fold("")(w => Csv.escapeFormula(w.name)),
           major(t.amountMinor),
           w.fold("")(_.currency),
-          t.categoryId.flatMap(categories.get).fold("")(c => Csv.inert(c.name)),
-          t.payeeId.flatMap(payees.get).fold("")(p => Csv.inert(p.name)),
-          Csv.inert(t.title),
-          Csv.inert(t.note.getOrElse("")),
-          Csv.inert(t.allTags.flatMap(tags.get).map(_.name).mkString(";"))
+          t.categoryId.flatMap(categories.get).fold("")(c => Csv.escapeFormula(c.name)),
+          t.payeeId.flatMap(payees.get).fold("")(p => Csv.escapeFormula(p.name)),
+          Csv.escapeFormula(t.title),
+          Csv.escapeFormula(t.note.getOrElse("")),
+          Csv.escapeFormula(t.allTags.flatMap(tags.get).map(_.name).mkString(";"))
         )
       )
     }

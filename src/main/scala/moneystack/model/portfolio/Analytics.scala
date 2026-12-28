@@ -5,6 +5,7 @@ import java.time.{LocalDate, YearMonth}
 import scala.math.BigDecimal.RoundingMode
 
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.KeyedEnum
 
 final case class Slice(category: String, value: BigDecimal, pct: BigDecimal)
 
@@ -40,7 +41,7 @@ enum RebalanceMode(val key: String) derives CanEqual {
 
 }
 
-object RebalanceMode extends Keyed[RebalanceMode] { def key(a: RebalanceMode) = a.key }
+object RebalanceMode extends KeyedEnum[RebalanceMode] { def key(a: RebalanceMode) = a.key }
 
 final case class IncomeSummary(
     total: BigDecimal,
@@ -205,9 +206,9 @@ object Analytics {
       fxTable: FxTable,
       base: CurrencyCode
   ): Either[PortfolioError, LimitProgress] = {
-    val from  = contributionLimit.startDate.getOrElse(LocalDate.of(contributionLimit.year, 1, 1))
-    val to    = contributionLimit.endDate.getOrElse(LocalDate.of(contributionLimit.year, 12, 31))
-    val flows = books
+    val from      = contributionLimit.startDate.getOrElse(LocalDate.of(contributionLimit.year, 1, 1))
+    val to        = contributionLimit.endDate.getOrElse(LocalDate.of(contributionLimit.year, 12, 31))
+    val cashFlows = books
       .filter(b => contributionLimit.accountIds.contains(b.accountId))
       .flatMap(
         _.flows.filter(f =>
@@ -215,7 +216,7 @@ object Analytics {
             .isBefore(from) && !f.date.isAfter(to)
         )
       )
-    flows
+    cashFlows
       .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) { (acc, f) =>
         acc.flatMap(s =>
           fxTable.convert(f.amountBase, base, contributionLimit.currency, f.date).map(s + _)

@@ -5,7 +5,7 @@ package moneystack.model
   */
 object Csv {
 
-  def split(line: String): List[String] = {
+  def splitLine(line: String): List[String] = {
     val out    = List.newBuilder[String]
     val cell   = new StringBuilder
     var quoted = false
@@ -43,12 +43,12 @@ object Csv {
     * A text that people typed, for a file that is opened in a spreadsheet: with a `'` in front when
     * it would be a formula there, which could send the other cells to a website.
     */
-  def inert(text: String): String = if (startsFormula(text)) s"'$text" else text
+  def escapeFormula(text: String): String = if (startsFormula(text)) s"'$text" else text
 
   /**
-    * The text that [[inert]] was given.
+    * The text that [[escapeFormula]] was given.
     */
-  def original(text: String): String =
+  def unescapeFormula(text: String): String =
     if (text.startsWith("'") && startsFormula(text.drop(1))) text.drop(1) else text
 
   def row(cells: List[String]): String = cells.map(cell).mkString(",")

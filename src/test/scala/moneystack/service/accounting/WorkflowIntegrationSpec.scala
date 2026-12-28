@@ -25,7 +25,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.Accounting]
+  private val books = ZIO.service[TestServices.AccountingServices]
 
   private def customer(name: Title) =
     books.flatMap(

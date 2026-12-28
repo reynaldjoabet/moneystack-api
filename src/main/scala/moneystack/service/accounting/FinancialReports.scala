@@ -12,14 +12,14 @@ import moneystack.model.text.{FreeText, Title}
   */
 object FinancialReports {
 
-  final case class Line(
+  final case class ReportLine(
       accountId: AccountId,
       code: AccountCode,
       name: Title,
       amountMinor: AmountMinor
   )
 
-  final case class Section(lines: List[Line], totalMinor: AmountMinor)
+  final case class ReportSection(lines: List[ReportLine], totalMinor: AmountMinor)
 
   final case class TrialBalanceRow(
       accountId: AccountId,
@@ -42,27 +42,27 @@ object FinancialReports {
       from: LocalDate,
       to: LocalDate,
       currency: CurrencyCode,
-      income: Section,
-      costOfSales: Section,
+      income: ReportSection,
+      costOfSales: ReportSection,
       grossProfitMinor: AmountMinor,
-      expenses: Section,
+      expenses: ReportSection,
       operatingIncomeMinor: AmountMinor,
-      otherIncome: Section,
-      otherExpenses: Section,
+      otherIncome: ReportSection,
+      otherExpenses: ReportSection,
       netIncomeMinor: AmountMinor
   )
 
   final case class BalanceSheet(
       asOf: LocalDate,
       currency: CurrencyCode,
-      currentAssets: Section,
-      fixedAssets: Section,
-      nonCurrentAssets: Section,
+      currentAssets: ReportSection,
+      fixedAssets: ReportSection,
+      nonCurrentAssets: ReportSection,
       totalAssetsMinor: AmountMinor,
-      currentLiabilities: Section,
-      longTermLiabilities: Section,
+      currentLiabilities: ReportSection,
+      longTermLiabilities: ReportSection,
       totalLiabilitiesMinor: AmountMinor,
-      equity: Section,
+      equity: ReportSection,
       retainedEarningsMinor: AmountMinor,
       totalEquityMinor: AmountMinor,
       totalLiabilitiesAndEquityMinor: AmountMinor
@@ -274,21 +274,21 @@ object FinancialReports {
 
   private def sectionOf(accounts: List[Account], accountTotals: List[AccountTotals])(
       types: Set[AccountType]
-  ): Section = {
+  ): ReportSection = {
     val byId  = accountTotals.map(t => t.accountId -> t).toMap
     val lines = sorted(accounts).filter(a => types.contains(a.accountType)).flatMap { a =>
       byId
         .get(a.id)
         .map(t => Ledger.balance(a.accountType, t.debitMinor, t.creditMinor))
         .filter(_ != 0L)
-        .map(bal => Line(a.id, a.code, a.name, minor(bal)))
+        .map(bal => ReportLine(a.id, a.code, a.name, minor(bal)))
     }
-    Section(lines, lines.map(_.amountMinor).total)
+    ReportSection(lines, lines.map(_.amountMinor).total)
   }
 
   private def sorted(accounts: List[Account]): List[Account] = accounts.sortBy(_.code.value: String)
 
-  private def sum(sections: Section*): AmountMinor = sections.map(_.totalMinor).total
+  private def sum(sections: ReportSection*): AmountMinor = sections.map(_.totalMinor).total
 
   private def minor(l: Long): AmountMinor = AmountMinor.assume(l)
 

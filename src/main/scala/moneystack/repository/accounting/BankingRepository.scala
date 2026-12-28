@@ -10,12 +10,12 @@ import com.augustnagro.magnum.*
   */
 object BankingRepository {
 
-  private val RuleCols =
+  private val RuleColumns =
     SqlLiteral("id, name, priority, apply_to, conjunction, account_id, contact_id, auto_categorize, active, created_at")
 
   def createRule(bankRule: BankRule)(using DbTx): BankRule = {
     val ruleRow = RuleRow.of(bankRule)
-    val _       = sql"INSERT INTO accounting.bank_rules ($RuleCols) VALUES ($ruleRow)".update.run()
+    val _       = sql"INSERT INTO accounting.bank_rules ($RuleColumns) VALUES ($ruleRow)".update.run()
     val _       = batchUpdate(bankRule.conditions.zipWithIndex)((c, i) =>
       sql"""INSERT INTO accounting.bank_rule_conditions (rule_id, position, field, operator, value)
             VALUES (${bankRule.id}, ${i + 1}, $c)""".update
@@ -25,7 +25,7 @@ object BankingRepository {
 
   def rules(using DbCon): List[BankRule] = {
     val foundRuleRows =
-      sql"SELECT $RuleCols FROM accounting.bank_rules ORDER BY priority, created_at"
+      sql"SELECT $RuleColumns FROM accounting.bank_rules ORDER BY priority, created_at"
         .query[RuleRow]
         .run()
     val cs =
@@ -39,7 +39,7 @@ object BankingRepository {
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean)(using DbCon): Boolean =
     sql"UPDATE accounting.bank_rules SET active = $active WHERE id = $bankRuleId".update.run() > 0
 
-  private val TxCols = SqlLiteral(
+  private val TransactionColumns = SqlLiteral(
     """id, account_id, tx_date, description, amount_minor, external_id, status, rule_id,
        category_account_id, contact_id, entry_id, posting_id, created_at"""
   )
@@ -55,32 +55,36 @@ object BankingRepository {
     if (bankTransactions.isEmpty) Nil
     else {
       val _ = batchUpdate(bankTransactions)(tx =>
-        sql"INSERT INTO accounting.bank_transactions ($TxCols) VALUES ($tx) ON CONFLICT (account_id, external_id) DO NOTHING".update
+        sql"INSERT INTO accounting.bank_transactions ($TransactionColumns) VALUES ($tx) ON CONFLICT (account_id, external_id) DO NOTHING".update
       )
       val ids = bankTransactions.map(_.id)
-      sql"SELECT $TxCols FROM accounting.bank_transactions WHERE id = ANY($ids) ORDER BY tx_date, created_at, id"
+      sql"SELECT $TransactionColumns FROM accounting.bank_transactions WHERE id = ANY($ids) ORDER BY tx_date, created_at, id"
         .query[BankTransaction]
         .run()
         .toList
     }
 
-  def transactions(accountId: Option[AccountId], bankTxStatus: Option[BankTxStatus], limit: Int)(
-      using DbCon
+  def transactions(
+      accountId: Option[AccountId],
+      bankTransactionStatus: Option[BankTransactionStatus],
+      limit: Int
+  )(using
+      DbCon
   ): List[BankTransaction] = {
     val byAccount: Frag = accountId.fold(sql"")(a => sql"AND account_id = $a")
-    val byStatus: Frag  = bankTxStatus.fold(sql"")(s => sql"AND status = $s")
-    sql"""SELECT $TxCols FROM accounting.bank_transactions WHERE true $byAccount $byStatus
+    val byStatus: Frag  = bankTransactionStatus.fold(sql"")(s => sql"AND status = $s")
+    sql"""SELECT $TransactionColumns FROM accounting.bank_transactions WHERE true $byAccount $byStatus
           ORDER BY tx_date DESC, created_at DESC LIMIT $limit""".query[BankTransaction].run().toList
   }
 
   def findForUpdate(bankTransactionId: BankTransactionId)(using DbTx): Option[BankTransaction] =
-    sql"SELECT $TxCols FROM accounting.bank_transactions WHERE id = $bankTransactionId FOR NO KEY UPDATE"
+    sql"SELECT $TransactionColumns FROM accounting.bank_transactions WHERE id = $bankTransactionId FOR NO KEY UPDATE"
       .query[BankTransaction]
       .run()
       .headOption
 
   def update(bankTransaction: BankTransaction)(using DbTx): Unit =
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"""UPDATE accounting.bank_transactions
             SET status = ${bankTransaction.status}, rule_id = ${bankTransaction.ruleId}, category_account_id = ${bankTransaction.categoryAccountId},
                 contact_id = ${bankTransaction.contactId}, entry_id = ${bankTransaction.entryId}, posting_id = ${bankTransaction.postingId}
@@ -90,7 +94,7 @@ object BankingRepository {
   def setRule(bankTransactionId: BankTransactionId, bankRuleId: Option[BankRuleId])(using
       DbCon
   ): Unit =
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"UPDATE accounting.bank_transactions SET rule_id = $bankRuleId WHERE id = $bankTransactionId".update
         .run()
     )

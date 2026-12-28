@@ -7,28 +7,32 @@ import Fixtures.*
 class BudgetCsvSuite extends munit.FunSuite {
 
   test("signed amounts pick the kind; explicit types win; descriptions stand in for titles") {
-    val parsed = BudgetCsv.parse(
+    val parsedBudgetCsv = BudgetCsv.parse(
       """Date,Description,Amount,Category
         |2026-03-01,Salary,"2,500.00",Salary
         |2026-03-02,Coffee,-4.5,Dining
         |2026-03-03,Refund,12.00,
         |""".stripMargin
     )
-    assertEquals(parsed.errors, Nil)
+    assertEquals(parsedBudgetCsv.errors, Nil)
     assertEquals(
-      parsed.rows.map(r => (r.kind, r.amountMinor)),
-      List(TxKind.Income -> 250_000L, TxKind.Expense -> 450L, TxKind.Income -> 1_200L)
+      parsedBudgetCsv.rows.map(r => (r.kind, r.amountMinor)),
+      List(
+        TransactionKind.Income  -> 250_000L,
+        TransactionKind.Expense -> 450L,
+        TransactionKind.Income  -> 1_200L
+      )
     )
-    assertEquals(parsed.rows.map(_.category), List(Some("Salary"), Some("Dining"), None))
+    assertEquals(parsedBudgetCsv.rows.map(_.category), List(Some("Salary"), Some("Dining"), None))
     val typed = BudgetCsv.parse("date,title,amount,type\n2026-03-01,Gift,10,expense")
-    assertEquals(typed.rows.head.kind, TxKind.Expense)
+    assertEquals(typed.rows.head.kind, TransactionKind.Expense)
   }
 
   test("errors name the line; transfers and zero amounts are refused") {
-    val parsed =
+    val parsedBudgetCsv =
       BudgetCsv.parse("date,title,amount,type\n2026-02-30,a,1,\n2026-03-01,b,0,\n2026-03-01,c,5,transfer\n2026-03-01,,5,")
-    assertEquals(parsed.errors.size, 4)
-    assert(parsed.errors.forall(_.startsWith("line ")))
+    assertEquals(parsedBudgetCsv.errors.size, 4)
+    assert(parsedBudgetCsv.errors.forall(_.startsWith("line ")))
     assertEquals(BudgetCsv.parse("date,amount\n").errors, List("missing columns: description"))
   }
 
@@ -40,7 +44,13 @@ class BudgetCsvSuite extends munit.FunSuite {
 
     val checking = wallet()
     val lunch    =
-      transaction(checking, TxKind.Expense, 1234, date(3, 1), title = "Lunch, with \"Ann\"")
+      transaction(
+        checking,
+        TransactionKind.Expense,
+        1234,
+        date(3, 1),
+        title = "Lunch, with \"Ann\""
+      )
     val out =
       BudgetCsv.write(List(lunch), Map(checking.id -> checking), Map.empty, Map.empty, Map.empty)
     assert(out.linesIterator.next().startsWith("date,type,wallet,amount"))
@@ -52,7 +62,9 @@ class BudgetCsvSuite extends munit.FunSuite {
     val checking = wallet()
     val texts    = List("=1+1", "+1", "-1", "@A1", "\uFF1D1", "'=1", "'plain", "a=b")
     val out      = BudgetCsv.write(
-      texts.map(text => transaction(checking, TxKind.Expense, 100, date(3, 1), title = text)),
+      texts.map(text =>
+        transaction(checking, TransactionKind.Expense, 100, date(3, 1), title = text)
+      ),
       Map(checking.id -> checking),
       Map.empty,
       Map.empty,

@@ -49,7 +49,7 @@ final case class EntrySum(
     count: Long
 ) {
 
-  def in(targetCurrency: CurrencyCode, fxTable: FxTable): Either[BudgetError, Entry] =
+  def convertedTo(targetCurrency: CurrencyCode, fxTable: FxTable): Either[BudgetError, Entry] =
     EntrySum
       .converted(fxTable, currency, targetCurrency, rateDay, single, sumMinor, count)
       .map(Entry(day, walletId, kind, categoryId, _, excludedBudgets, tags))
@@ -80,7 +80,7 @@ object EntrySum {
   */
 final case class ObjectiveSum(
     objectiveId: ObjectiveId,
-    kind: TxKind,
+    kind: TransactionKind,
     currency: CurrencyCode,
     rateDay: Option[LocalDate],
     single: Option[Long],
@@ -88,7 +88,10 @@ final case class ObjectiveSum(
     count: Long
 ) {
 
-  def in(targetCurrency: CurrencyCode, fxTable: FxTable): Either[BudgetError, (TxKind, Long)] =
+  def convertedTo(
+      targetCurrency: CurrencyCode,
+      fxTable: FxTable
+  ): Either[BudgetError, (TransactionKind, Long)] =
     EntrySum
       .converted(fxTable, currency, targetCurrency, rateDay, single, sumMinor, count)
       .map(kind -> _)

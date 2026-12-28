@@ -19,12 +19,12 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
   import CatalogService.*
 
   def contacts(contactKind: Option[ContactKind]): UIO[List[Contact]] =
-    database.run(ContactRepository.list(contactKind))
+    database.connect(ContactRepository.list(contactKind))
 
   def createContact(newContact: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
       val id = ContactId.assume(UUID.randomUUID())
-      database.run(
+      database.connect(
         ContactRepository.create(
           Contact(
             id,
@@ -40,9 +40,9 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setContactActive(contactId: ContactId, active: Boolean): UIO[Option[Contact]] =
-    database.run(ContactRepository.setActive(contactId, active))
+    database.connect(ContactRepository.setActive(contactId, active))
 
-  def taxRates: UIO[List[TaxRate]] = database.run(TaxRateRepository.list)
+  def taxRates: UIO[List[TaxRate]] = database.connect(TaxRateRepository.list)
 
   /**
     * A code taken, also by a request at the same moment, is `DuplicateCode`.
@@ -51,7 +51,7 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     Clock.instant.flatMap { now =>
       val id = TaxRateId.assume(UUID.randomUUID())
       database
-        .run(
+        .connect(
           TaxRateRepository.create(
             TaxRate(id, newTaxRate.code, newTaxRate.name, newTaxRate.rateBps, active = true, now)
           )
@@ -60,20 +60,20 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setTaxRateActive(taxRateId: TaxRateId, active: Boolean): UIO[Option[TaxRate]] =
-    database.run(TaxRateRepository.setActive(taxRateId, active))
+    database.connect(TaxRateRepository.setActive(taxRateId, active))
 
-  def items: UIO[List[Item]] = database.run(ItemRepository.list)
+  def items: UIO[List[Item]] = database.connect(ItemRepository.list)
 
   def createItem(newItem: NewItem): IO[LedgerError, Item] =
     Clock.instant.flatMap { now =>
-      database.runOrRollback {
+      database.transactOrRollback {
         val chart     = posting.chart
         val inventory = newItem.kind == ItemKind.Inventory
         val duplicate = LedgerError.DuplicateCode("item", newItem.sku.value)
 
         def account(accountId: AccountId, expected: String)(
             accountType: AccountType => Boolean
-        ): R[AccountId] =
+        ): LedgerResult[AccountId] =
           chart.get(accountId) match {
             case None                                   => Left(LedgerError.UnknownAccount(accountId))
             case Some(a) if !accountType(a.accountType) =>
@@ -126,7 +126,7 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setItemActive(itemId: ItemId, active: Boolean): UIO[Option[Item]] =
-    database.run(ItemRepository.setActive(itemId, active))
+    database.connect(ItemRepository.setActive(itemId, active))
 
 }
 

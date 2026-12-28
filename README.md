@@ -43,7 +43,7 @@ If the keys, the authorization server or the database cannot be reached, request
   user. The database also refuses lines that are added to an entry later, and entries that don't
   balance. A mistake is corrected with a reversal.
 - A body has at most 64 KB, also a CSV file. Numbers must be below 100,000,000,000,000 and dates from
-  1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.tree`).
+  1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.readTree`).
 - Sharing a wallet only invites the other user. Nothing changes for them before they accept:
 
   | Request | Who | What it does |

@@ -5,6 +5,7 @@ import java.time.{Instant, LocalDate}
 import zio.*
 
 import moneystack.model.money.CurrencyCode
+import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.PortfolioColumnCodecs.given
 import resourceserver.infra.CommonDatabase
@@ -17,19 +18,19 @@ import com.augustnagro.magnum.*
   */
 final class MarketRepository(database: CommonDatabase) {
 
-  import MarketRepository.{AssetCols, AssetTables, IsShared}
+  import MarketRepository.{AssetColumns, AssetTables, IsShared}
 
   /**
     * See [[MarketRepository.addOwn]].
     */
   def createOwn(owner: Subject, asset: Asset): IO[PortfolioError, Unit] =
-    database.runOrRollback(MarketRepository.addOwn(owner, List(asset)))
+    database.transactOrRollback(MarketRepository.addOwn(owner, List(asset)))
 
   /**
     * Adds an asset for all users. False if they share one with this symbol already.
     */
   def createShared(asset: Asset): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"""INSERT INTO portfolio.assets (id, symbol, name, kind, currency, created_at)
             VALUES (${asset.id}, ${asset.symbol}, ${asset.name}, ${asset.kind}, ${asset.currency}, ${asset.createdAt})
             ON CONFLICT (symbol) DO NOTHING""".update.run() == 1
@@ -41,7 +42,7 @@ final class MarketRepository(database: CommonDatabase) {
     */
   def assets(owner: Subject, afterSymbol: Option[Symbol], limit: Int): UIO[List[Asset]] = {
     def later(symbol: SqlLiteral): Frag = afterSymbol.fold(sql"")(s => sql"AND $symbol > $s")
-    database.run(
+    database.connect(
       // Each half is in the order of its index, so it reads no more than `limit` rows
       sql"""SELECT id, symbol, name, kind, currency, created_at, shared FROM (
               (SELECT id, symbol, name, kind, currency, created_at, true AS shared FROM portfolio.assets
@@ -67,9 +68,9 @@ final class MarketRepository(database: CommonDatabase) {
     else {
       val asked = symbols.map(symbol => symbol: String)
       database
-        .run(
+        .connect(
           // The last condition matters: the symbol of somebody else's asset in portfolio.assets is its id
-          sql"""SELECT $AssetCols FROM $AssetTables
+          sql"""SELECT $AssetColumns FROM $AssetTables
                 WHERE a.id IN (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = ANY($asked)
                                UNION ALL SELECT id FROM portfolio.assets WHERE symbol = ANY($asked))
                   AND (o.asset_id IS NULL OR o.owner_id = $owner)""".query[Asset].run().toList
@@ -82,13 +83,13 @@ final class MarketRepository(database: CommonDatabase) {
     */
   def assetsById(owner: Subject, assetIds: List[AssetId]): UIO[List[Asset]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
-    else database.run(MarketRepository.usable(owner, assetIds))
+    else database.connect(MarketRepository.usableAssets(owner, assetIds))
 
   /**
     * Those of `assetIds` that all users share.
     */
   def sharedAmong(assetIds: List[AssetId]): UIO[Set[AssetId]] =
-    database.run(
+    database.connect(
       sql"""SELECT a.id FROM $AssetTables WHERE a.id = ANY($assetIds) AND o.asset_id IS NULL"""
         .query[AssetId]
         .run()
@@ -96,7 +97,7 @@ final class MarketRepository(database: CommonDatabase) {
     )
 
   def isOwn(owner: Subject, assetId: AssetId): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"SELECT asset_id FROM portfolio.own_assets WHERE asset_id = $assetId AND owner_id = $owner"
         .query[AssetId]
         .run()
@@ -111,7 +112,7 @@ final class MarketRepository(database: CommonDatabase) {
       taxonomy: Taxonomy,
       classifications: List[Classification]
   ): UIO[Unit] =
-    database.runInTransaction {
+    database.transact {
       val _ =
         sql"DELETE FROM portfolio.classifications WHERE asset_id = $assetId AND taxonomy = $taxonomy".update
           .run()
@@ -123,7 +124,7 @@ final class MarketRepository(database: CommonDatabase) {
   def classifications(assetIds: List[AssetId]): UIO[List[Classification]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT asset_id, taxonomy, category, weight_bps FROM portfolio.classifications
               WHERE asset_id = ANY($assetIds) ORDER BY asset_id, taxonomy, category"""
           .query[Classification]
@@ -133,7 +134,7 @@ final class MarketRepository(database: CommonDatabase) {
 
   // In the same order every time, so that two uploads can't deadlock
   def upsertQuotes(quotes: List[Quote]): UIO[Unit] =
-    database.runInTransaction {
+    database.transact {
       val _ = batchUpdate(quotes.sortBy(q => s"${q.assetId}${q.date}"))(q =>
         sql"""INSERT INTO portfolio.quotes (asset_id, quote_date, close) VALUES ($q)
               ON CONFLICT (asset_id, quote_date) DO UPDATE SET close = EXCLUDED.close""".update
@@ -143,7 +144,7 @@ final class MarketRepository(database: CommonDatabase) {
   def quotes(assetIds: List[AssetId]): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"SELECT asset_id, quote_date, close FROM portfolio.quotes WHERE asset_id = ANY($assetIds) ORDER BY asset_id, quote_date"
           .query[Quote]
           .run()
@@ -156,7 +157,7 @@ final class MarketRepository(database: CommonDatabase) {
   def latestQuotes(assetIds: List[AssetId], date: LocalDate): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
@@ -171,7 +172,7 @@ final class MarketRepository(database: CommonDatabase) {
   def recentQuotes(assetIds: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
@@ -184,8 +185,8 @@ final class MarketRepository(database: CommonDatabase) {
     * The assets `owner` follows, by symbol, and since when.
     */
   def watchlist(owner: Subject): UIO[List[(Asset, Instant)]] =
-    database.run(
-      sql"""SELECT $AssetCols, w.added_at FROM $AssetTables
+    database.connect(
+      sql"""SELECT $AssetColumns, w.added_at FROM $AssetTables
             JOIN portfolio.watchlist w ON w.asset_id = a.id
             WHERE w.owner_id = $owner AND (o.asset_id IS NULL OR o.owner_id = $owner)
             ORDER BY coalesce(o.symbol, a.symbol)"""
@@ -198,7 +199,7 @@ final class MarketRepository(database: CommonDatabase) {
     * False if there is no such asset for `owner`; watching one twice changes nothing.
     */
   def watch(owner: Subject, assetId: AssetId, at: Instant): UIO[Boolean] =
-    database.runInTransaction {
+    database.transact {
       val exists =
         sql"""SELECT a.id FROM $AssetTables
               WHERE a.id = $assetId AND (o.asset_id IS NULL OR o.owner_id = $owner) FOR KEY SHARE OF a"""
@@ -214,14 +215,14 @@ final class MarketRepository(database: CommonDatabase) {
     }
 
   def unwatch(owner: Subject, assetId: AssetId): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"DELETE FROM portfolio.watchlist WHERE owner_id = $owner AND asset_id = $assetId".update
         .run() > 0
     )
 
-  def upsertFx(fxRates: List[FxRate]): UIO[Unit] =
-    database.runInTransaction {
-      val _ = batchUpdate(fxRates.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
+  def upsertFxRates(fxQuotes: List[FxQuote]): UIO[Unit] =
+    database.transact {
+      val _ = batchUpdate(fxQuotes.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
         sql"""INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
               ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
       )
@@ -230,16 +231,16 @@ final class MarketRepository(database: CommonDatabase) {
   /**
     * The rates between `base` and each of `others`, in both directions.
     */
-  def fxRates(base: CurrencyCode, others: List[CurrencyCode]): UIO[List[FxRate]] = {
+  def fxRates(base: CurrencyCode, others: List[CurrencyCode]): UIO[List[FxQuote]] = {
     val foreign = others.distinct.map(c => c: String).filterNot(_ == (base: String))
     if (foreign.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
+      database.connect(
         sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
               WHERE from_ccy = $base AND to_ccy = ANY($foreign)
               UNION ALL
               SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
-              WHERE from_ccy = ANY($foreign) AND to_ccy = $base""".query[FxRate].run().toList
+              WHERE from_ccy = ANY($foreign) AND to_ccy = $base""".query[FxQuote].run().toList
       )
   }
 
@@ -261,15 +262,15 @@ object MarketRepository {
   private val IsShared = SqlLiteral("symbol::text <> replace(id::text, '-', '')")
 
   // In the order of the fields of Asset
-  private val AssetCols = SqlLiteral(
+  private val AssetColumns = SqlLiteral(
     "a.id, coalesce(o.symbol, a.symbol), a.name, a.kind, a.currency, a.created_at, o.asset_id IS NULL"
   )
 
   /**
     * Those of `assetIds` that `owner` can use.
     */
-  def usable(owner: Subject, assetIds: List[AssetId])(using DbCon): List[Asset] =
-    sql"""SELECT $AssetCols FROM $AssetTables
+  def usableAssets(owner: Subject, assetIds: List[AssetId])(using DbCon): List[Asset] =
+    sql"""SELECT $AssetColumns FROM $AssetTables
           WHERE a.id = ANY($assetIds) AND (o.asset_id IS NULL OR o.owner_id = $owner)"""
       .query[Asset]
       .run()

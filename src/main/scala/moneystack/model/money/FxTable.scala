@@ -85,9 +85,9 @@ object FxTable {
   def apply(fxQuotes: List[FxQuote]): FxTable =
     new FxTable(
       fxQuotes
-        .groupBy(quote => (quote.from, quote.to))
+        .groupBy(fxQuote => (fxQuote.from, fxQuote.to))
         .view
-        .mapValues(found => TreeMap.from(found.map(quote => quote.date -> quote.rate)))
+        .mapValues(found => TreeMap.from(found.map(fxQuote => fxQuote.date -> fxQuote.rate)))
         .toMap,
       unit = false
     )

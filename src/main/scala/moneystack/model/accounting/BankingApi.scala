@@ -8,7 +8,7 @@ import moneystack.model.text.Title
   */
 object BankingApi {
 
-  final case class NewRule(
+  final case class NewBankRule(
       name: Title,
       priority: Option[Int],
       applyTo: RuleApplyTo,
@@ -19,7 +19,7 @@ object BankingApi {
       autoCategorize: Boolean
   )
 
-  final case class NewTransaction(
+  final case class NewBankTransaction(
       date: java.time.LocalDate,
       description: Title,
       amountMinor: Long,

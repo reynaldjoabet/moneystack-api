@@ -52,25 +52,33 @@ final case class ImportRow(
   */
 object CsvImport {
 
-  final case class Parsed(rows: List[ImportRow], errors: List[String])
+  final case class ParsedActivityCsv(rows: List[ImportRow], errors: List[String])
 
-  def parse(csv: String): Parsed = {
+  def parse(csv: String): ParsedActivityCsv = {
     val lines = csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList
     lines match {
-      case Nil                 => Parsed(Nil, List("the file is empty"))
+      case Nil                 => ParsedActivityCsv(Nil, List("the file is empty"))
       case (header, _) :: body =>
-        val cols    = split(header).map(_.trim.toLowerCase.replace(' ', '_'))
-        val missing = List("date", "type", "currency").filterNot(cols.contains)
-        if (missing.nonEmpty) Parsed(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
+        val columns = splitLine(header).map(_.trim.toLowerCase.replace(' ', '_'))
+        val missing = List("date", "type", "currency").filterNot(columns.contains)
+        if (missing.nonEmpty)
+          ParsedActivityCsv(Nil, List(s"missing columns: ${missing.mkString(", ")}"))
         else {
-          val results = body.map { case (text, idx) => row(cols, split(text), idx + 1) }
-          Parsed(results.collect { case Right(r) => r }, results.collect { case Left(e) => e })
+          val results = body.map { case (text, idx) => row(columns, splitLine(text), idx + 1) }
+          ParsedActivityCsv(
+            results.collect { case Right(r) => r },
+            results.collect { case Left(e) => e }
+          )
         }
     }
   }
 
-  private def row(cols: List[String], cells: List[String], line: Int): Either[String, ImportRow] = {
-    val cellOf                                                = cols.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
+  private def row(
+      columns: List[String],
+      cells: List[String],
+      line: Int
+  ): Either[String, ImportRow] = {
+    val cellOf                                                = columns.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
     def dec(name: String): Either[String, Option[BigDecimal]] =
       cellOf
         .get(name)
@@ -102,11 +110,11 @@ object CsvImport {
         cellOf
           .get("symbol")
           .traverseOpt(s => Symbol.either(s).left.map(e => s"line $line: invalid symbol $s ($e)"))
-      qty    <- dec("quantity")
-      price  <- dec("unit_price").flatMap(p => if (p.isDefined) Right(p) else dec("price"))
-      amount <- dec("amount")
-      fee    <- dec("fee")
-      note   <- cellOf
+      quantity <- dec("quantity")
+      price    <- dec("unit_price").flatMap(p => if (p.isDefined) Right(p) else dec("price"))
+      amount   <- dec("amount")
+      fee      <- dec("fee")
+      note     <- cellOf
                 .get("note")
                 .traverseOpt(n => FreeText.either(n.take(8000)).left.map(e => s"line $line: $e"))
     } yield ImportRow(
@@ -114,7 +122,7 @@ object CsvImport {
       date,
       activityType,
       symbol,
-      qty,
+      quantity,
       price,
       amount,
       fee.getOrElse(BigDecimal(0)),
@@ -127,7 +135,7 @@ object CsvImport {
   /**
     * Splits a CSV line, honouring double quotes and doubled quotes inside them.
     */
-  def split(line: String): List[String] = Csv.split(line)
+  def splitLine(line: String): List[String] = Csv.splitLine(line)
 
   extension [A](o: Option[A]) {
 

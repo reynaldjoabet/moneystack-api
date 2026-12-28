@@ -23,12 +23,12 @@ final class ActivityRepository(database: CommonDatabase) {
   def change[A](investmentAccountId: InvestmentAccountId)(
       check: List[Activity] => DbTx ?=> Either[PortfolioError, Unit]
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    database.runOrRollback {
+    database.transactOrRollback {
       val _ =
         sql"SELECT id FROM portfolio.accounts WHERE id = $investmentAccountId FOR NO KEY UPDATE"
           .query[InvestmentAccountId]
           .run()
-      check(ActivityRepository.of(List(investmentAccountId))).flatMap(_ => write)
+      check(ActivityRepository.findByAccounts(List(investmentAccountId))).flatMap(_ => write)
     }
 
   /**
@@ -42,8 +42,8 @@ final class ActivityRepository(database: CommonDatabase) {
   ): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(
-        sql"""SELECT ${ActivityRepository.Cols} FROM portfolio.activities
+      database.connect(
+        sql"""SELECT ${ActivityRepository.Columns} FROM portfolio.activities
               WHERE account_id = ANY($investmentAccountIds) AND activity_date BETWEEN $from AND $to
               ORDER BY activity_date DESC, created_at DESC, id DESC LIMIT $limit"""
           .query[Activity]
@@ -57,8 +57,8 @@ final class ActivityRepository(database: CommonDatabase) {
   def find(activityId: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
     if (accountIds.isEmpty) ZIO.none
     else
-      database.run(
-        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $activityId AND account_id = ANY($accountIds)"
+      database.connect(
+        sql"SELECT ${ActivityRepository.Columns} FROM portfolio.activities WHERE id = $activityId AND account_id = ANY($accountIds)"
           .query[Activity]
           .run()
           .headOption
@@ -67,19 +67,19 @@ final class ActivityRepository(database: CommonDatabase) {
   def forAccounts(investmentAccountIds: List[InvestmentAccountId]): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(ActivityRepository.of(investmentAccountIds))
+      database.connect(ActivityRepository.findByAccounts(investmentAccountIds))
 
 }
 
 object ActivityRepository {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     """id, account_id, asset_id, kind, activity_date, quantity, unit_price, amount, fee, currency, external,
        counter_account_id, note, import_key, created_at"""
   )
 
-  private def of(accountIds: List[InvestmentAccountId])(using DbCon): List[Activity] =
-    sql"SELECT $Cols FROM portfolio.activities WHERE account_id = ANY($accountIds) ORDER BY activity_date, created_at, id"
+  private def findByAccounts(accountIds: List[InvestmentAccountId])(using DbCon): List[Activity] =
+    sql"SELECT $Columns FROM portfolio.activities WHERE account_id = ANY($accountIds) ORDER BY activity_date, created_at, id"
       .query[Activity]
       .run()
       .toList
@@ -87,7 +87,7 @@ object ActivityRepository {
   // For `change`
 
   def insert(activity: Activity)(using DbTx): Activity =
-    sql"INSERT INTO portfolio.activities ($Cols) VALUES ($activity) RETURNING $Cols"
+    sql"INSERT INTO portfolio.activities ($Columns) VALUES ($activity) RETURNING $Columns"
       .returning[Activity]
       .run()
       .head
@@ -100,18 +100,18 @@ object ActivityRepository {
     if (activities.isEmpty) Nil
     else {
       val _ =
-        batchUpdate(activities)(a => sql"""INSERT INTO portfolio.activities ($Cols) VALUES ($a)
+        batchUpdate(activities)(a => sql"""INSERT INTO portfolio.activities ($Columns) VALUES ($a)
               ON CONFLICT (account_id, import_key) DO NOTHING""".update)
       val ids = activities.map(_.id)
-      sql"SELECT $Cols FROM portfolio.activities WHERE id = ANY($ids) ORDER BY activity_date, created_at, id"
+      sql"SELECT $Columns FROM portfolio.activities WHERE id = ANY($ids) ORDER BY activity_date, created_at, id"
         .query[Activity]
         .run()
         .toList
     }
 
   def replace(activity: Activity)(using DbTx): Option[Activity] =
-    sql"""UPDATE portfolio.activities SET ($Cols) = ($activity)
-          WHERE id = ${activity.id} AND account_id = ${activity.accountId} RETURNING $Cols"""
+    sql"""UPDATE portfolio.activities SET ($Columns) = ($activity)
+          WHERE id = ${activity.id} AND account_id = ${activity.accountId} RETURNING $Columns"""
       .returning[Activity]
       .run()
       .headOption

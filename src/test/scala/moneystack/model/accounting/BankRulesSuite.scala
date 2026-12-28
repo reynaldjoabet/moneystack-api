@@ -18,7 +18,7 @@ class BankRulesSuite extends munit.FunSuite {
       Title.assume(description),
       amount,
       None,
-      BankTxStatus.Uncategorized,
+      BankTransactionStatus.Uncategorized,
       None,
       None,
       None,

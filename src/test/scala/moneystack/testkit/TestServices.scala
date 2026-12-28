@@ -17,11 +17,11 @@ import resourceserver.testkit.TestDatabase
   */
 object TestServices {
 
-  final case class Portfolio(portfolio: PortfolioService, netWorth: NetWorthService)
+  final case class PortfolioServices(portfolio: PortfolioService, netWorth: NetWorthService)
 
-  final case class Budget(money: MoneyService, plans: PlanService, insights: InsightService)
+  final case class BudgetServices(money: MoneyService, plans: PlanService, insights: InsightService)
 
-  final case class Accounting(
+  final case class AccountingServices(
       ledger: LedgerService,
       catalog: CatalogService,
       trade: TradeService,
@@ -37,18 +37,18 @@ object TestServices {
       .flatMap(made => CommonDatabase.scoped(made.config.copy(poolSize = PoolSize(4))))
   )
 
-  val portfolio: TaskLayer[Portfolio] =
-    database >>> FeatureLayers.portfolioServices >>> ZLayer.derive[Portfolio]
+  val portfolio: TaskLayer[PortfolioServices] =
+    database >>> FeatureLayers.portfolioServices >>> ZLayer.derive[PortfolioServices]
 
-  val budget: TaskLayer[Budget] =
-    database >>> FeatureLayers.budgetServices >>> ZLayer.derive[Budget]
+  val budget: TaskLayer[BudgetServices] =
+    database >>> FeatureLayers.budgetServices >>> ZLayer.derive[BudgetServices]
 
-  val accounting: TaskLayer[Accounting & CommonDatabase] =
-    ZLayer.make[Accounting & CommonDatabase](
+  val accounting: TaskLayer[AccountingServices & CommonDatabase] =
+    ZLayer.make[AccountingServices & CommonDatabase](
       database,
       ZLayer.succeed(CurrencyCode.USD),
       FeatureLayers.accountingServices,
-      ZLayer.derive[Accounting]
+      ZLayer.derive[AccountingServices]
     )
 
 }

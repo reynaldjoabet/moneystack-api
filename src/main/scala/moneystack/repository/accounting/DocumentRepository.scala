@@ -12,12 +12,12 @@ import com.augustnagro.magnum.*
   */
 object DocumentRepository {
 
-  private val Cols = SqlLiteral(
+  private val Columns = SqlLiteral(
     """id, kind, number, contact_id, issue_date, due_date, currency, exchange_rate, reference, memo,
        subtotal_minor, tax_minor, total_minor, control_base_minor, entry_id, voided_on, created_by, created_at"""
   )
 
-  private val LineCols = SqlLiteral(
+  private val LineColumns = SqlLiteral(
     "line_no, item_id, description, quantity, unit_price_minor, account_id, tax_rate_id, tax_bps, amount_minor, tax_minor"
   )
 
@@ -34,26 +34,26 @@ object DocumentRepository {
       .head
 
   def insert(document: Document, documentLines: List[DocumentLine])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.documents ($Cols) VALUES ($document)".update.run()
+    val _ = sql"INSERT INTO accounting.documents ($Columns) VALUES ($document)".update.run()
     val _ = batchUpdate(documentLines)(l =>
-      sql"INSERT INTO accounting.document_lines (document_id, $LineCols) VALUES (${document.id}, $l)".update
+      sql"INSERT INTO accounting.document_lines (document_id, $LineColumns) VALUES (${document.id}, $l)".update
     )
   }
 
   def find(documentId: DocumentId)(using DbCon): Option[Document] =
-    sql"SELECT $Cols FROM accounting.documents WHERE id = $documentId"
+    sql"SELECT $Columns FROM accounting.documents WHERE id = $documentId"
       .query[Document]
       .run()
       .headOption
 
   def findForUpdate(documentId: DocumentId)(using DbTx): Option[Document] =
-    sql"SELECT $Cols FROM accounting.documents WHERE id = $documentId FOR NO KEY UPDATE"
+    sql"SELECT $Columns FROM accounting.documents WHERE id = $documentId FOR NO KEY UPDATE"
       .query[Document]
       .run()
       .headOption
 
   def lines(documentId: DocumentId)(using DbCon): List[DocumentLine] =
-    sql"SELECT $LineCols FROM accounting.document_lines WHERE document_id = $documentId ORDER BY line_no"
+    sql"SELECT $LineColumns FROM accounting.document_lines WHERE document_id = $documentId ORDER BY line_no"
       .query[DocumentLine]
       .run()
       .toList
@@ -78,7 +78,7 @@ object DocumentRepository {
       DbCon
   ): List[(Document, Long)] = {
     val byContact: Frag = contactId.fold(sql"")(c => sql"AND contact_id = $c")
-    sql"""SELECT $Cols,
+    sql"""SELECT $Columns,
                  (SELECT COALESCE(SUM(a.amount_minor), 0)::int8 FROM $ActiveAllocations WHERE a.document_id = documents.id)
           FROM accounting.documents
           WHERE kind = $documentKind AND issue_date BETWEEN $from AND $to $byContact
@@ -86,7 +86,7 @@ object DocumentRepository {
   }
 
   def markVoided(documentId: DocumentId, on: LocalDate)(using DbTx): Unit =
-    CommonDatabase.expectOne(
+    CommonDatabase.expectOneRow(
       sql"UPDATE accounting.documents SET voided_on = $on WHERE id = $documentId".update.run()
     )
 

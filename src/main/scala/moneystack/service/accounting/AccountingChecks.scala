@@ -10,14 +10,14 @@ import moneystack.model.accounting.LedgerError
   */
 private[service] object AccountingChecks {
 
-  type R[A] = Either[LedgerError, A]
+  type LedgerResult[A] = Either[LedgerError, A]
 
-  val unit: R[Unit] = Right(())
+  val unit: LedgerResult[Unit] = Right(())
 
-  inline def check(ok: Boolean, ledgerError: => LedgerError): R[Unit] =
+  inline def check(ok: Boolean, ledgerError: => LedgerError): LedgerResult[Unit] =
     if (ok) unit else Left(ledgerError)
 
-  def period(from: LocalDate, to: LocalDate): R[Unit] =
+  def checkPeriod(from: LocalDate, to: LocalDate): LedgerResult[Unit] =
     check(!from.isAfter(to), LedgerError.InvalidPeriod(from, to))
 
 }

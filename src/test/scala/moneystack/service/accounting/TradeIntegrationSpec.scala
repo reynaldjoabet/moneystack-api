@@ -35,7 +35,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   private val farFuture                  = LocalDate.of(2030, 1, 1)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.Accounting]
+  private val books = ZIO.service[TestServices.AccountingServices]
 
   private def contact(
       contactKind: ContactKind,
@@ -142,7 +142,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     */
   private def controlBalance(accountId: AccountId, contact: Contact) =
     ZIO.serviceWithZIO[CommonDatabase](database =>
-      database.run(
+      database.connect(
         sql"""SELECT COALESCE(SUM(CASE WHEN side = 'debit' THEN base_amount_minor ELSE -base_amount_minor END), 0)::int8
               FROM accounting.journal_lines WHERE account_id = $accountId AND contact_id = ${contact.id}"""
           .query[Long]

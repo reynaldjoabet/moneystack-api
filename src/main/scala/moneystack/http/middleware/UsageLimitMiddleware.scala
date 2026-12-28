@@ -18,7 +18,7 @@ import resourceserver.model.token.AccessTokenClaims
   * Each server counts the requests that it works on itself.
   */
 final class UsageLimitMiddleware private (
-    active: Ref[Map[Subject, Int]],
+    activeRequests: Ref[Map[Subject, Int]],
     usage: UsageRepository,
     config: UsageConfig
 ) {
@@ -32,7 +32,7 @@ final class UsageLimitMiddleware private (
   def limitRequests(
       routes: Routes[AccessTokenClaims, Response]
   ): Routes[AccessTokenClaims, Response] =
-    around(routes)((user, _, work) => withPlace(user)(work))
+    intercept(routes)((user, _, work) => withPermit(user)(work))
 
   /**
     * Refuses changes once the user has stored as much as allowed. Reading and deleting still work,
@@ -42,14 +42,14 @@ final class UsageLimitMiddleware private (
   def limitStorage(
       routes: Routes[AccessTokenClaims, Response]
   ): Routes[AccessTokenClaims, Response] =
-    around(routes)((user, request, work) =>
+    intercept(routes)((user, request, work) =>
       ZIO
         .fail(StorageFull.response)
         .whenZIO(usage.storedBy(user).map(_.reaches(config.maxStored)))
         .when(isWrite(request.method)) *> work
     )
 
-  private def around(routes: Routes[AccessTokenClaims, Response])(
+  private def intercept(routes: Routes[AccessTokenClaims, Response])(
       change: (
           Subject,
           Request,
@@ -71,17 +71,17 @@ final class UsageLimitMiddleware private (
     * is sent or can't be sent any more. Otherwise one user could ask for many of them, read none,
     * and take all the room for unsent answers.
     */
-  private def withPlace[R](user: Subject)(
+  private def withPermit[R](user: Subject)(
       work: ZIO[R, Response, Response]
   ): ZIO[R & Scope, Response, Response] =
     ZIO.uninterruptibleMask(restore =>
-      enter(user).flatMap { entered =>
-        if (entered)
+      tryAcquire(user).flatMap { acquired =>
+        if (acquired)
           restore(work).onExit {
             // The scope of the request. If it is closed already, the place is given back at once
             case Exit.Success(answer) if LargeAnswerMiddleware.isLarge(answer) =>
-              ZIO.addFinalizer(leave(user))
-            case _ => leave(user)
+              ZIO.addFinalizer(release(user))
+            case _ => release(user)
           }
         else
           // Not counted as `Busy`, or one user could set off the alert for a server that is too small
@@ -90,7 +90,7 @@ final class UsageLimitMiddleware private (
       }
     )
 
-  private def enter(user: Subject): UIO[Boolean] = active.modify { users =>
+  private def tryAcquire(user: Subject): UIO[Boolean] = activeRequests.modify { users =>
     val count = users.getOrElse(user, 0)
     if (count < config.maxRequests) (true, users.updated(user, count + 1)) else (false, users)
   }
@@ -98,8 +98,8 @@ final class UsageLimitMiddleware private (
   /**
     * A user without requests leaves nothing behind.
     */
-  private def leave(user: Subject): UIO[Unit] =
-    active.update(_.updatedWith(user)(_.map(_ - 1).filter(_ > 0)))
+  private def release(user: Subject): UIO[Unit] =
+    activeRequests.update(_.updatedWith(user)(_.map(_ - 1).filter(_ > 0)))
 
 }
 

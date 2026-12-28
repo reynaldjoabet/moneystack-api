@@ -137,25 +137,26 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
     )
 
     def transaction(n: Int, earlierTransactions: List[Transaction]): Transaction = {
-      val fromWallet = one(wallets)
-      val txKind     = one(
+      val fromWallet      = one(wallets)
+      val transactionKind = one(
         List(
-          TxKind.Expense,
-          TxKind.Expense,
-          TxKind.Expense,
-          TxKind.Income,
-          TxKind.Income,
-          TxKind.Transfer
+          TransactionKind.Expense,
+          TransactionKind.Expense,
+          TransactionKind.Expense,
+          TransactionKind.Income,
+          TransactionKind.Income,
+          TransactionKind.Transfer
         )
       )
       val amount             = 3L + draw.nextInt(20_000)
-      val boughtTransactions = earlierTransactions.filter(_.kind == TxKind.Expense)
-      def purchaseId         = Option.when(txKind == TxKind.Income && boughtTransactions.nonEmpty)(
-        one(boughtTransactions).id
-      )
+      val boughtTransactions = earlierTransactions.filter(_.kind == TransactionKind.Expense)
+      def purchaseId         =
+        Option.when(transactionKind == TransactionKind.Income && boughtTransactions.nonEmpty)(
+          one(boughtTransactions).id
+        )
       val refund = some(0.4)(purchaseId).flatten
       val splits =
-        if (txKind == TxKind.Transfer || refund.isDefined) Nil
+        if (transactionKind == TransactionKind.Transfer || refund.isDefined) Nil
         else
           some(0.3)(
             List(1L, amount - 1).map(a =>
@@ -165,7 +166,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
       Fixtures
         .transaction(
           fromWallet,
-          txKind,
+          transactionKind,
           amount,
           day(),
           title = s"${one(words)} $n",
@@ -177,12 +178,13 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           id = TransactionId.assume(id()),
           note = some(0.3)(FreeText.assume(s"Note ${one(words)}")),
           categoryId =
-            if (txKind == TxKind.Transfer || splits.nonEmpty) None
+            if (transactionKind == TransactionKind.Transfer || splits.nonEmpty) None
             else some(0.8)(one(categories).id),
           tags = few(tags).map(_.id),
-          toWalletId =
-            Option.when(txKind == TxKind.Transfer)(one(wallets.filter(_.id != fromWallet.id)).id),
-          toAmountMinor = Option.when(txKind == TxKind.Transfer)(amount + 1),
+          toWalletId = Option.when(transactionKind == TransactionKind.Transfer)(
+            one(wallets.filter(_.id != fromWallet.id)).id
+          ),
+          toAmountMinor = Option.when(transactionKind == TransactionKind.Transfer)(amount + 1),
           refundOf = refund,
           objectiveId = some(0.2)(one(objectives).id),
           excludedBudgets = few(budgets).map(_.id),

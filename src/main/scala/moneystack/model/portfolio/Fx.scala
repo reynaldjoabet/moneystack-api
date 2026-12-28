@@ -4,13 +4,7 @@ import java.time.LocalDate
 
 import scala.collection.immutable.TreeMap
 
-import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
-
-/**
-  * One unit of `from` is worth `rate` units of `to` from `date` onwards.
-  */
-type FxRate = FxQuote
-val FxRate = FxQuote
+import moneystack.model.money.{CurrencyCode, FxTable}
 
 extension (fxTable: FxTable) {
 

@@ -35,8 +35,8 @@ class RulesSuite extends munit.FunSuite {
 
   private val starbucks = rule(
     List(
-      Condition.Text(TextField.Title, TextOp.ContainsAny, List("starbucks", "costa")),
-      Condition.Amount(AmountOp.Lte, None, Some(2000))
+      Condition.Text(TextField.Title, TextOperator.ContainsAny, List("starbucks", "costa")),
+      Condition.Amount(AmountOperator.Lte, None, Some(2000))
     ),
     List(
       Action.SetCategory(coffee.id),
@@ -47,7 +47,7 @@ class RulesSuite extends munit.FunSuite {
 
   test("all conditions must hold; actions set category, add tags and append notes") {
     val purchaseTransaction =
-      transaction(checking, TxKind.Expense, 450, date(3, 2), title = "STARBUCKS #123")
+      transaction(checking, TransactionKind.Expense, 450, date(3, 2), title = "STARBUCKS #123")
     val (changedTransaction, hits) = Rules.run(List(starbucks), purchaseTransaction)
     assertEquals(changedTransaction.categoryId, Some(coffee.id))
     assertEquals(changedTransaction.categorySource, CategorySource.Rule)
@@ -61,7 +61,7 @@ class RulesSuite extends munit.FunSuite {
     val manual =
       transaction(
         checking,
-        TxKind.Expense,
+        TransactionKind.Expense,
         450,
         date(3, 2),
         category = Some(category("Treats")),
@@ -78,29 +78,36 @@ class RulesSuite extends munit.FunSuite {
       List(Action.AddTags(List(tagId))),
       all = false
     )
-    assert(Rules.matches(createdRule, transaction(checking, TxKind.Expense, 1, date(3, 3))))
-    assert(!Rules.matches(createdRule, transaction(checking, TxKind.Expense, 1, date(3, 20))))
+    assert(
+      Rules.matches(createdRule, transaction(checking, TransactionKind.Expense, 1, date(3, 3)))
+    )
+    assert(
+      !Rules.matches(createdRule, transaction(checking, TransactionKind.Expense, 1, date(3, 20)))
+    )
     assert(
       !Rules.matches(
         createdRule.copy(enabled = false),
-        transaction(checking, TxKind.Expense, 1, date(3, 3))
+        transaction(checking, TransactionKind.Expense, 1, date(3, 3))
       )
     )
     assert(
       Rules.matches(
-        rule(List(Condition.Text(TextField.Note, TextOp.IsEmpty, Nil)), List(Action.AddTags(Nil))),
-        transaction(checking, TxKind.Income, 1, date(3, 3))
+        rule(
+          List(Condition.Text(TextField.Note, TextOperator.IsEmpty, Nil)),
+          List(Action.AddTags(Nil))
+        ),
+        transaction(checking, TransactionKind.Income, 1, date(3, 3))
       )
     )
   }
 
   test("validation") {
     assert(Rules.validate(Nil, List(Action.AddTags(Nil))).isLeft)
-    assert(Rules.validate(List(Condition.Kind(TxKind.Income)), Nil).isLeft)
+    assert(Rules.validate(List(Condition.Kind(TransactionKind.Income)), Nil).isLeft)
     assert(
       Rules
         .validate(
-          List(Condition.Amount(AmountOp.Between, Some(10), Some(5))),
+          List(Condition.Amount(AmountOperator.Between, Some(10), Some(5))),
           List(Action.AddTags(Nil))
         )
         .isLeft
@@ -108,7 +115,7 @@ class RulesSuite extends munit.FunSuite {
     assert(
       Rules
         .validate(
-          List(Condition.Text(TextField.Title, TextOp.ContainsAny, List(" "))),
+          List(Condition.Text(TextField.Title, TextOperator.ContainsAny, List(" "))),
           List(Action.AddTags(Nil))
         )
         .isLeft
@@ -120,7 +127,7 @@ class RulesSuite extends munit.FunSuite {
     import RuleJson.given
     val conditions = starbucks.conditions ++ List(
       Condition.Payee(in = true, List(PayeeId.assume(UUID.randomUUID()))),
-      Condition.Kind(TxKind.Expense),
+      Condition.Kind(TransactionKind.Expense),
       Condition.Wallet(in = false, List(checking.id)),
       Condition.DayOfMonth(1, 15)
     )

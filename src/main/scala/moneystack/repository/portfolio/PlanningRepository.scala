@@ -12,13 +12,13 @@ import com.augustnagro.magnum.*
 /**
   * Allocation targets, contribution limits and goals, per owner.
   */
-final class PlanRepository(database: CommonDatabase) {
+final class PlanningRepository(database: CommonDatabase) {
 
   /**
     * Replaces the owner's targets under one taxonomy.
     */
   def setTargets(owner: Subject, taxonomy: Taxonomy, targets: List[AllocationTarget]): UIO[Unit] =
-    database.runInTransaction {
+    database.transact {
       val _ =
         sql"DELETE FROM portfolio.allocation_targets WHERE owner_id = $owner AND taxonomy = $taxonomy".update
           .run()
@@ -28,7 +28,7 @@ final class PlanRepository(database: CommonDatabase) {
     }
 
   def targets(owner: Subject, taxonomy: Taxonomy): UIO[List[AllocationTarget]] =
-    database.run(
+    database.connect(
       sql"""SELECT id, owner_id, taxonomy, category, weight_bps FROM portfolio.allocation_targets
             WHERE owner_id = $owner AND taxonomy = $taxonomy ORDER BY category"""
         .query[AllocationTarget]
@@ -36,15 +36,16 @@ final class PlanRepository(database: CommonDatabase) {
         .toList
     )
 
-  private val LimitCols = SqlLiteral(
+  private val LimitColumns = SqlLiteral(
     "id, owner_id, name, contribution_year, limit_amount, currency, start_date, end_date"
   )
 
   def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
-    database.runInTransaction {
+    database.transact {
       val limitRow = LimitRow.of(contributionLimit)
       val _        =
-        sql"INSERT INTO portfolio.contribution_limits ($LimitCols) VALUES ($limitRow)".update.run()
+        sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($limitRow)".update
+          .run()
       val _ = batchUpdate(contributionLimit.accountIds)(a =>
         sql"INSERT INTO portfolio.contribution_limit_accounts (limit_id, account_id) VALUES (${contributionLimit.id}, $a)".update
       )
@@ -52,9 +53,9 @@ final class PlanRepository(database: CommonDatabase) {
     }
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
-    database.runInTransaction {
+    database.transact {
       val foundLimitRows =
-        sql"""SELECT $LimitCols FROM portfolio.contribution_limits WHERE owner_id = $owner
+        sql"""SELECT $LimitColumns FROM portfolio.contribution_limits WHERE owner_id = $owner
                            ORDER BY contribution_year DESC, name""".query[LimitRow].run()
       val accounts =
         sql"""SELECT la.limit_id, la.account_id FROM portfolio.contribution_limit_accounts la
@@ -65,18 +66,18 @@ final class PlanRepository(database: CommonDatabase) {
     }
 
   def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"DELETE FROM portfolio.contribution_limits WHERE id = $limitId AND owner_id = $owner".update
         .run() > 0
     )
 
-  private val GoalCols =
+  private val GoalColumns =
     SqlLiteral("id, owner_id, name, target_amount, currency, target_date, monthly_contribution, expected_return, created_at")
 
   def createGoal(goal: Goal): UIO[Goal] =
-    database.runInTransaction {
+    database.transact {
       val goalRow = GoalRow.of(goal)
-      val _       = sql"INSERT INTO portfolio.goals ($GoalCols) VALUES ($goalRow)".update.run()
+      val _       = sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow)".update.run()
       val _       = batchUpdate(goal.funding)(f =>
         sql"INSERT INTO portfolio.goal_funding (goal_id, account_id, share_bps) VALUES (${goal.id}, ${f.accountId}, ${f.shareBps})".update
       )
@@ -84,9 +85,9 @@ final class PlanRepository(database: CommonDatabase) {
     }
 
   def goals(owner: Subject): UIO[List[Goal]] =
-    database.runInTransaction {
+    database.transact {
       val gs =
-        sql"SELECT $GoalCols FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
+        sql"SELECT $GoalColumns FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
           .query[GoalRow]
           .run()
       val funding = sql"""SELECT f.goal_id, f.account_id, f.share_bps FROM portfolio.goal_funding f
@@ -99,12 +100,12 @@ final class PlanRepository(database: CommonDatabase) {
     }
 
   def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"DELETE FROM portfolio.goals WHERE id = $goalId AND owner_id = $owner".update.run() > 0
     )
 
 }
 
-object PlanRepository {
-  val layer: URLayer[CommonDatabase, PlanRepository] = ZLayer.derive[PlanRepository]
+object PlanningRepository {
+  val layer: URLayer[CommonDatabase, PlanningRepository] = ZLayer.derive[PlanningRepository]
 }

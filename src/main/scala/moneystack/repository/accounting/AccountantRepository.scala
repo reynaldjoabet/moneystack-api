@@ -14,7 +14,7 @@ import resourceserver.model.jose.Subject
 final class AccountantRepository(database: CommonDatabase) {
 
   def contains(user: Subject): UIO[Boolean] =
-    database.run(
+    database.connect(
       sql"SELECT EXISTS (SELECT 1 FROM accounting.accountant WHERE subject = $user)"
         .query[Boolean]
         .run()

@@ -11,11 +11,11 @@ import moneystack.model.EnumCodec
   */
 object RuleJson {
 
-  given JsonCodec[TxKind]    = EnumCodec(TxKind.render, TxKind.parse)
-  given JsonCodec[TextField] = EnumCodec(TextField.render, TextField.parse)
-  given JsonCodec[TextOp]    = EnumCodec(TextOp.render, TextOp.parse)
-  given JsonCodec[AmountOp]  = EnumCodec(AmountOp.render, AmountOp.parse)
-  given JsonCodec[NoteMode]  = EnumCodec(NoteMode.render, NoteMode.parse)
+  given JsonCodec[TransactionKind] = EnumCodec(TransactionKind.render, TransactionKind.parse)
+  given JsonCodec[TextField]       = EnumCodec(TextField.render, TextField.parse)
+  given JsonCodec[TextOperator]    = EnumCodec(TextOperator.render, TextOperator.parse)
+  given JsonCodec[AmountOperator]  = EnumCodec(AmountOperator.render, AmountOperator.parse)
+  given JsonCodec[NoteMode]        = EnumCodec(NoteMode.render, NoteMode.parse)
 
   /**
     * The fields of all conditions together. Which ones are there depends on `field`.
@@ -27,7 +27,7 @@ object RuleJson {
       ids: Option[List[Id]] = None,
       min: Option[Long] = None,
       max: Option[Long] = None,
-      value: Option[TxKind] = None
+      value: Option[TransactionKind] = None
   )
 
   private final case class Tagged(field: String) derives JsonDecoder
@@ -53,9 +53,9 @@ object RuleJson {
     conditionFields.field match {
       case "title" | "note" =>
         for {
-          textField <- TextField.parse(conditionFields.field)
-          textOp    <- needed("operator", conditionFields.operator).flatMap(TextOp.parse)
-        } yield Condition.Text(textField, textOp, conditionFields.values.getOrElse(Nil))
+          textField    <- TextField.parse(conditionFields.field)
+          textOperator <- needed("operator", conditionFields.operator).flatMap(TextOperator.parse)
+        } yield Condition.Text(textField, textOperator, conditionFields.values.getOrElse(Nil))
       case "payee" =>
         for {
           in       <- membershipOf(conditionFields.operator)
@@ -63,7 +63,7 @@ object RuleJson {
         } yield Condition.Payee(in, payeeIds)
       case "amount" =>
         needed("operator", conditionFields.operator)
-          .flatMap(AmountOp.parse)
+          .flatMap(AmountOperator.parse)
           .map(Condition.Amount(_, conditionFields.min, conditionFields.max))
       case "type"         => needed("value", conditionFields.value).map(Condition.Kind(_))
       case "day_of_month" =>
@@ -87,16 +87,16 @@ object RuleJson {
 
   given JsonEncoder[Condition] = {
     val others = payeeFields.encoder.contramap[Condition] {
-      case Condition.Text(textField, textOp, values) =>
+      case Condition.Text(textField, textOperator, values) =>
         ConditionFields(
           TextField.render(textField),
-          Some(TextOp.render(textOp)),
+          Some(TextOperator.render(textOperator)),
           values = Some(values)
         )
       case Condition.Payee(in, payeeIds) =>
         ConditionFields("payee", Some(membership(in)), ids = Some(payeeIds))
-      case Condition.Amount(amountOp, min, max) =>
-        ConditionFields("amount", Some(AmountOp.render(amountOp)), min = min, max = max)
+      case Condition.Amount(amountOperator, min, max) =>
+        ConditionFields("amount", Some(AmountOperator.render(amountOperator)), min = min, max = max)
       case Condition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
       case Condition.DayOfMonth(min, max) =>
         ConditionFields(

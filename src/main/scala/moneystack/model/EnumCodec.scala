@@ -3,7 +3,8 @@ package moneystack.model
 import zio.json.JsonCodec
 
 /**
-  * The JSON of an enum whose cases are written as text, such as `"expense"` for `TxKind.Expense`.
+  * The JSON of an enum whose cases are written as text, such as `"expense"` for
+  * `TransactionKind.Expense`.
   */
 object EnumCodec {
 

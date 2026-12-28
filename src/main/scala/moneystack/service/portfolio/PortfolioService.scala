@@ -4,16 +4,17 @@ import java.time.{Instant, LocalDate}
 
 import scala.collection.immutable.SortedSet
 
-import zio.{Scope as _, *}
+import zio.*
 
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
+import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.model.text.Title
 import moneystack.repository.portfolio.{
   ActivityRepository,
   InvestmentAccountRepository,
   MarketRepository,
-  PlanRepository
+  PlanningRepository
 }
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
@@ -26,31 +27,34 @@ import PortfolioChecks.*
   * is scoped to the owner and expressed in a base currency of the caller's choice.
   */
 final class PortfolioService(
-    accountsRepo: InvestmentAccountRepository,
+    accountRepository: InvestmentAccountRepository,
     market: MarketRepository,
-    activityRepo: ActivityRepository,
-    plans: PlanRepository
+    activityRepository: ActivityRepository,
+    planningRepository: PlanningRepository
 ) {
 
   import PortfolioService.*
 
   // ---- accounts ----
 
-  def accounts(owner: Subject): UIO[List[InvestmentAccount]] = accountsRepo.list(owner)
+  def accounts(owner: Subject): UIO[List[InvestmentAccount]] = accountRepository.list(owner)
 
-  def createAccount(owner: Subject, newAccount: NewAccount): UIO[InvestmentAccount] =
+  def createAccount(
+      owner: Subject,
+      newInvestmentAccount: NewInvestmentAccount
+  ): UIO[InvestmentAccount] =
     for {
-      id                       <- uuid
+      id                       <- newId
       now                      <- Clock.instant
-      createdInvestmentAccount <- accountsRepo.create(
+      createdInvestmentAccount <- accountRepository.create(
                                     InvestmentAccount(
                                       InvestmentAccountId.assume(id),
                                       owner,
-                                      newAccount.name,
-                                      newAccount.kind,
-                                      newAccount.tracking.getOrElse(Tracking.Activities),
-                                      newAccount.currency,
-                                      newAccount.group,
+                                      newInvestmentAccount.name,
+                                      newInvestmentAccount.kind,
+                                      newInvestmentAccount.tracking.getOrElse(Tracking.Activities),
+                                      newInvestmentAccount.currency,
+                                      newInvestmentAccount.group,
                                       active = true,
                                       now
                                     )
@@ -62,26 +66,26 @@ final class PortfolioService(
       investmentAccountId: InvestmentAccountId,
       active: Boolean
   ): UIO[Option[InvestmentAccount]] =
-    accountsRepo.setActive(owner, investmentAccountId, active)
+    accountRepository.setActive(owner, investmentAccountId, active)
 
   def recordBalance(
       owner: Subject,
       balanceSnapshot: BalanceSnapshot
   ): IO[PortfolioError, BalanceSnapshot] =
     for {
-      investmentAccount <- owned(owner, balanceSnapshot.accountId)
+      investmentAccount <- ownedAccount(owner, balanceSnapshot.accountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Balances,
              PortfolioError.WrongTracking(investmentAccount.id, "balances")
            )
-      _ <- accountsRepo.upsertSnapshot(balanceSnapshot)
+      _ <- accountRepository.upsertSnapshot(balanceSnapshot)
     } yield balanceSnapshot
 
-  private def owned(
+  private def ownedAccount(
       owner: Subject,
       investmentAccountId: InvestmentAccountId
   ): IO[PortfolioError, InvestmentAccount] =
-    accountsRepo
+    accountRepository
       .list(owner)
       .flatMap(all =>
         found(
@@ -132,7 +136,7 @@ final class PortfolioService(
     )
 
   private def newAsset(requestedAsset: NewAsset, shared: Boolean): UIO[Asset] =
-    (uuid <*> Clock.instant).map((id, now) =>
+    (newId <*> Clock.instant).map((id, now) =>
       Asset(
         AssetId.assume(id),
         requestedAsset.symbol,
@@ -223,11 +227,11 @@ final class PortfolioService(
       _ <- market.upsertQuotes(quotes)
     } yield quotes.size
 
-  def addFxRates(fxRates: List[FxRate]): IO[PortfolioError, Int] =
+  def addFxRates(fxQuotes: List[FxQuote]): IO[PortfolioError, Int] =
     check(
-      !fxRates.exists(rate => rate.from == rate.to || rate.rate <= 0),
+      !fxQuotes.exists(rate => rate.from == rate.to || rate.rate <= 0),
       PortfolioError.InvalidInput("rates need two different currencies and a positive rate")
-    ) *> market.upsertFx(fxRates).as(fxRates.size)
+    ) *> market.upsertFxRates(fxQuotes).as(fxQuotes.size)
 
   // ---- loading ----
 
@@ -240,15 +244,15 @@ final class PortfolioService(
     * @param alsoIn
     *   currencies to convert to and from `base`, besides those of the data
     */
-  private def load(
+  private def loadScope(
       owner: Subject,
       subset: Option[List[InvestmentAccountId]],
       base: CurrencyCode,
       valuedOn: Option[LocalDate] = None,
       alsoIn: List[CurrencyCode] = Nil
-  ): IO[PortfolioError, (Scope, Engine.Context)] =
+  ): IO[PortfolioError, (ValuationScope, ActivityReplay.ReplayContext)] =
     for {
-      allInvestmentAccounts    <- accountsRepo.list(owner)
+      allInvestmentAccounts    <- accountRepository.list(owner)
       chosenInvestmentAccounts <-
         subset.fold(ZIO.succeed(allInvestmentAccounts))(investmentAccountIds =>
           ZIO.foreach(investmentAccountIds)(id =>
@@ -256,39 +260,48 @@ final class PortfolioService(
           )
         )
       ids                      = chosenInvestmentAccounts.map(_.id)
-      (activities, snapshots) <- activityRepo.forAccounts(ids) <&> accountsRepo.snapshots(ids)
-      held                     = activities.flatMap(_.assetId).distinct
-      prices                   = valuedOn
-                 .filterNot(_ => activities.exists(Engine.needsQuoteHistory))
+      (activities, snapshots) <-
+        activityRepository.forAccounts(ids) <&> accountRepository.snapshots(ids)
+      held   = activities.flatMap(_.assetId).distinct
+      prices = valuedOn
+                 .filterNot(_ => activities.exists(ActivityReplay.needsQuoteHistory))
                  .fold(market.quotes(held))(market.latestQuotes(held, _))
       (assets, quotes) <- market.assetsById(owner, held) <&> prices
       currencies        =
         chosenInvestmentAccounts.map(_.currency) ++ activities.map(_.currency) ++ assets.map(
           _.currency
         ) ++ alsoIn
-      fxRates <- market.fxRates(base, currencies)
+      fxQuotes <- market.fxRates(base, currencies)
     } yield (
-      Scope(
+      ValuationScope(
         chosenInvestmentAccounts,
         activities.groupBy(_.accountId),
         snapshots.groupBy(_.accountId)
       ),
-      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(fxRates), base)
+      ActivityReplay.ReplayContext(
+        assets.map(a => a.id -> a).toMap,
+        PriceTable(quotes),
+        FxTable(fxQuotes),
+        base
+      )
     )
 
   private def books(
-      scope: Scope,
-      context: Engine.Context,
+      valuationScope: ValuationScope,
+      replayContext: ActivityReplay.ReplayContext,
       asOf: LocalDate
   ): IO[PortfolioError, List[Book]] =
-    ZIO.foreach(scope.accounts.filter(_.tracking == Tracking.Activities))(investmentAccount =>
-      from(
-        Engine.replay(
-          investmentAccount.id,
-          scope.activities.getOrElse(investmentAccount.id, Nil).filter(!_.date.isAfter(asOf)),
-          context
+    ZIO.foreach(valuationScope.accounts.filter(_.tracking == Tracking.Activities))(
+      investmentAccount =>
+        fromEither(
+          ActivityReplay.replay(
+            investmentAccount.id,
+            valuationScope.activities
+              .getOrElse(investmentAccount.id, Nil)
+              .filter(!_.date.isAfter(asOf)),
+            replayContext
+          )
         )
-      )
     )
 
   // ---- activities ----
@@ -300,28 +313,28 @@ final class PortfolioService(
       to: LocalDate,
       limit: Int
   ): UIO[List[Activity]] =
-    accountsRepo.list(owner).flatMap { allInvestmentAccounts =>
+    accountRepository.list(owner).flatMap { allInvestmentAccounts =>
       val ids = investmentAccountId.fold(allInvestmentAccounts.map(_.id))(id =>
         allInvestmentAccounts.filter(_.id == id).map(_.id)
       )
-      activityRepo.between(ids, from, to, limit)
+      activityRepository.between(ids, from, to, limit)
     }
 
-  private def build(
+  private def buildActivity(
       owner: Subject,
       activityId: ActivityId,
       newActivity: NewActivity,
       createdAt: Instant
   ): IO[PortfolioError, Activity] =
     for {
-      investmentAccount <- owned(owner, newActivity.accountId)
+      investmentAccount <- ownedAccount(owner, newActivity.accountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Activities,
              PortfolioError.WrongTracking(investmentAccount.id, "activities")
            )
       _ <-
         check(investmentAccount.active, PortfolioError.InvalidActivity("the account is inactive"))
-      _     <- ZIO.foreachDiscard(newActivity.counterAccountId)(owned(owner, _))
+      _     <- ZIO.foreachDiscard(newActivity.counterAccountId)(ownedAccount(owner, _))
       asset <- (newActivity.assetId, newActivity.symbol) match {
                  case (Some(a), _)         => ZIO.some(a)
                  case (None, Some(symbol)) =>
@@ -361,36 +374,37 @@ final class PortfolioService(
     * @param createdAssets
     *   assets that `write` adds, so they aren't there yet
     */
-  private def replayed[A](
+  private def changeActivities[A](
       owner: Subject,
       investmentAccountId: InvestmentAccountId,
       change: List[Activity] => List[Activity],
       createdAssets: List[Asset] = Nil
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    load(owner, Some(List(investmentAccountId)), CurrencyCode.USD).flatMap { (_, context) =>
-      activityRepo.change(investmentAccountId) { currentActivities =>
-        val changedActivities = change(currentActivities)
-        // Read again: `change` can bring new ones, and so can a request at the same moment
-        val usedAssets =
-          MarketRepository.usable(owner, changedActivities.flatMap(_.assetId).distinct)
-        val assets = (usedAssets ++ createdAssets).map(a => a.id -> a).toMap
-        // Validation is about quantities, not values, so missing FX rates must not block it.
-        Engine
-          .replay(
-            investmentAccountId,
-            changedActivities,
-            context.copy(assets = assets, fx = FxTable.unity)
-          )
-          .map(_ => ())
-      }(write)
+    loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD).flatMap {
+      (_, replayContext) =>
+        activityRepository.change(investmentAccountId) { currentActivities =>
+          val changedActivities = change(currentActivities)
+          // Read again: `change` can bring new ones, and so can a request at the same moment
+          val usedAssets =
+            MarketRepository.usableAssets(owner, changedActivities.flatMap(_.assetId).distinct)
+          val assets = (usedAssets ++ createdAssets).map(a => a.id -> a).toMap
+          // Validation is about quantities, not values, so missing FX rates must not block it.
+          ActivityReplay
+            .replay(
+              investmentAccountId,
+              changedActivities,
+              replayContext.copy(assets = assets, fx = FxTable.unity)
+            )
+            .map(_ => ())
+        }(write)
     }
 
   def addActivity(owner: Subject, newActivity: NewActivity): IO[PortfolioError, Activity] =
     for {
-      id             <- uuid
+      id             <- newId
       now            <- Clock.instant
-      activity       <- build(owner, ActivityId.assume(id), newActivity, now)
-      storedActivity <- replayed(owner, activity.accountId, _ :+ activity)(
+      activity       <- buildActivity(owner, ActivityId.assume(id), newActivity, now)
+      storedActivity <- changeActivities(owner, activity.accountId, _ :+ activity)(
                           Right(ActivityRepository.insert(activity))
                         )
     } yield storedActivity
@@ -402,13 +416,13 @@ final class PortfolioService(
   ): IO[PortfolioError, Activity] =
     for {
       existingActivity <- findActivity(owner, activityId)
-      built            <- build(owner, activityId, newActivity, existingActivity.createdAt)
+      built            <- buildActivity(owner, activityId, newActivity, existingActivity.createdAt)
       updatedActivity   = built.copy(importKey = existingActivity.importKey)
       _                <- check(
              updatedActivity.accountId == existingActivity.accountId,
              PortfolioError.InvalidActivity("an activity can't move between accounts")
            )
-      written <- replayed(
+      written <- changeActivities(
                    owner,
                    updatedActivity.accountId,
                    _.map(activity => if (activity.id == activityId) updatedActivity else activity)
@@ -421,15 +435,15 @@ final class PortfolioService(
   def deleteActivity(owner: Subject, activityId: ActivityId): IO[PortfolioError, Unit] =
     for {
       existingActivity <- findActivity(owner, activityId)
-      _                <- replayed(owner, existingActivity.accountId, _.filterNot(_.id == activityId))(
+      _                <- changeActivities(owner, existingActivity.accountId, _.filterNot(_.id == activityId))(
              Right(ActivityRepository.delete(activityId, existingActivity.accountId))
            )
     } yield ()
 
   private def findActivity(owner: Subject, activityId: ActivityId): IO[PortfolioError, Activity] =
-    accountsRepo
+    accountRepository
       .list(owner)
-      .flatMap(accounts => activityRepo.find(activityId, accounts.map(_.id)))
+      .flatMap(accounts => activityRepository.find(activityId, accounts.map(_.id)))
       .flatMap(found(_, PortfolioError.ActivityNotFound(activityId)))
 
   def importCsv(
@@ -437,22 +451,26 @@ final class PortfolioService(
       investmentAccountId: InvestmentAccountId,
       csv: String,
       dryRun: Boolean
-  ): IO[PortfolioError, ImportReport] = {
-    val parsed = CsvImport.parse(csv)
+  ): IO[PortfolioError, ActivityImportReport] = {
+    val parsedActivityCsv = CsvImport.parse(csv)
     for {
-      investmentAccount <- owned(owner, investmentAccountId)
+      investmentAccount <- ownedAccount(owner, investmentAccountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Activities,
              PortfolioError.WrongTracking(investmentAccount.id, "activities")
            )
-      _             <- check(parsed.errors.isEmpty, PortfolioError.ImportFailed(parsed.errors))
-      symbols        = parsed.rows.flatMap(row => row.symbol.map(_ -> row.currency)).distinctBy(_._1)
+      _ <- check(
+             parsedActivityCsv.errors.isEmpty,
+             PortfolioError.ImportFailed(parsedActivityCsv.errors)
+           )
+      symbols =
+        parsedActivityCsv.rows.flatMap(row => row.symbol.map(_ -> row.currency)).distinctBy(_._1)
       knownAssets   <- market.assetsBySymbol(owner, symbols.map(_._1))
       missing        = symbols.filterNot((symbol, _) => knownAssets.exists(_.symbol == symbol))
       now           <- Clock.instant
       createdAssets <-
         ZIO.foreach(missing)((symbol, currency) =>
-          uuid.map(id =>
+          newId.map(id =>
             Asset(
               AssetId.assume(id),
               symbol,
@@ -466,8 +484,8 @@ final class PortfolioService(
         )
       catalogue   = knownAssets ++ createdAssets
       bySymbol    = catalogue.map(asset => (asset.symbol: String) -> asset.id).toMap
-      activities <- ZIO.foreach(parsed.rows)(importRow =>
-                      uuid.map(id =>
+      activities <- ZIO.foreach(parsedActivityCsv.rows)(importRow =>
+                      newId.map(id =>
                         Activity(
                           ActivityId.assume(id),
                           investmentAccountId,
@@ -487,17 +505,20 @@ final class PortfolioService(
                         )
                       )
                     )
-      existing       <- activityRepo.forAccounts(List(investmentAccountId)).map(_.map(_.importKey).toSet)
+      existing <-
+        activityRepository.forAccounts(List(investmentAccountId)).map(_.map(_.importKey).toSet)
       freshActivities =
         activities.filterNot(activity => existing(activity.importKey)).distinctBy(_.importKey)
       _ <- ZIO.foreachDiscard(freshActivities)(activity =>
-             from(Engine.validate(activity, catalogue.map(asset => asset.id -> asset).toMap))
+             fromEither(
+               ActivityReplay.validate(activity, catalogue.map(asset => asset.id -> asset).toMap)
+             )
            )
       inserted <-
         if (dryRun) ZIO.succeed(freshActivities)
         else
           // Another import may have added some of them since
-          replayed(
+          changeActivities(
             owner,
             investmentAccountId,
             currentActivities => {
@@ -511,10 +532,10 @@ final class PortfolioService(
               .addOwn(owner, createdAssets)
               .map(_ => ActivityRepository.insertImported(freshActivities))
           )
-    } yield ImportReport(
-      parsed.rows.size,
+    } yield ActivityImportReport(
+      parsedActivityCsv.rows.size,
       inserted.size,
-      parsed.rows.size - inserted.size,
+      parsedActivityCsv.rows.size - inserted.size,
       missing.map(_._1),
       Nil
     )
@@ -529,10 +550,10 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, Holdings] =
     for {
-      (scope, context) <- load(owner, accounts, base, Some(asOf))
-      accountBooks     <- books(scope, context, asOf)
-      positions        <- from(Valuation.holdings(accountBooks, context, asOf))
-      day              <- from(Valuation.series(scope, context, asOf, asOf))
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, Some(asOf))
+      accountBooks                    <- books(valuationScope, replayContext, asOf)
+      positions                       <- fromEither(Valuation.holdings(accountBooks, replayContext, asOf))
+      day                             <- fromEither(Valuation.dailyValues(valuationScope, replayContext, asOf, asOf))
     } yield {
       val invested = positions.map(_.marketValueBase).sum
       val total    = day.lastOption.fold(BigDecimal(0))(_.total)
@@ -556,9 +577,10 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, List[DailyValue]] =
     for {
-      _                <- period(from, to)
-      (scope, context) <- load(owner, accounts, base)
-      series           <- PortfolioChecks.from(Valuation.series(scope, context, from, to))
+      _                               <- checkPeriod(from, to)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      series                          <-
+        PortfolioChecks.fromEither(Valuation.dailyValues(valuationScope, replayContext, from, to))
     } yield series
 
   /**
@@ -571,8 +593,9 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, Map[LocalDate, BigDecimal]] =
     for {
-      (scope, context) <- load(owner, None, base)
-      values           <- PortfolioChecks.from(Valuation.on(scope, context, dates))
+      (valuationScope, replayContext) <- loadScope(owner, None, base)
+      values                          <-
+        PortfolioChecks.fromEither(Valuation.dailyValuesOn(valuationScope, replayContext, dates))
     } yield values.map(value => value.date -> value.total).toMap
 
   def performance(
@@ -594,9 +617,9 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, IncomeSummary] =
     for {
-      _                <- period(from, to)
-      (scope, context) <- load(owner, accounts, base)
-      accountBooks     <- books(scope, context, LocalDate.MAX)
+      _                               <- checkPeriod(from, to)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      accountBooks                    <- books(valuationScope, replayContext, LocalDate.MAX)
     } yield Analytics.income(accountBooks.flatMap(_.income), from, to, to)
 
   def realized(
@@ -607,9 +630,9 @@ final class PortfolioService(
       base: CurrencyCode
   ): IO[PortfolioError, RealizedReport] =
     for {
-      _                <- period(from, to)
-      (scope, context) <- load(owner, accounts, base)
-      accountBooks     <- books(scope, context, to)
+      _                               <- checkPeriod(from, to)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base)
+      accountBooks                    <- books(valuationScope, replayContext, to)
     } yield {
       val disposals =
         accountBooks.flatMap(_.disposals).filter(d => !d.date.isBefore(from)).sortBy(_.date)
@@ -630,14 +653,18 @@ final class PortfolioService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, Map[InvestmentAccountId, BigDecimal]] =
-    load(owner, None, base, Some(asOf)).flatMap { (scope, context) =>
+    loadScope(owner, None, base, Some(asOf)).flatMap { (valuationScope, replayContext) =>
       ZIO
-        .foreach(scope.accounts)(investmentAccount =>
-          from(
+        .foreach(valuationScope.accounts)(investmentAccount =>
+          fromEither(
             Valuation
-              .series(
-                Scope(List(investmentAccount), scope.activities, scope.snapshots),
-                context,
+              .dailyValues(
+                ValuationScope(
+                  List(investmentAccount),
+                  valuationScope.activities,
+                  valuationScope.snapshots
+                ),
+                replayContext,
                 asOf,
                 asOf
               )
@@ -674,18 +701,18 @@ final class PortfolioService(
       targets: List[(Title, Bps)]
   ): IO[PortfolioError, List[AllocationTarget]] =
     for {
-      _ <- from(
+      _ <- fromEither(
              Analytics.validateTargets(
                targets.map((category, weight) => (category: String) -> (weight.value: Int))
              )
            )
       allocationTargets <-
         ZIO.foreach(targets)((categoryTitle, weight) =>
-          uuid.map(id =>
+          newId.map(id =>
             AllocationTarget(TargetId.assume(id), owner, taxonomy, categoryTitle, weight)
           )
         )
-      _ <- plans.setTargets(owner, taxonomy, allocationTargets)
+      _ <- planningRepository.setTargets(owner, taxonomy, allocationTargets)
     } yield allocationTargets
 
   def drift(
@@ -694,7 +721,7 @@ final class PortfolioService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, List[DriftRow]] =
-    (slices(owner, taxonomy.value, asOf, base) <&> plans.targets(owner, taxonomy))
+    (slices(owner, taxonomy.value, asOf, base) <&> planningRepository.targets(owner, taxonomy))
       .map(Analytics.drift)
 
   def rebalance(
@@ -708,7 +735,7 @@ final class PortfolioService(
     for {
       _             <- check(newCash >= 0, PortfolioError.InvalidInput("new cash must not be negative"))
       currentSlices <- slices(owner, taxonomy.value, asOf, base)
-      targets       <- plans.targets(owner, taxonomy)
+      targets       <- planningRepository.targets(owner, taxonomy)
       _             <-
         check(
           targets.nonEmpty,
@@ -732,12 +759,12 @@ final class PortfolioService(
              newLimit.accountIds.nonEmpty,
              PortfolioError.InvalidInput("a limit needs at least one account")
            )
-      allInvestmentAccounts <- accountsRepo.list(owner)
+      allInvestmentAccounts <- accountRepository.list(owner)
       _                     <- ZIO.foreachDiscard(newLimit.accountIds.distinct)(id =>
              found(allInvestmentAccounts.find(_.id == id), PortfolioError.AccountNotFound(id))
            )
-      id                       <- uuid
-      createdContributionLimit <- plans.createLimit(
+      id                       <- newId
+      createdContributionLimit <- planningRepository.createLimit(
                                     ContributionLimit(
                                       LimitId.assume(id),
                                       owner,
@@ -753,22 +780,25 @@ final class PortfolioService(
     } yield createdContributionLimit
 
   def deleteLimit(owner: Subject, limitId: LimitId): IO[PortfolioError, Unit] =
-    plans
+    planningRepository
       .deleteLimit(owner, limitId)
       .flatMap(deleted => check(deleted, PortfolioError.LimitNotFound(limitId)))
 
   def limits(owner: Subject, base: CurrencyCode): IO[PortfolioError, List[LimitProgress]] =
     for {
-      contributionLimits <- plans.limits(owner)
-      (scope, context)   <- load(owner, None, base, alsoIn = contributionLimits.map(_.currency))
-      accountBooks       <- books(scope, context, LocalDate.MAX)
-      limitProgresses    <-
+      contributionLimits              <- planningRepository.limits(owner)
+      (valuationScope, replayContext) <-
+        loadScope(owner, None, base, alsoIn = contributionLimits.map(_.currency))
+      accountBooks    <- books(valuationScope, replayContext, LocalDate.MAX)
+      limitProgresses <-
         ZIO.foreach(contributionLimits)(contributionLimit =>
-          from(Analytics.limitProgress(contributionLimit, accountBooks, context.fx, base))
+          fromEither(
+            Analytics.limitProgress(contributionLimit, accountBooks, replayContext.fx, base)
+          )
         )
     } yield limitProgresses
 
-  private def period(from: LocalDate, to: LocalDate): IO[PortfolioError, Unit] =
+  private def checkPeriod(from: LocalDate, to: LocalDate): IO[PortfolioError, Unit] =
     check(!from.isAfter(to), PortfolioError.InvalidPeriod(from, to))
 
 }
@@ -778,7 +808,7 @@ object PortfolioService {
   export moneystack.model.portfolio.PortfolioApi.*
 
   val layer: URLayer[
-    InvestmentAccountRepository & MarketRepository & ActivityRepository & PlanRepository,
+    InvestmentAccountRepository & MarketRepository & ActivityRepository & PlanningRepository,
     PortfolioService
   ] = ZLayer.derive[PortfolioService]
 
