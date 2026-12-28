@@ -137,68 +137,81 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
         .map(_ => WorkflowRepository.events(documentId))
     )
 
-  private def recurringView(recurring: Recurring): Option[RecurringView] =
+  private def recurringDocumentView(
+      recurringDocument: RecurringDocument
+  ): Option[RecurringDocumentView] =
     Payload
-      .read(recurring.payload)
+      .read(recurringDocument.payload)
       .toOption
       .map(
-        RecurringView(
-          recurring,
+        RecurringDocumentView(
+          recurringDocument,
           _,
-          Option.when(recurring.active)(recurring.due(recurring.nextIndex)).flatten
+          Option
+            .when(recurringDocument.active)(recurringDocument.due(recurringDocument.nextIndex))
+            .flatten
         )
       )
 
-  def createRecurring(
+  def createRecurringDocument(
       documentKind: DocumentKind,
-      newRecurring: NewRecurring,
+      newRecurringDocument: NewRecurringDocument,
       by: Subject
-  ): IO[LedgerError, RecurringView] =
+  ): IO[LedgerError, RecurringDocumentView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollback {
         for {
-          _ <- checkContact(documentKind, newRecurring.document.contactId)
+          _ <- checkContact(documentKind, newRecurringDocument.document.contactId)
           _ <- check(
-                 newRecurring.interval.forall(i => i >= 1 && i <= 366),
+                 newRecurringDocument.interval.forall(i => i >= 1 && i <= 366),
                  LedgerError.InvalidDraft("interval must be 1-366")
                )
           _ <- check(
-                 newRecurring.maxOccurrences.forall(_ > 0),
+                 newRecurringDocument.maxOccurrences.forall(_ > 0),
                  LedgerError.InvalidDraft("max occurrences must be positive")
                )
           _ <- check(
-                 newRecurring.endDate.forall(!_.isBefore(newRecurring.document.date)),
+                 newRecurringDocument.endDate.forall(
+                   !_.isBefore(newRecurringDocument.document.date)
+                 ),
                  LedgerError.InvalidDraft("the end date is before the first issue")
                )
-          _        <- check(newRecurring.document.lines.nonEmpty, LedgerError.NoLines)
-          recurring = WorkflowRepository.createRecurring(
-                        Recurring(
-                          RecurringId.assume(UUID.randomUUID()),
-                          documentKind,
-                          newRecurring.document.contactId,
-                          Payload.write(newRecurring.document),
-                          newRecurring.every,
-                          newRecurring.interval.getOrElse(1),
-                          newRecurring.document.date,
-                          newRecurring.endDate,
-                          newRecurring.maxOccurrences,
-                          0,
-                          active = true,
-                          by,
-                          now
-                        )
-                      )
-        } yield RecurringView(recurring, newRecurring.document, recurring.due(0))
+          _                <- check(newRecurringDocument.document.lines.nonEmpty, LedgerError.NoLines)
+          recurringDocument = WorkflowRepository.createRecurringDocument(
+                                RecurringDocument(
+                                  RecurringDocumentId.assume(UUID.randomUUID()),
+                                  documentKind,
+                                  newRecurringDocument.document.contactId,
+                                  Payload.write(newRecurringDocument.document),
+                                  newRecurringDocument.every,
+                                  newRecurringDocument.interval.getOrElse(1),
+                                  newRecurringDocument.document.date,
+                                  newRecurringDocument.endDate,
+                                  newRecurringDocument.maxOccurrences,
+                                  0,
+                                  active = true,
+                                  by,
+                                  now
+                                )
+                              )
+        } yield RecurringDocumentView(
+          recurringDocument,
+          newRecurringDocument.document,
+          recurringDocument.due(0)
+        )
       }
     }
 
-  def recurring: UIO[List[RecurringView]] =
-    database.connect(WorkflowRepository.recurring).map(_.flatMap(recurringView))
+  def recurringDocuments: UIO[List[RecurringDocumentView]] =
+    database.connect(WorkflowRepository.recurringDocuments).map(_.flatMap(recurringDocumentView))
 
-  def setRecurringActive(recurringId: RecurringId, active: Boolean): UIO[Option[RecurringView]] =
+  def setRecurringDocumentActive(
+      recurringDocumentId: RecurringDocumentId,
+      active: Boolean
+  ): UIO[Option[RecurringDocumentView]] =
     database
-      .connect(WorkflowRepository.setRecurringActive(recurringId, active))
-      .map(_.flatMap(recurringView))
+      .connect(WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active))
+      .map(_.flatMap(recurringDocumentView))
 
   /**
     * Issues every occurrence due on or before `asOf`, each in a transaction of its own that locks
@@ -206,9 +219,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     * the lock and then finds the occurrence done, so none is issued twice. A template stops at its
     * first failure, so no occurrence is skipped.
     */
-  def runRecurring(asOf: LocalDate, by: Subject): UIO[RunReport] =
-    database.connect(WorkflowRepository.recurring).flatMap { allRecurrings =>
-      ZIO.foldLeft(allRecurrings.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
+  def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RunReport] =
+    database.connect(WorkflowRepository.recurringDocuments).flatMap { allRecurringDocuments =>
+      ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
         Payload.read(r.payload) match {
           case Left(ledgerError) =>
             ZIO.succeed(runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString)))

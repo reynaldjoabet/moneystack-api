@@ -4,12 +4,13 @@ import java.time.LocalDate
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Frequency
 
 /**
   * The request and response shapes of the planning routes (budgets, recurring transactions,
   * objectives).
   */
-object PlanApi {
+object BudgetPlanApi {
 
   final case class NewBudget(
       name: Title,
@@ -35,7 +36,7 @@ object PlanApi {
   final case class PeriodTransactions(period: Period, transactions: List[Transaction])
 
   /**
-    * Most periods [[PlanService.budgetAverages]] looks back over.
+    * Most periods [[BudgetPlanService.budgetAverages]] looks back over.
     */
   val MaxAveragePeriods = 12
 
@@ -67,7 +68,7 @@ object PlanApi {
       monthlyCostMinor: Long
   )
 
-  final case class Upcoming(
+  final case class UpcomingTransaction(
       recurringTransactionId: RecurringTransactionId,
       title: Title,
       kind: RecurringTransactionKind,

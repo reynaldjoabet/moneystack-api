@@ -78,12 +78,12 @@ object PortfolioJson {
   given JsonEncoder[PortfolioApi.ActivityImportReport] =
     DeriveJsonEncoder.gen[PortfolioApi.ActivityImportReport]
 
-  given JsonEncoder[SaveUpPoint]              = DeriveJsonEncoder.gen[SaveUpPoint]
-  given JsonEncoder[SaveUpOverview]           = DeriveJsonEncoder.gen[SaveUpOverview]
-  given JsonEncoder[PlanningApi.GoalProgress] = DeriveJsonEncoder.gen[PlanningApi.GoalProgress]
-  given JsonEncoder[FireYear]                 = DeriveJsonEncoder.gen[FireYear]
-  given JsonEncoder[FirePercentiles]          = DeriveJsonEncoder.gen[FirePercentiles]
-  given JsonEncoder[FireResult]               = DeriveJsonEncoder.gen[FireResult]
+  given JsonEncoder[SaveUpPoint]          = DeriveJsonEncoder.gen[SaveUpPoint]
+  given JsonEncoder[SaveUpOverview]       = DeriveJsonEncoder.gen[SaveUpOverview]
+  given JsonEncoder[GoalApi.GoalProgress] = DeriveJsonEncoder.gen[GoalApi.GoalProgress]
+  given JsonEncoder[FireYear]             = DeriveJsonEncoder.gen[FireYear]
+  given JsonEncoder[FirePercentiles]      = DeriveJsonEncoder.gen[FirePercentiles]
+  given JsonEncoder[FireResult]           = DeriveJsonEncoder.gen[FireResult]
 
   given JsonEncoder[LoanInstallment]           = DeriveJsonEncoder.gen[LoanInstallment]
   given JsonEncoder[UpcomingLoanPayment]       = DeriveJsonEncoder.gen[UpcomingLoanPayment]
@@ -102,7 +102,7 @@ object PortfolioJson {
   given JsonDecoder[PortfolioApi.ClosePrice]    = DeriveJsonDecoder.gen[PortfolioApi.ClosePrice]
   given JsonDecoder[PortfolioApi.NewActivity]   = DeriveJsonDecoder.gen[PortfolioApi.NewActivity]
   given JsonDecoder[PortfolioApi.NewLimit]      = DeriveJsonDecoder.gen[PortfolioApi.NewLimit]
-  given JsonDecoder[PlanningApi.NewGoal]        = DeriveJsonDecoder.gen[PlanningApi.NewGoal]
+  given JsonDecoder[GoalApi.NewGoal]            = DeriveJsonDecoder.gen[GoalApi.NewGoal]
   given JsonDecoder[SaveUpInput]                = DeriveJsonDecoder.gen[SaveUpInput]
   given JsonDecoder[NetWorthApi.NewAltAsset]    = DeriveJsonDecoder.gen[NetWorthApi.NewAltAsset]
   given JsonDecoder[NetWorthApi.NewLiability]   = DeriveJsonDecoder.gen[NetWorthApi.NewLiability]

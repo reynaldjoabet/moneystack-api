@@ -49,20 +49,20 @@ final case class BankTransaction(
 
 // ---------- Rules ----------
 
-enum RuleApplyTo(val key: String) derives CanEqual {
+enum BankRuleApplyTo(val key: String) derives CanEqual {
 
-  case Deposits    extends RuleApplyTo("deposits")
-  case Withdrawals extends RuleApplyTo("withdrawals")
-  case Both        extends RuleApplyTo("both")
+  case Deposits    extends BankRuleApplyTo("deposits")
+  case Withdrawals extends BankRuleApplyTo("withdrawals")
+  case Both        extends BankRuleApplyTo("both")
 
 }
 
-object RuleApplyTo {
+object BankRuleApplyTo {
 
-  def parse(s: String): Either[String, RuleApplyTo] =
+  def parse(s: String): Either[String, BankRuleApplyTo] =
     values.find(_.key == s.toLowerCase).toRight(s"unknown rule target: $s")
 
-  def render(a: RuleApplyTo): String = a.key
+  def render(a: BankRuleApplyTo): String = a.key
 
 }
 
@@ -82,46 +82,46 @@ object Conjunction {
 
 }
 
-enum RuleField(val key: String) derives CanEqual {
+enum BankRuleField(val key: String) derives CanEqual {
 
-  case Description extends RuleField("description")
-  case Amount      extends RuleField("amount")
+  case Description extends BankRuleField("description")
+  case Amount      extends BankRuleField("amount")
 
 }
 
-object RuleField {
+object BankRuleField {
 
-  def parse(s: String): Either[String, RuleField] =
+  def parse(s: String): Either[String, BankRuleField] =
     values.find(_.key == s.toLowerCase).toRight(s"unknown rule field: $s")
 
-  def render(f: RuleField): String = f.key
+  def render(f: BankRuleField): String = f.key
 
 }
 
-enum RuleOperator(val key: String) derives CanEqual {
+enum BankRuleOperator(val key: String) derives CanEqual {
 
-  case Contains    extends RuleOperator("contains")
-  case Equals      extends RuleOperator("equals")
-  case StartsWith  extends RuleOperator("starts_with")
-  case EndsWith    extends RuleOperator("ends_with")
-  case GreaterThan extends RuleOperator("greater_than")
-  case LessThan    extends RuleOperator("less_than")
+  case Contains    extends BankRuleOperator("contains")
+  case Equals      extends BankRuleOperator("equals")
+  case StartsWith  extends BankRuleOperator("starts_with")
+  case EndsWith    extends BankRuleOperator("ends_with")
+  case GreaterThan extends BankRuleOperator("greater_than")
+  case LessThan    extends BankRuleOperator("less_than")
 
 }
 
-object RuleOperator {
+object BankRuleOperator {
 
-  def parse(s: String): Either[String, RuleOperator] =
+  def parse(s: String): Either[String, BankRuleOperator] =
     values.find(_.key == s.toLowerCase).toRight(s"unknown rule operator: $s")
 
-  def render(o: RuleOperator): String = o.key
+  def render(o: BankRuleOperator): String = o.key
 
 }
 
 /**
   * Description tests are case-insensitive; amount tests compare the absolute amount in minor units.
   */
-final case class RuleCondition(field: RuleField, operator: RuleOperator, value: String)
+final case class BankRuleCondition(field: BankRuleField, operator: BankRuleOperator, value: String)
 
 /**
   * Lower `priority` runs first. A matching rule tags the transaction; with `autoCategorize` it also
@@ -131,9 +131,9 @@ final case class BankRule(
     id: BankRuleId,
     name: Title,
     priority: Int,
-    applyTo: RuleApplyTo,
+    applyTo: BankRuleApplyTo,
     conjunction: Conjunction,
-    conditions: List[RuleCondition],
+    conditions: List[BankRuleCondition],
     accountId: AccountId,
     contactId: Option[ContactId],
     autoCategorize: Boolean,
@@ -143,27 +143,34 @@ final case class BankRule(
 
 object BankRules {
 
-  def validate(ruleConditions: List[RuleCondition]): Either[LedgerError, Unit] = {
-    def check(ruleCondition: RuleCondition): Option[String] =
-      (ruleCondition.field, ruleCondition.operator) match {
-        case (_, _) if ruleCondition.value.trim.isEmpty => Some("condition value must not be blank")
+  def validate(bankRuleConditions: List[BankRuleCondition]): Either[LedgerError, Unit] = {
+    def check(bankRuleCondition: BankRuleCondition): Option[String] =
+      (bankRuleCondition.field, bankRuleCondition.operator) match {
+        case (_, _) if bankRuleCondition.value.trim.isEmpty =>
+          Some("condition value must not be blank")
         case (
-              RuleField.Amount,
-              RuleOperator.Equals | RuleOperator.GreaterThan | RuleOperator.LessThan
+              BankRuleField.Amount,
+              BankRuleOperator.Equals | BankRuleOperator.GreaterThan | BankRuleOperator.LessThan
             ) =>
-          ruleCondition.value.toLongOption
+          bankRuleCondition.value.toLongOption
             .filter(_ >= 0L)
             .fold(
-              Some(s"amount must be a non-negative integer of minor units: ${ruleCondition.value}")
+              Some(
+                s"amount must be a non-negative integer of minor units: ${bankRuleCondition.value}"
+              )
             )(_ => None)
-        case (RuleField.Amount, op)                                                    => Some(s"${op.key} does not apply to amounts")
-        case (RuleField.Description, RuleOperator.GreaterThan | RuleOperator.LessThan) =>
-          Some(s"${ruleCondition.operator.key} does not apply to descriptions")
-        case (RuleField.Description, _) => None
+        case (BankRuleField.Amount, op) => Some(s"${op.key} does not apply to amounts")
+        case (
+              BankRuleField.Description,
+              BankRuleOperator.GreaterThan | BankRuleOperator.LessThan
+            ) =>
+          Some(s"${bankRuleCondition.operator.key} does not apply to descriptions")
+        case (BankRuleField.Description, _) => None
       }
-    if (ruleConditions.isEmpty) Left(LedgerError.InvalidRule("a rule needs at least one condition"))
+    if (bankRuleConditions.isEmpty)
+      Left(LedgerError.InvalidRule("a rule needs at least one condition"))
     else
-      ruleConditions.iterator
+      bankRuleConditions.iterator
         .map(check)
         .collectFirst { case Some(message) => LedgerError.InvalidRule(message) }
         .toLeft(())
@@ -171,9 +178,9 @@ object BankRules {
 
   def matches(bankRule: BankRule, bankTransaction: BankTransaction): Boolean = {
     val direction = bankRule.applyTo match {
-      case RuleApplyTo.Deposits    => bankTransaction.isDeposit
-      case RuleApplyTo.Withdrawals => !bankTransaction.isDeposit
-      case RuleApplyTo.Both        => true
+      case BankRuleApplyTo.Deposits    => bankTransaction.isDeposit
+      case BankRuleApplyTo.Withdrawals => !bankTransaction.isDeposit
+      case BankRuleApplyTo.Both        => true
     }
     val results = bankRule.conditions.map(holds(_, bankTransaction))
     direction &&
@@ -192,26 +199,29 @@ object BankRules {
       .sortBy(r => (r.priority, r.createdAt))
       .find(matches(_, bankTransaction))
 
-  private def holds(ruleCondition: RuleCondition, bankTransaction: BankTransaction): Boolean =
-    ruleCondition.field match {
-      case RuleField.Description =>
+  private def holds(
+      bankRuleCondition: BankRuleCondition,
+      bankTransaction: BankTransaction
+  ): Boolean =
+    bankRuleCondition.field match {
+      case BankRuleField.Description =>
         val text  = bankTransaction.description.toLowerCase
-        val value = ruleCondition.value.toLowerCase
-        ruleCondition.operator match {
-          case RuleOperator.Contains   => text.contains(value)
-          case RuleOperator.Equals     => text == value
-          case RuleOperator.StartsWith => text.startsWith(value)
-          case RuleOperator.EndsWith   => text.endsWith(value)
-          case _                       => false
+        val value = bankRuleCondition.value.toLowerCase
+        bankRuleCondition.operator match {
+          case BankRuleOperator.Contains   => text.contains(value)
+          case BankRuleOperator.Equals     => text == value
+          case BankRuleOperator.StartsWith => text.startsWith(value)
+          case BankRuleOperator.EndsWith   => text.endsWith(value)
+          case _                           => false
         }
-      case RuleField.Amount =>
+      case BankRuleField.Amount =>
         val amount = math.abs(bankTransaction.amountMinor)
-        ruleCondition.value.toLongOption.exists { v =>
-          ruleCondition.operator match {
-            case RuleOperator.Equals      => amount == v
-            case RuleOperator.GreaterThan => amount > v
-            case RuleOperator.LessThan    => amount < v
-            case _                        => false
+        bankRuleCondition.value.toLongOption.exists { v =>
+          bankRuleCondition.operator match {
+            case BankRuleOperator.Equals      => amount == v
+            case BankRuleOperator.GreaterThan => amount > v
+            case BankRuleOperator.LessThan    => amount < v
+            case _                            => false
           }
         }
     }

@@ -4,6 +4,7 @@ import java.time.LocalDate
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
+import moneystack.model.Frequency
 
 /**
   * Past transactions of one wallet that may be a recurring one: with the same payee, or without one
@@ -116,6 +117,6 @@ object RecurringTransactionSuggestions {
     )
 
   private def after(date: LocalDate, rhythm: Rhythm, times: Int): LocalDate =
-    date.plus(times.toLong * rhythm.interval, Periods.stepUnit(rhythm.frequency))
+    date.plus(times.toLong * rhythm.interval, rhythm.frequency.unit)
 
 }

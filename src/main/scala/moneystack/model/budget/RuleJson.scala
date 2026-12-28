@@ -49,56 +49,58 @@ object RuleJson {
       Either.cond(number.isValidInt, number.toInt, s".$name(not a day of the month)")
     )
 
-  private def conditionOf(conditionFields: ConditionFields[PayeeId]): Either[String, Condition] =
+  private def conditionOf(
+      conditionFields: ConditionFields[PayeeId]
+  ): Either[String, RuleCondition] =
     conditionFields.field match {
       case "title" | "note" =>
         for {
           textField    <- TextField.parse(conditionFields.field)
           textOperator <- needed("operator", conditionFields.operator).flatMap(TextOperator.parse)
-        } yield Condition.Text(textField, textOperator, conditionFields.values.getOrElse(Nil))
+        } yield RuleCondition.Text(textField, textOperator, conditionFields.values.getOrElse(Nil))
       case "payee" =>
         for {
           in       <- membershipOf(conditionFields.operator)
           payeeIds <- needed("ids", conditionFields.ids)
-        } yield Condition.Payee(in, payeeIds)
+        } yield RuleCondition.Payee(in, payeeIds)
       case "amount" =>
         needed("operator", conditionFields.operator)
           .flatMap(AmountOperator.parse)
-          .map(Condition.Amount(_, conditionFields.min, conditionFields.max))
-      case "type"         => needed("value", conditionFields.value).map(Condition.Kind(_))
+          .map(RuleCondition.Amount(_, conditionFields.min, conditionFields.max))
+      case "type"         => needed("value", conditionFields.value).map(RuleCondition.Kind(_))
       case "day_of_month" =>
         for {
           min <- day("min", conditionFields.min)
           max <- day("max", conditionFields.max)
-        } yield Condition.DayOfMonth(min, max)
+        } yield RuleCondition.DayOfMonth(min, max)
       case other => Left(s"unknown condition field: $other")
     }
 
   private def walletCondition(
       conditionFields: ConditionFields[WalletId]
-  ): Either[String, Condition] =
+  ): Either[String, RuleCondition] =
     for {
       in        <- membershipOf(conditionFields.operator)
       walletIds <- needed("ids", conditionFields.ids)
-    } yield Condition.Wallet(in, walletIds)
+    } yield RuleCondition.Wallet(in, walletIds)
 
   private val payeeFields  = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
   private val walletFields = DeriveJsonCodec.gen[ConditionFields[WalletId]]
 
-  given JsonEncoder[Condition] = {
-    val others = payeeFields.encoder.contramap[Condition] {
-      case Condition.Text(textField, textOperator, values) =>
+  given JsonEncoder[RuleCondition] = {
+    val others = payeeFields.encoder.contramap[RuleCondition] {
+      case RuleCondition.Text(textField, textOperator, values) =>
         ConditionFields(
           TextField.render(textField),
           Some(TextOperator.render(textOperator)),
           values = Some(values)
         )
-      case Condition.Payee(in, payeeIds) =>
+      case RuleCondition.Payee(in, payeeIds) =>
         ConditionFields("payee", Some(membership(in)), ids = Some(payeeIds))
-      case Condition.Amount(amountOperator, min, max) =>
+      case RuleCondition.Amount(amountOperator, min, max) =>
         ConditionFields("amount", Some(AmountOperator.render(amountOperator)), min = min, max = max)
-      case Condition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
-      case Condition.DayOfMonth(min, max) =>
+      case RuleCondition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
+      case RuleCondition.DayOfMonth(min, max) =>
         ConditionFields(
           "day_of_month",
           Some("between"),
@@ -106,28 +108,28 @@ object RuleJson {
           max = Some(max.toLong)
         )
       // Written below, because its ids are of another type
-      case Condition.Wallet(in, _) => ConditionFields("wallet", Some(membership(in)))
+      case RuleCondition.Wallet(in, _) => ConditionFields("wallet", Some(membership(in)))
     }
-    val wallet = walletFields.encoder.contramap[Condition.Wallet](walletCondition =>
+    val wallet = walletFields.encoder.contramap[RuleCondition.Wallet](walletCondition =>
       ConditionFields(
         "wallet",
         Some(membership(walletCondition.in)),
         ids = Some(walletCondition.ids)
       )
     )
-    new JsonEncoder[Condition] {
+    new JsonEncoder[RuleCondition] {
       def unsafeEncode(
-          condition: Condition,
+          ruleCondition: RuleCondition,
           indent: Option[Int],
           out: zio.json.internal.Write
-      ): Unit = condition match {
-        case found: Condition.Wallet => wallet.unsafeEncode(found, indent, out)
-        case other                   => others.unsafeEncode(other, indent, out)
+      ): Unit = ruleCondition match {
+        case found: RuleCondition.Wallet => wallet.unsafeEncode(found, indent, out)
+        case other                       => others.unsafeEncode(other, indent, out)
       }
     }
   }
 
-  given JsonDecoder[Condition] =
+  given JsonDecoder[RuleCondition] =
     JsonDecoder[ast.Json].mapOrFail(json =>
       json.as[Tagged].map(_.field).flatMap {
         case "wallet" => json.as(using walletFields.decoder).flatMap(walletCondition)

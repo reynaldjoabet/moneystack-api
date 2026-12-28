@@ -58,7 +58,7 @@ object AccountingRoutes {
     ledgerError match {
       case EntryNotFound(_) | DocumentNotFound(_) | SettlementNotFound(_) | BankTransactionNotFound(
             _
-          ) | DraftNotFound(_) | RecurringNotFound(_) | ReconciliationNotFound(_) =>
+          ) | DraftNotFound(_) | RecurringDocumentNotFound(_) | ReconciliationNotFound(_) =>
         ApiError.Missing(ledgerError.toString)
       case PeriodLocked(_, _) | AlreadyReversed(_, _) | DuplicateAccountCode(_) |
           DuplicateCode(_, _) | DuplicatePosting(_, _) | AlreadyVoided(_) | DocumentHasPayments |

@@ -5,20 +5,20 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.model.portfolio.*
-import moneystack.repository.portfolio.{InvestmentAccountRepository, PlanningRepository}
+import moneystack.repository.portfolio.{InvestmentAccountRepository, PortfolioPlanRepository}
 import resourceserver.model.jose.Subject
 import PortfolioChecks.*
 
 /**
   * Savings goals funded by account shares, save-up projections and FIRE planning.
   */
-final class PlanningService(
+final class GoalService(
     portfolio: PortfolioService,
     accounts: InvestmentAccountRepository,
-    planningRepository: PlanningRepository
+    portfolioPlanRepository: PortfolioPlanRepository
 ) {
 
-  import PlanningService.*
+  import GoalService.*
 
   def createGoal(owner: Subject, newGoal: NewGoal): IO[PortfolioError, Goal] =
     for {
@@ -48,7 +48,7 @@ final class PlanningService(
            )
       id   <- newId
       now  <- Clock.instant
-      goal <- planningRepository.createGoal(
+      goal <- portfolioPlanRepository.createGoal(
                 Goal(
                   GoalId.assume(id),
                   owner,
@@ -65,7 +65,7 @@ final class PlanningService(
     } yield goal
 
   def deleteGoal(owner: Subject, goalId: GoalId): IO[PortfolioError, Unit] =
-    planningRepository
+    portfolioPlanRepository
       .deleteGoal(owner, goalId)
       .flatMap(deleted => check(deleted, PortfolioError.GoalNotFound(goalId)))
 
@@ -75,7 +75,7 @@ final class PlanningService(
     */
   def goals(owner: Subject, asOf: LocalDate): IO[PortfolioError, List[GoalProgress]] =
     for {
-      savedGoals <- planningRepository.goals(owner)
+      savedGoals <- portfolioPlanRepository.goals(owner)
       values     <- ZIO
                   .foreach(savedGoals.map(_.currency).distinct)(ccy =>
                     portfolio.accountValues(owner, asOf, ccy).map(ccy -> _)
@@ -126,14 +126,14 @@ final class PlanningService(
 
 }
 
-object PlanningService {
+object GoalService {
 
-  export moneystack.model.portfolio.PlanningApi.*
+  export moneystack.model.portfolio.GoalApi.*
 
   val layer: URLayer[
-    PortfolioService & InvestmentAccountRepository & PlanningRepository,
-    PlanningService
+    PortfolioService & InvestmentAccountRepository & PortfolioPlanRepository,
+    GoalService
   ] =
-    ZLayer.derive[PlanningService]
+    ZLayer.derive[GoalService]
 
 }

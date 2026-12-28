@@ -4,6 +4,7 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Frequency
 import moneystack.model.KeyedEnum
 import resourceserver.model.jose.Subject
 
@@ -328,17 +329,6 @@ enum RecurringTransactionKind(val key: String) derives CanEqual {
 object RecurringTransactionKind extends KeyedEnum[RecurringTransactionKind] {
   def key(a: RecurringTransactionKind) = a.key
 }
-
-enum Frequency(val key: String) derives CanEqual {
-
-  case Daily   extends Frequency("daily")
-  case Weekly  extends Frequency("weekly")
-  case Monthly extends Frequency("monthly")
-  case Yearly  extends Frequency("yearly")
-
-}
-
-object Frequency extends KeyedEnum[Frequency] { def key(a: Frequency) = a.key }
 
 /**
   * A recurring transaction. Occurrence n is due `n x interval` units after `startDate` (monthly

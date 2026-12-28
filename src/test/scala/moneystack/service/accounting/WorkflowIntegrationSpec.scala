@@ -9,6 +9,7 @@ import zio.test.*
 import moneystack.model.accounting.*
 import moneystack.model.money.{CurrencyCode, PriceMinor, Quantity}
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Frequency
 import moneystack.service.accounting.{CashService, CatalogService, LedgerService, WorkflowService}
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.service.accounting.TradeService.{NewDocument, NewLine}
@@ -63,8 +64,8 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
     books.flatMap(_.workflow.history(documentId)).map(_.map(_.kind))
 
   private def retainer(contact: Contact) =
-    WorkflowService.NewRecurring(
-      Every.Month,
+    WorkflowService.NewRecurringDocument(
+      Frequency.Monthly,
       None,
       None,
       Some(4),
@@ -119,21 +120,24 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
     },
     test("recurring invoices issue each due occurrence once, keeping payment terms") {
       for {
-        accountingServices   <- books
-        club                 <- customer(Title("Monthly Retainer Ltd"))
-        createdRecurringView <-
+        accountingServices           <- books
+        club                         <- customer(Title("Monthly Retainer Ltd"))
+        createdRecurringDocumentView <-
           accountingServices.workflow
-            .createRecurring(DocumentKind.Invoice, retainer(club), accountant)
-        firstRunReport    <- accountingServices.workflow.runRecurring(date(3, 31), accountant)
-        repeatedRunReport <- accountingServices.workflow.runRecurring(date(3, 31), accountant)
-        laterRunReport    <- accountingServices.workflow.runRecurring(date(12, 31), accountant)
-        documents         <-
+            .createRecurringDocument(DocumentKind.Invoice, retainer(club), accountant)
+        firstRunReport    <- accountingServices.workflow.runRecurringDocuments(date(3, 31), accountant)
+        repeatedRunReport <-
+          accountingServices.workflow.runRecurringDocuments(date(3, 31), accountant)
+        laterRunReport <-
+          accountingServices.workflow.runRecurringDocuments(date(12, 31), accountant)
+        documents <-
           ZIO.foreach(firstRunReport.issued)(id =>
             accountingServices.trade.document(id).someOrFailException.map(_.document)
           )
-        view <- accountingServices.workflow.recurring.map(
-                  _.find(_.recurring.id == createdRecurringView.recurring.id)
-                )
+        view <-
+          accountingServices.workflow.recurringDocuments.map(
+            _.find(_.recurringDocument.id == createdRecurringDocumentView.recurringDocument.id)
+          )
         _     <- accountingServices.trade.voidDocument(firstRunReport.issued(1), date(3, 1), accountant)
         voidH <- events(firstRunReport.issued(1))
       } yield assertTrue(
@@ -152,14 +156,14 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
       for {
         accountingServices <- books
         club               <- customer(Title("Raced Retainer"))
-        _                  <- accountingServices.workflow.createRecurring(
+        _                  <- accountingServices.workflow.createRecurringDocument(
                DocumentKind.Invoice,
                retainer(club),
                accountant
              )
         reports <-
           ZIO.foreachPar(1 to 6)(_ =>
-            accountingServices.workflow.runRecurring(date(3, 31), accountant)
+            accountingServices.workflow.runRecurringDocuments(date(3, 31), accountant)
           )
         listedDocumentSummaries <- accountingServices.trade.documents(
                                      DocumentKind.Invoice,

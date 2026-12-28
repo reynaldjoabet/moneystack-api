@@ -9,6 +9,7 @@ import moneystack.model.accounting.*
 import moneystack.model.money.{CurrencyCode, Quantity}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.model.EnumCodec
+import moneystack.model.Frequency
 import moneystack.service.accounting.{FinancialReports, TradeReports}
 import resourceserver.model.jose.Subject
 import io.github.iltotore.iron.zioJson.given
@@ -26,11 +27,11 @@ object AccountingJson {
   given JsonCodec[BankTransactionStatus] =
     EnumCodec(BankTransactionStatus.render, BankTransactionStatus.parse)
 
-  given JsonCodec[RuleApplyTo]  = EnumCodec(RuleApplyTo.render, RuleApplyTo.parse)
-  given JsonCodec[Conjunction]  = EnumCodec(Conjunction.render, Conjunction.parse)
-  given JsonCodec[RuleField]    = EnumCodec(RuleField.render, RuleField.parse)
-  given JsonCodec[RuleOperator] = EnumCodec(RuleOperator.render, RuleOperator.parse)
-  given JsonEncoder[RootType]   = JsonEncoder.string.contramap(_.toString.toLowerCase)
+  given JsonCodec[BankRuleApplyTo]  = EnumCodec(BankRuleApplyTo.render, BankRuleApplyTo.parse)
+  given JsonCodec[Conjunction]      = EnumCodec(Conjunction.render, Conjunction.parse)
+  given JsonCodec[BankRuleField]    = EnumCodec(BankRuleField.render, BankRuleField.parse)
+  given JsonCodec[BankRuleOperator] = EnumCodec(BankRuleOperator.render, BankRuleOperator.parse)
+  given JsonEncoder[RootType]       = JsonEncoder.string.contramap(_.toString.toLowerCase)
 
   given JsonEncoder[DocumentStatus] = JsonEncoder.string.contramap {
     case DocumentStatus.Open          => "open"
@@ -46,10 +47,10 @@ object AccountingJson {
   given JsonDecoder[Quantity]     = JsonDecoder.scalaBigDecimal.mapOrFail(Quantity.positive)
 
   // ---- ledger ----
-  given JsonEncoder[Account]       = DeriveJsonEncoder.gen[Account]
-  given JsonEncoder[PostedLine]    = DeriveJsonEncoder.gen[PostedLine]
-  given JsonEncoder[JournalHeader] = DeriveJsonEncoder.gen[JournalHeader]
-  private final case class Lines(lines: List[PostedLine]) derives JsonEncoder
+  given JsonEncoder[Account]           = DeriveJsonEncoder.gen[Account]
+  given JsonEncoder[PostedJournalLine] = DeriveJsonEncoder.gen[PostedJournalLine]
+  given JsonEncoder[JournalHeader]     = DeriveJsonEncoder.gen[JournalHeader]
+  private final case class Lines(lines: List[PostedJournalLine]) derives JsonEncoder
 
   // The fields of the header and the lines, in one object
   given JsonEncoder[JournalEntry] =
@@ -115,7 +116,7 @@ object AccountingJson {
     DeriveJsonEncoder.gen[TradeReports.InventoryValuation]
 
   // ---- banking ----
-  given JsonCodec[RuleCondition]     = DeriveJsonCodec.gen[RuleCondition]
+  given JsonCodec[BankRuleCondition] = DeriveJsonCodec.gen[BankRuleCondition]
   given JsonEncoder[BankRule]        = DeriveJsonEncoder.gen[BankRule]
   given JsonEncoder[BankTransaction] = DeriveJsonEncoder.gen[BankTransaction]
 
@@ -185,7 +186,7 @@ object AccountingJson {
   given JsonDecoder[CategorizeBody] = DeriveJsonDecoder.gen[CategorizeBody]
 
   // ---- workflow & cash ----
-  given JsonCodec[Every]             = EnumCodec(Every.render, Every.parse)
+  given JsonCodec[Frequency]         = EnumCodec(Frequency.render, Frequency.parse)
   given JsonCodec[DocumentEventKind] = EnumCodec(DocumentEventKind.render, DocumentEventKind.parse)
 
   given JsonCodec[ReconciliationStatus] =
@@ -210,11 +211,11 @@ object AccountingJson {
   given JsonEncoder[WorkflowApi.DraftView] = DeriveJsonEncoder.gen[WorkflowApi.DraftView]
   given JsonEncoder[DocumentEvent]         = DeriveJsonEncoder.gen[DocumentEvent]
 
-  private final case class RecurringFields(
-      id: RecurringId,
+  private final case class RecurringDocumentFields(
+      id: RecurringDocumentId,
       kind: DocumentKind,
       contactId: ContactId,
-      every: Every,
+      every: Frequency,
       interval: Int,
       startDate: LocalDate,
       endDate: Option[LocalDate],
@@ -224,8 +225,8 @@ object AccountingJson {
       createdAt: Instant
   ) derives JsonEncoder
 
-  given JsonEncoder[Recurring] = JsonEncoder[RecurringFields].contramap(r =>
-    RecurringFields(
+  given JsonEncoder[RecurringDocument] = JsonEncoder[RecurringDocumentFields].contramap(r =>
+    RecurringDocumentFields(
       r.id,
       r.kind,
       r.contactId,
@@ -240,14 +241,17 @@ object AccountingJson {
     )
   )
 
-  given JsonEncoder[WorkflowApi.RecurringView] = DeriveJsonEncoder.gen[WorkflowApi.RecurringView]
+  given JsonEncoder[WorkflowApi.RecurringDocumentView] =
+    DeriveJsonEncoder.gen[WorkflowApi.RecurringDocumentView]
 
-  private final case class FailedRecurring(recurringId: RecurringId, error: String)
-      derives JsonEncoder
+  private final case class FailedRecurringDocument(
+      recurringDocumentId: RecurringDocumentId,
+      error: String
+  ) derives JsonEncoder
 
   given JsonEncoder[WorkflowApi.RunReport] = {
-    given JsonEncoder[(RecurringId, String)] =
-      JsonEncoder[FailedRecurring].contramap(FailedRecurring(_, _))
+    given JsonEncoder[(RecurringDocumentId, String)] =
+      JsonEncoder[FailedRecurringDocument].contramap(FailedRecurringDocument(_, _))
     DeriveJsonEncoder.gen[WorkflowApi.RunReport]
   }
 
@@ -255,7 +259,9 @@ object AccountingJson {
   given JsonEncoder[ReconciliationLine] = DeriveJsonEncoder.gen[ReconciliationLine]
   given JsonEncoder[ReconciliationView] = DeriveJsonEncoder.gen[ReconciliationView]
 
-  given JsonDecoder[WorkflowApi.NewRecurring]  = DeriveJsonDecoder.gen[WorkflowApi.NewRecurring]
+  given JsonDecoder[WorkflowApi.NewRecurringDocument] =
+    DeriveJsonDecoder.gen[WorkflowApi.NewRecurringDocument]
+
   given JsonDecoder[CashApi.NewMovement]       = DeriveJsonDecoder.gen[CashApi.NewMovement]
   given JsonDecoder[CashApi.NewTransfer]       = DeriveJsonDecoder.gen[CashApi.NewTransfer]
   given JsonDecoder[CashApi.NewReconciliation] = DeriveJsonDecoder.gen[CashApi.NewReconciliation]

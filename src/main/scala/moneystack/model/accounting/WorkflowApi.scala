@@ -5,6 +5,7 @@ import java.time.LocalDate
 import zio.json.*
 
 import moneystack.model.money.Quantity
+import moneystack.model.Frequency
 import io.github.iltotore.iron.zioJson.given
 
 /**
@@ -18,21 +19,21 @@ object WorkflowApi {
     * `document.date` and `dueDate` give the first issue and its payment terms; later issues keep
     * the same gap.
     */
-  final case class NewRecurring(
-      every: Every,
+  final case class NewRecurringDocument(
+      every: Frequency,
       interval: Option[Int],
       endDate: Option[LocalDate],
       maxOccurrences: Option[Int],
       document: TradeApi.NewDocument
   )
 
-  final case class RecurringView(
-      recurring: Recurring,
+  final case class RecurringDocumentView(
+      recurringDocument: RecurringDocument,
       document: TradeApi.NewDocument,
       nextDue: Option[LocalDate]
   )
 
-  final case class RunReport(issued: List[DocumentId], failed: List[(RecurringId, String)])
+  final case class RunReport(issued: List[DocumentId], failed: List[(RecurringDocumentId, String)])
 
   /**
     * JSON for stored document requests. Quantities and rates must be positive, as on the wire.

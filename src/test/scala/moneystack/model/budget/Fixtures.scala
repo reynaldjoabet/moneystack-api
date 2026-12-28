@@ -5,6 +5,7 @@ import java.util.UUID
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
+import moneystack.model.Frequency
 import resourceserver.model.jose.Subject
 
 /**

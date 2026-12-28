@@ -27,7 +27,7 @@ import resourceserver.model.token.AccessTokenClaims
 final class PortfolioRoutes(
     defaultCurrency: CurrencyCode,
     portfolio: PortfolioService,
-    planning: PlanningService,
+    planning: GoalService,
     netWorth: NetWorthService
 ) {
 
@@ -305,7 +305,7 @@ final class PortfolioRoutes(
 
   private val planningRoutes = Routes(
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>
-      withBody[PlanningService.NewGoal, Goal](req, Status.Created)((user, newGoal) =>
+      withBody[GoalService.NewGoal, Goal](req, Status.Created)((user, newGoal) =>
         planning.createGoal(user, newGoal)
       )
     ),

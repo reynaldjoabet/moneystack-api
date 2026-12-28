@@ -54,7 +54,7 @@ object NoteMode extends KeyedEnum[NoteMode] { def key(a: NoteMode) = a.key }
 /**
   * Text tests are case-insensitive; amounts are minor units of the transaction's currency.
   */
-enum Condition derives CanEqual {
+enum RuleCondition derives CanEqual {
 
   case Text(field: TextField, op: TextOperator, values: List[String])
   case Payee(in: Boolean, ids: List[PayeeId])
@@ -89,7 +89,7 @@ final case class Rule(
     position: Int,
     enabled: Boolean,
     matchAll: Boolean,
-    conditions: List[Condition],
+    conditions: List[RuleCondition],
     actions: List[Action],
     matchCount: Long,
     createdAt: Instant
@@ -103,24 +103,27 @@ object Rules {
 
   private val SearchesText = Set(TextOperator.ContainsAny, TextOperator.NotContainsAny)
 
-  def validate(conditions: List[Condition], actions: List[Action]): Either[BudgetError, Unit] = {
+  def validate(
+      conditions: List[RuleCondition],
+      actions: List[Action]
+  ): Either[BudgetError, Unit] = {
     def bad(message: String) = Left(BudgetError.Invalid(message))
     val conditionErrors      = conditions.collectFirst {
-      case Condition.Text(_, textOperator, vs)
+      case RuleCondition.Text(_, textOperator, vs)
           if textOperator != TextOperator.IsEmpty && (vs.isEmpty || vs.exists(_.trim.isEmpty)) =>
         "text conditions need non-blank keywords"
-      case Condition.Text(_, _, vs) if vs.size > MaxKeywords || vs.exists(_.length > 64) =>
+      case RuleCondition.Text(_, _, vs) if vs.size > MaxKeywords || vs.exists(_.length > 64) =>
         s"at most $MaxKeywords keywords of 64 characters"
-      case Condition.Amount(AmountOperator.Between, min, max)
+      case RuleCondition.Amount(AmountOperator.Between, min, max)
           if min.isEmpty || max.isEmpty || min.exists(m => max.exists(m > _)) =>
         "between needs min <= max"
-      case Condition.Amount(AmountOperator.Gte | AmountOperator.Equals, None, _) =>
+      case RuleCondition.Amount(AmountOperator.Gte | AmountOperator.Equals, None, _) =>
         "gte and equals need min"
-      case Condition.Amount(AmountOperator.Lte, _, None)                      => "lte needs max"
-      case Condition.DayOfMonth(min, max) if min < 1 || max > 31 || min > max =>
+      case RuleCondition.Amount(AmountOperator.Lte, _, None)                      => "lte needs max"
+      case RuleCondition.DayOfMonth(min, max) if min < 1 || max > 31 || min > max =>
         "day of month must be within 1-31, min <= max"
-      case Condition.Payee(_, ids) if ids.isEmpty  => "payee conditions need ids"
-      case Condition.Wallet(_, ids) if ids.isEmpty => "wallet conditions need ids"
+      case RuleCondition.Payee(_, ids) if ids.isEmpty  => "payee conditions need ids"
+      case RuleCondition.Wallet(_, ids) if ids.isEmpty => "wallet conditions need ids"
     }
     if (conditions.isEmpty) bad("a rule needs at least one condition")
     else if (conditions.size > MaxConditions) bad(s"at most $MaxConditions conditions")
@@ -150,8 +153,8 @@ object Rules {
       if (rule.matchAll) tx => conditions.forall(_(tx)) else tx => conditions.exists(_(tx))
     }
 
-  private def prepared(condition: Condition): Transaction => Boolean = condition match {
-    case Condition.Text(textField, textOperator, values) if SearchesText(textOperator) =>
+  private def prepared(ruleCondition: RuleCondition): Transaction => Boolean = ruleCondition match {
+    case RuleCondition.Text(textField, textOperator, values) if SearchesText(textOperator) =>
       val keywordSearch = KeywordSearch(values.map(_.toLowerCase))
       tx => keywordSearch.isIn(textOf(textField, tx)) == (textOperator == TextOperator.ContainsAny)
     case other => holds(other, _)
@@ -162,32 +165,33 @@ object Rules {
     case TextField.Note  => transaction.note.getOrElse("")
   }).toLowerCase
 
-  private def holds(condition: Condition, transaction: Transaction): Boolean = condition match {
-    case Condition.Text(textField, textOperator, values) =>
-      val text   = textOf(textField, transaction)
-      val wanted = values.map(_.toLowerCase)
-      textOperator match {
-        case TextOperator.ContainsAny    => KeywordSearch(wanted).isIn(text)
-        case TextOperator.NotContainsAny => !KeywordSearch(wanted).isIn(text)
-        case TextOperator.StartsWithAny  => wanted.exists(text.startsWith)
-        case TextOperator.EndsWithAny    => wanted.exists(text.endsWith)
-        case TextOperator.EqualsAny      => wanted.contains(text)
-        case TextOperator.IsEmpty        => text.trim.isEmpty
-      }
-    case Condition.Payee(in, ids)                   => transaction.payeeId.exists(ids.contains) == in
-    case Condition.Amount(amountOperator, min, max) =>
-      val amount = transaction.amountMinor
-      amountOperator match {
-        case AmountOperator.Gte     => min.exists(amount >= _)
-        case AmountOperator.Lte     => max.exists(amount <= _)
-        case AmountOperator.Between => min.exists(amount >= _) && max.exists(amount <= _)
-        case AmountOperator.Equals  => min.contains(amount)
-      }
-    case Condition.Kind(k)            => transaction.kind == k
-    case Condition.Wallet(in, ids)    => ids.contains(transaction.walletId) == in
-    case Condition.DayOfMonth(lo, hi) =>
-      transaction.date.getDayOfMonth >= lo && transaction.date.getDayOfMonth <= hi
-  }
+  private def holds(ruleCondition: RuleCondition, transaction: Transaction): Boolean =
+    ruleCondition match {
+      case RuleCondition.Text(textField, textOperator, values) =>
+        val text   = textOf(textField, transaction)
+        val wanted = values.map(_.toLowerCase)
+        textOperator match {
+          case TextOperator.ContainsAny    => KeywordSearch(wanted).isIn(text)
+          case TextOperator.NotContainsAny => !KeywordSearch(wanted).isIn(text)
+          case TextOperator.StartsWithAny  => wanted.exists(text.startsWith)
+          case TextOperator.EndsWithAny    => wanted.exists(text.endsWith)
+          case TextOperator.EqualsAny      => wanted.contains(text)
+          case TextOperator.IsEmpty        => text.trim.isEmpty
+        }
+      case RuleCondition.Payee(in, ids)                   => transaction.payeeId.exists(ids.contains) == in
+      case RuleCondition.Amount(amountOperator, min, max) =>
+        val amount = transaction.amountMinor
+        amountOperator match {
+          case AmountOperator.Gte     => min.exists(amount >= _)
+          case AmountOperator.Lte     => max.exists(amount <= _)
+          case AmountOperator.Between => min.exists(amount >= _) && max.exists(amount <= _)
+          case AmountOperator.Equals  => min.contains(amount)
+        }
+      case RuleCondition.Kind(k)            => transaction.kind == k
+      case RuleCondition.Wallet(in, ids)    => ids.contains(transaction.walletId) == in
+      case RuleCondition.DayOfMonth(lo, hi) =>
+        transaction.date.getDayOfMonth >= lo && transaction.date.getDayOfMonth <= hi
+    }
 
   /**
     * Applies `rule`'s actions. A category chosen by hand (or by its recurring transaction) is never

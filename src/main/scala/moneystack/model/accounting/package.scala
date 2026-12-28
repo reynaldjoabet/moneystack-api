@@ -62,8 +62,8 @@ object DraftId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 
-type RecurringId = RecurringId.T
-object RecurringId extends RefinedType[UUID, Pure] {
+type RecurringDocumentId = RecurringDocumentId.T
+object RecurringDocumentId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 

@@ -77,27 +77,29 @@ object WorkflowRepository {
       .run()
       .toList
 
-  private val RecurringColumns = SqlLiteral(
+  private val RecurringDocumentColumns = SqlLiteral(
     "id, kind, contact_id, payload, every, every_n, start_date, end_date, max_occurrences, next_index, active, created_by, created_at"
   )
 
-  def createRecurring(recurring: Recurring)(using DbCon): Recurring =
-    sql"INSERT INTO accounting.recurring_documents ($RecurringColumns) VALUES ($recurring) RETURNING $RecurringColumns"
-      .returning[Recurring]
+  def createRecurringDocument(
+      recurringDocument: RecurringDocument
+  )(using DbCon): RecurringDocument =
+    sql"INSERT INTO accounting.recurring_documents ($RecurringDocumentColumns) VALUES ($recurringDocument) RETURNING $RecurringDocumentColumns"
+      .returning[RecurringDocument]
       .run()
       .head
 
-  def recurring(using DbCon): List[Recurring] =
-    sql"SELECT $RecurringColumns FROM accounting.recurring_documents ORDER BY created_at"
-      .query[Recurring]
+  def recurringDocuments(using DbCon): List[RecurringDocument] =
+    sql"SELECT $RecurringDocumentColumns FROM accounting.recurring_documents ORDER BY created_at"
+      .query[RecurringDocument]
       .run()
       .toList
 
-  def setRecurringActive(recurringId: RecurringId, active: Boolean)(using
+  def setRecurringDocumentActive(recurringDocumentId: RecurringDocumentId, active: Boolean)(using
       DbCon
-  ): Option[Recurring] =
-    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $recurringId RETURNING $RecurringColumns"
-      .returning[Recurring]
+  ): Option[RecurringDocument] =
+    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $recurringDocumentId RETURNING $RecurringDocumentColumns"
+      .returning[RecurringDocument]
       .run()
       .headOption
 
@@ -105,8 +107,8 @@ object WorkflowRepository {
     * Locks an active template and answers the occurrence it issues next. Runs that overlap wait
     * here, and the later one then sees the index the earlier one moved on to.
     */
-  def nextIndexForUpdate(recurringId: RecurringId)(using DbTx): Option[Int] =
-    sql"SELECT next_index FROM accounting.recurring_documents WHERE id = $recurringId AND active FOR NO KEY UPDATE"
+  def nextIndexForUpdate(recurringDocumentId: RecurringDocumentId)(using DbTx): Option[Int] =
+    sql"SELECT next_index FROM accounting.recurring_documents WHERE id = $recurringDocumentId AND active FOR NO KEY UPDATE"
       .query[Int]
       .run()
       .headOption
@@ -115,13 +117,15 @@ object WorkflowRepository {
     * Records that occurrence `n` was issued as `document` and moves the template on; the template
     * must be locked.
     */
-  def recordRun(recurringId: RecurringId, n: Int, documentId: DocumentId)(using DbTx): Unit = {
+  def recordRun(recurringDocumentId: RecurringDocumentId, n: Int, documentId: DocumentId)(using
+      DbTx
+  ): Unit = {
     val next = n + 1
     val _    =
-      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($recurringId, $n, $documentId)".update
+      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($recurringDocumentId, $n, $documentId)".update
         .run()
     CommonDatabase.expectOneRow(
-      sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $recurringId AND next_index = $n".update
+      sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $recurringDocumentId AND next_index = $n".update
         .run()
     )
   }

@@ -340,7 +340,10 @@ object Trade {
   /**
     * Base-currency value of each non-zero document line, read back from the posted entry.
     */
-  def lineBases(posted: List[PostedLine], documentLines: List[DocumentLine]): Map[Int, Long] =
+  def lineBases(
+      posted: List[PostedJournalLine],
+      documentLines: List[DocumentLine]
+  ): Map[Int, Long] =
     documentLines
       .filterNot(_.amountMinor.isZero)
       .zip(posted.drop(1))

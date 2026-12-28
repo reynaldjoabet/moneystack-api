@@ -6,9 +6,10 @@ import zio.*
 
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
+import moneystack.model.Frequency
 import moneystack.repository.budget.{
+  BudgetPlanRepository,
   CatalogRepository,
-  PlanRepository,
   TransactionRepository,
   WalletRepository
 }
@@ -23,15 +24,15 @@ import BudgetChecks.*
   * goals, money lent or borrowed). The reports themselves are the shared pure functions in
   * `Reports` and `Periods`.
   */
-final class PlanService(
+final class BudgetPlanService(
     database: CommonDatabase,
     loader: BudgetDataLoader,
     wallets: WalletRepository,
     catalog: CatalogRepository,
-    plans: PlanRepository
+    plans: BudgetPlanRepository
 ) {
 
-  import PlanService.*
+  import BudgetPlanService.*
 
   // ---- budgets ----
 
@@ -522,7 +523,7 @@ final class PlanService(
   /**
     * Unpaid occurrences up to `days` ahead, plus anything overdue.
     */
-  def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[Upcoming]] =
+  def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[UpcomingTransaction]] =
     (plans.recurringTransactions(owner) <&> wallets.owned(owner)).map {
       (recurringTransactions, ownWallets) =>
         val ccy = ownWallets.map(w => w.id -> w.currency).toMap
@@ -530,7 +531,7 @@ final class PlanService(
           .flatMap { s =>
             Periods.occurrences(s, LocalDate.MIN, today.plusDays(days.toLong.max(0))).take(366).map {
               (_, due) =>
-                Upcoming(
+                UpcomingTransaction(
                   s.id,
                   s.title,
                   s.kind,
@@ -611,7 +612,7 @@ final class PlanService(
           BudgetError.RecurringTransactionFinished(recurringTransaction.id)
         )
       savedTransaction <- database.transactOrRollback {
-                            val moved = PlanRepository
+                            val moved = BudgetPlanRepository
                               .advance(
                                 recurringTransaction.id,
                                 recurringTransaction.nextIndex,
@@ -652,7 +653,7 @@ final class PlanService(
              BudgetError.RecurringTransactionFinished(recurringTransactionId)
            )
       moved <- database.transact(
-                 PlanRepository.advance(
+                 BudgetPlanRepository.advance(
                    recurringTransaction.id,
                    recurringTransaction.nextIndex,
                    recurringTransaction.nextIndex + 1
@@ -710,7 +711,8 @@ final class PlanService(
           paymentCount <- if (steps.isEmpty) ZIO.succeed(0)
                           else
                             database.transact {
-                              val movedRecurringTransactionIds = PlanRepository.advanceAll(steps)
+                              val movedRecurringTransactionIds =
+                                BudgetPlanRepository.advanceAll(steps)
                               TransactionRepository.insertPayments(
                                 payments.flatten.collect {
                                   case (recurringTransactionId, payment)
@@ -815,9 +817,9 @@ final class PlanService(
 
 }
 
-object PlanService {
+object BudgetPlanService {
 
-  export moneystack.model.budget.PlanApi.*
+  export moneystack.model.budget.BudgetPlanApi.*
 
   /**
     * Most payments that one call records; another call records the next ones. Each is a transaction
@@ -826,8 +828,8 @@ object PlanService {
   val MaxAutoPaid = 100
 
   val layer: URLayer[
-    CommonDatabase & BudgetDataLoader & WalletRepository & CatalogRepository & PlanRepository,
-    PlanService
-  ] = ZLayer.derive[PlanService]
+    CommonDatabase & BudgetDataLoader & WalletRepository & CatalogRepository & BudgetPlanRepository,
+    BudgetPlanService
+  ] = ZLayer.derive[BudgetPlanService]
 
 }

@@ -126,7 +126,7 @@ class FinancialReportsSuite extends munit.FunSuite {
   test("general ledger carries opening balance and running totals") {
     val entry                                   = JournalEntryId.assume(UUID.randomUUID())
     def row(side: Side, amount: Long, day: Int) =
-      LedgerPosting(
+      GeneralLedgerPosting(
         entry,
         LocalDate.of(2026, 2, day),
         None,
@@ -136,8 +136,8 @@ class FinancialReportsSuite extends munit.FunSuite {
         AmountMinor.assume(amount)
       )
 
-    val opening        = List(AccountTotals(cash.id, 1_000L, 200L))
-    val ledgerPostings =
+    val opening               = List(AccountTotals(cash.id, 1_000L, 200L))
+    val generalLedgerPostings =
       List(row(Side.Debit, 500, 3), row(Side.Credit, 300, 9), row(Side.Credit, 1_200, 20))
     val generalLedger = FinancialReports.generalLedger(
       LocalDate.of(2026, 2, 1),
@@ -145,7 +145,7 @@ class FinancialReportsSuite extends munit.FunSuite {
       usd,
       chart,
       opening,
-      ledgerPostings
+      generalLedgerPostings
     )
 
     assertEquals(generalLedger.accounts.map(_.accountId), List(cash.id))

@@ -40,8 +40,8 @@ class LedgerSuite extends munit.FunSuite {
 
   private val chart = List(cash, revenue, fees, eurBank, closed).map(a => a.id -> a).toMap
 
-  private def base(postedLines: List[PostedLine], side: Side): Long =
-    postedLines.filter(_.side == side).map(_.baseAmountMinor.value: Long).sum
+  private def base(postedJournalLines: List[PostedJournalLine], side: Side): Long =
+    postedJournalLines.filter(_.side == side).map(_.baseAmountMinor.value: Long).sum
 
   // ---- validation ----
 

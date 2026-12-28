@@ -1,9 +1,9 @@
 package moneystack.model.accounting
 
 import java.time.{Instant, LocalDate}
-import java.time.temporal.ChronoUnit
 
 import moneystack.model.text.FreeText
+import moneystack.model.Frequency
 import resourceserver.model.jose.Subject
 
 // ---------- Drafts, history and recurring documents (after Akaunting's document lifecycle) ----------
@@ -50,34 +50,16 @@ final case class DocumentEvent(
     at: Instant
 )
 
-enum Every(val key: String, val unit: ChronoUnit) derives CanEqual {
-
-  case Day   extends Every("daily", ChronoUnit.DAYS)
-  case Week  extends Every("weekly", ChronoUnit.WEEKS)
-  case Month extends Every("monthly", ChronoUnit.MONTHS)
-  case Year  extends Every("yearly", ChronoUnit.YEARS)
-
-}
-
-object Every {
-
-  def parse(s: String): Either[String, Every] =
-    values.find(_.key == s.toLowerCase).toRight(s"unknown frequency: $s")
-
-  def render(e: Every): String = e.key
-
-}
-
 /**
   * A template issued every `interval` x `every` from `startDate`. Each issue keeps the template's
   * gap between issue and due date. Occurrence n is issued at most once.
   */
-final case class Recurring(
-    id: RecurringId,
+final case class RecurringDocument(
+    id: RecurringDocumentId,
     kind: DocumentKind,
     contactId: ContactId,
     payload: String,
-    every: Every,
+    every: Frequency,
     interval: Int,
     startDate: LocalDate,
     endDate: Option[LocalDate],

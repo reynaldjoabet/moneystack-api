@@ -30,7 +30,7 @@ import resourceserver.model.Scope as TokenScope
 final class BudgetRoutes(
     defaultCurrency: CurrencyCode,
     money: MoneyService,
-    plans: PlanService,
+    plans: BudgetPlanService,
     insights: InsightService,
     netWorth: NetWorthService
 ) {
@@ -381,7 +381,7 @@ final class BudgetRoutes(
       )
     ),
     Method.POST / "budget" / "budgets" -> handler((req: Request) =>
-      withBody[PlanService.NewBudget, Budget](req, Status.Created)((user, newBudget) =>
+      withBody[BudgetPlanService.NewBudget, Budget](req, Status.Created)((user, newBudget) =>
         plans.createBudget(user, newBudget)
       )
     ),
@@ -419,7 +419,8 @@ final class BudgetRoutes(
     Method.GET / "budget" / "budgets" / uuid("id") / "averages" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          (QueryReader.asOf(req) <*> optionalInt(req, "periods", PlanService.MaxAveragePeriods))
+          (QueryReader
+            .asOf(req) <*> optionalInt(req, "periods", BudgetPlanService.MaxAveragePeriods))
             .flatMap((d, n) =>
               plans
                 .budgetAverages(user, BudgetId.assume(id), d, n)
@@ -434,9 +435,11 @@ final class BudgetRoutes(
       respond(user => plans.recurringTransactions(user))
     ),
     Method.POST / "budget" / "recurring-transactions" -> handler((req: Request) =>
-      withBody[PlanService.NewRecurringTransaction, RecurringTransaction](req, Status.Created)(
-        (user, newRecurringTransaction) =>
-          plans.createRecurringTransaction(user, newRecurringTransaction)
+      withBody[BudgetPlanService.NewRecurringTransaction, RecurringTransaction](
+        req,
+        Status.Created
+      )((user, newRecurringTransaction) =>
+        plans.createRecurringTransaction(user, newRecurringTransaction)
       )
     ),
     Method.POST / "budget" / "recurring-transactions" / "process" -> handler((req: Request) =>
@@ -532,8 +535,8 @@ final class BudgetRoutes(
       respond(user => plans.objectives(user))
     ),
     Method.POST / "budget" / "objectives" -> handler((req: Request) =>
-      withBody[PlanService.NewObjective, Objective](req, Status.Created)((user, newObjective) =>
-        plans.createObjective(user, newObjective)
+      withBody[BudgetPlanService.NewObjective, Objective](req, Status.Created)(
+        (user, newObjective) => plans.createObjective(user, newObjective)
       )
     ),
     Method.POST / "budget" / "objectives" / uuid("id") / "archive" -> handler(

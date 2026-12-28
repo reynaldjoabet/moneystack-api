@@ -3,6 +3,8 @@ package moneystack.model.budget
 import java.time.temporal.{ChronoUnit, TemporalAdjusters}
 import java.time.LocalDate
 
+import moneystack.model.Frequency
+
 /**
   * An inclusive date range.
   */
@@ -60,18 +62,11 @@ object Periods {
 
   // ---- recurring transactions ----
 
-  def stepUnit(frequency: Frequency): ChronoUnit = frequency match {
-    case Frequency.Daily   => ChronoUnit.DAYS
-    case Frequency.Weekly  => ChronoUnit.WEEKS
-    case Frequency.Monthly => ChronoUnit.MONTHS
-    case Frequency.Yearly  => ChronoUnit.YEARS
-  }
-
   private def regularDate(recurringTransaction: RecurringTransaction, index: Int): LocalDate = {
     val date =
       recurringTransaction.startDate.plus(
         index.toLong * recurringTransaction.interval,
-        stepUnit(recurringTransaction.frequency)
+        recurringTransaction.frequency.unit
       )
     if (recurringTransaction.lastDayOfMonth) date.`with`(TemporalAdjusters.lastDayOfMonth())
     else date

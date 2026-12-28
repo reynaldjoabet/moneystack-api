@@ -7,6 +7,7 @@ import zio.json.JsonCodec
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Frequency
 import moneystack.repository.ColumnCodecs
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.pg.SqlArrayCodec
@@ -103,8 +104,8 @@ object BudgetColumnCodecs {
 
   given rule: DbCodec[Rule] = {
     import RuleJson.given
-    given conditions: DbCodec[List[Condition]] = json(JsonCodec[List[Condition]])
-    given actions: DbCodec[List[Action]]       = json(JsonCodec[List[Action]])
+    given conditions: DbCodec[List[RuleCondition]] = json(JsonCodec[List[RuleCondition]])
+    given actions: DbCodec[List[Action]]           = json(JsonCodec[List[Action]])
     DbCodec.derived
   }
 

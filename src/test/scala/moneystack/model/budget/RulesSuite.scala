@@ -15,7 +15,7 @@ class RulesSuite extends munit.FunSuite {
   private val tagId    = TagId.assume(UUID.randomUUID())
 
   private def rule(
-      conditions: List[Condition],
+      conditions: List[RuleCondition],
       actions: List[Action],
       all: Boolean = true,
       position: Int = 1
@@ -35,8 +35,8 @@ class RulesSuite extends munit.FunSuite {
 
   private val starbucks = rule(
     List(
-      Condition.Text(TextField.Title, TextOperator.ContainsAny, List("starbucks", "costa")),
-      Condition.Amount(AmountOperator.Lte, None, Some(2000))
+      RuleCondition.Text(TextField.Title, TextOperator.ContainsAny, List("starbucks", "costa")),
+      RuleCondition.Amount(AmountOperator.Lte, None, Some(2000))
     ),
     List(
       Action.SetCategory(coffee.id),
@@ -74,7 +74,7 @@ class RulesSuite extends munit.FunSuite {
 
   test("any-of rules, list and day conditions, and disabled rules") {
     val createdRule = rule(
-      List(Condition.Wallet(in = false, List(checking.id)), Condition.DayOfMonth(1, 5)),
+      List(RuleCondition.Wallet(in = false, List(checking.id)), RuleCondition.DayOfMonth(1, 5)),
       List(Action.AddTags(List(tagId))),
       all = false
     )
@@ -93,7 +93,7 @@ class RulesSuite extends munit.FunSuite {
     assert(
       Rules.matches(
         rule(
-          List(Condition.Text(TextField.Note, TextOperator.IsEmpty, Nil)),
+          List(RuleCondition.Text(TextField.Note, TextOperator.IsEmpty, Nil)),
           List(Action.AddTags(Nil))
         ),
         transaction(checking, TransactionKind.Income, 1, date(3, 3))
@@ -103,11 +103,11 @@ class RulesSuite extends munit.FunSuite {
 
   test("validation") {
     assert(Rules.validate(Nil, List(Action.AddTags(Nil))).isLeft)
-    assert(Rules.validate(List(Condition.Kind(TransactionKind.Income)), Nil).isLeft)
+    assert(Rules.validate(List(RuleCondition.Kind(TransactionKind.Income)), Nil).isLeft)
     assert(
       Rules
         .validate(
-          List(Condition.Amount(AmountOperator.Between, Some(10), Some(5))),
+          List(RuleCondition.Amount(AmountOperator.Between, Some(10), Some(5))),
           List(Action.AddTags(Nil))
         )
         .isLeft
@@ -115,7 +115,7 @@ class RulesSuite extends munit.FunSuite {
     assert(
       Rules
         .validate(
-          List(Condition.Text(TextField.Title, TextOperator.ContainsAny, List(" "))),
+          List(RuleCondition.Text(TextField.Title, TextOperator.ContainsAny, List(" "))),
           List(Action.AddTags(Nil))
         )
         .isLeft
@@ -126,14 +126,14 @@ class RulesSuite extends munit.FunSuite {
   test("conditions and actions round-trip through JSON") {
     import RuleJson.given
     val conditions = starbucks.conditions ++ List(
-      Condition.Payee(in = true, List(PayeeId.assume(UUID.randomUUID()))),
-      Condition.Kind(TransactionKind.Expense),
-      Condition.Wallet(in = false, List(checking.id)),
-      Condition.DayOfMonth(1, 15)
+      RuleCondition.Payee(in = true, List(PayeeId.assume(UUID.randomUUID()))),
+      RuleCondition.Kind(TransactionKind.Expense),
+      RuleCondition.Wallet(in = false, List(checking.id)),
+      RuleCondition.DayOfMonth(1, 15)
     )
-    assertEquals(conditions.toJson.fromJson[List[Condition]], Right(conditions))
+    assertEquals(conditions.toJson.fromJson[List[RuleCondition]], Right(conditions))
     assertEquals(starbucks.actions.toJson.fromJson[List[Action]], Right(starbucks.actions))
-    assert("""[{"field":"colour"}]""".fromJson[List[Condition]].isLeft)
+    assert("""[{"field":"colour"}]""".fromJson[List[RuleCondition]].isLeft)
   }
 
   test("payees match on normalised names and aliases, preferring exact then longest") {

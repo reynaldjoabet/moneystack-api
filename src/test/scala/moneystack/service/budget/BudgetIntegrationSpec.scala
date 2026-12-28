@@ -10,8 +10,9 @@ import moneystack.model.budget.*
 import moneystack.model.budget.MoneyApi.{Filter, TransferPair}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
+import moneystack.model.Frequency
+import moneystack.service.budget.BudgetPlanService.NewRecurringTransaction
 import moneystack.service.budget.MoneyService.{NewTransaction, NewWallet}
-import moneystack.service.budget.PlanService.NewRecurringTransaction
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
 

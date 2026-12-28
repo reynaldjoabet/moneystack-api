@@ -6,6 +6,7 @@ import zio.json.*
 
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.text.Title
+import moneystack.model.Frequency
 import Fixtures.*
 
 /**
@@ -133,7 +134,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       1,
       enabled = true,
       matchAll = true,
-      List(Condition.Text(TextField.Title, TextOperator.ContainsAny, List("car"))),
+      List(RuleCondition.Text(TextField.Title, TextOperator.ContainsAny, List("car"))),
       List(Action.ExcludeFromStats),
       0L,
       java.time.Instant.EPOCH

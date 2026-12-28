@@ -10,6 +10,7 @@ import moneystack.model.budget.MoneyApi.{Filter, NewTransaction}
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.portfolio.LiabilityId
 import moneystack.model.text.Title
+import moneystack.model.Frequency
 import moneystack.repository.budget.TrashJson
 import moneystack.service.budget.TransactionDrafts
 import Fixtures.*
@@ -204,7 +205,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       1,
       enabled = true,
       matchAll = true,
-      List(Condition.Kind(TransactionKind.Expense)),
+      List(RuleCondition.Kind(TransactionKind.Expense)),
       List(Action.SetCategory(food.id), Action.AddTags(List(trip.id))),
       0L,
       Instant.EPOCH

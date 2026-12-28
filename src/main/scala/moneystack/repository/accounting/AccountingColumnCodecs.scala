@@ -4,6 +4,7 @@ import java.time.{Instant, LocalDate}
 
 import moneystack.model.accounting.*
 import moneystack.model.text.{FreeText, Title}
+import moneystack.model.Frequency
 import moneystack.repository.ColumnCodecs
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.pg.SqlArrayCodec
@@ -41,9 +42,11 @@ object AccountingColumnCodecs {
   given bankTransactionIds: SqlArrayCodec[BankTransactionId] =
     ColumnCodecs.uuidArrayOf(BankTransactionId.assume, _.value)
 
-  given bankRuleId: DbCodec[BankRuleId]   = ColumnCodecs.uuidOf(BankRuleId.assume, _.value)
-  given draftId: DbCodec[DraftId]         = ColumnCodecs.uuidOf(DraftId.assume, _.value)
-  given recurringId: DbCodec[RecurringId] = ColumnCodecs.uuidOf(RecurringId.assume, _.value)
+  given bankRuleId: DbCodec[BankRuleId] = ColumnCodecs.uuidOf(BankRuleId.assume, _.value)
+  given draftId: DbCodec[DraftId]       = ColumnCodecs.uuidOf(DraftId.assume, _.value)
+
+  given recurringDocumentId: DbCodec[RecurringDocumentId] =
+    ColumnCodecs.uuidOf(RecurringDocumentId.assume, _.value)
 
   given reconciliationId: DbCodec[ReconciliationId] =
     ColumnCodecs.uuidOf(ReconciliationId.assume, _.value)
@@ -81,51 +84,52 @@ object AccountingColumnCodecs {
   given bankTransactionStatus: DbCodec[BankTransactionStatus] =
     ColumnCodecs.enumOf(BankTransactionStatus.parse, BankTransactionStatus.render)
 
-  given ruleApplyTo: DbCodec[RuleApplyTo] =
-    ColumnCodecs.enumOf(RuleApplyTo.parse, RuleApplyTo.render)
+  given bankRuleApplyTo: DbCodec[BankRuleApplyTo] =
+    ColumnCodecs.enumOf(BankRuleApplyTo.parse, BankRuleApplyTo.render)
 
   given conjunction: DbCodec[Conjunction] =
     ColumnCodecs.enumOf(Conjunction.parse, Conjunction.render)
 
-  given ruleField: DbCodec[RuleField] = ColumnCodecs.enumOf(RuleField.parse, RuleField.render)
+  given bankRuleField: DbCodec[BankRuleField] =
+    ColumnCodecs.enumOf(BankRuleField.parse, BankRuleField.render)
 
-  given ruleOperator: DbCodec[RuleOperator] =
-    ColumnCodecs.enumOf(RuleOperator.parse, RuleOperator.render)
+  given bankRuleOperator: DbCodec[BankRuleOperator] =
+    ColumnCodecs.enumOf(BankRuleOperator.parse, BankRuleOperator.render)
 
   given eventKind: DbCodec[DocumentEventKind] =
     ColumnCodecs.enumOf(DocumentEventKind.parse, DocumentEventKind.render)
 
-  given every: DbCodec[Every] = ColumnCodecs.enumOf(Every.parse, Every.render)
+  given frequency: DbCodec[Frequency] = ColumnCodecs.enumOf(Frequency.parse, Frequency.render)
 
   given reconStatus: DbCodec[ReconciliationStatus] =
     ColumnCodecs.enumOf(ReconciliationStatus.parse, ReconciliationStatus.render)
 
   // ---- rows ----
-  given account: DbCodec[Account]                         = DbCodec.derived
-  given journalHeader: DbCodec[JournalHeader]             = DbCodec.derived
-  given postedLine: DbCodec[PostedLine]                   = DbCodec.derived
-  given fxRate: DbCodec[FxRate]                           = DbCodec.derived
-  given accountTotals: DbCodec[AccountTotals]             = DbCodec.derived
-  given ledgerPosting: DbCodec[LedgerPosting]             = DbCodec.derived
-  given ledgerLock: DbCodec[LedgerLock]                   = DbCodec.derived
-  given contact: DbCodec[Contact]                         = DbCodec.derived
-  given taxRate: DbCodec[TaxRate]                         = DbCodec.derived
-  given item: DbCodec[Item]                               = DbCodec.derived
-  given stock: DbCodec[Stock]                             = DbCodec.derived
-  given inventoryMove: DbCodec[InventoryMove]             = DbCodec.derived
-  given inventoryAdjustment: DbCodec[InventoryAdjustment] = DbCodec.derived
-  given document: DbCodec[Document]                       = DbCodec.derived
-  given documentLine: DbCodec[DocumentLine]               = DbCodec.derived
-  given settlement: DbCodec[Settlement]                   = DbCodec.derived
-  given allocation: DbCodec[Allocation]                   = DbCodec.derived
-  given openItem: DbCodec[OpenItem]                       = DbCodec.derived
-  given taxActivity: DbCodec[TaxActivity]                 = DbCodec.derived
-  given bankTransaction: DbCodec[BankTransaction]         = DbCodec.derived
-  given ruleCondition: DbCodec[RuleCondition]             = DbCodec.derived
-  given draft: DbCodec[Draft]                             = DbCodec.derived
-  given documentEvent: DbCodec[DocumentEvent]             = DbCodec.derived
-  given recurring: DbCodec[Recurring]                     = DbCodec.derived
-  given reconciliation: DbCodec[Reconciliation]           = DbCodec.derived
+  given account: DbCodec[Account]                           = DbCodec.derived
+  given journalHeader: DbCodec[JournalHeader]               = DbCodec.derived
+  given postedJournalLine: DbCodec[PostedJournalLine]       = DbCodec.derived
+  given fxRate: DbCodec[FxRate]                             = DbCodec.derived
+  given accountTotals: DbCodec[AccountTotals]               = DbCodec.derived
+  given generalLedgerPosting: DbCodec[GeneralLedgerPosting] = DbCodec.derived
+  given ledgerLock: DbCodec[LedgerLock]                     = DbCodec.derived
+  given contact: DbCodec[Contact]                           = DbCodec.derived
+  given taxRate: DbCodec[TaxRate]                           = DbCodec.derived
+  given item: DbCodec[Item]                                 = DbCodec.derived
+  given stock: DbCodec[Stock]                               = DbCodec.derived
+  given inventoryMove: DbCodec[InventoryMove]               = DbCodec.derived
+  given inventoryAdjustment: DbCodec[InventoryAdjustment]   = DbCodec.derived
+  given document: DbCodec[Document]                         = DbCodec.derived
+  given documentLine: DbCodec[DocumentLine]                 = DbCodec.derived
+  given settlement: DbCodec[Settlement]                     = DbCodec.derived
+  given allocation: DbCodec[Allocation]                     = DbCodec.derived
+  given openItem: DbCodec[OpenItem]                         = DbCodec.derived
+  given taxActivity: DbCodec[TaxActivity]                   = DbCodec.derived
+  given bankTransaction: DbCodec[BankTransaction]           = DbCodec.derived
+  given bankRuleCondition: DbCodec[BankRuleCondition]       = DbCodec.derived
+  given draft: DbCodec[Draft]                               = DbCodec.derived
+  given documentEvent: DbCodec[DocumentEvent]               = DbCodec.derived
+  given recurringDocument: DbCodec[RecurringDocument]       = DbCodec.derived
+  given reconciliation: DbCodec[Reconciliation]             = DbCodec.derived
 
   /**
     * The single `ledger_lock` row, whose columns are all NULL while the books are open.
@@ -156,7 +160,7 @@ object AccountingColumnCodecs {
       id: BankRuleId,
       name: Title,
       priority: Int,
-      applyTo: RuleApplyTo,
+      applyTo: BankRuleApplyTo,
       conjunction: Conjunction,
       accountId: AccountId,
       contactId: Option[ContactId],
@@ -165,14 +169,14 @@ object AccountingColumnCodecs {
       createdAt: Instant
   ) derives DbCodec {
 
-    def toRule(ruleConditions: List[RuleCondition]): BankRule =
+    def toRule(bankRuleConditions: List[BankRuleCondition]): BankRule =
       BankRule(
         id,
         name,
         priority,
         applyTo,
         conjunction,
-        ruleConditions,
+        bankRuleConditions,
         accountId,
         contactId,
         autoCategorize,

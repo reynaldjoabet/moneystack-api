@@ -30,7 +30,7 @@ object BankingRepository {
         .run()
     val cs =
       sql"SELECT rule_id, field, operator, value FROM accounting.bank_rule_conditions ORDER BY rule_id, position"
-        .query[(BankRuleId, RuleCondition)]
+        .query[(BankRuleId, BankRuleCondition)]
         .run()
     val byRule = cs.groupMap(_._1)(_._2)
     foundBankRuleRows.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList

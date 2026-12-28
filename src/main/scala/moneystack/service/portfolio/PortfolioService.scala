@@ -14,7 +14,7 @@ import moneystack.repository.portfolio.{
   ActivityRepository,
   InvestmentAccountRepository,
   MarketRepository,
-  PlanningRepository
+  PortfolioPlanRepository
 }
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
@@ -30,7 +30,7 @@ final class PortfolioService(
     accountRepository: InvestmentAccountRepository,
     market: MarketRepository,
     activityRepository: ActivityRepository,
-    planningRepository: PlanningRepository
+    portfolioPlanRepository: PortfolioPlanRepository
 ) {
 
   import PortfolioService.*
@@ -712,7 +712,7 @@ final class PortfolioService(
             AllocationTarget(TargetId.assume(id), owner, taxonomy, categoryTitle, weight)
           )
         )
-      _ <- planningRepository.setTargets(owner, taxonomy, allocationTargets)
+      _ <- portfolioPlanRepository.setTargets(owner, taxonomy, allocationTargets)
     } yield allocationTargets
 
   def drift(
@@ -721,7 +721,7 @@ final class PortfolioService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, List[CategoryDrift]] =
-    (slices(owner, taxonomy.value, asOf, base) <&> planningRepository.targets(owner, taxonomy))
+    (slices(owner, taxonomy.value, asOf, base) <&> portfolioPlanRepository.targets(owner, taxonomy))
       .map(Analytics.drift)
 
   def rebalance(
@@ -735,7 +735,7 @@ final class PortfolioService(
     for {
       _             <- check(newCash >= 0, PortfolioError.InvalidInput("new cash must not be negative"))
       currentSlices <- slices(owner, taxonomy.value, asOf, base)
-      targets       <- planningRepository.targets(owner, taxonomy)
+      targets       <- portfolioPlanRepository.targets(owner, taxonomy)
       _             <-
         check(
           targets.nonEmpty,
@@ -764,7 +764,7 @@ final class PortfolioService(
              found(allInvestmentAccounts.find(_.id == id), PortfolioError.AccountNotFound(id))
            )
       id                       <- newId
-      createdContributionLimit <- planningRepository.createLimit(
+      createdContributionLimit <- portfolioPlanRepository.createLimit(
                                     ContributionLimit(
                                       LimitId.assume(id),
                                       owner,
@@ -780,13 +780,13 @@ final class PortfolioService(
     } yield createdContributionLimit
 
   def deleteLimit(owner: Subject, limitId: LimitId): IO[PortfolioError, Unit] =
-    planningRepository
+    portfolioPlanRepository
       .deleteLimit(owner, limitId)
       .flatMap(deleted => check(deleted, PortfolioError.LimitNotFound(limitId)))
 
   def limits(owner: Subject, base: CurrencyCode): IO[PortfolioError, List[LimitProgress]] =
     for {
-      contributionLimits              <- planningRepository.limits(owner)
+      contributionLimits              <- portfolioPlanRepository.limits(owner)
       (valuationScope, replayContext) <-
         loadScope(owner, None, base, alsoIn = contributionLimits.map(_.currency))
       accountBooks    <- books(valuationScope, replayContext, LocalDate.MAX)
@@ -808,7 +808,7 @@ object PortfolioService {
   export moneystack.model.portfolio.PortfolioApi.*
 
   val layer: URLayer[
-    InvestmentAccountRepository & MarketRepository & ActivityRepository & PlanningRepository,
+    InvestmentAccountRepository & MarketRepository & ActivityRepository & PortfolioPlanRepository,
     PortfolioService
   ] = ZLayer.derive[PortfolioService]
 

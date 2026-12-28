@@ -39,7 +39,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
 
   private final case class World(
       money: MoneyService,
-      plans: PlanService,
+      plans: BudgetPlanService,
       insights: InsightService,
       wallets: List[Wallet],
       visible: Map[Subject, List[Wallet]],
@@ -203,7 +203,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
       walletRepository      = WalletRepository(database)
       catalog               = CatalogRepository(database)
       transactionRepository = TransactionRepository(database)
-      planRepository        = PlanRepository(database)
+      planRepository        = BudgetPlanRepository(database)
       loader                = BudgetDataLoader(
                  walletRepository,
                  catalog,
@@ -231,7 +231,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
         )
     } yield World(
       moneyService,
-      PlanService(database, loader, walletRepository, catalog, planRepository),
+      BudgetPlanService(database, loader, walletRepository, catalog, planRepository),
       InsightService(loader),
       wallets,
       Map(eve -> wallets, anna -> sharedWallets),

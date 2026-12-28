@@ -76,7 +76,7 @@ object KeywordSearchSuite {
       enabled = true,
       matchAll = false,
       List.fill(Rules.MaxConditions)(
-        Condition.Text(TextField.Note, TextOperator.ContainsAny, keywords)
+        RuleCondition.Text(TextField.Note, TextOperator.ContainsAny, keywords)
       ),
       List(Action.ExcludeFromStats),
       0L,

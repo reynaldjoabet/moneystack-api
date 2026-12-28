@@ -8,9 +8,9 @@ import moneystack.model.budget.*
 import moneystack.model.money.{FxQuote, FxTable}
 import moneystack.model.text.Title
 import moneystack.repository.budget.{
+  BudgetPlanRepository,
   CatalogRepository,
   ImportRepository,
-  PlanRepository,
   TransactionRepository,
   WalletRepository
 }
@@ -26,7 +26,7 @@ final class MoneyService(
     walletRepository: WalletRepository,
     catalog: CatalogRepository,
     transactionRepository: TransactionRepository,
-    plans: PlanRepository,
+    plans: BudgetPlanRepository,
     importRepository: ImportRepository
 ) {
 
@@ -909,7 +909,7 @@ object MoneyService {
   private val ImportedAtOnce = 100
 
   val layer: URLayer[
-    WalletRepository & CatalogRepository & TransactionRepository & PlanRepository &
+    WalletRepository & CatalogRepository & TransactionRepository & BudgetPlanRepository &
       ImportRepository,
     MoneyService
   ] = ZLayer.derive[MoneyService]

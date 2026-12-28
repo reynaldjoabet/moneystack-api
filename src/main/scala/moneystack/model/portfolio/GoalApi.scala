@@ -8,7 +8,7 @@ import moneystack.model.text.Title
 /**
   * The request and response shapes of the goal and planning routes.
   */
-object PlanningApi {
+object GoalApi {
 
   final case class NewGoal(
       name: Title,

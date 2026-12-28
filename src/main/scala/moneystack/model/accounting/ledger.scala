@@ -142,7 +142,7 @@ final case class JournalLine(
 /**
   * A persisted line: the submitted amount plus its value in the ledger's base currency.
   */
-final case class PostedLine(
+final case class PostedJournalLine(
     lineNo: Int,
     accountId: AccountId,
     side: Side,
@@ -167,7 +167,7 @@ final case class JournalHeader(
 /**
   * Entries are immutable once posted; corrections go through a reversing entry.
   */
-final case class JournalEntry(header: JournalHeader, lines: List[PostedLine])
+final case class JournalEntry(header: JournalHeader, lines: List[PostedJournalLine])
 
 final case class FxRate(currency: CurrencyCode, date: LocalDate, rate: ExchangeRate)
 
@@ -202,7 +202,7 @@ final case class AccountTotals(accountId: AccountId, debitMinor: Long, creditMin
 /**
   * One posted line joined with its entry header, in base currency (general-ledger input).
   */
-final case class LedgerPosting(
+final case class GeneralLedgerPosting(
     entryId: JournalEntryId,
     date: LocalDate,
     reference: Option[JournalRef],
@@ -264,7 +264,7 @@ enum LedgerError derives CanEqual {
   case InvalidRule(reason: String)
   // drafts, recurring documents, cash and reconciliation
   case DraftNotFound(id: DraftId)
-  case RecurringNotFound(id: RecurringId)
+  case RecurringDocumentNotFound(id: RecurringDocumentId)
   case InvalidDraft(reason: String)
   case ReconciliationNotFound(id: ReconciliationId)
   case ReconciliationClosed
@@ -343,7 +343,10 @@ object Ledger {
     * `round(entryTotal * exchangeRate)` and the entry stays balanced in base currency.
     * Deterministic, so a reversal of the same lines at the same rate cancels exactly.
     */
-  def toBase(journalLines: List[JournalLine], exchangeRate: ExchangeRate): List[PostedLine] = {
+  def toBase(
+      journalLines: List[JournalLine],
+      exchangeRate: ExchangeRate
+  ): List[PostedJournalLine] = {
     val indexed = journalLines.zipWithIndex
 
     val base: Map[Int, Long] = Side.values.toList.flatMap { side =>
@@ -358,7 +361,7 @@ object Ledger {
     }.toMap
 
     indexed.map { case (l, i) =>
-      PostedLine(
+      PostedJournalLine(
         i + 1,
         l.accountId,
         l.side,

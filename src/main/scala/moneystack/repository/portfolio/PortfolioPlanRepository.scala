@@ -12,7 +12,7 @@ import com.augustnagro.magnum.*
 /**
   * Allocation targets, contribution limits and goals, per owner.
   */
-final class PlanningRepository(database: CommonDatabase) {
+final class PortfolioPlanRepository(database: CommonDatabase) {
 
   /**
     * Replaces the owner's targets under one taxonomy.
@@ -110,6 +110,9 @@ final class PlanningRepository(database: CommonDatabase) {
 
 }
 
-object PlanningRepository {
-  val layer: URLayer[CommonDatabase, PlanningRepository] = ZLayer.derive[PlanningRepository]
+object PortfolioPlanRepository {
+
+  val layer: URLayer[CommonDatabase, PortfolioPlanRepository] =
+    ZLayer.derive[PortfolioPlanRepository]
+
 }

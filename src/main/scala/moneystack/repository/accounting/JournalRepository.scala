@@ -72,7 +72,7 @@ object JournalRepository {
         JournalEntry(
           h,
           sql"SELECT $LineColumns FROM accounting.journal_lines WHERE entry_id = $journalEntryId ORDER BY line_no"
-            .query[PostedLine]
+            .query[PostedJournalLine]
             .run()
             .toList
         )
@@ -99,7 +99,7 @@ object JournalRepository {
       if (ids.isEmpty) Vector.empty
       else
         sql"SELECT entry_id, $LineColumns FROM accounting.journal_lines WHERE entry_id = ANY($ids) ORDER BY entry_id, line_no"
-          .query[(JournalEntryId, PostedLine)]
+          .query[(JournalEntryId, PostedJournalLine)]
           .run()
     val byEntry = lines.groupMap(_._1)(_._2)
     headers.map(h => JournalEntry(h, byEntry.getOrElse(h.id, Vector.empty).toList))
@@ -124,11 +124,14 @@ object JournalRepository {
       .run()
       .toList
 
-  def postings(from: LocalDate, to: LocalDate)(using DbCon): List[LedgerPosting] =
+  def postings(from: LocalDate, to: LocalDate)(using DbCon): List[GeneralLedgerPosting] =
     sql"""SELECT e.id, e.entry_date, e.reference, e.memo, l.account_id, l.side, l.base_amount_minor
           FROM accounting.journal_lines l JOIN accounting.journal_entries e ON e.id = l.entry_id
           WHERE e.entry_date BETWEEN $from AND $to
-          ORDER BY e.entry_date, e.created_at, e.id, l.line_no""".query[LedgerPosting].run().toList
+          ORDER BY e.entry_date, e.created_at, e.id, l.line_no"""
+      .query[GeneralLedgerPosting]
+      .run()
+      .toList
 
   def lock(using DbCon): Option[LedgerLock] =
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id"

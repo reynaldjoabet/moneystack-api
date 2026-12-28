@@ -56,9 +56,10 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       (id: UUID, _: Request) => respond(_ => workflow.history(DocumentId.assume(id)))
     ),
     Method.POST / "accountant" / segment / "recurring" -> handler((req: Request) =>
-      withBody[WorkflowService.NewRecurring, WorkflowService.RecurringView](req, Status.Created)(
-        (user, body) => workflow.createRecurring(documentKind, body, user)
-      )
+      withBody[WorkflowService.NewRecurringDocument, WorkflowService.RecurringDocumentView](
+        req,
+        Status.Created
+      )((user, body) => workflow.createRecurringDocument(documentKind, body, user))
     )
   )
 
@@ -72,9 +73,9 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     )
   )
 
-  private val recurring = Routes(
+  private val recurringDocuments = Routes(
     Method.GET / "accountant" / "recurring" -> handler((_: Request) =>
-      respond(_ => workflow.recurring)
+      respond(_ => workflow.recurringDocuments)
     ),
     Method.POST / "accountant" / "recurring" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
@@ -83,7 +84,9 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
             .read[ActiveBody](
               req
             )
-            .flatMap(body => workflow.setRecurringActive(RecurringId.assume(id), body.active))
+            .flatMap(body =>
+              workflow.setRecurringDocumentActive(RecurringDocumentId.assume(id), body.active)
+            )
             .map(orNotFound)
         )
     ),
@@ -95,7 +98,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
           _     <- ZIO
                  .fail(QueryReader.badRequest("asOf is more than a year ahead"))
                  .when(asOf.isAfter(today.plusYears(1)))
-          runReport <- workflow.runRecurring(asOf, user)
+          runReport <- workflow.runRecurringDocuments(asOf, user)
         } yield JsonBody.ok(runReport)
       )
     )
@@ -160,6 +163,6 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     byKind("invoices", DocumentKind.Invoice) ++ byKind(
       "bills",
       DocumentKind.Bill
-    ) ++ drafts ++ recurring ++ cashMovements ++ reconciliations
+    ) ++ drafts ++ recurringDocuments ++ cashMovements ++ reconciliations
 
 }

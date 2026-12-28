@@ -14,8 +14,8 @@ import moneystack.repository.budget as budgetRepository
 import moneystack.repository.portfolio as portfolioRepository
 import moneystack.repository.usage.UsageRepository
 import moneystack.service.accounting.*
-import moneystack.service.budget.{BudgetDataLoader, InsightService, MoneyService, PlanService}
-import moneystack.service.portfolio.{NetWorthService, PlanningService, PortfolioService}
+import moneystack.service.budget.{BudgetDataLoader, BudgetPlanService, InsightService, MoneyService}
+import moneystack.service.portfolio.{GoalService, NetWorthService, PortfolioService}
 import resourceserver.http.middleware.RequestLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
@@ -105,30 +105,29 @@ private[moneystack] object FeatureLayers {
 
   // The tests of the services use these too
 
-  def portfolioServices
-      : URLayer[CommonDatabase, PortfolioService & PlanningService & NetWorthService] =
-    ZLayer.makeSome[CommonDatabase, PortfolioService & PlanningService & NetWorthService](
+  def portfolioServices: URLayer[CommonDatabase, PortfolioService & GoalService & NetWorthService] =
+    ZLayer.makeSome[CommonDatabase, PortfolioService & GoalService & NetWorthService](
       portfolioRepository.InvestmentAccountRepository.layer,
       portfolioRepository.MarketRepository.layer,
       portfolioRepository.ActivityRepository.layer,
-      portfolioRepository.PlanningRepository.layer,
+      portfolioRepository.PortfolioPlanRepository.layer,
       portfolioRepository.BalanceSheetRepository.layer,
       PortfolioService.layer,
-      PlanningService.layer,
+      GoalService.layer,
       NetWorthService.layer
     )
 
-  def budgetServices: URLayer[CommonDatabase, MoneyService & PlanService & InsightService] =
-    ZLayer.makeSome[CommonDatabase, MoneyService & PlanService & InsightService](
+  def budgetServices: URLayer[CommonDatabase, MoneyService & BudgetPlanService & InsightService] =
+    ZLayer.makeSome[CommonDatabase, MoneyService & BudgetPlanService & InsightService](
       budgetRepository.WalletRepository.layer,
       budgetRepository.CatalogRepository.layer,
       budgetRepository.TransactionRepository.layer,
       budgetRepository.EntryRepository.layer,
-      budgetRepository.PlanRepository.layer,
+      budgetRepository.BudgetPlanRepository.layer,
       budgetRepository.ImportRepository.layer,
       BudgetDataLoader.layer,
       MoneyService.layer,
-      PlanService.layer,
+      BudgetPlanService.layer,
       InsightService.layer
     )
 

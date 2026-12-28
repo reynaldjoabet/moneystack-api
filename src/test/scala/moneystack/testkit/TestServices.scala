@@ -4,7 +4,7 @@ import zio.*
 
 import moneystack.model.money.CurrencyCode
 import moneystack.service.accounting.*
-import moneystack.service.budget.{InsightService, MoneyService, PlanService}
+import moneystack.service.budget.{BudgetPlanService, InsightService, MoneyService}
 import moneystack.service.portfolio.{NetWorthService, PortfolioService}
 import moneystack.FeatureLayers
 import resourceserver.infra.CommonDatabase
@@ -19,7 +19,11 @@ object TestServices {
 
   final case class PortfolioServices(portfolio: PortfolioService, netWorth: NetWorthService)
 
-  final case class BudgetServices(money: MoneyService, plans: PlanService, insights: InsightService)
+  final case class BudgetServices(
+      money: MoneyService,
+      plans: BudgetPlanService,
+      insights: InsightService
+  )
 
   final case class AccountingServices(
       ledger: LedgerService,

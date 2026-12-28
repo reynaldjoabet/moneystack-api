@@ -33,14 +33,14 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       priority: Int,
       auto: Boolean,
       accountId: AccountId,
-      ruleCondition: RuleCondition*
+      bankRuleCondition: BankRuleCondition*
   ) =
     NewBankRule(
       name,
       Some(priority),
-      RuleApplyTo.Both,
+      BankRuleApplyTo.Both,
       Conjunction.All,
-      ruleCondition.toList,
+      bankRuleCondition.toList,
       accountId,
       None,
       auto
@@ -66,7 +66,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     10,
     auto = true,
     SystemAccounts.GeneralExpenses.id,
-    RuleCondition(RuleField.Description, RuleOperator.Contains, "amazon web services")
+    BankRuleCondition(BankRuleField.Description, BankRuleOperator.Contains, "amazon web services")
   )
 
   private val stripe = rule(
@@ -74,8 +74,8 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
     20,
     auto = false,
     SystemAccounts.Sales.id,
-    RuleCondition(RuleField.Description, RuleOperator.StartsWith, "stripe"),
-    RuleCondition(RuleField.Amount, RuleOperator.GreaterThan, "1000")
+    BankRuleCondition(BankRuleField.Description, BankRuleOperator.StartsWith, "stripe"),
+    BankRuleCondition(BankRuleField.Amount, BankRuleOperator.GreaterThan, "1000")
   )
 
   private val rows = List(
@@ -93,17 +93,18 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
           accountingServices.banking
             .createRule(rule(Title("empty"), 1, auto = false, SystemAccounts.GeneralExpenses.id))
             .flip
-        refusedLedgerError <- accountingServices.banking
-                                .createRule(
-                                  rule(
-                                    Title("bad"),
-                                    1,
-                                    auto = false,
-                                    unknown,
-                                    RuleCondition(RuleField.Description, RuleOperator.Contains, "x")
-                                  )
-                                )
-                                .flip
+        refusedLedgerError <-
+          accountingServices.banking
+            .createRule(
+              rule(
+                Title("bad"),
+                1,
+                auto = false,
+                unknown,
+                BankRuleCondition(BankRuleField.Description, BankRuleOperator.Contains, "x")
+              )
+            )
+            .flip
       } yield assertTrue(
         empty match {
           case LedgerError.InvalidRule(_) => true
@@ -197,7 +198,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  5,
                  auto = true,
                  SystemAccounts.GeneralExpenses.id,
-                 RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
+                 BankRuleCondition(BankRuleField.Description, BankRuleOperator.Equals, "coffee")
                )
              )
         ran    <- accountingServices.banking.runRules(accountant)
@@ -222,7 +223,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
                  5,
                  auto = true,
                  SystemAccounts.GeneralExpenses.id,
-                 RuleCondition(RuleField.Description, RuleOperator.Equals, "coffee")
+                 BankRuleCondition(BankRuleField.Description, BankRuleOperator.Equals, "coffee")
                )
              )
         _ <- accountingServices.ledger.setLock(

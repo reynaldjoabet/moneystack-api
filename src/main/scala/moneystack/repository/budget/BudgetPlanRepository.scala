@@ -14,9 +14,9 @@ import com.augustnagro.magnum.*
   * Budgets (with category limits), recurring transactions, objectives and automation rules, per
   * owner.
   */
-final class PlanRepository(database: CommonDatabase) {
+final class BudgetPlanRepository(database: CommonDatabase) {
 
-  import PlanRepository.*
+  import BudgetPlanRepository.*
 
   /**
     * `owner`'s income and expenses from `from` to `to` that came back at least
@@ -257,7 +257,7 @@ final class PlanRepository(database: CommonDatabase) {
 
 }
 
-object PlanRepository {
+object BudgetPlanRepository {
 
   // More than any of the rhythms in `RecurringTransactionSuggestions` allows
   private val MaxGapDifference = 14
@@ -319,6 +319,6 @@ object PlanRepository {
       .toSet
   }
 
-  val layer: URLayer[CommonDatabase, PlanRepository] = ZLayer.derive[PlanRepository]
+  val layer: URLayer[CommonDatabase, BudgetPlanRepository] = ZLayer.derive[BudgetPlanRepository]
 
 }

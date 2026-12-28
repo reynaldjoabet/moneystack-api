@@ -5,6 +5,7 @@ import java.time.LocalDate
 import moneystack.model.budget.Fixtures.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
+import moneystack.model.Frequency
 
 /**
   * How often a candidate comes back.

@@ -11,9 +11,9 @@ object BankingApi {
   final case class NewBankRule(
       name: Title,
       priority: Option[Int],
-      applyTo: RuleApplyTo,
+      applyTo: BankRuleApplyTo,
       conjunction: Conjunction,
-      conditions: List[RuleCondition],
+      conditions: List[BankRuleCondition],
       accountId: AccountId,
       contactId: Option[ContactId],
       autoCategorize: Boolean

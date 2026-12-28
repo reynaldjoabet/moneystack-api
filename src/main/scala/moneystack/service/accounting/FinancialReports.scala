@@ -210,10 +210,10 @@ object FinancialReports {
       currency: CurrencyCode,
       accounts: List[Account],
       opening: List[AccountTotals],
-      ledgerPostings: List[LedgerPosting]
+      generalLedgerPostings: List[GeneralLedgerPosting]
   ): GeneralLedger = {
     val openingById         = opening.map(t => t.accountId -> t).toMap
-    val postingsByAccountId = ledgerPostings.groupBy(_.accountId)
+    val postingsByAccountId = generalLedgerPostings.groupBy(_.accountId)
 
     val ledgers = sorted(accounts).flatMap { a =>
       val open = openingById

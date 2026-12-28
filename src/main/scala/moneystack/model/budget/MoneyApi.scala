@@ -39,7 +39,7 @@ object MoneyApi {
       name: Title,
       position: Option[Int],
       matchAll: Option[Boolean],
-      conditions: List[Condition],
+      conditions: List[RuleCondition],
       actions: List[Action]
   )
 
