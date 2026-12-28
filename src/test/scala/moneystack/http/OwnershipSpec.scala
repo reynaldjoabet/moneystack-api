@@ -9,9 +9,10 @@ import moneystack.config.money.MoneyConfig
 import moneystack.model.money.CurrencyCode
 import moneystack.testkit.TestApiServer
 import moneystack.FeatureLayers
+import resourceserver.http.error.RefusalLog
 import resourceserver.http.middleware.AuthMiddleware
 import resourceserver.infra.CommonDatabase
-import resourceserver.model.{HttpsUrl, PublicUrl}
+import resourceserver.model.{HttpsUrl, PublicUrl, RefusedRequest}
 import resourceserver.model.error.AuthError
 import resourceserver.service.RequestVerifier
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
@@ -444,20 +445,23 @@ object OwnershipSpec extends ZIOSpecDefault {
     * The routes of the features as the server has them, with this verifier.
     */
   private def routes(database: TestDatabase, verifier: RequestVerifier) =
-    (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
-      FeatureLayers.layer(MoneyConfig(CurrencyCode.USD), TestApiServer.Usage)).build.map(
-      _.get
-        .protectedBy(
-          AuthMiddleware(
-            verifier,
-            PublicUrl("https://api.example"),
-            HttpsUrl("https://api.example/metadata")
-          )
+    for {
+      refusalLog <- RefusalLog.make
+      features   <- (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
+                    FeatureLayers.layer(MoneyConfig(CurrencyCode.USD), TestApiServer.Usage)).build
+    } yield features.get
+      .protectedBy(
+        AuthMiddleware(
+          verifier,
+          PublicUrl("https://api.example"),
+          HttpsUrl("https://api.example/metadata"),
+          refusalLog
         )
-        .routes
-    )
+      )
+      .routes
 
-  private val nobody: RequestVerifier = (_, _, _, _) => ZIO.fail(AuthError.NoCredentials)
+  private val nobody: RequestVerifier = (_, _, _, _) =>
+    ZIO.fail(RefusedRequest(AuthError.NoCredentials, None))
 
   private def fits(pattern: RoutePattern[?], attack: Attack): Boolean =
     attack.method == pattern.method.name &&
@@ -520,9 +524,9 @@ object OwnershipSpec extends ZIOSpecDefault {
       for {
         database                  <- TestDatabase.scoped()
         asked                     <- Ref.make(List.empty[String])
-        recording: RequestVerifier = (_, _, _, scope) =>
-                                       asked.update(scope.fold("")(_.toString) :: _) *>
-                                         ZIO.fail(AuthError.NoCredentials)
+        recording: RequestVerifier = (_, _, _, required) =>
+                                       asked.update(required.scope.toString :: _) *>
+                                         ZIO.fail(RefusedRequest(AuthError.NoCredentials, None))
         all     <- routes(database, recording)
         results <- ZIO.foreach(all.routes.map(_.routePattern).toList) { pattern =>
                      val path    = pattern.pathCodec.render.replaceAll("\\{[^}]*\\}", Unknown)

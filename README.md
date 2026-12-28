@@ -14,6 +14,9 @@ the rules for resource servers of the
 6. The proof was not used before, on any server.
 7. The token has the scope of the route.
 
+A token with `authorization_details` or `act` is refused, also when only the answer of the introspection has
+them. They can allow less than the scope, or name somebody who acts for the user, and no route here can check that.
+
 If the keys, the authorization server or the database cannot be reached, requests are refused with 503.
 
 ## What the API offers
@@ -193,8 +196,8 @@ It looks like this. Which fields it has, such as `accounts`, is up to you and yo
 "authorization_details": [{ "type": "account_information", "accounts": ["1"] }]
 ```
 
-This server skips it in both places. To use it, add it to `AccessTokenClaims` or `IntrospectionResponse`, and
-check both in the route: Anna may use the account, and the app may see it. Keycloak 26.8.2 refuses it, so there
+This server refuses such a token, because it would let the app see all accounts otherwise. To use it, change the
+[server library](#the-server-library) first, and check both in the route: Anna may use the account, and the app may see it. Keycloak 26.8.2 refuses it, so there
 it has to be your own database.
 
 If only your own apps use the API, and may see all that their user can see, you need none of this.
@@ -516,6 +519,21 @@ To encrypt 2, use one of these:
 - **A service mesh.** It also makes both sides prove who they are, but is one more system to run.
 - **TLS in the Pod.** The server cannot do this yet. It needs code, a certificate and its renewal, probes over
   HTTPS, and settings in the gateway.
+
+## Logs
+
+Each line is a JSON object. These two say who used the API and how:
+
+| Message | When | Also has |
+|---|---|---|
+| `Request answered` | A request with a valid token, proof and scope | `subject`, `clientId`, `tokenId` (the `jti`), `method`, `route`, `status`. `cancelled` when it took too long or the client hung up, `failed` for a mistake of ours |
+| `Request refused` | One without them | `problem`, `method`, `route`, `status`, and who sent it if the token was valid, for example when a stolen one is tried without its key |
+
+- `route` is the pattern, such as `/portfolio/accounts/{id}`. The address, the body, tokens and proofs are never
+  logged.
+- In each second at most 100 refusals without a valid token are logged, and 100 with one. The next line says in
+  `skipped` how many were left out. The metrics count all of them.
+- `subject` is about a person, so decide who can read the logs and how long they are kept.
 
 ## Metrics
 
