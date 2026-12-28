@@ -622,6 +622,20 @@ object TransactionRepository {
       }
   }
 
+  /**
+    * Inserts the payments of schedules, which are new and have no splits, except those already
+    * recorded; answers how many were new. Runs in the caller's transaction.
+    */
+  def insertPayments(payments: List[Transaction])(using DbTx): Int =
+    batchUpdate(payments) { payment =>
+      val transactionRow = TransactionRow.of(payment)
+      sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) ON CONFLICT DO NOTHING".update
+    } match {
+      case BatchUpdateResult.Success(inserted) => inserted.toInt
+      // No counts: only when the driver rewrites the statements of a batch, which is off
+      case _ => payments.size
+    }
+
   val layer: URLayer[CommonDatabase, TransactionRepository] = ZLayer.derive[TransactionRepository]
 
 }

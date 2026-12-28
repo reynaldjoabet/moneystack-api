@@ -487,6 +487,64 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         ),
         waiting.waiting == 1
       )
+    },
+    test("due payments are recorded once each, 100 at most, also while the user pays by hand") {
+      val me                                             = newUser
+      def daily(title: String, wallet: Wallet, day: Int) = NewSchedule(
+        ScheduleKind.Bill,
+        Title.assume(title),
+        wallet.id,
+        TransactionKind.Expense,
+        1,
+        None,
+        None,
+        None,
+        Frequency.Daily,
+        None,
+        date(1, day),
+        None,
+        None,
+        Some(true),
+        None,
+        None
+      )
+      val until = date(3, 11) // 70 days
+      for {
+        budgetServices <- module
+        plans           = budgetServices.plans
+        mainWallet     <- wallet(me, Title("Main"))
+        first          <- plans.createSchedule(me, daily("A", mainWallet, 1))
+        second         <- plans.createSchedule(me, daily("B", mainWallet, 1))
+        stopped        <- plans.createSchedule(me, daily("C", mainWallet, 1))
+        _              <- plans.setScheduleActive(me, stopped.id, active = false)
+        one            <- plans.processDue(me, until)
+        // Together with payments by hand. An error is fine for these, a deadlock would be a defect
+        (runs, paid) <-
+          ZIO.foreachPar(1 to 8)(_ => plans.processDue(me, until)) <&>
+            ZIO.foreachPar(1 to 20)(n =>
+              plans.pay(me, if (n % 2 == 0) first.id else second.id, None, None).either
+            )
+        rest         <- plans.processDue(me, until)
+        again        <- plans.processDue(me, until)
+        transactions <- budgetServices.money.transactions(me, all.copy(limit = 500))
+        views        <- plans.schedules(me)
+        days          = (scheduleId: ScheduleId) =>
+                 transactions.filter(_.scheduleId.contains(scheduleId)).flatMap(_.dueDate).sorted
+        next = (scheduleId: ScheduleId) =>
+                 views.find(_.schedule.id == scheduleId).map(_.schedule.nextIndex)
+      } yield assertTrue(
+        one == 100,
+        again == 0,
+        one + runs.sum + rest + paid.count(_.isRight) == transactions.size,
+        // Without a gap from the first day on, and as many as the schedule moved on
+        List(first.id, second.id).forall(scheduleId =>
+          days(scheduleId) == days(scheduleId).indices
+            .map(n => date(1, 1).plusDays(n.toLong))
+            .toList &&
+            next(scheduleId).contains(days(scheduleId).size) && days(scheduleId).size >= 70
+        ),
+        days(stopped.id).isEmpty
+      )
     }
   ).provideLayer(TestServices.budget) @@ TestAspect.timeout(3.minutes)
 

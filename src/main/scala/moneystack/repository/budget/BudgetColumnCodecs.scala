@@ -41,6 +41,9 @@ object BudgetColumnCodecs {
   given tagIds: SqlArrayCodec[TagId]       = ColumnCodecs.uuidArrayOf(TagId.assume, _.value)
   given budgetIds: SqlArrayCodec[BudgetId] = ColumnCodecs.uuidArrayOf(BudgetId.assume, _.value)
 
+  given scheduleIds: SqlArrayCodec[ScheduleId] =
+    ColumnCodecs.uuidArrayOf(ScheduleId.assume, _.value)
+
   given transactionIds: SqlArrayCodec[TransactionId] =
     ColumnCodecs.uuidArrayOf(TransactionId.assume, _.value)
 

@@ -233,6 +233,25 @@ object PlanRepository {
     sql"UPDATE budget.schedules SET next_index = $next, moved_to = NULL WHERE id = $scheduleId AND next_index = $expected".update
       .run() > 0
 
+  /**
+    * [[advance]] for several schedules, each from its expected occurrence to its next one; answers
+    * those that moved. A schedule that was stopped in the meantime stays where it is. The rows are
+    * locked in the order of their ids, so that two runs can't deadlock.
+    */
+  def advanceAll(steps: List[(ScheduleId, Int, Int)])(using DbTx): Set[ScheduleId] = {
+    val (scheduleIds, expected, next) = steps.unzip3
+    val _                             =
+      sql"SELECT id FROM budget.schedules WHERE id = ANY($scheduleIds) ORDER BY id FOR NO KEY UPDATE"
+        .query[ScheduleId]
+        .run()
+    sql"""UPDATE budget.schedules s SET next_index = step.next, moved_to = NULL
+          FROM unnest($scheduleIds, $expected, $next) AS step(id, expected, next)
+          WHERE s.id = step.id AND s.next_index = step.expected AND s.active RETURNING s.id"""
+      .returning[ScheduleId]
+      .run()
+      .toSet
+  }
+
   val layer: URLayer[CommonDatabase, PlanRepository] = ZLayer.derive[PlanRepository]
 
 }

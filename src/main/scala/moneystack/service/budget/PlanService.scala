@@ -536,15 +536,14 @@ final class PlanService(
       )
 
   /**
-    * Records occurrence `schedule.nextIndex` and moves the schedule on, in one transaction. `auto`
-    * marks a payment nobody confirmed, which waits for review.
+    * Records occurrence `schedule.nextIndex` and moves the schedule on, in one transaction. The
+    * schedule comes first, as in [[processDue]]: in the other order the two could deadlock.
     */
   private def recordPayment(
       schedule: Schedule,
       on: Option[LocalDate],
       amount: Option[Long],
-      categories: List[Category],
-      auto: Boolean
+      categories: List[Category]
   ): IO[BudgetError, Transaction] =
     for {
       id          <- newId
@@ -552,25 +551,16 @@ final class PlanService(
       (day, made) <-
         found(
           TransactionDrafts
-            .payment(schedule, TransactionId.assume(id), on, amount, categories, auto, now),
+            .payment(schedule, TransactionId.assume(id), on, amount, categories, auto = false, now),
           BudgetError.ScheduleFinished(schedule.id)
         )
       savedTransaction <- database.transactOrRollback {
-                            val alreadyRecorded = BudgetError.AlreadyRecorded(schedule.id, day)
-                            TransactionRepository.insertIfNew(made) match {
-                              case None                      => Left(alreadyRecorded)
-                              case Some(insertedTransaction) =>
-                                Either.cond(
-                                  PlanRepository
-                                    .advance(
-                                      schedule.id,
-                                      schedule.nextIndex,
-                                      schedule.nextIndex + 1
-                                    ),
-                                  insertedTransaction,
-                                  alreadyRecorded
-                                )
-                            }
+                            val moved = PlanRepository
+                              .advance(schedule.id, schedule.nextIndex, schedule.nextIndex + 1)
+                            Option
+                              .when(moved)(made)
+                              .flatMap(TransactionRepository.insertIfNew)
+                              .toRight(BudgetError.AlreadyRecorded(schedule.id, day))
                           }
     } yield savedTransaction
 
@@ -588,7 +578,7 @@ final class PlanService(
       schedule    <- ownedSchedule(owner, scheduleId)
       _           <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
       categories  <- catalog.categories(owner)
-      transaction <- recordPayment(schedule, on, amountMinor, categories, auto = false)
+      transaction <- recordPayment(schedule, on, amountMinor, categories)
     } yield transaction
 
   def skip(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Option[LocalDate]] =
@@ -604,25 +594,55 @@ final class PlanService(
   /**
     * Records the auto-pay occurrences due on or before `asOf`, at most `MaxAutoPaid` at once; safe
     * to run repeatedly. More than that is only due when a daily schedule starts years ago.
+    *
+    * All of them in one transaction with a few statements, so that a slow database does not need
+    * longer than a request may take. A schedule that another request has moved on is left to it.
     */
   def processDue(owner: Subject, asOf: LocalDate): UIO[Int] =
     (plans.schedules(owner) <&> catalog.categories(owner)).flatMap { (schedules, categories) =>
-      ZIO
-        .foldLeft(schedules.filter(s => s.active && s.autoPay))(0) { (before, s) =>
-          // Pay one occurrence at a time from the latest state until nothing is due.
-          def loop(schedule: Schedule, count: Int): UIO[Int] =
-            Periods
-              .nextDue(schedule)
-              .filter(due => !due.isAfter(asOf) && count < MaxAutoPaid) match {
-              case None    => ZIO.succeed(count)
-              case Some(_) =>
-                recordPayment(schedule, None, None, categories, auto = true).foldZIO(
-                  _ => ZIO.succeed(count),
-                  _ => loop(schedule.advanced, count + 1)
+      // Each schedule once for every occurrence that is due, as it is when that one is the next
+      val dueSchedules = schedules.iterator
+        .filter(_.autoPay)
+        .flatMap(schedule =>
+          Iterator
+            .iterate(schedule)(_.advanced)
+            .takeWhile(Periods.nextDue(_).exists(!_.isAfter(asOf)))
+        )
+        .take(MaxAutoPaid)
+        .toList
+      val steps = dueSchedules
+        .groupMap(_.id)(_.nextIndex)
+        .map((scheduleId, indices) => (scheduleId, indices.min, indices.max + 1))
+        .toList
+      for {
+        now      <- Clock.instant
+        payments <-
+          ZIO.foreach(dueSchedules)(schedule =>
+            newId.map(id =>
+              TransactionDrafts
+                .payment(
+                  schedule,
+                  TransactionId.assume(id),
+                  None,
+                  None,
+                  categories,
+                  auto = true,
+                  now
                 )
-            }
-          loop(s, before)
-        }
+                .map((_, payment) => schedule.id -> payment)
+            )
+          )
+        recorded <- if (steps.isEmpty) ZIO.succeed(0)
+                    else
+                      database.transact {
+                        val movedScheduleIds = PlanRepository.advanceAll(steps)
+                        TransactionRepository.insertPayments(
+                          payments.flatten.collect {
+                            case (scheduleId, payment) if movedScheduleIds(scheduleId) => payment
+                          }
+                        )
+                      }
+      } yield recorded
     }
 
   def subscriptionCost(
