@@ -320,6 +320,69 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         none.status == 404
       )
     },
+    test("a suggested recurring transaction is accepted or rejected with the fields it came with") {
+      // `[...]` of a field with a list of ids
+      def list(reply: Reply, name: String) =
+        s""""$name":(\\[[^\\]]*\\])""".r.findFirstMatchIn(reply.body).fold("")(_.group(1).nn)
+      for {
+        server <- TestApiServer.start()
+        call    =
+          (method: String, path: String, body: String) => server.call(method, path, BudgetAll, body)
+        today    <- Clock.instant.map(_.atZone(java.time.ZoneOffset.UTC).nn.toLocalDate.nn)
+        walletId <- call(
+                      "POST",
+                      "/budget/wallets",
+                      """{"name":"Main","kind":"checking","currency":"USD"}"""
+                    ).map(field(_, "id"))
+        _ <- ZIO.foreachDiscard(List("Gym", "Shop"))(title =>
+               ZIO.foreachDiscard(0 to 3)(week =>
+                 call(
+                   "POST",
+                   "/budget/transactions",
+                   s"""{"walletId":"$walletId","kind":"expense","amountMinor":500,"date":"${today
+                       .minusDays(7L * week)}","title":"$title"}"""
+                 )
+               )
+             )
+        suggestions <- call("GET", "/budget/recurring-transactions/suggestions", "")
+        rejected    <-
+          call(
+            "POST",
+            "/budget/recurring-transactions/rejected",
+            s"""{"walletId":"$walletId","txKind":"expense","title":"Shop","amountMinor":500}"""
+          )
+        gym     <- call("GET", "/budget/recurring-transactions/suggestions", "")
+        created <-
+          call(
+            "POST",
+            "/budget/recurring-transactions",
+            s"""{"kind":"bill","title":"Gym","walletId":"$walletId","txKind":"expense","amountMinor":500,"frequency":"weekly",
+               |"startDate":"${field(gym, "nextDue")}","pastTransactionIds":${list(
+                gym,
+                "transactionIds"
+              )}}""".stripMargin
+          )
+        none         <- call("GET", "/budget/recurring-transactions/suggestions", "")
+        transactions <- call("GET", "/budget/transactions", "")
+        listed       <- call("GET", "/budget/recurring-transactions/rejected", "")
+        restored     <-
+          call("DELETE", s"/budget/recurring-transactions/rejected/${field(rejected, "id")}", "")
+        shop <- call("GET", "/budget/recurring-transactions/suggestions", "")
+      } yield assertTrue(
+        "\"title\":\"(Gym|Shop)\"".r.findAllIn(suggestions.body).size == 2,
+        rejected.status == 201,
+        gym.body.contains("Gym"),
+        !gym.body.contains("Shop"),
+        created.status == 201,
+        none.body == "[]",
+        s""""recurringTransactionId":"${field(created, "id")}"""".r
+          .findAllIn(transactions.body)
+          .size == 4,
+        listed.body.contains(field(rejected, "id")),
+        restored.status == 204,
+        shop.body.contains("Shop")
+      )
+    },
     test("an invoice, and the quantities, rates and entries that are refused") {
       def invoice(contact: String, account: String, quantity: String, rate: String = "") =
         s"""{"contactId":"$contact","date":"2026-01-10"$rate,"lines":[{"description":"Work","quantity":$quantity,"unitPriceMinor":5000,"accountId":"$account"}]}"""

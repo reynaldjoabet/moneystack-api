@@ -356,6 +356,22 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         statuses.lastOption.contains(409)
       )
     },
+    test("rejected suggestions count as stored, once for the same one") {
+      def rejection(wallet: String, title: String) =
+        s"""{"walletId":"$wallet","txKind":"expense","title":"$title","amountMinor":5}"""
+      for {
+        // 300 for a wallet with its categories, and 10 for each rejected suggestion
+        server <-
+          TestApiServer.start(usageConfig =
+            UsageConfig(ConcurrentRequestLimit(50), StorageUnits(320L), ConcurrentRequestLimit(50))
+          )
+        eve      = TestUser(server, "eve", Scopes)
+        main    <- eve("POST", "/budget/wallets", wallet("W")).map(id)
+        replies <- ZIO.foreach(List("A", "A", "A", "B", "C"))(title =>
+                     eve("POST", "/budget/recurring-transactions/rejected", rejection(main, title))
+                   )
+      } yield assertTrue(replies.map(_.status) == List(201, 201, 201, 201, 409))
+    },
     test("the prices of assets of one's own count as stored") {
       val prices = (0 until 60)
         .map(day =>
