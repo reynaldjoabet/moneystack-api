@@ -17,8 +17,6 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
 
-  import AccountingJson.given
-
   private val support = AccountingRoutes.support
   import support.*
 
@@ -42,13 +40,13 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "sent" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.NoteBody, DocumentEvent](req)((user, noteBody) =>
+        withBody[NoteBody, DocumentEvent](req)((user, noteBody) =>
           workflow.markSent(DocumentId.assume(id), noteBody.note, user)
         )
     ),
     Method.POST / "accountant" / segment / uuid("id") / "remind" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.NoteBody, DocumentEvent](req)((user, noteBody) =>
+        withBody[NoteBody, DocumentEvent](req)((user, noteBody) =>
           workflow.remind(DocumentId.assume(id), noteBody.note, user)
         )
     ),
@@ -145,7 +143,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / "reconciliations" / uuid("id") / "lines" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.ClearBody, ReconciliationView](req)((_, clearBody) =>
+        withBody[ClearBody, ReconciliationView](req)((_, clearBody) =>
           cash.setCleared(
             reconciliation(id),
             clearBody.lines.map(l => l.entryId -> l.lineNo),

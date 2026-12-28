@@ -19,8 +19,6 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
 
-  import AccountingJson.given
-
   private val support = AccountingRoutes.support
   import support.*
 
@@ -111,7 +109,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, DocumentDetails](req)((user, dateBody) =>
+        withBody[DateBody, DocumentDetails](req)((user, dateBody) =>
           trade.voidDocument(DocumentId.assume(id), dateBody.date, user)
         )
     )
@@ -144,7 +142,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, SettlementDetails](req)((user, dateBody) =>
+        withBody[DateBody, SettlementDetails](req)((user, dateBody) =>
           trade.voidSettlement(SettlementId.assume(id), dateBody.date, user)
         )
     )

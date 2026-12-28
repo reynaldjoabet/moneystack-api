@@ -16,8 +16,6 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class BankingRoutes(banking: BankingService) {
 
-  import AccountingJson.given
-
   private val support = AccountingRoutes.support
   import support.*
 
@@ -71,7 +69,7 @@ final class BankingRoutes(banking: BankingService) {
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "categorize" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.CategorizeBody, BankTransaction](req)((user, categorizeBody) =>
+        withBody[CategorizeBody, BankTransaction](req)((user, categorizeBody) =>
           banking
             .categorize(transaction(id), categorizeBody.accountId, categorizeBody.contactId, user)
         )

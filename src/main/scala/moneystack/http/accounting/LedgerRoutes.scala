@@ -17,8 +17,6 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class LedgerRoutes(ledger: LedgerService) {
 
-  import AccountingJson.given
-
   private val support = AccountingRoutes.support
   import support.*
 
@@ -27,7 +25,7 @@ final class LedgerRoutes(ledger: LedgerService) {
       respond(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
-      withBody[AccountingJson.CreateLedgerAccountBody, LedgerAccount](req, Status.Created)(
+      withBody[CreateLedgerAccountBody, LedgerAccount](req, Status.Created)(
         (_, createLedgerAccountBody) =>
           ledger.createLedgerAccount(
             LedgerService
@@ -68,24 +66,23 @@ final class LedgerRoutes(ledger: LedgerService) {
         withUser(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
-      withBody[AccountingJson.PostJournalBody, JournalEntry](req, Status.Created)(
-        (user, postJournalBody) =>
-          ledger.post(
-            LedgerService.NewJournalEntry(
-              postJournalBody.date,
-              postJournalBody.reference,
-              postJournalBody.memo,
-              postJournalBody.currency,
-              postJournalBody.exchangeRate,
-              postJournalBody.lines
-            ),
-            user
-          )
+      withBody[PostJournalBody, JournalEntry](req, Status.Created)((user, postJournalBody) =>
+        ledger.post(
+          LedgerService.NewJournalEntry(
+            postJournalBody.date,
+            postJournalBody.reference,
+            postJournalBody.memo,
+            postJournalBody.currency,
+            postJournalBody.exchangeRate,
+            postJournalBody.lines
+          ),
+          user
+        )
       )
     ),
     Method.POST / "accountant" / "ledger" / "entries" / uuid("id") / "reverse" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, JournalEntry](req, Status.Created)((user, dateBody) =>
+        withBody[DateBody, JournalEntry](req, Status.Created)((user, dateBody) =>
           ledger.reverse(JournalEntryId.assume(id), dateBody.date, user)
         )
     )
@@ -95,7 +92,7 @@ final class LedgerRoutes(ledger: LedgerService) {
     Method.PUT / "accountant" / "ledger" / "rates" -> handler((req: Request) =>
       withUser(_ =>
         JsonBody
-          .read[AccountingJson.SetRateBody](req)
+          .read[SetRateBody](req)
           .flatMap(setRateBody =>
             ledger
               .setRate(FxRate(setRateBody.currency, setRateBody.date, setRateBody.rate))
@@ -120,7 +117,7 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.PUT / "accountant" / "ledger" / "lock" -> handler((req: Request) =>
       withUser(user =>
-        JsonBody.read[AccountingJson.SetLockBody](req).flatMap { b =>
+        JsonBody.read[SetLockBody](req).flatMap { b =>
           (b.unlockFrom, b.unlockTo) match {
             case (Some(f), Some(t)) if f.isAfter(t) =>
               ZIO.fail(QueryReader.badRequest("unlockFrom must not be after unlockTo"))
