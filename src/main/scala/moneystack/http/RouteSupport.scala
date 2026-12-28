@@ -1,13 +1,14 @@
 package moneystack.http
 
 import java.sql.SQLException
+import java.util.concurrent.TimeoutException
 
 import zio.*
 import zio.http.{Request, Response, Status}
 import zio.json.{JsonDecoder, JsonEncoder}
 
 import moneystack.model.InputLimits
-import resourceserver.http.error.ApiError
+import resourceserver.http.error.{ApiError, RefusalCounter}
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
 
@@ -20,10 +21,12 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class RouteSupport[E](failed: E => ApiError) {
 
-  import RouteSupport.{Handled, NumberOutOfRange}
+  import RouteSupport.*
 
   def authed(work: Subject => IO[Response, Response]): Handled =
-    ZIO.serviceWithZIO[AccessTokenClaims](claims => refuseOverflow(work(claims.sub)))
+    ZIO.serviceWithZIO[AccessTokenClaims](claims =>
+      refuseOverflow(refuseCollision(refuseSlow(work(claims.sub))))
+    )
 
   /**
     * Each number of a request is in range, but a product or a sum of them may not be: a quantity
@@ -37,11 +40,56 @@ final class RouteSupport[E](failed: E => ApiError) {
           ZIO.fail(ApiError.Invalid("An amount is too large to calculate with").response)
     }
 
-  private def isOverflow(defect: Throwable): Boolean = defect match {
-    case _: ArithmeticException => true
-    case error: SQLException    => Option(error.getSQLState).contains(NumberOutOfRange)
-    case error                  => Option(error.getCause).exists(isOverflow)
-  }
+  private def isOverflow(defect: Throwable): Boolean =
+    causes(defect).exists {
+      case _: ArithmeticException => true
+      case _                      => false
+    } || hasState(defect, Set(NumberOutOfRange))
+
+  /**
+    * Two requests at the same moment that make the same thing, or one that deletes what the other
+    * uses. The check before found nothing wrong, and the database refuses the second one. It is no
+    * mistake of ours, so nobody has to be woken up for it, but the cause is logged.
+    */
+  private def refuseCollision(work: IO[Response, Response]): IO[Response, Response] =
+    work.catchSomeCause {
+      case cause if cause.defects.exists(hasState(_, Collisions)) =>
+        ZIO.logWarningCause("Two requests changed the same thing", cause) *>
+          ZIO.fail(
+            ApiError.Conflict("Something else changed this at the same moment. Try again").response
+          )
+    }
+
+  /**
+    * What takes the database too long, because of how much it is or because the database is busy.
+    */
+  private def refuseSlow(work: IO[Response, Response]): IO[Response, Response] =
+    work.catchSomeCause {
+      case cause if cause.defects.exists(isTimeout) =>
+        ZIO.logWarningCause("The database took too long", cause) *>
+          RefusalCounter.count(ApiError.TookTooLong) *>
+          ZIO.fail(ApiError.TookTooLong.response)
+    }
+
+  private def isTimeout(defect: Throwable): Boolean =
+    causes(defect).exists {
+      case _: TimeoutException => true
+      case _                   => false
+    } || hasState(defect, Set(QueryCanceled))
+
+  private def hasState(defect: Throwable, states: Set[String]): Boolean =
+    causes(defect)
+      .collect { case error: SQLException => Option(error.getSQLState) }
+      .flatten
+      .exists(states)
+
+  private def causes(defect: Throwable): List[Throwable] =
+    Iterator
+      .iterate(Option(defect))(_.flatMap(cause => Option(cause.getCause)))
+      .takeWhile(_.isDefined)
+      .take(10)
+      .flatten
+      .toList
 
   def reply[A: JsonEncoder](work: IO[E, A], status: Status = Status.Ok): IO[Response, Response] =
     work.mapBoth(refused, JsonBody.respond(status, _))
@@ -84,6 +132,12 @@ object RouteSupport {
 
   // The code of PostgreSQL for a number that does not fit its type
   private val NumberOutOfRange = "22003"
+
+  // For a value that is there already, and for a row that is not there any more
+  private val Collisions = Set("23505", "23503")
+
+  // For a statement that was ended by statement_timeout
+  private val QueryCanceled = "57014"
 
   type Handled = ZIO[AccessTokenClaims, Response, Response]
 
