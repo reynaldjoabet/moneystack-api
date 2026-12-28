@@ -87,13 +87,18 @@ enum AssetKind(val key: String) derives CanEqual {
 
 object AssetKind extends Keyed[AssetKind] { def key(a: AssetKind) = a.key }
 
+/**
+  * @param shared
+  *   whether all users have it; otherwise only the user who added it
+  */
 final case class Asset(
     id: AssetId,
     symbol: Symbol,
     name: Title,
     kind: AssetKind,
     currency: CurrencyCode,
-    createdAt: Instant
+    createdAt: Instant,
+    shared: Boolean
 )
 
 /**
@@ -384,7 +389,7 @@ enum PortfolioError derives CanEqual {
   case ImportFailed(errors: List[String])
 
   /**
-    * The user has added as many assets to the catalogue of all users as one may.
+    * The user has as many assets of their own as one may.
     */
   case TooManyAssets
 

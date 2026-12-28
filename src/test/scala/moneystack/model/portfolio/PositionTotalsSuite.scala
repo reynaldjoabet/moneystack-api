@@ -33,7 +33,8 @@ class PositionTotalsSuite extends munit.FunSuite {
         Title.assume(s"S$i"),
         AssetKind.Equity,
         currency,
-        Instant.EPOCH
+        Instant.EPOCH,
+        shared = true
       )
     )
     val owner    = Subject.assume(uuid(random).toString)

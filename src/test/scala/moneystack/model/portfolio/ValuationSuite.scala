@@ -21,7 +21,8 @@ class ValuationSuite extends munit.FunSuite {
       Title("AAPL"),
       AssetKind.Equity,
       usd,
-      Instant.EPOCH
+      Instant.EPOCH,
+      shared = true
     )
 
   private def account(tracking: Tracking) =

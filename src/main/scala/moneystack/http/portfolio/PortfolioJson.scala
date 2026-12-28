@@ -94,6 +94,7 @@ object PortfolioJson {
   // ---- request bodies ----
   given JsonDecoder[PortfolioApi.NewAccount]    = DeriveJsonDecoder.gen[PortfolioApi.NewAccount]
   given JsonDecoder[PortfolioApi.NewAsset]      = DeriveJsonDecoder.gen[PortfolioApi.NewAsset]
+  given JsonDecoder[PortfolioApi.ClosePrice]    = DeriveJsonDecoder.gen[PortfolioApi.ClosePrice]
   given JsonDecoder[PortfolioApi.NewActivity]   = DeriveJsonDecoder.gen[PortfolioApi.NewActivity]
   given JsonDecoder[PortfolioApi.NewLimit]      = DeriveJsonDecoder.gen[PortfolioApi.NewLimit]
   given JsonDecoder[PlanningApi.NewGoal]        = DeriveJsonDecoder.gen[PlanningApi.NewGoal]

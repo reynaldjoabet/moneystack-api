@@ -136,7 +136,8 @@ class LoanPaymentsSuite extends munit.FunSuite {
       Title("Acme"),
       AssetKind.Equity,
       CurrencyCode.USD,
-      Instant.EPOCH
+      Instant.EPOCH,
+      shared = true
     )
     def q(day: Int, c: Int) = Quote(a.id, d(1, day), BigDecimal(c))
     val w                   = PortfolioApi.watched(a, Instant.EPOCH, List(q(2, 100), q(5, 110)))

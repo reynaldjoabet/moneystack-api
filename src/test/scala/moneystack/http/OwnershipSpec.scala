@@ -226,6 +226,18 @@ object OwnershipSpec extends ZIOSpecDefault {
       ),
       Attack("DELETE", s"/portfolio/activities/$activity"),
       Attack("DELETE", s"/portfolio/limits/$limit"),
+      Attack("PUT", s"/portfolio/watchlist/$asset"),
+      Attack("DELETE", s"/portfolio/watchlist/$asset"),
+      Attack(
+        "PUT",
+        s"/portfolio/own-assets/$asset/quotes",
+        """[{"date":"2026-01-01","close":1}]"""
+      ),
+      Attack(
+        "PUT",
+        s"/portfolio/own-assets/$asset/classifications/region",
+        """[{"category":"US","weightBps":100}]"""
+      ),
       Attack("DELETE", s"/portfolio/goals/$goal"),
       Attack("POST", s"/portfolio/alt-assets/$altAsset/active", open),
       Attack(
@@ -306,6 +318,11 @@ object OwnershipSpec extends ZIOSpecDefault {
         "POST",
         "/portfolio/activities",
         s"""{"accountId":"${ben.account}","counterAccountId":"$account","kind":"deposit","date":"2026-01-02",$usd,"amount":1}"""
+      ),
+      Attack(
+        "POST",
+        "/portfolio/activities",
+        s"""{"accountId":"${ben.account}","assetId":"$asset","kind":"buy","date":"2026-01-02",$usd,"quantity":1,"unitPrice":1}"""
       ),
       Attack(
         "POST",
@@ -470,7 +487,7 @@ object OwnershipSpec extends ZIOSpecDefault {
   // Not about something that one user has
   private def isShared(path: String): Boolean =
     path.startsWith("/accountant/") ||
-      List("/portfolio/watchlist/", "/portfolio/assets/", "/portfolio/targets/").exists(
+      List("/portfolio/assets/", "/portfolio/targets/").exists(
         path.startsWith
       )
 
@@ -512,9 +529,9 @@ object OwnershipSpec extends ZIOSpecDefault {
       def needed(pattern: RoutePattern[?]) = {
         val path = pattern.pathCodec.render
         if (
-          pattern.method.name == "PUT" &&
-          (path.endsWith("/fx-rates") || path.endsWith("/quotes") || path
-            .contains("/classifications/"))
+          path.endsWith("/fx-rates") || path == "/portfolio/quotes" ||
+          path == "/portfolio/shared-assets" ||
+          (path.startsWith("/portfolio/assets/") && path.contains("/classifications/"))
         ) "market-data:write"
         else {
           val feature = path.split("/")(1).replace("accountant", "accounting")
@@ -569,6 +586,8 @@ object OwnershipSpec extends ZIOSpecDefault {
     test("nothing of somebody else is in any list or report") {
       val lists = List(
         "/portfolio/accounts",
+        "/portfolio/assets",
+        "/portfolio/watchlist",
         "/portfolio/activities?from=2026-01-01&to=2026-12-31",
         "/portfolio/limits",
         "/portfolio/goals",
@@ -601,13 +620,16 @@ object OwnershipSpec extends ZIOSpecDefault {
       for {
         server <- TestApiServer.start()
         anna   <- make(server, "anna")
-        ids     = idsOf(anna).filterNot(_ == anna.asset)
+        _      <- server.call("PUT", s"/portfolio/watchlist/${anna.asset}", Scopes, user = "anna")
+        ids     = idsOf(anna)
         seen   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "ben"))
         hers   <- ZIO.foreach(lists)(path => server.call("GET", path, Scopes, user = "anna"))
       } yield assertTrue(
         seen.map(_.status).distinct == List(200),
         seen
-          .filter(reply => ids.exists(reply.body.contains) || reply.body.contains("anna"))
+          .filter(reply =>
+            ids.exists(reply.body.contains) || reply.body.toLowerCase.contains("anna")
+          )
           .isEmpty,
         // Otherwise the line above says nothing
         hers.count(reply => ids.exists(reply.body.contains)) > 15

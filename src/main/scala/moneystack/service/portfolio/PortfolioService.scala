@@ -20,8 +20,8 @@ import com.augustnagro.magnum.DbTx
 import Checks.*
 
 /**
-  * Investment tracking: accounts, the shared instrument catalogue and market data, activities
-  * (validated by replaying the account), CSV import, and the read models: holdings, value history,
+  * Investment tracking: accounts, the instrument catalogue and market data, activities (validated
+  * by replaying the account), CSV import, and the read models: holdings, value history,
   * performance, income, realised gains, allocation, rebalancing and contribution limits. Every read
   * is scoped to the owner and expressed in a base currency of the caller's choice.
   */
@@ -81,7 +81,10 @@ final class PortfolioService(
 
   // ---- market data ----
 
-  def assets: UIO[List[Asset]] = market.assets
+  /**
+    * What all users share, and what `owner` added.
+    */
+  def assets(owner: Subject): UIO[List[Asset]] = market.assets(owner)
 
   // ---- watchlist ----
 
@@ -103,25 +106,59 @@ final class PortfolioService(
     market.unwatch(owner, id).flatMap(ok => check(ok, PortfolioError.AssetNotFound(id)))
 
   /**
-    * Adds an asset to the catalogue that all users share.
+    * Adds an asset that only `owner` sees and uses.
     */
-  def createAsset(author: Subject, b: NewAsset): IO[PortfolioError, Asset] =
-    for {
-      id  <- uuid
-      now <- Clock.instant
-      a    = Asset(AssetId.assume(id), b.symbol, b.name, b.kind, b.currency, now)
-      _   <- market.createAsset(author, a)
-    } yield a
+  def createOwnAsset(owner: Subject, b: NewAsset): IO[PortfolioError, Asset] =
+    newAsset(b, shared = false).tap(market.createOwn(owner, _))
 
-  def classify(
+  /**
+    * Adds an asset for all users. Whoever has one of their own with this symbol keeps it.
+    */
+  def createSharedAsset(b: NewAsset): IO[PortfolioError, Asset] =
+    newAsset(b, shared = true).tap(a =>
+      market.createShared(a).flatMap(check(_, PortfolioError.DuplicateSymbol(a.symbol)))
+    )
+
+  private def newAsset(b: NewAsset, shared: Boolean): UIO[Asset] =
+    (uuid <*> Clock.instant).map((id, now) =>
+      Asset(AssetId.assume(id), b.symbol, b.name, b.kind, b.currency, now, shared)
+    )
+
+  /**
+    * Only for an asset that all users share.
+    */
+  def classifyShared(
+      asset: AssetId,
+      taxonomy: Taxonomy,
+      categories: List[(Title, Bps)]
+  ): IO[PortfolioError, List[Classification]] =
+    allShared(List(asset)) *> classify(asset, taxonomy, categories)
+
+  def classifyOwn(
+      owner: Subject,
+      asset: AssetId,
+      taxonomy: Taxonomy,
+      categories: List[(Title, Bps)]
+  ): IO[PortfolioError, List[Classification]] =
+    ownAsset(owner, asset) *> classify(asset, taxonomy, categories)
+
+  private def allShared(ids: List[AssetId]): IO[PortfolioError, Unit] =
+    market
+      .sharedAmong(ids.distinct)
+      .flatMap(shared =>
+        ZIO.foreachDiscard(ids.find(!shared(_)))(id => ZIO.fail(PortfolioError.AssetNotFound(id)))
+      )
+
+  private def ownAsset(owner: Subject, id: AssetId): IO[PortfolioError, Unit] =
+    market.isOwn(owner, id).flatMap(check(_, PortfolioError.AssetNotFound(id)))
+
+  private def classify(
       asset: AssetId,
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
     for {
-      all <- market.assets
-      _   <- check(all.exists(_.id == asset), PortfolioError.AssetNotFound(asset))
-      _   <- check(
+      _ <- check(
              categories.map(_._2.value).sum <= 10_000 && !categories.exists(_._2.value == 0),
              PortfolioError.InvalidTargets(
                "category weights must be positive and total at most 10000 bps"
@@ -135,12 +172,20 @@ final class PortfolioService(
       _ <- market.classify(asset, taxonomy, cs)
     } yield cs
 
-  def addQuotes(qs: List[Quote]): IO[PortfolioError, Int] =
+  /**
+    * Only for assets that all users share.
+    */
+  def addSharedQuotes(qs: List[Quote]): IO[PortfolioError, Int] =
+    allShared(qs.map(_.assetId)) *> addQuotes(qs)
+
+  /**
+    * The prices of an asset of their own: nobody else sets them.
+    */
+  def addOwnQuotes(owner: Subject, asset: AssetId, qs: List[ClosePrice]): IO[PortfolioError, Int] =
+    ownAsset(owner, asset) *> addQuotes(qs.map(q => Quote(asset, q.date, q.close)))
+
+  private def addQuotes(qs: List[Quote]): IO[PortfolioError, Int] =
     for {
-      all <- market.assets
-      _   <- ZIO.foreachDiscard(qs.map(_.assetId).find(id => !all.exists(_.id == id)))(missing =>
-             ZIO.fail(PortfolioError.AssetNotFound(missing))
-           )
       _ <-
         check(!qs.exists(_.close < 0), PortfolioError.InvalidInput("prices must not be negative"))
       _ <- market.upsertQuotes(qs)
@@ -174,7 +219,7 @@ final class PortfolioService(
       ids                              = chosen.map(_.id)
       (acts, snaps, catalogue, rates) <- activityRepo.forAccounts(ids) <&> accountsRepo.snapshots(
                                            ids
-                                         ) <&> market.assets <&> market.fxRates
+                                         ) <&> market.assets(owner) <&> market.fxRates
       held    = acts.flatMap(_.assetId).distinct
       quotes <- valuedOn
                   .filterNot(_ => acts.exists(Engine.needsQuoteHistory))
@@ -231,7 +276,7 @@ final class PortfolioService(
                  case (Some(a), _)    => ZIO.some(a)
                  case (None, Some(s)) =>
                    market
-                     .assetBySymbol(s)
+                     .assetBySymbol(owner, s)
                      .flatMap(a => found(a, PortfolioError.InvalidActivity(s"unknown symbol $s")))
                      .map(a => Some(a.id))
                  case (None, None) => ZIO.none
@@ -259,7 +304,7 @@ final class PortfolioService(
     * applied, so an edit can't leave a later sale unbacked.
     *
     * @param created
-    *   assets that `write` adds to the catalogue, so they aren't there yet
+    *   assets that `write` adds, so they aren't there yet
     */
   private def replayed[A](
       owner: Subject,
@@ -331,17 +376,28 @@ final class PortfolioService(
              PortfolioError.WrongTracking(acct.id, "activities")
            )
       _       <- check(parsed.errors.isEmpty, PortfolioError.ImportFailed(parsed.errors))
-      known   <- market.assets
+      known   <- market.assets(owner)
       symbols  = parsed.rows.flatMap(r => r.symbol.map(_ -> r.currency)).distinctBy(_._1)
       missing  = symbols.filterNot(s => known.exists(_.symbol == s._1))
       now     <- Clock.instant
       created <-
         ZIO.foreach(missing)((s, c) =>
-          uuid.map(id => Asset(AssetId.assume(id), s, Title.assume(s), AssetKind.Other, c, now))
+          uuid.map(id =>
+            Asset(
+              AssetId.assume(id),
+              s,
+              Title.assume(s),
+              AssetKind.Other,
+              c,
+              now,
+              shared = false
+            )
+          )
         )
       catalogue = known ++ created
-      bySymbol  = catalogue.map(a => (a.symbol: String) -> a.id).toMap
-      rows     <- ZIO.foreach(parsed.rows)(r =>
+      // Their own before a shared one with the same symbol, as in assetBySymbol: the last one stays
+      bySymbol = catalogue.map(a => (a.symbol: String) -> a.id).toMap
+      rows    <- ZIO.foreach(parsed.rows)(r =>
                 uuid.map(id =>
                   Activity(
                     ActivityId.assume(id),
@@ -380,10 +436,9 @@ final class PortfolioService(
             },
             created
           )(
-            // In one transaction: the catalogue is for all users, and a file that is refused adds
-            // nothing to it
+            // In one transaction: a file that is refused adds no assets either
             MarketRepository
-              .addAssets(owner, created)
+              .addOwn(owner, created)
               .map(_ => ActivityRepository.insertImported(fresh))
           )
     } yield ImportReport(
@@ -521,9 +576,10 @@ final class PortfolioService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, List[Slice]] =
-    (holdings(owner, None, asOf, base) <&> market.classifications).map((h, cs) =>
-      Analytics.allocation(h.positions, h.cash, taxonomy, cs)
-    )
+    for {
+      h  <- holdings(owner, None, asOf, base)
+      cs <- market.classifications(h.positions.map(_.assetId).distinct)
+    } yield Analytics.allocation(h.positions, h.cash, taxonomy, cs)
 
   def allocation(
       owner: Subject,

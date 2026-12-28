@@ -20,7 +20,8 @@ class EngineSuite extends munit.FunSuite {
       Title.assume(sym),
       AssetKind.Equity,
       ccy,
-      Instant.EPOCH
+      Instant.EPOCH,
+      shared = true
     )
 
   private val aapl = asset("AAPL", usd)

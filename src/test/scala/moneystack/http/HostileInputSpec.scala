@@ -71,7 +71,24 @@ object HostileInputSpec extends ZIOSpecDefault {
   private val day  = "\"2026-01-01\""
   private val end  = "\"2026-12-31\""
 
-  private def portfolio(account: String) = List(
+  private def portfolio(account: String, asset: String) = List(
+    Valid(
+      "POST",
+      "/portfolio/shared-assets",
+      List("symbol" -> "\"SHARED\"", "name" -> text, "kind" -> "\"etf\"", "currency" -> usd)
+    ),
+    Valid(
+      "PUT",
+      s"/portfolio/own-assets/$asset/quotes",
+      List("date" -> day, "close" -> "10"),
+      inList = true
+    ),
+    Valid(
+      "PUT",
+      s"/portfolio/own-assets/$asset/classifications/region",
+      List("category" -> text, "weightBps" -> "100"),
+      inList = true
+    ),
     Valid(
       "POST",
       "/portfolio/accounts",
@@ -398,14 +415,20 @@ object HostileInputSpec extends ZIOSpecDefault {
     refusedOrStored(
       "portfolio",
       (server, _) =>
-        server
-          .call(
-            "POST",
-            "/portfolio/accounts",
-            Scopes,
-            """{"name":"A","kind":"brokerage","currency":"USD"}"""
-          )
-          .map(reply => rates("/portfolio/fx-rates") :: portfolio(id(reply.body)))
+        for {
+          account <- server.call(
+                       "POST",
+                       "/portfolio/accounts",
+                       Scopes,
+                       """{"name":"A","kind":"brokerage","currency":"USD"}"""
+                     )
+          asset <- server.call(
+                     "POST",
+                     "/portfolio/assets",
+                     Scopes,
+                     """{"symbol":"OWN","name":"Own","kind":"equity","currency":"USD"}"""
+                   )
+        } yield rates("/portfolio/fx-rates") :: portfolio(id(account.body), id(asset.body))
     ),
     refusedOrStored(
       "budget",

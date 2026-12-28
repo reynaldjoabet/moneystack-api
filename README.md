@@ -29,9 +29,9 @@ If the keys, the authorization server or the database cannot be reached, request
 | `/accountant/...` | Ledger, invoices, bills, bank rules, stock, reports | `accounting:read`, `accounting:write` | The company's, for its accountants |
 
 - `GET` needs the `read` scope and every other method the `write` scope.
-- Prices, exchange rates and classifications are the same for all users. Changing them needs
-  `market-data:write`, so give that scope only to the program that loads them. It is for `PUT` on
-  `/portfolio/quotes`, `/portfolio/fx-rates`, `/portfolio/assets/{id}/classifications/{taxonomy}` and
+- Exchange rates, and shared assets with their prices and classifications, are the same for all users.
+  Changing them needs `market-data:write`, so give that scope only to the program that loads them. It
+  is for `POST` on `/portfolio/shared-assets`, and for `PUT` on `/portfolio/quotes`, `/portfolio/fx-rates`, `/portfolio/assets/{id}/classifications/{taxonomy}` and
   `/budget/fx-rates`.
 - The scope is not enough for the books: the `sub` of the user must also be in `accounting.accountant`.
   The server can only read that table, so an administrator adds people, and everyone else gets 403:
@@ -77,8 +77,12 @@ If the keys, the authorization server or the database cannot be reached, request
   0. `asOf` can be at most a year ahead.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
   import removes it.
-- Anyone with `portfolio:write` can add an asset, and all users see it and share it. The first one to
-  add a symbol decides its name and currency. One user can add 500 of them, also through imports.
+- An asset that a user adds (`POST /portfolio/assets`, or an unknown symbol in an import) is only
+  theirs: nobody else sees it, and somebody else can use the same symbol. They set its prices and
+  classifications themselves, with `PUT` on `/portfolio/own-assets/{id}/quotes` and
+  `/portfolio/own-assets/{id}/classifications/{taxonomy}`. One user can have 500 of them.
+- A user can't add a symbol that is shared already. When it becomes shared later, they keep their own,
+  and its symbol goes on meaning theirs. `shared` in `GET /portfolio/assets` says which one it is.
 - With `PROOF_STORE=memory` there is no database, so only `/me` is there.
 
 ## Adding a route

@@ -99,26 +99,29 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         onlyRead.forall(_.body.contains("insufficient_scope"))
       )
     },
-    test("prices and rates of all users need a scope of their own") {
+    test("assets, prices and rates of all users need a scope of their own") {
       val userScopes = s"$PortfolioAll $BudgetAll"
+      val asset      = """{"symbol":"ABC","name":"A","kind":"equity","currency":"USD"}"""
       for {
         server  <- TestApiServer.start()
         refused <-
           ZIO.foreach(
             List(
-              ("/budget/fx-rates", budgetRate),
-              ("/portfolio/fx-rates", budgetRate),
-              ("/portfolio/quotes", "[]"),
+              ("POST", "/portfolio/shared-assets", asset),
+              ("PUT", "/budget/fx-rates", budgetRate),
+              ("PUT", "/portfolio/fx-rates", budgetRate),
+              ("PUT", "/portfolio/quotes", "[]"),
               (
+                "PUT",
                 "/portfolio/assets/00000000-0000-0000-0000-000000000001/classifications/region",
                 "[]"
               )
             )
-          )((path, body) => server.call("PUT", path, userScopes, body))
+          )((method, path, body) => server.call(method, path, userScopes, body))
         saved  <- server.call("PUT", "/budget/fx-rates", "market-data:write", budgetRate)
         saved2 <- server.call("PUT", "/portfolio/fx-rates", "market-data:write", budgetRate)
       } yield assertTrue(
-        refused.map(_.status) == List(403, 403, 403, 403),
+        refused.map(_.status) == List(403, 403, 403, 403, 403),
         refused.forall(_.body.contains("insufficient_scope")),
         (saved.status, saved.body) == (200, """{"saved":1}"""),
         (saved2.status, saved2.body) == (200, """{"saved":1}""")

@@ -50,6 +50,11 @@ object PortfolioApi {
   final case class NewAsset(symbol: Symbol, name: Title, kind: AssetKind, currency: CurrencyCode)
 
   /**
+    * A price of an asset that the request already names.
+    */
+  final case class ClosePrice(date: LocalDate, close: BigDecimal)
+
+  /**
     * `symbol` may stand in for `assetId`; an unknown symbol is an error (create the asset first).
     */
   final case class NewActivity(
@@ -79,7 +84,8 @@ object PortfolioApi {
   )
 
   /**
-    * Unknown symbols in an import become new assets of kind `other` in the row's currency.
+    * Unknown symbols in an import become new assets of the user, of kind `other`, in the row's
+    * currency.
     */
   final case class ImportReport(
       rows: Int,

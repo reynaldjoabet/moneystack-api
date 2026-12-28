@@ -36,7 +36,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     )
 
   private def asset(sym: Symbol, kind: AssetKind, ccy: CurrencyCode) =
-    pf.flatMap(_.createAsset(Subject.assume("catalogue"), NewAsset(sym, Title("Asset"), kind, ccy)))
+    pf.flatMap(_.createSharedAsset(NewAsset(sym, Title("Asset"), kind, ccy)))
 
   private def activity(
       acct: InvestmentAccount,
@@ -79,13 +79,13 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         acct <- account(me, Title("Brokerage"))
         aapl <- asset(Symbol("AAPL"), AssetKind.Equity, usd)
         vwce <- asset(Symbol("VWCE.DE"), AssetKind.Etf, eur)
-        _    <- p.classify(
+        _    <- p.classifyShared(
                vwce.id,
                Taxonomy.Region,
                List(Title("US") -> Bps(6000), Title("Europe") -> Bps(4000))
              )
         _ <- p.addFxRates(List(FxRate(eur, usd, d(1, 1), BigDecimal("1.10"))))
-        _ <- p.addQuotes(
+        _ <- p.addSharedQuotes(
                List(
                  Quote(aapl.id, d(1, 2), BigDecimal(150)),
                  Quote(aapl.id, d(1, 31), BigDecimal(180)),
@@ -281,7 +281,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       for {
         p <- pf
         a <- asset(Symbol("WATCHD"), AssetKind.Equity, usd)
-        _ <- p.addQuotes(
+        _ <- p.addSharedQuotes(
                List(Quote(a.id, d(1, 2), BigDecimal(100)), Quote(a.id, d(1, 5), BigDecimal(110)))
              )
         missing <- p.watch(me, unknown).flip

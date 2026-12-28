@@ -174,6 +174,107 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     }
   )
 
+  private val assets = suite("assets")(
+    test("one that a user adds changes nothing for others, whatever its symbol and currency") {
+      def aapl(currency: String) =
+        s"""{"symbol":"AAPL","name":"Apple","kind":"equity","currency":"$currency"}"""
+      def bought(account: String, symbol: String, currency: String) =
+        s"""{"accountId":"$account","symbol":"$symbol","kind":"buy","date":"2026-01-02","quantity":10,"unitPrice":5,"currency":"$currency"}"""
+      val brokerage         = """{"name":"A","kind":"brokerage","currency":"USD"}"""
+      def close(price: Int) = s"""[{"date":"2026-01-03","close":$price}]"""
+      val holdings          = "/portfolio/holdings?asOf=2026-01-05"
+      for {
+        server     <- TestApiServer.start()
+        users       = Users(server)
+        (anna, eve) = (users.as("anna"), users.as("eve"))
+        market      = server.call(_, _, "market-data:write", _, "loader")
+        hers       <- anna("POST", "/portfolio/accounts", brokerage).map(id)
+        taken      <- eve("POST", "/portfolio/assets", aapl("XAF")).map(id)
+        priced     <- eve("PUT", s"/portfolio/own-assets/$taken/quotes", close(999))
+        none       <- anna("GET", "/portfolio/assets")
+        unknown    <- anna("POST", "/portfolio/activities", bought(hers, "AAPL", "USD"))
+        // What the previous release sees as the symbol of Eve's
+        byId   <- anna("POST", "/portfolio/activities", bought(hers, taken.replace("-", ""), "XAF"))
+        own    <- anna("POST", "/portfolio/assets", aapl("USD"))
+        buy    <- anna("POST", "/portfolio/activities", bought(hers, "AAPL", "USD"))
+        _      <- anna("PUT", s"/portfolio/own-assets/${id(own)}/quotes", close(7))
+        value  <- anna("GET", holdings)
+        listed <- anna("GET", "/portfolio/assets")
+        // The program that loads the prices for all users does not reach what is one user's
+        refused1 <- market(
+                      "PUT",
+                      "/portfolio/quotes",
+                      s"""[{"assetId":"$taken","date":"2026-01-03","close":1}]"""
+                    )
+        refused2 <- market(
+                      "PUT",
+                      s"/portfolio/assets/$taken/classifications/region",
+                      """[{"category":"US","weightBps":1}]"""
+                    )
+      } yield assertTrue(
+        priced.status == 200,
+        none.body == "[]",
+        (unknown.status, byId.status) == (400, 400),
+        (own.status, buy.status) == (201, 201),
+        value.body.contains("\"investments\":70"),
+        listed.body.contains(id(own)),
+        listed.body.contains("\"shared\":false"),
+        !listed.body.contains(taken),
+        (refused1.status, refused2.status) == (404, 404)
+      )
+    },
+    test(
+      "a shared one is for everybody, only the market data sets it, and nobody loses their own"
+    ) {
+      def aapl(currency: String) =
+        s"""{"symbol":"AAPL","name":"Apple","kind":"equity","currency":"$currency"}"""
+      def imported(user: User, account: String, currency: String) =
+        user(
+          "POST",
+          s"/portfolio/accounts/$account/import",
+          s"date,type,symbol,quantity,price,currency\n2026-01-02,buy,AAPL,1,5,$currency"
+        )
+      val brokerage = """{"name":"A","kind":"brokerage","currency":"USD"}"""
+      for {
+        server     <- TestApiServer.start()
+        users       = Users(server)
+        (anna, ben) = (users.as("anna"), users.as("ben"))
+        market      = server.call(_, _, "market-data:write", _, "loader")
+        hers       <- anna("POST", "/portfolio/accounts", brokerage).map(id)
+        his        <- ben("POST", "/portfolio/accounts", brokerage).map(id)
+        own        <- anna("POST", "/portfolio/assets", aapl("EUR")).map(id)
+        shared     <- market("POST", "/portfolio/shared-assets", aapl("USD"))
+        twice      <- market("POST", "/portfolio/shared-assets", aapl("USD"))
+        priced     <- market(
+                    "PUT",
+                    "/portfolio/quotes",
+                    s"""[{"assetId":"${id(shared)}","date":"2026-01-03","close":1}]"""
+                  )
+        second  <- ben("POST", "/portfolio/assets", aapl("USD"))
+        fromBen <- imported(ben, his, "USD")
+        // Hers is in EUR, so this only works with her own
+        fromAnna <- imported(anna, hers, "EUR")
+        changed  <- ben(
+                     "PUT",
+                     s"/portfolio/own-assets/${id(shared)}/quotes",
+                     """[{"date":"2026-01-03","close":9}]"""
+                   )
+        bens  <- ben("GET", "/portfolio/activities")
+        annas <- anna("GET", "/portfolio/activities")
+      } yield assertTrue(
+        (shared.status, twice.status) == (201, 409),
+        shared.body.contains("\"shared\":true"),
+        priced.status == 200,
+        second.status == 409,
+        (fromBen.status, fromAnna.status) == (200, 200),
+        changed.status == 404,
+        bens.body.contains(id(shared)),
+        annas.body.contains(own),
+        !annas.body.contains(id(shared))
+      )
+    }
+  )
+
   private val sameMoment = suite("requests at the same moment")(
     test("shares are sold once") {
       def trade(account: String, kind: String, day: String) =
@@ -295,7 +396,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     )
   }
 
-  def spec = suite("SharedStateAttackSpec")(sharing, sameMoment, expensive, headers) @@
+  def spec = suite("SharedStateAttackSpec")(sharing, assets, sameMoment, expensive, headers) @@
     TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(2.minutes)
 
 }

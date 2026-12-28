@@ -19,7 +19,8 @@ import resourceserver.model.token.AccessTokenClaims
 
 /**
   * The caller's own portfolio under `/portfolio`: every read and write is scoped to the
-  * authenticated user. Assets, quotes and FX rates form a shared catalogue.
+  * authenticated user. All users share FX rates, and assets with their prices and categories, but
+  * the assets that a user adds are only theirs.
   */
 final class PortfolioRoutes(
     defaultCurrency: CurrencyCode,
@@ -122,11 +123,31 @@ final class PortfolioRoutes(
 
   private val catalogue = Routes(
     Method.GET / "portfolio" / "assets" -> handler((_: Request) =>
-      authed(_ => portfolio.assets.map(JsonBody.ok(_)))
+      authed(u => portfolio.assets(u).map(JsonBody.ok(_)))
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
       withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((u, b) =>
-        portfolio.createAsset(u, b)
+        portfolio.createOwnAsset(u, b)
+      )
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[List[PortfolioService.ClosePrice], Map[String, Int]](req)((u, qs) =>
+          portfolio.addOwnQuotes(u, AssetId.assume(id), qs).map(n => Map("saved" -> n))
+        )
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "classifications" / string(
+      "taxonomy"
+    ) -> handler((id: UUID, t: String, req: Request) =>
+      taxonomy(t).flatMap(tax =>
+        withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)((u, cs) =>
+          portfolio.classifyOwn(
+            u,
+            AssetId.assume(id),
+            tax,
+            cs.map(c => c.category -> c.weightBps)
+          )
+        )
       )
     ),
     Method.GET / "portfolio" / "watchlist" ->
@@ -145,17 +166,23 @@ final class PortfolioRoutes(
     * What the portfolios of every user are valued and sorted with, so not for users.
     */
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
+    Method.POST / "portfolio" / "shared-assets" -> handler((req: Request) =>
+      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((_, b) =>
+        portfolio.createSharedAsset(b)
+      )
+    ),
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
       handler((id: UUID, t: String, req: Request) =>
         taxonomy(t).flatMap(tax =>
           withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)((_, cs) =>
-            portfolio.classify(AssetId.assume(id), tax, cs.map(c => c.category -> c.weightBps))
+            portfolio
+              .classifyShared(AssetId.assume(id), tax, cs.map(c => c.category -> c.weightBps))
           )
         )
       ),
     Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
       withBody[List[Quote], Map[String, Int]](req)((_, qs) =>
-        portfolio.addQuotes(qs).map(n => Map("saved" -> n))
+        portfolio.addSharedQuotes(qs).map(n => Map("saved" -> n))
       )
     ),
     Method.PUT / "portfolio" / "fx-rates" -> handler((req: Request) =>
