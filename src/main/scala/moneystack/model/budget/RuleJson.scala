@@ -49,35 +49,37 @@ object RuleJson {
       Either.cond(number.isValidInt, number.toInt, s".$name(not a day of the month)")
     )
 
-  private def conditionOf(fields: ConditionFields[PayeeId]): Either[String, Condition] =
-    fields.field match {
+  private def conditionOf(conditionFields: ConditionFields[PayeeId]): Either[String, Condition] =
+    conditionFields.field match {
       case "title" | "note" =>
         for {
-          textField <- TextField.parse(fields.field)
-          textOp    <- needed("operator", fields.operator).flatMap(TextOp.parse)
-        } yield Condition.Text(textField, textOp, fields.values.getOrElse(Nil))
+          textField <- TextField.parse(conditionFields.field)
+          textOp    <- needed("operator", conditionFields.operator).flatMap(TextOp.parse)
+        } yield Condition.Text(textField, textOp, conditionFields.values.getOrElse(Nil))
       case "payee" =>
         for {
-          in       <- membershipOf(fields.operator)
-          payeeIds <- needed("ids", fields.ids)
+          in       <- membershipOf(conditionFields.operator)
+          payeeIds <- needed("ids", conditionFields.ids)
         } yield Condition.Payee(in, payeeIds)
       case "amount" =>
-        needed("operator", fields.operator)
+        needed("operator", conditionFields.operator)
           .flatMap(AmountOp.parse)
-          .map(Condition.Amount(_, fields.min, fields.max))
-      case "type"         => needed("value", fields.value).map(Condition.Kind(_))
+          .map(Condition.Amount(_, conditionFields.min, conditionFields.max))
+      case "type"         => needed("value", conditionFields.value).map(Condition.Kind(_))
       case "day_of_month" =>
         for {
-          min <- day("min", fields.min)
-          max <- day("max", fields.max)
+          min <- day("min", conditionFields.min)
+          max <- day("max", conditionFields.max)
         } yield Condition.DayOfMonth(min, max)
       case other => Left(s"unknown condition field: $other")
     }
 
-  private def walletCondition(fields: ConditionFields[WalletId]): Either[String, Condition] =
+  private def walletCondition(
+      conditionFields: ConditionFields[WalletId]
+  ): Either[String, Condition] =
     for {
-      in        <- membershipOf(fields.operator)
-      walletIds <- needed("ids", fields.ids)
+      in        <- membershipOf(conditionFields.operator)
+      walletIds <- needed("ids", conditionFields.ids)
     } yield Condition.Wallet(in, walletIds)
 
   private val payeeFields  = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
@@ -154,15 +156,16 @@ object RuleJson {
     case Action.ExcludeFromStats => ActionFields("exclude_from_stats")
   }
 
-  given JsonDecoder[Action] = JsonDecoder[ActionFields].mapOrFail(fields =>
-    fields.`type` match {
-      case "set_category" => needed("categoryId", fields.categoryId).map(Action.SetCategory(_))
-      case "add_tags"     => needed("tagIds", fields.tagIds).map(Action.AddTags(_))
-      case "set_payee"    => needed("payeeId", fields.payeeId).map(Action.SetPayee(_))
-      case "set_note"     =>
+  given JsonDecoder[Action] = JsonDecoder[ActionFields].mapOrFail(actionFields =>
+    actionFields.`type` match {
+      case "set_category" =>
+        needed("categoryId", actionFields.categoryId).map(Action.SetCategory(_))
+      case "add_tags"  => needed("tagIds", actionFields.tagIds).map(Action.AddTags(_))
+      case "set_payee" => needed("payeeId", actionFields.payeeId).map(Action.SetPayee(_))
+      case "set_note"  =>
         for {
-          noteMode <- needed("mode", fields.mode)
-          value    <- needed("value", fields.value)
+          noteMode <- needed("mode", actionFields.mode)
+          value    <- needed("value", actionFields.value)
         } yield Action.SetNote(noteMode, value)
       case "exclude_from_stats" => Right(Action.ExcludeFromStats)
       case other                => Left(s"unknown action type: $other")
