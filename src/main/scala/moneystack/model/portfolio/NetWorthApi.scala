@@ -56,7 +56,7 @@ object NetWorthApi {
       monthlyPayment: BigDecimal,
       totalInterest: BigDecimal,
       payoffDate: Option[LocalDate],
-      rows: List[AmortizationRow]
+      rows: List[LoanInstallment]
   )
 
   final case class NetWorthLine(id: UUID, name: Title, kind: String, value: BigDecimal)

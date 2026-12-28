@@ -43,15 +43,15 @@ class LoanPaymentsSuite extends munit.FunSuite {
     )
 
   test("fixed principal: the same principal each month, less interest each time") {
-    val amortizationRows =
+    val loanInstallments =
       Amortization.forLiability(loan.copy(repayment = Repayment.FixedPrincipal))
-    assertEquals(amortizationRows.size, 12)
-    assertEquals(amortizationRows.map(_.principal).distinct, List(BigDecimal("1000.00")))
+    assertEquals(loanInstallments.size, 12)
+    assertEquals(loanInstallments.map(_.principal).distinct, List(BigDecimal("1000.00")))
     assertEquals(
-      amortizationRows.take(3).map(_.payment),
+      loanInstallments.take(3).map(_.payment),
       List(BigDecimal("1120.00"), BigDecimal("1110.00"), BigDecimal("1100.00"))
     )
-    assertEquals(amortizationRows.last.balance, BigDecimal("0.00"))
+    assertEquals(loanInstallments.last.balance, BigDecimal("0.00"))
     assertEquals(
       Amortization.monthlyPayment(loan.copy(repayment = Repayment.FixedPrincipal)),
       BigDecimal("1120.00")
@@ -59,11 +59,11 @@ class LoanPaymentsSuite extends munit.FunSuite {
   }
 
   test("principal that doesn't divide evenly is still paid off within the term") {
-    val amortizationRows = Amortization.forLiability(
+    val loanInstallments = Amortization.forLiability(
       loan.copy(principal = BigDecimal(100), termMonths = 3, repayment = Repayment.FixedPrincipal)
     )
     assertEquals(
-      amortizationRows.map(_.principal),
+      loanInstallments.map(_.principal),
       List(BigDecimal("33.34"), BigDecimal("33.34"), BigDecimal("33.32"))
     )
   }

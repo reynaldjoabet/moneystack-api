@@ -127,12 +127,12 @@ class PlanningSuite extends munit.FunSuite {
       Amortization.monthlyPayment(mortgage.principal, mortgage.annualRate, 360),
       BigDecimal("599.55")
     )
-    val amortizationRows = Amortization.forLiability(mortgage)
+    val loanInstallments = Amortization.forLiability(mortgage)
     assert(
-      amortizationRows.size <= 361 && amortizationRows.size >= 359,
-      amortizationRows.size.toString
+      loanInstallments.size <= 361 && loanInstallments.size >= 359,
+      loanInstallments.size.toString
     )
-    assertEquals(amortizationRows.last.balance, BigDecimal("0.00"))
+    assertEquals(loanInstallments.last.balance, BigDecimal("0.00"))
     assertEquals(
       Amortization.monthlyPayment(BigDecimal(1200), BigDecimal(0), 12),
       BigDecimal("100.00")

@@ -235,13 +235,13 @@ final class NetWorthService(
 
   def schedule(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, LoanSchedule] =
     liability(owner, liabilityId).map { loan =>
-      val amortizationRows = Amortization.forLiability(loan)
+      val loanInstallments = Amortization.forLiability(loan)
       LoanSchedule(
         loan,
         Amortization.monthlyPayment(loan),
-        money(amortizationRows.map(_.interest).sum),
-        amortizationRows.lastOption.map(_.date),
-        amortizationRows
+        money(loanInstallments.map(_.interest).sum),
+        loanInstallments.lastOption.map(_.date),
+        loanInstallments
       )
     }
 

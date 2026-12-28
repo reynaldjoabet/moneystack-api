@@ -88,7 +88,7 @@ object PortfolioColumnCodecs {
   /**
     * A contribution limit as stored: its accounts are in `contribution_limit_accounts`.
     */
-  final case class LimitRow(
+  final case class ContributionLimitRow(
       id: LimitId,
       ownerId: Subject,
       name: Title,
@@ -114,10 +114,10 @@ object PortfolioColumnCodecs {
 
   }
 
-  object LimitRow {
+  object ContributionLimitRow {
 
-    def of(contributionLimit: ContributionLimit): LimitRow =
-      LimitRow(
+    def of(contributionLimit: ContributionLimit): ContributionLimitRow =
+      ContributionLimitRow(
         contributionLimit.id,
         contributionLimit.ownerId,
         contributionLimit.name,

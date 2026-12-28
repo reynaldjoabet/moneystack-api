@@ -11,7 +11,7 @@ import moneystack.model.text.FreeText
 /**
   * One parsed activity row. `symbol` is resolved to an asset by the service.
   */
-final case class ImportRow(
+final case class ActivityCsvRow(
     line: Int,
     date: LocalDate,
     kind: ActivityType,
@@ -52,7 +52,7 @@ final case class ImportRow(
   */
 object CsvImport {
 
-  final case class ParsedActivityCsv(rows: List[ImportRow], errors: List[String])
+  final case class ParsedActivityCsv(rows: List[ActivityCsvRow], errors: List[String])
 
   def parse(csv: String): ParsedActivityCsv = {
     val lines = csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList
@@ -77,7 +77,7 @@ object CsvImport {
       columns: List[String],
       cells: List[String],
       line: Int
-  ): Either[String, ImportRow] = {
+  ): Either[String, ActivityCsvRow] = {
     val cellOf                                                = columns.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
     def dec(name: String): Either[String, Option[BigDecimal]] =
       cellOf
@@ -117,7 +117,7 @@ object CsvImport {
       note     <- cellOf
                 .get("note")
                 .traverseOpt(n => FreeText.either(n.take(8000)).left.map(e => s"line $line: $e"))
-    } yield ImportRow(
+    } yield ActivityCsvRow(
       line,
       date,
       activityType,

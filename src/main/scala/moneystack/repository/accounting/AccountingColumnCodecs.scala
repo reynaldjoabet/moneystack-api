@@ -106,7 +106,7 @@ object AccountingColumnCodecs {
   given postedLine: DbCodec[PostedLine]                   = DbCodec.derived
   given fxRate: DbCodec[FxRate]                           = DbCodec.derived
   given accountTotals: DbCodec[AccountTotals]             = DbCodec.derived
-  given ledgerRow: DbCodec[LedgerRow]                     = DbCodec.derived
+  given ledgerPosting: DbCodec[LedgerPosting]             = DbCodec.derived
   given ledgerLock: DbCodec[LedgerLock]                   = DbCodec.derived
   given contact: DbCodec[Contact]                         = DbCodec.derived
   given taxRate: DbCodec[TaxRate]                         = DbCodec.derived
@@ -130,7 +130,7 @@ object AccountingColumnCodecs {
   /**
     * The single `ledger_lock` row, whose columns are all NULL while the books are open.
     */
-  final case class LockRow(
+  final case class LedgerLockRow(
       lockThrough: Option[LocalDate],
       unlockFrom: Option[LocalDate],
       unlockTo: Option[LocalDate],
@@ -152,7 +152,7 @@ object AccountingColumnCodecs {
   /**
     * A bank rule as stored: its conditions are in `bank_rule_conditions`.
     */
-  final case class RuleRow(
+  final case class BankRuleRow(
       id: BankRuleId,
       name: Title,
       priority: Int,
@@ -182,10 +182,10 @@ object AccountingColumnCodecs {
 
   }
 
-  object RuleRow {
+  object BankRuleRow {
 
-    def of(bankRule: BankRule): RuleRow =
-      RuleRow(
+    def of(bankRule: BankRule): BankRuleRow =
+      BankRuleRow(
         bankRule.id,
         bankRule.name,
         bankRule.priority,

@@ -14,9 +14,9 @@ object BankingRepository {
     SqlLiteral("id, name, priority, apply_to, conjunction, account_id, contact_id, auto_categorize, active, created_at")
 
   def createRule(bankRule: BankRule)(using DbTx): BankRule = {
-    val ruleRow = RuleRow.of(bankRule)
-    val _       = sql"INSERT INTO accounting.bank_rules ($RuleColumns) VALUES ($ruleRow)".update.run()
-    val _       = batchUpdate(bankRule.conditions.zipWithIndex)((c, i) =>
+    val bankRuleRow = BankRuleRow.of(bankRule)
+    val _           = sql"INSERT INTO accounting.bank_rules ($RuleColumns) VALUES ($bankRuleRow)".update.run()
+    val _           = batchUpdate(bankRule.conditions.zipWithIndex)((c, i) =>
       sql"""INSERT INTO accounting.bank_rule_conditions (rule_id, position, field, operator, value)
             VALUES (${bankRule.id}, ${i + 1}, $c)""".update
     )
@@ -24,16 +24,16 @@ object BankingRepository {
   }
 
   def rules(using DbCon): List[BankRule] = {
-    val foundRuleRows =
+    val foundBankRuleRows =
       sql"SELECT $RuleColumns FROM accounting.bank_rules ORDER BY priority, created_at"
-        .query[RuleRow]
+        .query[BankRuleRow]
         .run()
     val cs =
       sql"SELECT rule_id, field, operator, value FROM accounting.bank_rule_conditions ORDER BY rule_id, position"
         .query[(BankRuleId, RuleCondition)]
         .run()
     val byRule = cs.groupMap(_._1)(_._2)
-    foundRuleRows.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList
+    foundBankRuleRows.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList
   }
 
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean)(using DbCon): Boolean =

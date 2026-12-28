@@ -21,7 +21,7 @@ object FinancialReports {
 
   final case class ReportSection(lines: List[ReportLine], totalMinor: AmountMinor)
 
-  final case class TrialBalanceRow(
+  final case class TrialBalanceLine(
       accountId: AccountId,
       code: AccountCode,
       name: Title,
@@ -33,7 +33,7 @@ object FinancialReports {
   final case class TrialBalance(
       asOf: LocalDate,
       currency: CurrencyCode,
-      rows: List[TrialBalanceRow],
+      rows: List[TrialBalanceLine],
       totalDebitMinor: AmountMinor,
       totalCreditMinor: AmountMinor
   )
@@ -103,10 +103,10 @@ object FinancialReports {
       accounts: List[Account],
       accountTotals: List[AccountTotals]
   ): TrialBalance = {
-    val byId             = accountTotals.map(t => t.accountId -> t).toMap
-    val trialBalanceRows = sorted(accounts).flatMap { a =>
+    val byId              = accountTotals.map(t => t.accountId -> t).toMap
+    val trialBalanceLines = sorted(accounts).flatMap { a =>
       byId.get(a.id).map(t => t.debitMinor - t.creditMinor).filter(_ != 0L).map { net =>
-        TrialBalanceRow(
+        TrialBalanceLine(
           a.id,
           a.code,
           a.name,
@@ -119,9 +119,9 @@ object FinancialReports {
     TrialBalance(
       asOf,
       currency,
-      trialBalanceRows,
-      trialBalanceRows.map(_.debitMinor).total,
-      trialBalanceRows.map(_.creditMinor).total
+      trialBalanceLines,
+      trialBalanceLines.map(_.debitMinor).total,
+      trialBalanceLines.map(_.creditMinor).total
     )
   }
 
@@ -210,20 +210,20 @@ object FinancialReports {
       currency: CurrencyCode,
       accounts: List[Account],
       opening: List[AccountTotals],
-      ledgerRows: List[LedgerRow]
+      ledgerPostings: List[LedgerPosting]
   ): GeneralLedger = {
-    val openingById = opening.map(t => t.accountId -> t).toMap
-    val rowsById    = ledgerRows.groupBy(_.accountId)
+    val openingById         = opening.map(t => t.accountId -> t).toMap
+    val postingsByAccountId = ledgerPostings.groupBy(_.accountId)
 
     val ledgers = sorted(accounts).flatMap { a =>
       val open = openingById
         .get(a.id)
         .fold(0L)(t => Ledger.balance(a.accountType, t.debitMinor, t.creditMinor))
-      val ledgerRows = rowsById.getOrElse(a.id, Nil)
-      if (open == 0L && ledgerRows.isEmpty) None
+      val accountPostings = postingsByAccountId.getOrElse(a.id, Nil)
+      if (open == 0L && accountPostings.isEmpty) None
       else {
         val (closing, generalLedgerLines) =
-          ledgerRows.foldLeft((open, Vector.empty[GeneralLedgerLine])) {
+          accountPostings.foldLeft((open, Vector.empty[GeneralLedgerLine])) {
             case ((bal, linesSoFar), r) =>
               val amount          = r.baseAmountMinor.value // into the Long running balance, as Ledger.balance works
               val (debit, credit) = if (r.side == Side.Debit) (amount, 0L) else (0L, amount)

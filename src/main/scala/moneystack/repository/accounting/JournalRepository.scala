@@ -40,7 +40,7 @@ object JournalRepository {
   def post(journalEntry: JournalEntry)(using DbTx): Outcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id FOR SHARE"
-      .query[LockRow]
+      .query[LedgerLockRow]
       .run()
       .headOption
       .flatMap(_.toLock) match {
@@ -124,15 +124,15 @@ object JournalRepository {
       .run()
       .toList
 
-  def rows(from: LocalDate, to: LocalDate)(using DbCon): List[LedgerRow] =
+  def postings(from: LocalDate, to: LocalDate)(using DbCon): List[LedgerPosting] =
     sql"""SELECT e.id, e.entry_date, e.reference, e.memo, l.account_id, l.side, l.base_amount_minor
           FROM accounting.journal_lines l JOIN accounting.journal_entries e ON e.id = l.entry_id
           WHERE e.entry_date BETWEEN $from AND $to
-          ORDER BY e.entry_date, e.created_at, e.id, l.line_no""".query[LedgerRow].run().toList
+          ORDER BY e.entry_date, e.created_at, e.id, l.line_no""".query[LedgerPosting].run().toList
 
   def lock(using DbCon): Option[LedgerLock] =
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id"
-      .query[LockRow]
+      .query[LedgerLockRow]
       .run()
       .headOption
       .flatMap(_.toLock)

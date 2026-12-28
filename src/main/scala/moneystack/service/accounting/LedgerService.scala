@@ -204,7 +204,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
           base,
           scoped,
           JournalRepository.totalsThrough(from.minusDays(1)),
-          JournalRepository.rows(from, to)
+          JournalRepository.postings(from, to)
         )
       }
 

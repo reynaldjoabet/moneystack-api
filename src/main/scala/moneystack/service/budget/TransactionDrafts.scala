@@ -283,7 +283,7 @@ object TransactionDrafts {
   def imported(
       owner: Subject,
       wallet: Wallet,
-      rows: List[(TransactionId, CsvRow)],
+      rows: List[(TransactionId, BudgetCsvRow)],
       ownedEntities: OwnedEntities,
       now: Instant
   ): List[Transaction] =
@@ -298,29 +298,29 @@ object TransactionDrafts {
       owner: Subject,
       transactionId: TransactionId,
       wallet: Wallet,
-      csvRow: CsvRow,
+      budgetCsvRow: BudgetCsvRow,
       ownedEntities: OwnedEntities,
       now: Instant
   ): Transaction = {
-    val categoryKind = kindOf(csvRow.kind)
-    val named        = csvRow.category
+    val categoryKind = kindOf(budgetCsvRow.kind)
+    val named        = budgetCsvRow.category
       .flatMap(n =>
         ownedEntities.categories.find(c => c.name.equalsIgnoreCase(n) && c.kind == categoryKind)
       )
       .map(_.id)
-    val payee = csvRow.payee
+    val payee = budgetCsvRow.payee
       .flatMap(n => ownedEntities.payees.find(p => p.name.equalsIgnoreCase(n)))
-      .orElse(ownedEntities.payeeOf(csvRow.title))
+      .orElse(ownedEntities.payeeOf(budgetCsvRow.title))
     val fromPayee = payee.flatMap(defaultCategory(_, categoryKind, ownedEntities.categories))
     Transaction(
       transactionId,
       owner,
       wallet.id,
-      csvRow.kind,
-      csvRow.amountMinor,
-      csvRow.date,
-      csvRow.title,
-      csvRow.note,
+      budgetCsvRow.kind,
+      budgetCsvRow.amountMinor,
+      budgetCsvRow.date,
+      budgetCsvRow.title,
+      budgetCsvRow.note,
       named.orElse(fromPayee),
       if (named.isDefined) CategorySource.Manual
       else if (fromPayee.isDefined) CategorySource.Payee
@@ -335,7 +335,7 @@ object TransactionDrafts {
       None,
       None,
       Nil,
-      Some(csvRow.key(wallet.id)),
+      Some(budgetCsvRow.key(wallet.id)),
       owner,
       now,
       needsReview = true

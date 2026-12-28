@@ -37,10 +37,12 @@ class BudgetCsvSuite extends munit.FunSuite {
   }
 
   test("keys ignore title case and spacing; export quotes awkward cells") {
-    val walletId     = WalletId.assume(UUID.randomUUID())
-    val firstCsvRow  = BudgetCsv.parse("date,title,amount\n2026-03-01,Coffee Shop,-4.50").rows.head
-    val secondCsvRow = BudgetCsv.parse("date,title,amount\n2026-03-01, coffee shop ,-4.5").rows.head
-    assertEquals(firstCsvRow.key(walletId), secondCsvRow.key(walletId))
+    val walletId          = WalletId.assume(UUID.randomUUID())
+    val firstBudgetCsvRow =
+      BudgetCsv.parse("date,title,amount\n2026-03-01,Coffee Shop,-4.50").rows.head
+    val secondBudgetCsvRow =
+      BudgetCsv.parse("date,title,amount\n2026-03-01, coffee shop ,-4.5").rows.head
+    assertEquals(firstBudgetCsvRow.key(walletId), secondBudgetCsvRow.key(walletId))
 
     val checking = wallet()
     val lunch    =

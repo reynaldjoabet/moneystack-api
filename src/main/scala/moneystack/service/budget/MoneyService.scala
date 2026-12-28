@@ -788,16 +788,16 @@ final class MoneyService(
   ): IO[BudgetError, TransactionImportReport] = {
     val parsedBudgetCsv = BudgetCsv.parse(csv)
     for {
-      targetWallet <- ownedWallet(owner, walletId)
-      _            <- check(parsedBudgetCsv.errors.isEmpty, BudgetError.ImportFailed(parsedBudgetCsv.errors))
-      known        <- transactionRepository.importKeys(targetWallet.id)
-      freshCsvRows  =
+      targetWallet      <- ownedWallet(owner, walletId)
+      _                 <- check(parsedBudgetCsv.errors.isEmpty, BudgetError.ImportFailed(parsedBudgetCsv.errors))
+      known             <- transactionRepository.importKeys(targetWallet.id)
+      freshBudgetCsvRows =
         parsedBudgetCsv.rows
           .distinctBy(_.key(targetWallet.id))
           .filterNot(r => known(r.key(targetWallet.id)))
       categories <- catalog.categories(owner)
       wanted      =
-        freshCsvRows
+        freshBudgetCsvRows
           .flatMap(r =>
             r.category.map(
               _ -> (if (r.kind == TransactionKind.Income) CategoryKind.Income
@@ -811,7 +811,7 @@ final class MoneyService(
       _             <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
       ownedEntities <- ownedBy(owner, None)
       now           <- Clock.instant
-      ids           <- ZIO.foreach(freshCsvRows)(r => newId.map(TransactionId.assume(_) -> r))
+      ids           <- ZIO.foreach(freshBudgetCsvRows)(r => newId.map(TransactionId.assume(_) -> r))
       // In parts, so that a file that takes too long can be given up between them
       transactions <-
         ZIO

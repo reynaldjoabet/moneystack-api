@@ -484,23 +484,23 @@ final class PortfolioService(
         )
       catalogue   = knownAssets ++ createdAssets
       bySymbol    = catalogue.map(asset => (asset.symbol: String) -> asset.id).toMap
-      activities <- ZIO.foreach(parsedActivityCsv.rows)(importRow =>
+      activities <- ZIO.foreach(parsedActivityCsv.rows)(activityCsvRow =>
                       newId.map(id =>
                         Activity(
                           ActivityId.assume(id),
                           investmentAccountId,
-                          importRow.symbol.flatMap(symbol => bySymbol.get(symbol)),
-                          importRow.kind,
-                          importRow.date,
-                          importRow.quantity,
-                          importRow.unitPrice,
-                          importRow.amount,
-                          importRow.fee,
-                          importRow.currency,
-                          importRow.external,
+                          activityCsvRow.symbol.flatMap(symbol => bySymbol.get(symbol)),
+                          activityCsvRow.kind,
+                          activityCsvRow.date,
+                          activityCsvRow.quantity,
+                          activityCsvRow.unitPrice,
+                          activityCsvRow.amount,
+                          activityCsvRow.fee,
+                          activityCsvRow.currency,
+                          activityCsvRow.external,
                           None,
-                          importRow.note,
-                          Some(importRow.key(investmentAccountId)),
+                          activityCsvRow.note,
+                          Some(activityCsvRow.key(investmentAccountId)),
                           now
                         )
                       )
@@ -720,7 +720,7 @@ final class PortfolioService(
       taxonomy: Taxonomy,
       asOf: LocalDate,
       base: CurrencyCode
-  ): IO[PortfolioError, List[DriftRow]] =
+  ): IO[PortfolioError, List[CategoryDrift]] =
     (slices(owner, taxonomy.value, asOf, base) <&> planningRepository.targets(owner, taxonomy))
       .map(Analytics.drift)
 
@@ -731,7 +731,7 @@ final class PortfolioService(
       rebalanceMode: RebalanceMode,
       asOf: LocalDate,
       base: CurrencyCode
-  ): IO[PortfolioError, List[RebalanceRow]] =
+  ): IO[PortfolioError, List[RebalanceTrade]] =
     for {
       _             <- check(newCash >= 0, PortfolioError.InvalidInput("new cash must not be negative"))
       currentSlices <- slices(owner, taxonomy.value, asOf, base)

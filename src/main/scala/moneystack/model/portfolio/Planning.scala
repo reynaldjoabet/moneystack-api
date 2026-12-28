@@ -421,7 +421,7 @@ object Fire {
 
 // ---------- Loans ----------
 
-final case class AmortizationRow(
+final case class LoanInstallment(
     number: Int,
     date: LocalDate,
     payment: BigDecimal,
@@ -480,7 +480,7 @@ object Amortization {
       extra: BigDecimal,
       anchor: LocalDate,
       maxPayments: Int
-  ): List[AmortizationRow] =
+  ): List[LoanInstallment] =
     rows(balance, annualRate, anchor, maxPayments)(interest => payment + extra - interest)
 
   /**
@@ -493,20 +493,20 @@ object Amortization {
       maxPayments: Int
   )(
       principalFor: BigDecimal => BigDecimal
-  ): List[AmortizationRow] = {
+  ): List[LoanInstallment] = {
     val r = annualRate / 12
     @scala.annotation.tailrec
     def loop(
         month: Int,
         balance: BigDecimal,
-        amortizationRows: Vector[AmortizationRow]
-    ): List[AmortizationRow] =
-      if (balance <= 0 || month > maxPayments) amortizationRows.toList
+        loanInstallments: Vector[LoanInstallment]
+    ): List[LoanInstallment] =
+      if (balance <= 0 || month > maxPayments) loanInstallments.toList
       else {
         val interest        = money(balance * r)
         val principal       = principalFor(interest).min(balance).max(0)
         val next            = money(balance - principal)
-        val amortizationRow = AmortizationRow(
+        val loanInstallment = LoanInstallment(
           month,
           anchor.plusMonths(month.toLong),
           money(interest + principal),
@@ -514,8 +514,8 @@ object Amortization {
           money(principal),
           next
         )
-        if (principal == 0) (amortizationRows :+ amortizationRow).toList
-        else loop(month + 1, next, amortizationRows :+ amortizationRow)
+        if (principal == 0) (loanInstallments :+ loanInstallment).toList
+        else loop(month + 1, next, loanInstallments :+ loanInstallment)
       }
     loop(1, money(balance), Vector.empty)
   }
@@ -524,7 +524,7 @@ object Amortization {
       loan: Liability,
       balance: BigDecimal,
       anchor: LocalDate
-  ): List[AmortizationRow] = {
+  ): List[LoanInstallment] = {
     val max = loan.termMonths + 600
     loan.repayment match {
       case Repayment.Annuity =>
@@ -543,7 +543,7 @@ object Amortization {
     }
   }
 
-  def forLiability(loan: Liability): List[AmortizationRow] =
+  def forLiability(loan: Liability): List[LoanInstallment] =
     rowsFrom(loan, loan.principal, loan.startDate)
 
   /**

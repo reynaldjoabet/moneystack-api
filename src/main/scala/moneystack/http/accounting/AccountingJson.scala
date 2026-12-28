@@ -67,8 +67,8 @@ object AccountingJson {
   given JsonEncoder[FinancialReports.ReportSection] =
     DeriveJsonEncoder.gen[FinancialReports.ReportSection]
 
-  given JsonEncoder[FinancialReports.TrialBalanceRow] =
-    DeriveJsonEncoder.gen[FinancialReports.TrialBalanceRow]
+  given JsonEncoder[FinancialReports.TrialBalanceLine] =
+    DeriveJsonEncoder.gen[FinancialReports.TrialBalanceLine]
 
   given JsonEncoder[FinancialReports.TrialBalance] =
     DeriveJsonEncoder.gen[FinancialReports.TrialBalance]
@@ -105,11 +105,11 @@ object AccountingJson {
 
   given JsonEncoder[TradeReports.AgingBuckets]  = DeriveJsonEncoder.gen[TradeReports.AgingBuckets]
   given JsonEncoder[TradeReports.AgingDocument] = DeriveJsonEncoder.gen[TradeReports.AgingDocument]
-  given JsonEncoder[TradeReports.AgingRow]      = DeriveJsonEncoder.gen[TradeReports.AgingRow]
+  given JsonEncoder[TradeReports.ContactAging]  = DeriveJsonEncoder.gen[TradeReports.ContactAging]
   given JsonEncoder[TradeReports.Aging]         = DeriveJsonEncoder.gen[TradeReports.Aging]
-  given JsonEncoder[TradeReports.SalesTaxRow]   = DeriveJsonEncoder.gen[TradeReports.SalesTaxRow]
+  given JsonEncoder[TradeReports.SalesTaxLine]  = DeriveJsonEncoder.gen[TradeReports.SalesTaxLine]
   given JsonEncoder[TradeReports.SalesTax]      = DeriveJsonEncoder.gen[TradeReports.SalesTax]
-  given JsonEncoder[TradeReports.InventoryRow]  = DeriveJsonEncoder.gen[TradeReports.InventoryRow]
+  given JsonEncoder[TradeReports.ItemValuation] = DeriveJsonEncoder.gen[TradeReports.ItemValuation]
 
   given JsonEncoder[TradeReports.InventoryValuation] =
     DeriveJsonEncoder.gen[TradeReports.InventoryValuation]

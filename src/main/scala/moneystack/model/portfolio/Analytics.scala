@@ -9,7 +9,7 @@ import moneystack.model.KeyedEnum
 
 final case class Slice(category: String, value: BigDecimal, pct: BigDecimal)
 
-final case class DriftRow(
+final case class CategoryDrift(
     category: String,
     value: BigDecimal,
     actualPct: BigDecimal,
@@ -20,7 +20,7 @@ final case class DriftRow(
 /**
   * `trade` is what to buy (positive) or sell (negative) to reach the target.
   */
-final case class RebalanceRow(
+final case class RebalanceTrade(
     category: String,
     current: BigDecimal,
     target: BigDecimal,
@@ -117,7 +117,7 @@ object Analytics {
       )
     else Right(())
 
-  def drift(slices: List[Slice], targets: List[AllocationTarget]): List[DriftRow] = {
+  def drift(slices: List[Slice], targets: List[AllocationTarget]): List[CategoryDrift] = {
     val total  = slices.map(_.value).sum
     val actual = slices.map(s => s.category -> s.value).toMap
     val wanted = targets
@@ -126,7 +126,13 @@ object Analytics {
     (actual.keySet ++ wanted.keySet).toList.sorted.map { c =>
       val actualPct = pct(actual.getOrElse(c, BigDecimal(0)), total)
       val targetPct = wanted.getOrElse(c, BigDecimal(0)).setScale(4)
-      DriftRow(c, actual.getOrElse(c, BigDecimal(0)), actualPct, targetPct, actualPct - targetPct)
+      CategoryDrift(
+        c,
+        actual.getOrElse(c, BigDecimal(0)),
+        actualPct,
+        targetPct,
+        actualPct - targetPct
+      )
     }
   }
 
@@ -135,7 +141,7 @@ object Analytics {
       targets: List[AllocationTarget],
       newCash: BigDecimal,
       rebalanceMode: RebalanceMode
-  ): List[RebalanceRow] = {
+  ): List[RebalanceTrade] = {
     val current: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
     val total                            = current.values.sum + newCash
     val goal                             = targets.map(t => (t.category: String) -> total * t.weightBps.value / 10_000).toMap
@@ -143,7 +149,7 @@ object Analytics {
     rebalanceMode match {
       case RebalanceMode.Full =>
         categories.map(c =>
-          RebalanceRow(
+          RebalanceTrade(
             c,
             money(current.getOrElse(c, BigDecimal(0))),
             money(goal.getOrElse(c, BigDecimal(0))),
@@ -159,7 +165,7 @@ object Analytics {
         val need = shortfall.values.sum
         categories.map { c =>
           val trade = if (need == 0) BigDecimal(0) else newCash * shortfall(c) / need
-          RebalanceRow(
+          RebalanceTrade(
             c,
             money(current.getOrElse(c, BigDecimal(0))),
             money(goal.getOrElse(c, BigDecimal(0))),

@@ -32,15 +32,15 @@ class CsvImportSuite extends munit.FunSuite {
   }
 
   test("import keys are stable per account and ignore number formatting") {
-    val firstImportRow =
+    val firstActivityCsvRow =
       CsvImport.parse("date,type,currency,amount\n2026-01-01,deposit,USD,100.00").rows.head
-    val secondImportRow =
+    val secondActivityCsvRow =
       CsvImport.parse("date,type,currency,amount\n2026-01-01,deposit,USD,100").rows.head
     val account = InvestmentAccountId.assume(UUID.randomUUID())
-    assertEquals(firstImportRow.key(account), secondImportRow.key(account))
+    assertEquals(firstActivityCsvRow.key(account), secondActivityCsvRow.key(account))
     assertNotEquals(
-      firstImportRow.key(account),
-      firstImportRow.key(InvestmentAccountId.assume(UUID.randomUUID()))
+      firstActivityCsvRow.key(account),
+      firstActivityCsvRow.key(InvestmentAccountId.assume(UUID.randomUUID()))
     )
   }
 

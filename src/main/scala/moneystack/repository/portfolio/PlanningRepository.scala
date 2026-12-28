@@ -42,9 +42,9 @@ final class PlanningRepository(database: CommonDatabase) {
 
   def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
     database.transact {
-      val limitRow = LimitRow.of(contributionLimit)
-      val _        =
-        sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($limitRow)".update
+      val contributionLimitRow = ContributionLimitRow.of(contributionLimit)
+      val _                    =
+        sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($contributionLimitRow)".update
           .run()
       val _ = batchUpdate(contributionLimit.accountIds)(a =>
         sql"INSERT INTO portfolio.contribution_limit_accounts (limit_id, account_id) VALUES (${contributionLimit.id}, $a)".update
@@ -54,15 +54,19 @@ final class PlanningRepository(database: CommonDatabase) {
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
     database.transact {
-      val foundLimitRows =
+      val foundContributionLimitRows =
         sql"""SELECT $LimitColumns FROM portfolio.contribution_limits WHERE owner_id = $owner
-                           ORDER BY contribution_year DESC, name""".query[LimitRow].run()
+                           ORDER BY contribution_year DESC, name"""
+          .query[ContributionLimitRow]
+          .run()
       val accounts =
         sql"""SELECT la.limit_id, la.account_id FROM portfolio.contribution_limit_accounts la
                            JOIN portfolio.contribution_limits l ON l.id = la.limit_id WHERE l.owner_id = $owner
                            ORDER BY la.account_id""".query[(LimitId, InvestmentAccountId)].run()
       val byLimit = accounts.groupMap(_._1)(_._2)
-      foundLimitRows.map(l => l.toLimit(byLimit.getOrElse(l.id, Vector.empty).toList)).toList
+      foundContributionLimitRows
+        .map(l => l.toLimit(byLimit.getOrElse(l.id, Vector.empty).toList))
+        .toList
     }
 
   def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =

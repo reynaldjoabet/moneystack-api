@@ -11,7 +11,7 @@ import moneystack.model.text.{FreeText, Title}
 /**
   * A parsed import row; `category` and `payee` are names, resolved by the service.
   */
-final case class CsvRow(
+final case class BudgetCsvRow(
     line: Int,
     date: LocalDate,
     kind: TransactionKind,
@@ -46,7 +46,7 @@ final case class CsvRow(
   */
 object BudgetCsv {
 
-  final case class ParsedBudgetCsv(rows: List[CsvRow], errors: List[String])
+  final case class ParsedBudgetCsv(rows: List[BudgetCsvRow], errors: List[String])
 
   def parse(csv: String): ParsedBudgetCsv =
     csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList match {
@@ -132,7 +132,7 @@ object BudgetCsv {
       cells: List[String],
       line: Int,
       titleCol: String
-  ): Either[String, CsvRow] = {
+  ): Either[String, BudgetCsvRow] = {
     val cellOf =
       columns.zip(cells.map(cell => Csv.unescapeFormula(cell.trim))).toMap.filter(_._2.nonEmpty)
     for {
@@ -172,7 +172,7 @@ object BudgetCsv {
                  .get(titleCol)
                  .toRight(s"line $line: $titleCol is required")
                  .flatMap(t => Title.either(t.take(200)).left.map(e => s"line $line: $e"))
-    } yield CsvRow(
+    } yield BudgetCsvRow(
       line,
       date,
       transactionKind,

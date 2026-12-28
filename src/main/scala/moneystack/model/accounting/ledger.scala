@@ -202,7 +202,7 @@ final case class AccountTotals(accountId: AccountId, debitMinor: Long, creditMin
 /**
   * One posted line joined with its entry header, in base currency (general-ledger input).
   */
-final case class LedgerRow(
+final case class LedgerPosting(
     entryId: JournalEntryId,
     date: LocalDate,
     reference: Option[JournalRef],
