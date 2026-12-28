@@ -158,9 +158,9 @@ object Reconcile {
     * Statement closing balance less opening balance and ticked lines; zero means the statement
     * agrees.
     */
-  def difference(r: Reconciliation, lines: List[ReconLine]): (Long, Long) = {
+  def difference(reconciliation: Reconciliation, lines: List[ReconLine]): (Long, Long) = {
     val cleared = lines.filter(_.cleared).map(_.amountMinor).sum
-    (cleared, r.closingMinor - r.openingMinor - cleared)
+    (cleared, reconciliation.closingMinor - reconciliation.openingMinor - cleared)
   }
 
 }

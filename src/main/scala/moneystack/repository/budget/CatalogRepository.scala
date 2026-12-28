@@ -21,20 +21,21 @@ final class CatalogRepository(database: CommonDatabase) {
   private val PayeeCols = SqlLiteral("id, owner_id, name, aliases, default_category_id")
   private val TagCols   = SqlLiteral("id, owner_id, name, target_pct")
 
-  def createCategory(c: Category): UIO[Category] =
+  def createCategory(category: Category): UIO[Category] =
     database.run(
-      sql"INSERT INTO budget.categories ($CatCols) VALUES ($c) RETURNING $CatCols"
+      sql"INSERT INTO budget.categories ($CatCols) VALUES ($category) RETURNING $CatCols"
         .returning[Category]
         .run()
         .head
     )
 
   /**
-    * Inserts those of `cs` the owner has no category of that kind and name for, in one transaction.
+    * Inserts those of `categories` the owner has no category of that kind and name for, in one
+    * transaction.
     */
-  def ensureCategories(cs: List[Category]): UIO[Unit] =
+  def ensureCategories(categories: List[Category]): UIO[Unit] =
     database.runInTransaction(
-      cs.foreach(c =>
+      categories.foreach(c =>
         sql"INSERT INTO budget.categories ($CatCols) VALUES ($c) ON CONFLICT (owner_id, kind, name) DO NOTHING".update
           .run()
       )
@@ -112,9 +113,9 @@ final class CatalogRepository(database: CommonDatabase) {
         }
     }
 
-  def createPayee(p: Payee): UIO[Payee] =
+  def createPayee(payee: Payee): UIO[Payee] =
     database.run(
-      sql"INSERT INTO budget.payees ($PayeeCols) VALUES ($p) RETURNING $PayeeCols"
+      sql"INSERT INTO budget.payees ($PayeeCols) VALUES ($payee) RETURNING $PayeeCols"
         .returning[Payee]
         .run()
         .head
@@ -139,15 +140,15 @@ final class CatalogRepository(database: CommonDatabase) {
         .toList
     )
 
-  def updatePayee(p: Payee): UIO[Option[Payee]] =
+  def updatePayee(payee: Payee): UIO[Option[Payee]] =
     database.run(
-      sql"""UPDATE budget.payees SET ($PayeeCols) = ($p) WHERE id = ${p.id} AND owner_id = ${p.ownerId}
+      sql"""UPDATE budget.payees SET ($PayeeCols) = ($payee) WHERE id = ${payee.id} AND owner_id = ${payee.ownerId}
             RETURNING $PayeeCols""".returning[Payee].run().headOption
     )
 
-  def createTag(t: Tag): UIO[Tag] =
+  def createTag(tag: Tag): UIO[Tag] =
     database.run(
-      sql"INSERT INTO budget.tags ($TagCols) VALUES ($t) RETURNING $TagCols"
+      sql"INSERT INTO budget.tags ($TagCols) VALUES ($tag) RETURNING $TagCols"
         .returning[Tag]
         .run()
         .head
@@ -184,9 +185,10 @@ final class CatalogRepository(database: CommonDatabase) {
     )
 
   // In the same order every time, so that two uploads can't deadlock
-  def upsertRates(rs: List[FxQuote]): UIO[Unit] =
+  def upsertRates(quotes: List[FxQuote]): UIO[Unit] =
     database.runInTransaction(
-      rs.sortBy(r => s"${r.from}${r.to}${r.date}")
+      quotes
+        .sortBy(r => s"${r.from}${r.to}${r.date}")
         .foreach(r =>
           sql"""INSERT INTO budget.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
               ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update

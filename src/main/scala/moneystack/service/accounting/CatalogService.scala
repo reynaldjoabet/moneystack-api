@@ -21,17 +21,17 @@ final class CatalogService(database: CommonDatabase, posting: Posting) {
   def contacts(kind: Option[ContactKind]): UIO[List[Contact]] =
     database.run(ContactRepository.list(kind))
 
-  def createContact(b: NewContact): UIO[Contact] =
+  def createContact(request: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
       val id = ContactId.assume(UUID.randomUUID())
       database.run(
         ContactRepository.create(
           Contact(
             id,
-            b.kind,
-            b.name,
-            b.email,
-            b.currency.getOrElse(posting.baseCurrency),
+            request.kind,
+            request.name,
+            request.email,
+            request.currency.getOrElse(posting.baseCurrency),
             active = true,
             now
           )
@@ -47,12 +47,16 @@ final class CatalogService(database: CommonDatabase, posting: Posting) {
   /**
     * A code taken, also by a request at the same moment, is `DuplicateCode`.
     */
-  def createTaxRate(b: NewTaxRate): IO[LedgerError, TaxRate] =
+  def createTaxRate(request: NewTaxRate): IO[LedgerError, TaxRate] =
     Clock.instant.flatMap { now =>
       val id = TaxRateId.assume(UUID.randomUUID())
       database
-        .run(TaxRateRepository.create(TaxRate(id, b.code, b.name, b.rateBps, active = true, now)))
-        .someOrFail(LedgerError.DuplicateCode("tax rate", b.code.value))
+        .run(
+          TaxRateRepository.create(
+            TaxRate(id, request.code, request.name, request.rateBps, active = true, now)
+          )
+        )
+        .someOrFail(LedgerError.DuplicateCode("tax rate", request.code.value))
     }
 
   def setTaxRateActive(id: TaxRateId, active: Boolean): UIO[Option[TaxRate]] =
@@ -60,27 +64,29 @@ final class CatalogService(database: CommonDatabase, posting: Posting) {
 
   def items: UIO[List[Item]] = database.run(ItemRepository.list)
 
-  def createItem(b: NewItem): IO[LedgerError, Item] =
+  def createItem(request: NewItem): IO[LedgerError, Item] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         val chart     = posting.chart
-        val inventory = b.kind == ItemKind.Inventory
-        val duplicate = LedgerError.DuplicateCode("item", b.sku.value)
+        val inventory = request.kind == ItemKind.Inventory
+        val duplicate = LedgerError.DuplicateCode("item", request.sku.value)
 
-        def account(id: AccountId, expected: String)(ok: AccountType => Boolean): R[AccountId] =
+        def account(id: AccountId, expected: String)(
+            accountType: AccountType => Boolean
+        ): R[AccountId] =
           chart.get(id) match {
-            case None                          => Left(LedgerError.UnknownAccount(id))
-            case Some(a) if !ok(a.accountType) =>
+            case None                                   => Left(LedgerError.UnknownAccount(id))
+            case Some(a) if !accountType(a.accountType) =>
               Left(LedgerError.WrongAccountType(a.code, expected))
             case Some(_) => Right(id)
           }
 
         for {
-          income <- account(b.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
+          income <- account(request.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
                       _.root == RootType.Income
                     )
           expense <- account(
-                       b.expenseAccountId.getOrElse(
+                       request.expenseAccountId.getOrElse(
                          if (inventory) SystemAccounts.CostOfGoodsSold.id
                          else SystemAccounts.GeneralExpenses.id
                        ),
@@ -88,7 +94,10 @@ final class CatalogService(database: CommonDatabase, posting: Posting) {
                      )(t => t.root == RootType.Expense || (!inventory && t.root == RootType.Asset))
           stock <-
             if (inventory)
-              account(b.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id), "inventory")(
+              account(
+                request.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
+                "inventory"
+              )(
                 _ == AccountType.Inventory
               ).map(Some(_))
             else Right(None)
@@ -96,11 +105,11 @@ final class CatalogService(database: CommonDatabase, posting: Posting) {
                     .create(
                       Item(
                         ItemId.assume(UUID.randomUUID()),
-                        b.sku,
-                        b.name,
-                        b.kind,
-                        b.sellPriceMinor,
-                        b.costPriceMinor,
+                        request.sku,
+                        request.name,
+                        request.kind,
+                        request.sellPriceMinor,
+                        request.costPriceMinor,
                         income,
                         expense,
                         stock,

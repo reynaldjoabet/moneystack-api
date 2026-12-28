@@ -33,10 +33,10 @@ object DocumentRepository {
       .run()
       .head
 
-  def insert(d: Document, lines: List[DocumentLine])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.documents ($Cols) VALUES ($d)".update.run()
+  def insert(document: Document, lines: List[DocumentLine])(using DbTx): Unit = {
+    val _ = sql"INSERT INTO accounting.documents ($Cols) VALUES ($document)".update.run()
     val _ = batchUpdate(lines)(l =>
-      sql"INSERT INTO accounting.document_lines (document_id, $LineCols) VALUES (${d.id}, $l)".update
+      sql"INSERT INTO accounting.document_lines (document_id, $LineCols) VALUES (${document.id}, $l)".update
     )
   }
 

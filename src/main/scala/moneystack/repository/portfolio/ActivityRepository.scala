@@ -85,8 +85,8 @@ object ActivityRepository {
 
   // For `change`
 
-  def insert(a: Activity)(using DbTx): Activity =
-    sql"INSERT INTO portfolio.activities ($Cols) VALUES ($a) RETURNING $Cols"
+  def insert(activity: Activity)(using DbTx): Activity =
+    sql"INSERT INTO portfolio.activities ($Cols) VALUES ($activity) RETURNING $Cols"
       .returning[Activity]
       .run()
       .head
@@ -95,21 +95,22 @@ object ActivityRepository {
     * Inserts the rows whose `(account, import key)` is new, in one batch, and answers those
     * inserted. Their ids are new, so reading them back by id finds exactly the inserted ones.
     */
-  def insertImported(as: List[Activity])(using DbTx): List[Activity] =
-    if (as.isEmpty) Nil
+  def insertImported(activities: List[Activity])(using DbTx): List[Activity] =
+    if (activities.isEmpty) Nil
     else {
-      val _ = batchUpdate(as)(a => sql"""INSERT INTO portfolio.activities ($Cols) VALUES ($a)
+      val _ =
+        batchUpdate(activities)(a => sql"""INSERT INTO portfolio.activities ($Cols) VALUES ($a)
               ON CONFLICT (account_id, import_key) DO NOTHING""".update)
-      val ids = as.map(_.id)
+      val ids = activities.map(_.id)
       sql"SELECT $Cols FROM portfolio.activities WHERE id = ANY($ids) ORDER BY activity_date, created_at, id"
         .query[Activity]
         .run()
         .toList
     }
 
-  def replace(a: Activity)(using DbTx): Option[Activity] =
-    sql"""UPDATE portfolio.activities SET ($Cols) = ($a)
-          WHERE id = ${a.id} AND account_id = ${a.accountId} RETURNING $Cols"""
+  def replace(activity: Activity)(using DbTx): Option[Activity] =
+    sql"""UPDATE portfolio.activities SET ($Cols) = ($activity)
+          WHERE id = ${activity.id} AND account_id = ${activity.accountId} RETURNING $Cols"""
       .returning[Activity]
       .run()
       .headOption

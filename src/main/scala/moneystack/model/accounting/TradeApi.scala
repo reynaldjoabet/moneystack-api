@@ -154,11 +154,11 @@ object TradeApi {
     }
 
   def contactFor(
-      c: Option[Contact],
+      contact: Option[Contact],
       id: ContactId,
       kind: ContactKind
   ): Either[LedgerError, Contact] =
-    c match {
+    contact match {
       case None                      => Left(LedgerError.UnknownContact(id))
       case Some(x) if x.kind != kind => Left(LedgerError.ContactKindMismatch(id, kind.key))
       case Some(x) if !x.active      => Left(LedgerError.InactiveContact(id))

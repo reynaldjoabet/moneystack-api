@@ -19,26 +19,27 @@ final class TransactionRepository(database: CommonDatabase) {
 
   import TransactionRepository.*
 
-  def insert(t: Transaction): UIO[Transaction] =
+  def insert(transaction: Transaction): UIO[Transaction] =
     database.runInTransaction {
-      val row = TransactionRow.of(t)
+      val row = TransactionRow.of(transaction)
       val _   = sql"INSERT INTO budget.transactions ($Cols) VALUES ($row)".update.run()
-      writeSplits(t)
-      t
+      writeSplits(transaction)
+      transaction
     }
 
   /**
     * Replaces a transaction and its splits; `None` if it is gone.
     */
-  def replace(t: Transaction): UIO[Option[Transaction]] =
+  def replace(transaction: Transaction): UIO[Option[Transaction]] =
     database.runInTransaction {
-      val row = TransactionRow.of(t)
-      val ids = sql"UPDATE budget.transactions SET ($Cols) = ($row) WHERE id = ${t.id} RETURNING id"
-        .returning[TransactionId]
-        .run()
+      val row = TransactionRow.of(transaction)
+      val ids =
+        sql"UPDATE budget.transactions SET ($Cols) = ($row) WHERE id = ${transaction.id} RETURNING id"
+          .returning[TransactionId]
+          .run()
       ids.headOption.map { _ =>
-        writeSplits(t)
-        t
+        writeSplits(transaction)
+        transaction
       }
     }
 
@@ -47,14 +48,16 @@ final class TransactionRepository(database: CommonDatabase) {
     * deadlock. One that was deleted since it was read stays deleted, and the others are still
     * replaced.
     */
-  def replaceAll(ts: List[Transaction]): UIO[Unit] =
+  def replaceAll(transactions: List[Transaction]): UIO[Unit] =
     ZIO
-      .unless(ts.isEmpty)(database.runInTransaction(ts.sortBy(_.id.value).foreach { t =>
-        val row      = TransactionRow.of(t)
-        val replaced =
-          sql"UPDATE budget.transactions SET ($Cols) = ($row) WHERE id = ${t.id}".update.run()
-        if (replaced > 0) writeSplits(t)
-      }))
+      .unless(transactions.isEmpty)(
+        database.runInTransaction(transactions.sortBy(_.id.value).foreach { t =>
+          val row      = TransactionRow.of(t)
+          val replaced =
+            sql"UPDATE budget.transactions SET ($Cols) = ($row) WHERE id = ${t.id}".update.run()
+          if (replaced > 0) writeSplits(t)
+        })
+      )
       .unit
 
   /**
@@ -257,7 +260,11 @@ final class TransactionRepository(database: CommonDatabase) {
   /**
     * Records that these (expense, income) pairs are not one transfer; answers how many are new.
     */
-  def reject(owner: Subject, pairs: List[(TransactionId, TransactionId)], at: Instant): UIO[Int] =
+  def reject(
+      owner: Subject,
+      pairs: List[(TransactionId, TransactionId)],
+      at: Instant
+  ): UIO[Int] =
     if (pairs.isEmpty) ZIO.succeed(0)
     else {
       val (expenses, incomes) = pairs.unzip
@@ -403,20 +410,20 @@ final class TransactionRepository(database: CommonDatabase) {
     )
 
   /**
-    * Deletes `t`, if it is in one of `wallets`, and keeps a copy in its owner's trash.
+    * Deletes `transaction`, if it is in one of `wallets`, and keeps a copy in its owner's trash.
     */
-  def trash(t: Transaction, wallets: List[WalletId], at: Instant): UIO[Boolean] =
+  def trash(transaction: Transaction, wallets: List[WalletId], at: Instant): UIO[Boolean] =
     if (wallets.isEmpty) ZIO.succeed(false)
     else
       database.runInTransaction {
         val deleted =
-          sql"DELETE FROM budget.transactions WHERE id = ${t.id} AND wallet_id = ANY($wallets)".update
+          sql"DELETE FROM budget.transactions WHERE id = ${transaction.id} AND wallet_id = ANY($wallets)".update
             .run()
         deleted > 0 && {
           given DbCodec[Transaction] = transactionJson
           val _                      =
             sql"""INSERT INTO budget.transaction_trash (id, owner_id, wallet_id, data, deleted_at)
-                        VALUES (${t.id}, ${t.ownerId}, ${t.walletId}, $t::jsonb, $at)""".update
+                        VALUES (${transaction.id}, ${transaction.ownerId}, ${transaction.walletId}, $transaction::jsonb, $at)""".update
               .run()
           true
         }
@@ -440,14 +447,14 @@ final class TransactionRepository(database: CommonDatabase) {
     )
 
   /**
-    * Puts `t` back and takes it out of the trash; `None` if something now in its place (same id,
-    * import key or schedule occurrence) prevents it.
+    * Puts `transaction` back and takes it out of the trash; `None` if something now in its place
+    * (same id, import key or schedule occurrence) prevents it.
     */
-  def restore(t: Transaction): UIO[Option[Transaction]] =
+  def restore(transaction: Transaction): UIO[Option[Transaction]] =
     database.runInTransaction {
-      insertIfNew(t).map { restored =>
+      insertIfNew(transaction).map { restored =>
         CommonDatabase.expectOne(
-          sql"DELETE FROM budget.transaction_trash WHERE owner_id = ${t.ownerId} AND id = ${t.id}".update
+          sql"DELETE FROM budget.transaction_trash WHERE owner_id = ${transaction.ownerId} AND id = ${transaction.id}".update
             .run()
         )
         restored
@@ -561,28 +568,30 @@ object TransactionRepository {
     )
   }
 
-  private def writeSplits(t: Transaction)(using DbCon): Unit = {
-    val _ = sql"DELETE FROM budget.transaction_splits WHERE transaction_id = ${t.id}".update.run()
-    t.splits.zipWithIndex.foreach { (sp, i) =>
+  private def writeSplits(transaction: Transaction)(using DbCon): Unit = {
+    val _ =
+      sql"DELETE FROM budget.transaction_splits WHERE transaction_id = ${transaction.id}".update
+        .run()
+    transaction.splits.zipWithIndex.foreach { (sp, i) =>
       val position = i + 1
       sql"""INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note, tags, refund_of)
-            VALUES (${t.id}, $position, $sp)""".update.run()
+            VALUES (${transaction.id}, $position, $sp)""".update.run()
     }
   }
 
   /**
-    * Inserts `t` unless the schedule occurrence or import key is already recorded; `None` if it
-    * was. Runs in the caller's transaction, so its splits commit with it.
+    * Inserts `transaction` unless the schedule occurrence or import key is already recorded; `None`
+    * if it was. Runs in the caller's transaction, so its splits commit with it.
     */
-  def insertIfNew(t: Transaction)(using DbTx): Option[Transaction] = {
-    val row = TransactionRow.of(t)
+  def insertIfNew(transaction: Transaction)(using DbTx): Option[Transaction] = {
+    val row = TransactionRow.of(transaction)
     sql"INSERT INTO budget.transactions ($Cols) VALUES ($row) ON CONFLICT DO NOTHING RETURNING id"
       .returning[TransactionId]
       .run()
       .headOption
       .map { _ =>
-        writeSplits(t)
-        t
+        writeSplits(transaction)
+        transaction
       }
   }
 

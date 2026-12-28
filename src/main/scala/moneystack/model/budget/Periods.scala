@@ -8,14 +8,14 @@ import java.time.LocalDate
   */
 final case class Period(from: LocalDate, to: LocalDate) {
 
-  def contains(d: LocalDate): Boolean = !d.isBefore(from) && !d.isAfter(to)
-  def days: Long                      = ChronoUnit.DAYS.between(from, to) + 1
+  def contains(date: LocalDate): Boolean = !date.isBefore(from) && !date.isAfter(to)
+  def days: Long                         = ChronoUnit.DAYS.between(from, to) + 1
 
 }
 
 object Periods {
 
-  private def unit(r: Recurrence): ChronoUnit = r match {
+  private def unit(recurrence: Recurrence): ChronoUnit = recurrence match {
     case Recurrence.Daily   => ChronoUnit.DAYS
     case Recurrence.Weekly  => ChronoUnit.WEEKS
     case Recurrence.Monthly => ChronoUnit.MONTHS
@@ -26,86 +26,95 @@ object Periods {
   /**
     * Start of the k-th period (from the anchor, not cumulative, so month-end anchors don't drift).
     */
-  private def startOf(b: Budget, k: Long): LocalDate =
-    b.startDate.plus(k * b.periodLength, unit(b.recurrence))
+  private def startOf(budget: Budget, index: Long): LocalDate =
+    budget.startDate.plus(index * budget.periodLength, unit(budget.recurrence))
 
   /**
     * The budget period containing `date`, if the budget is running then.
     */
-  def periodOf(b: Budget, date: LocalDate): Option[Period] =
-    b.recurrence match {
+  def periodOf(budget: Budget, date: LocalDate): Option[Period] =
+    budget.recurrence match {
       case Recurrence.Custom =>
-        b.endDate.map(Period(b.startDate, _)).filter(_.contains(date))
+        budget.endDate.map(Period(budget.startDate, _)).filter(_.contains(date))
       case r =>
-        if (date.isBefore(b.startDate)) None
+        if (date.isBefore(budget.startDate)) None
         else {
           // `between` truncates on calendar units (Jan 31 -> Feb 28 is "0 months"), so estimate, then adjust.
-          var k = unit(r).between(b.startDate, date) / b.periodLength
-          while (!startOf(b, k + 1).isAfter(date)) k     += 1
-          while (k > 0 && startOf(b, k).isAfter(date)) k -= 1
-          val p = Period(startOf(b, k), startOf(b, k + 1).minusDays(1))
-          Option.when(b.endDate.forall(!p.from.isAfter(_)))(
-            p.copy(to = b.endDate.fold(p.to)(e => if (e.isBefore(p.to)) e else p.to))
+          var k = unit(r).between(budget.startDate, date) / budget.periodLength
+          while (!startOf(budget, k + 1).isAfter(date)) k     += 1
+          while (k > 0 && startOf(budget, k).isAfter(date)) k -= 1
+          val period = Period(startOf(budget, k), startOf(budget, k + 1).minusDays(1))
+          Option.when(budget.endDate.forall(!period.from.isAfter(_)))(
+            period.copy(to =
+              budget.endDate.fold(period.to)(e => if (e.isBefore(period.to)) e else period.to)
+            )
           )
         }
     }
 
   /**
-    * The period before `p`, for rollover and comparisons.
+    * The period before `period`, for rollover and comparisons.
     */
-  def previous(b: Budget, p: Period): Option[Period] = periodOf(b, p.from.minusDays(1))
+  def previous(budget: Budget, period: Period): Option[Period] =
+    periodOf(budget, period.from.minusDays(1))
 
   // ---- schedules ----
 
-  private def stepUnit(f: Frequency): ChronoUnit = f match {
+  private def stepUnit(frequency: Frequency): ChronoUnit = frequency match {
     case Frequency.Daily   => ChronoUnit.DAYS
     case Frequency.Weekly  => ChronoUnit.WEEKS
     case Frequency.Monthly => ChronoUnit.MONTHS
     case Frequency.Yearly  => ChronoUnit.YEARS
   }
 
-  private def regularDate(s: Schedule, n: Int): LocalDate = {
-    val d = s.startDate.plus(n.toLong * s.interval, stepUnit(s.frequency))
-    if (s.lastDayOfMonth) d.`with`(TemporalAdjusters.lastDayOfMonth()) else d
+  private def regularDate(schedule: Schedule, index: Int): LocalDate = {
+    val date =
+      schedule.startDate.plus(index.toLong * schedule.interval, stepUnit(schedule.frequency))
+    if (schedule.lastDayOfMonth) date.`with`(TemporalAdjusters.lastDayOfMonth()) else date
   }
 
   /**
-    * The date the schedule gives occurrence `n`, if it still runs then. It identifies the
+    * The date the schedule gives occurrence `index`, if it still runs then. It identifies the
     * occurrence, moved or not.
     */
-  def scheduled(s: Schedule, n: Int): Option[LocalDate] =
+  def scheduled(schedule: Schedule, index: Int): Option[LocalDate] =
     Option
-      .when(n >= 0 && s.maxOccurrences.forall(n < _))(regularDate(s, n))
-      .filter(d => s.endDate.forall(!d.isAfter(_)))
+      .when(index >= 0 && schedule.maxOccurrences.forall(index < _))(regularDate(schedule, index))
+      .filter(d => schedule.endDate.forall(!d.isAfter(_)))
 
   /**
-    * Whether the next occurrence can move to `d`: after the occurrence before it, before the one
+    * Whether the next occurrence can move to `date`: after the occurrence before it, before the one
     * after it.
     */
-  def canMoveTo(s: Schedule, d: LocalDate): Boolean =
-    scheduled(s, s.nextIndex).isDefined && d.isBefore(regularDate(s, s.nextIndex + 1)) &&
-      (s.nextIndex == 0 || d.isAfter(regularDate(s, s.nextIndex - 1)))
+  def canMoveTo(schedule: Schedule, date: LocalDate): Boolean =
+    scheduled(schedule, schedule.nextIndex).isDefined && date.isBefore(
+      regularDate(schedule, schedule.nextIndex + 1)
+    ) &&
+      (schedule.nextIndex == 0 || date.isAfter(regularDate(schedule, schedule.nextIndex - 1)))
 
   /**
-    * Due date of occurrence `n`, if the schedule still runs then: its scheduled date, or the day it
-    * was moved to.
+    * Due date of occurrence `index`, if the schedule still runs then: its scheduled date, or the
+    * day it was moved to.
     */
-  def due(s: Schedule, n: Int): Option[LocalDate] =
-    scheduled(s, n).map(d =>
-      s.movedTo.filter(m => n == s.nextIndex && canMoveTo(s, m)).getOrElse(d)
+  def due(schedule: Schedule, index: Int): Option[LocalDate] =
+    scheduled(schedule, index).map(d =>
+      schedule.movedTo
+        .filter(m => index == schedule.nextIndex && canMoveTo(schedule, m))
+        .getOrElse(d)
     )
 
-  def nextDue(s: Schedule): Option[LocalDate] = if (s.active) due(s, s.nextIndex) else None
+  def nextDue(schedule: Schedule): Option[LocalDate] =
+    if (schedule.active) due(schedule, schedule.nextIndex) else None
 
   /**
     * Unpaid occurrences due in `[from, to]`, with their indices.
     */
-  def occurrences(s: Schedule, from: LocalDate, to: LocalDate): List[(Int, LocalDate)] =
-    if (!s.active) Nil
+  def occurrences(schedule: Schedule, from: LocalDate, to: LocalDate): List[(Int, LocalDate)] =
+    if (!schedule.active) Nil
     else
       Iterator
-        .from(s.nextIndex)
-        .map(n => n -> due(s, n))
+        .from(schedule.nextIndex)
+        .map(n => n -> due(schedule, n))
         .takeWhile { case (_, d) => d.exists(!_.isAfter(to)) }
         .collect { case (n, Some(d)) if !d.isBefore(from) => n -> d }
         .toList
@@ -113,14 +122,14 @@ object Periods {
   /**
     * Monthly-equivalent cost, for comparing subscriptions billed at different frequencies.
     */
-  def monthlyCost(s: Schedule): BigDecimal = {
-    val perUnit = s.frequency match {
+  def monthlyCost(schedule: Schedule): BigDecimal = {
+    val perUnit = schedule.frequency match {
       case Frequency.Daily   => BigDecimal(365) / 12
       case Frequency.Weekly  => BigDecimal(52) / 12
       case Frequency.Monthly => BigDecimal(1)
       case Frequency.Yearly  => BigDecimal(1) / 12
     }
-    (BigDecimal(s.amountMinor) * perUnit / s.interval)
+    (BigDecimal(schedule.amountMinor) * perUnit / schedule.interval)
       .setScale(0, BigDecimal.RoundingMode.HALF_EVEN)
   }
 

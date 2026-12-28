@@ -11,8 +11,8 @@ object TaxRateRepository {
   /**
     * `None` when the code is taken, also by a request at the same moment (the unique key decides).
     */
-  def create(t: TaxRate)(using DbCon): Option[TaxRate] =
-    sql"INSERT INTO accounting.tax_rates ($Cols) VALUES ($t) ON CONFLICT (code) DO NOTHING RETURNING $Cols"
+  def create(taxRate: TaxRate)(using DbCon): Option[TaxRate] =
+    sql"INSERT INTO accounting.tax_rates ($Cols) VALUES ($taxRate) ON CONFLICT (code) DO NOTHING RETURNING $Cols"
       .returning[TaxRate]
       .run()
       .headOption

@@ -17,8 +17,8 @@ object LedgerAccountRepository {
   /**
     * `None` when the code is taken, also by a request at the same moment (the unique key decides).
     */
-  def create(a: Account)(using DbCon): Option[Account] =
-    sql"INSERT INTO accounting.ledger_accounts ($Cols) VALUES ($a) ON CONFLICT (code) DO NOTHING RETURNING $Cols"
+  def create(account: Account)(using DbCon): Option[Account] =
+    sql"INSERT INTO accounting.ledger_accounts ($Cols) VALUES ($account) ON CONFLICT (code) DO NOTHING RETURNING $Cols"
       .returning[Account]
       .run()
       .headOption
@@ -26,9 +26,9 @@ object LedgerAccountRepository {
   /**
     * Inserts unless an account with the same id or code exists.
     */
-  def ensure(a: Account)(using DbCon): Unit = {
+  def ensure(account: Account)(using DbCon): Unit = {
     val _ =
-      sql"INSERT INTO accounting.ledger_accounts ($Cols) VALUES ($a) ON CONFLICT DO NOTHING".update
+      sql"INSERT INTO accounting.ledger_accounts ($Cols) VALUES ($account) ON CONFLICT DO NOTHING".update
         .run()
   }
 

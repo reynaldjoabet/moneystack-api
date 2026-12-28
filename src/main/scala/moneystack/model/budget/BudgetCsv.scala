@@ -129,9 +129,10 @@ object BudgetCsv {
       line: Int,
       titleCol: String
   ): Either[String, CsvRow] = {
-    val m = cols.zip(cells.map(cell => Csv.original(cell.trim))).toMap.filter(_._2.nonEmpty)
+    val cellOf = cols.zip(cells.map(cell => Csv.original(cell.trim))).toMap.filter(_._2.nonEmpty)
     for {
-      date <- m.get("date")
+      date <- cellOf
+                .get("date")
                 .toRight(s"line $line: date is required")
                 .flatMap(d =>
                   scala.util
@@ -141,13 +142,15 @@ object BudgetCsv {
                     .map(_ => s"line $line: invalid date $d")
                 )
                 .flatMap(d => InputLimits.date(d).left.map(problem => s"line $line: $problem"))
-      raw <- m.get("amount")
+      raw <- cellOf
+               .get("amount")
                .toRight(s"line $line: amount is required")
                .flatMap(a => amount(a).toRight(s"line $line: amount is not a number: $a"))
       minor = (raw.abs * 100).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toLong
       _    <- Either.cond(minor != 0, (), s"line $line: amount must not be zero")
       kind <-
-        m.get("type")
+        cellOf
+          .get("type")
           .fold[Either[String, TxKind]](Right(if (raw < 0) TxKind.Expense else TxKind.Income))(t =>
             TxKind
               .parse(t)
@@ -155,7 +158,8 @@ object BudgetCsv {
               .map(e => s"line $line: $e")
               .filterOrElse(_ != TxKind.Transfer, s"line $line: transfers can't be imported")
           )
-      title <- m.get(titleCol)
+      title <- cellOf
+                 .get(titleCol)
                  .toRight(s"line $line: $titleCol is required")
                  .flatMap(t => Title.either(t.take(200)).left.map(e => s"line $line: $e"))
     } yield CsvRow(
@@ -164,9 +168,9 @@ object BudgetCsv {
       kind,
       minor,
       title,
-      m.get("category"),
-      m.get("payee"),
-      m.get("note").flatMap(n => FreeText.option(n.take(8000)))
+      cellOf.get("category"),
+      cellOf.get("payee"),
+      cellOf.get("note").flatMap(n => FreeText.option(n.take(8000)))
     )
   }
 
@@ -188,14 +192,14 @@ object BudgetCsv {
     * Every text goes through `Csv.inert`, because the owner of a shared wallet chose it.
     */
   def write(
-      txs: List[Transaction],
+      transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
       categories: Map[CategoryId, Category],
       payees: Map[PayeeId, Payee],
       tags: Map[TagId, Tag]
   ): String = {
-    def major(m: Long) = (BigDecimal(m) / 100).setScale(2).toString
-    val lines          = txs.sortBy(t => (t.date, t.createdAt)).map { t =>
+    def major(minor: Long) = (BigDecimal(minor) / 100).setScale(2).toString
+    val lines              = transactions.sortBy(t => (t.date, t.createdAt)).map { t =>
       val w = wallets.get(t.walletId)
       Csv.row(
         List(

@@ -220,97 +220,101 @@ object Engine {
     * Asset transfers are marked at the price on their own date, so replaying them needs quote
     * history.
     */
-  def needsQuoteHistory(a: Activity): Boolean =
-    (a.kind == ActivityType.TransferIn || a.kind == ActivityType.TransferOut) && a.assetId.isDefined
+  def needsQuoteHistory(activity: Activity): Boolean =
+    (activity.kind == ActivityType.TransferIn || activity.kind == ActivityType.TransferOut) && activity.assetId.isDefined
 
   def replay(
       accountId: InvestmentAccountId,
       activities: List[Activity],
-      ctx: Context
+      context: Context
   ): Either[PortfolioError, Book] =
     ordered(activities).foldLeft[Either[PortfolioError, Book]](Right(Book.empty(accountId)))(
-      (acc, a) => acc.flatMap(step(_, a, ctx))
+      (acc, a) => acc.flatMap(step(_, a, context))
     )
 
   /**
     * Checks an activity's shape before it is applied.
     */
-  def validate(a: Activity, assets: Map[AssetId, Asset]): Either[PortfolioError, Unit] = {
+  def validate(activity: Activity, assets: Map[AssetId, Asset]): Either[PortfolioError, Unit] = {
     def need(ok: Boolean, msg: => String) =
-      Either.cond(ok, (), PortfolioError.InvalidActivity(s"${a.kind.key}: $msg"))
-    val qty    = a.quantity.getOrElse(BigDecimal(0))
-    val amount = a.amount.getOrElse(BigDecimal(0))
+      Either.cond(ok, (), PortfolioError.InvalidActivity(s"${activity.kind.key}: $msg"))
+    val qty    = activity.quantity.getOrElse(BigDecimal(0))
+    val amount = activity.amount.getOrElse(BigDecimal(0))
     for {
-      asset <- a.assetId.traverseAsset(assets)
-      _     <- need(!a.kind.needsAsset || asset.isDefined, "an asset is required")
-      _     <- asset.fold(Right(()))(as =>
+      asset <- activity.assetId.traverseAsset(assets)
+      _     <- need(!activity.kind.needsAsset || asset.isDefined, "an asset is required")
+      _     <- asset.fold(Right(()))(known =>
              Either.cond(
-               as.currency == a.currency,
+               known.currency == activity.currency,
                (),
-               PortfolioError.CurrencyMismatch(as.currency, a.currency)
+               PortfolioError.CurrencyMismatch(known.currency, activity.currency)
              )
            )
-      _ <- need(a.fee >= 0, "fee must not be negative")
-      _ <- a.kind match {
+      _ <- need(activity.fee >= 0, "fee must not be negative")
+      _ <- activity.kind match {
              case ActivityType.Buy | ActivityType.Sell =>
                need(
-                 qty > 0 && a.unitPrice.exists(_ >= 0),
+                 qty > 0 && activity.unitPrice.exists(_ >= 0),
                  "needs a positive quantity and a unit price"
                )
              case ActivityType.TransferIn | ActivityType.TransferOut =>
                if (asset.isDefined)
                  need(
-                   qty > 0 && a.unitPrice.exists(_ >= 0),
+                   qty > 0 && activity.unitPrice.exists(_ >= 0),
                    "an asset transfer needs a positive quantity and a unit cost"
                  )
                else need(amount > 0, "a cash transfer needs a positive amount")
              case ActivityType.Split      => need(amount > 0, "needs a positive split ratio in amount")
              case ActivityType.Adjustment => need(qty != 0, "needs a non-zero quantity change")
-             case ActivityType.Fee        => need(amount > 0 || a.fee > 0, "needs an amount")
+             case ActivityType.Fee        => need(amount > 0 || activity.fee > 0, "needs an amount")
              case _                       => need(amount > 0, "needs a positive amount")
            }
     } yield ()
   }
 
-  def step(book: Book, a: Activity, ctx: Context): Either[PortfolioError, Book] =
-    validate(a, ctx.assets).flatMap { _ =>
-      val qty                     = a.quantity.getOrElse(BigDecimal(0))
-      val price                   = a.unitPrice.getOrElse(BigDecimal(0))
-      val amount                  = a.amount.getOrElse(BigDecimal(0))
-      def toBase(x: BigDecimal)   = ctx.fx.convert(x, a.currency, ctx.base, a.date)
+  def step(book: Book, activity: Activity, context: Context): Either[PortfolioError, Book] =
+    validate(activity, context.assets).flatMap { _ =>
+      val qty                   = activity.quantity.getOrElse(BigDecimal(0))
+      val price                 = activity.unitPrice.getOrElse(BigDecimal(0))
+      val amount                = activity.amount.getOrElse(BigDecimal(0))
+      def toBase(x: BigDecimal) =
+        context.fx.convert(x, activity.currency, context.base, activity.date)
       def cash(delta: BigDecimal) =
-        book.cash.updated(a.currency, book.cash.getOrElse(a.currency, BigDecimal(0)) + delta)
+        book.cash.updated(
+          activity.currency,
+          book.cash.getOrElse(activity.currency, BigDecimal(0)) + delta
+        )
       def flow(x: BigDecimal, transfer: Boolean) =
         toBase(x).map(b =>
           book.flows :+ Flow(
-            a.date,
+            activity.date,
             b,
             transfer,
-            if (transfer && !a.external) a.counterAccountId else None
+            if (transfer && !activity.external) activity.counterAccountId else None
           )
         )
 
-      a.kind match {
+      activity.kind match {
         case ActivityType.Buy =>
-          val cost = qty * price + a.fee
+          val cost = qty * price + activity.fee
           for {
             costBase <- toBase(cost)
-            pos       = position(book, a)
+            pos       = position(book, activity)
           } yield book.copy(
             positions = book.positions.updated(
               pos.assetId,
-              pos.add(Lot(a.id, a.date, qty, cost, costBase)).traded(price)
+              pos.add(Lot(activity.id, activity.date, qty, cost, costBase)).traded(price)
             ),
             cash = cash(-cost)
           )
 
         case ActivityType.Sell =>
-          val proceeds = qty * price - a.fee
+          val proceeds = qty * price - activity.fee
           for {
-            taken        <- take(book, a, qty, ctx)
+            taken        <- take(book, activity, qty, context)
             (pos, slices) = taken
             proceedsBase <- toBase(proceeds)
-            disposals     = allocateProceeds(book.accountId, a, slices, proceeds, proceedsBase)
+            disposals     = allocateProceeds(book.accountId, activity, slices, proceeds, proceedsBase)
           } yield book.copy(
             positions = book.positions.updated(pos.assetId, pos.traded(price)),
             cash = cash(proceeds),
@@ -320,14 +324,14 @@ object Engine {
         case ActivityType.Dividend | ActivityType.Interest =>
           toBase(amount).map(b =>
             book.copy(
-              cash = cash(amount - a.fee),
+              cash = cash(amount - activity.fee),
               income = book.income :+ IncomeEvent(
-                a.id,
+                activity.id,
                 book.accountId,
-                a.assetId,
-                a.kind,
-                a.date,
-                a.currency,
+                activity.assetId,
+                activity.kind,
+                activity.date,
+                activity.currency,
                 amount,
                 b
               )
@@ -335,66 +339,70 @@ object Engine {
           )
 
         case ActivityType.Deposit =>
-          flow(amount, transfer = false).map(fs =>
-            book.copy(cash = cash(amount - a.fee), flows = fs)
+          flow(amount, transfer = false).map(flows =>
+            book.copy(cash = cash(amount - activity.fee), flows = flows)
           )
         case ActivityType.Withdrawal =>
-          flow(-amount, transfer = false).map(fs =>
-            book.copy(cash = cash(-amount - a.fee), flows = fs)
+          flow(-amount, transfer = false).map(flows =>
+            book.copy(cash = cash(-amount - activity.fee), flows = flows)
           )
 
-        case ActivityType.TransferIn if a.assetId.isDefined =>
+        case ActivityType.TransferIn if activity.assetId.isDefined =>
           val cost   = qty * price
-          val marked = ctx.prices.close(a.assetId.get, a.date).getOrElse(price) * qty
+          val marked =
+            context.prices.close(activity.assetId.get, activity.date).getOrElse(price) * qty
           for {
             costBase <- toBase(cost)
-            fs       <- flow(marked, transfer = true)
-            pos       = position(book, a)
+            flows    <- flow(marked, transfer = true)
+            pos       = position(book, activity)
           } yield book.copy(
             positions = book.positions.updated(
               pos.assetId,
-              pos.add(Lot(a.id, a.date, qty, cost, costBase))
+              pos.add(Lot(activity.id, activity.date, qty, cost, costBase))
             ),
-            cash = cash(-a.fee),
-            flows = fs
+            cash = cash(-activity.fee),
+            flows = flows
           )
 
-        case ActivityType.TransferOut if a.assetId.isDefined =>
-          val marked = ctx.prices.close(a.assetId.get, a.date).getOrElse(price) * qty
+        case ActivityType.TransferOut if activity.assetId.isDefined =>
+          val marked =
+            context.prices.close(activity.assetId.get, activity.date).getOrElse(price) * qty
           for {
-            taken   <- take(book, a, qty, ctx)
+            taken   <- take(book, activity, qty, context)
             (pos, _) = taken
-            fs      <- flow(-marked, transfer = true)
+            flows   <- flow(-marked, transfer = true)
           } yield book.copy(
             positions = book.positions.updated(pos.assetId, pos),
-            cash = cash(-a.fee),
-            flows = fs
+            cash = cash(-activity.fee),
+            flows = flows
           )
 
         case ActivityType.TransferIn =>
-          flow(amount, transfer = true).map(fs =>
-            book.copy(cash = cash(amount - a.fee), flows = fs)
+          flow(amount, transfer = true).map(flows =>
+            book.copy(cash = cash(amount - activity.fee), flows = flows)
           )
         case ActivityType.TransferOut =>
-          flow(-amount, transfer = true).map(fs =>
-            book.copy(cash = cash(-amount - a.fee), flows = fs)
+          flow(-amount, transfer = true).map(flows =>
+            book.copy(cash = cash(-amount - activity.fee), flows = flows)
           )
 
         case ActivityType.Credit =>
-          if (a.external)
-            flow(amount, transfer = false).map(fs => book.copy(cash = cash(amount), flows = fs))
+          if (activity.external)
+            flow(amount, transfer = false)
+              .map(flows => book.copy(cash = cash(amount), flows = flows))
           else Right(book.copy(cash = cash(amount)))
 
-        case ActivityType.Fee => Right(book.copy(cash = cash(-(if (amount > 0) amount else a.fee))))
-        case ActivityType.Tax => Right(book.copy(cash = cash(-amount - a.fee)))
+        case ActivityType.Fee =>
+          Right(book.copy(cash = cash(-(if (amount > 0) amount else activity.fee))))
+        case ActivityType.Tax => Right(book.copy(cash = cash(-amount - activity.fee)))
 
         case ActivityType.Split =>
-          val pos = position(book, a)
+          val pos = position(book, activity)
           Either.cond(
             pos.splits < Position.MaxSplits,
             book.copy(positions = book.positions.updated(pos.assetId, pos.split(amount))),
             PortfolioError.InvalidActivity(
-              s"${a.kind.key}: at most ${Position.MaxSplits} splits of an open position"
+              s"${activity.kind.key}: at most ${Position.MaxSplits} splits of an open position"
             )
           )
 
@@ -402,23 +410,23 @@ object Engine {
           if (qty > 0) {
             val cost = qty * price
             toBase(cost).map { costBase =>
-              val pos = position(book, a)
+              val pos = position(book, activity)
               book.copy(
                 positions = book.positions.updated(
                   pos.assetId,
-                  pos.add(Lot(a.id, a.date, qty, cost, costBase))
+                  pos.add(Lot(activity.id, activity.date, qty, cost, costBase))
                 ),
-                cash = cash(-a.fee)
+                cash = cash(-activity.fee)
               )
             }
           } else
-            take(book, a, -qty, ctx).map { case (pos, slices) =>
+            take(book, activity, -qty, context).map { case (pos, slices) =>
               book.copy(
                 positions = book.positions.updated(pos.assetId, pos),
-                cash = cash(-a.fee),
+                cash = cash(-activity.fee),
                 disposals = book.disposals ++ allocateProceeds(
                   book.accountId,
-                  a,
+                  activity,
                   slices,
                   BigDecimal(0),
                   BigDecimal(0)
@@ -428,9 +436,9 @@ object Engine {
       }
     }
 
-  private def position(book: Book, a: Activity): Position = {
-    val id = a.assetId.get
-    book.positions.getOrElse(id, Position.empty(id, a.currency))
+  private def position(book: Book, activity: Activity): Position = {
+    val id = activity.assetId.get
+    book.positions.getOrElse(id, Position.empty(id, activity.currency))
   }
 
   /**
@@ -438,15 +446,20 @@ object Engine {
     */
   private def take(
       book: Book,
-      a: Activity,
+      activity: Activity,
       qty: BigDecimal,
-      ctx: Context
+      context: Context
   ): Either[PortfolioError, (Position, Vector[Lot])] = {
-    val pos = position(book, a)
+    val pos = position(book, activity)
     if (pos.quantity < qty)
       Left(
         PortfolioError
-          .InsufficientQuantity(ctx.assets(pos.assetId).symbol, pos.quantity, qty, a.date)
+          .InsufficientQuantity(
+            context.assets(pos.assetId).symbol,
+            pos.quantity,
+            qty,
+            activity.date
+          )
       )
     else Right(pos.take(qty))
   }
@@ -457,7 +470,7 @@ object Engine {
     */
   private def allocateProceeds(
       accountId: InvestmentAccountId,
-      a: Activity,
+      activity: Activity,
       slices: Vector[Lot],
       proceeds: BigDecimal,
       proceedsBase: BigDecimal
@@ -471,14 +484,14 @@ object Engine {
       }
     slices.zip(split(proceeds)).zip(split(proceedsBase)).map { case ((l, p), pb) =>
       Disposal(
-        a.id,
+        activity.id,
         accountId,
-        a.assetId.get,
-        a.date,
+        activity.assetId.get,
+        activity.date,
         l.quantity,
         p,
         l.cost,
-        a.currency,
+        activity.currency,
         pb,
         l.costBase
       )

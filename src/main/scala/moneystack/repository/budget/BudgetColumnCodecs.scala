@@ -178,33 +178,33 @@ object BudgetColumnCodecs {
 
   object TransactionRow {
 
-    def of(t: Transaction): TransactionRow =
+    def of(transaction: Transaction): TransactionRow =
       TransactionRow(
-        t.id,
-        t.ownerId,
-        t.walletId,
-        t.kind,
-        t.amountMinor,
-        t.date,
-        t.title,
-        t.note,
-        t.categoryId,
-        t.categorySource,
-        t.payeeId,
-        t.tags,
-        t.toWalletId,
-        t.toAmountMinor,
-        t.refundOf,
-        t.objectiveId,
-        t.scheduleId,
-        t.dueDate,
-        t.excludedBudgets,
-        t.importKey,
-        t.createdBy,
-        t.createdAt,
-        t.excludeFromStats,
-        t.needsReview,
-        t.toImportKey
+        transaction.id,
+        transaction.ownerId,
+        transaction.walletId,
+        transaction.kind,
+        transaction.amountMinor,
+        transaction.date,
+        transaction.title,
+        transaction.note,
+        transaction.categoryId,
+        transaction.categorySource,
+        transaction.payeeId,
+        transaction.tags,
+        transaction.toWalletId,
+        transaction.toAmountMinor,
+        transaction.refundOf,
+        transaction.objectiveId,
+        transaction.scheduleId,
+        transaction.dueDate,
+        transaction.excludedBudgets,
+        transaction.importKey,
+        transaction.createdBy,
+        transaction.createdAt,
+        transaction.excludeFromStats,
+        transaction.needsReview,
+        transaction.toImportKey
       )
 
   }
@@ -258,25 +258,25 @@ object BudgetColumnCodecs {
 
   object BudgetRow {
 
-    def of(b: Budget): BudgetRow =
+    def of(budget: Budget): BudgetRow =
       BudgetRow(
-        b.id,
-        b.ownerId,
-        b.name,
-        b.amountMinor,
-        b.currency,
-        b.recurrence,
-        b.periodLength,
-        b.startDate,
-        b.endDate,
-        b.walletIds,
-        b.categoryIds,
-        b.excludedCategoryIds,
-        b.income,
-        b.rollover,
-        b.pinned,
-        b.archived,
-        b.createdAt
+        budget.id,
+        budget.ownerId,
+        budget.name,
+        budget.amountMinor,
+        budget.currency,
+        budget.recurrence,
+        budget.periodLength,
+        budget.startDate,
+        budget.endDate,
+        budget.walletIds,
+        budget.categoryIds,
+        budget.excludedCategoryIds,
+        budget.income,
+        budget.rollover,
+        budget.pinned,
+        budget.archived,
+        budget.createdAt
       )
 
   }

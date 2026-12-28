@@ -162,9 +162,9 @@ object Performance {
   def volatility(daily: List[BigDecimal]): Option[BigDecimal] =
     Option
       .when(daily.size >= 2) {
-        val xs   = daily.map(_.toDouble)
-        val mean = xs.sum / xs.size
-        val varS = xs.map(x => (x - mean) * (x - mean)).sum / (xs.size - 1)
+        val returns = daily.map(_.toDouble)
+        val mean    = returns.sum / returns.size
+        val varS    = returns.map(x => (x - mean) * (x - mean)).sum / (returns.size - 1)
         math.sqrt(varS) * math.sqrt(DaysPerYear)
       }
       .flatMap(finite)
@@ -175,8 +175,8 @@ object Performance {
   def maxDrawdown(index: List[BigDecimal]): BigDecimal =
     index
       .foldLeft((BigDecimal(0), BigDecimal(0))) { case ((peak, worst), v) =>
-        val p = peak.max(v)
-        (p, if (p == 0) worst else worst.min(v / p - 1))
+        val newPeak = peak.max(v)
+        (newPeak, if (newPeak == 0) worst else worst.min(v / newPeak - 1))
       }
       ._2
 

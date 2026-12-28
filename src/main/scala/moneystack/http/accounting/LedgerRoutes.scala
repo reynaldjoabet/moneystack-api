@@ -26,9 +26,10 @@ final class LedgerRoutes(ledger: LedgerService) {
       run(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
-      withBody[AccountingJson.CreateAccountBody, Account](req, Status.Created)((_, b) =>
+      withBody[AccountingJson.CreateAccountBody, Account](req, Status.Created)((_, body) =>
         ledger.createAccount(
-          LedgerService.NewAccount(b.code, b.name, b.accountType, b.currency, b.parentId)
+          LedgerService
+            .NewAccount(body.code, body.name, body.accountType, body.currency, body.parentId)
         )
       )
     ),
@@ -37,7 +38,7 @@ final class LedgerRoutes(ledger: LedgerService) {
         authed(_ =>
           JsonBody
             .read[AccountingJson.ActiveBody](req)
-            .flatMap(b => ledger.setActive(AccountId.assume(id), b.active).map(orNotFound))
+            .flatMap(body => ledger.setActive(AccountId.assume(id), body.active).map(orNotFound))
         )
     )
   )
@@ -46,27 +47,34 @@ final class LedgerRoutes(ledger: LedgerService) {
     Method.GET / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
       authed(_ =>
         for {
-          (f, t) <- QueryReader.period(req)
-          n      <- QueryReader.limit(req)
-          es     <- ledger.entries(f, t, n)
-        } yield JsonBody.ok(es)
+          (from, to) <- QueryReader.period(req)
+          limit      <- QueryReader.limit(req)
+          entries    <- ledger.entries(from, to, limit)
+        } yield JsonBody.ok(entries)
       )
     ),
     Method.GET / "accountant" / "ledger" / "entries" / uuid("id") -> handler(
       (id: UUID, _: Request) => authed(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
-      withBody[AccountingJson.PostJournalBody, JournalEntry](req, Status.Created)((u, b) =>
+      withBody[AccountingJson.PostJournalBody, JournalEntry](req, Status.Created)((user, body) =>
         ledger.post(
-          LedgerService.Draft(b.date, b.reference, b.memo, b.currency, b.exchangeRate, b.lines),
-          u
+          LedgerService.Draft(
+            body.date,
+            body.reference,
+            body.memo,
+            body.currency,
+            body.exchangeRate,
+            body.lines
+          ),
+          user
         )
       )
     ),
     Method.POST / "accountant" / "ledger" / "entries" / uuid("id") / "reverse" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, JournalEntry](req, Status.Created)((u, b) =>
-          ledger.reverse(JournalEntryId.assume(id), b.date, u)
+        withBody[AccountingJson.DateBody, JournalEntry](req, Status.Created)((user, body) =>
+          ledger.reverse(JournalEntryId.assume(id), body.date, user)
         )
     )
   )
@@ -76,8 +84,10 @@ final class LedgerRoutes(ledger: LedgerService) {
       authed(_ =>
         JsonBody
           .read[AccountingJson.SetRateBody](req)
-          .flatMap(b =>
-            ledger.setRate(FxRate(b.currency, b.date, b.rate)).as(Response.status(Status.NoContent))
+          .flatMap(body =>
+            ledger
+              .setRate(FxRate(body.currency, body.date, body.rate))
+              .as(Response.status(Status.NoContent))
           )
       )
     ),
@@ -97,7 +107,7 @@ final class LedgerRoutes(ledger: LedgerService) {
       authed(_ => ledger.lock.map(_.fold(Response.status(Status.NoContent))(JsonBody.ok(_))))
     ),
     Method.PUT / "accountant" / "ledger" / "lock" -> handler((req: Request) =>
-      authed(u =>
+      authed(user =>
         JsonBody.read[AccountingJson.SetLockBody](req).flatMap { b =>
           (b.unlockFrom, b.unlockTo) match {
             case (Some(f), Some(t)) if f.isAfter(t) =>
@@ -106,10 +116,10 @@ final class LedgerRoutes(ledger: LedgerService) {
               ZIO.fail(QueryReader.bad("unlockFrom and unlockTo must be given together"))
             case _ =>
               for {
-                now <- Clock.instant
-                l    = LedgerLock(b.lockThrough, b.unlockFrom, b.unlockTo, b.reason, u, now)
-                _   <- ledger.setLock(l)
-              } yield JsonBody.ok(l)
+                now  <- Clock.instant
+                limit = LedgerLock(b.lockThrough, b.unlockFrom, b.unlockTo, b.reason, user, now)
+                _    <- ledger.setLock(limit)
+              } yield JsonBody.ok(limit)
           }
         }
       )

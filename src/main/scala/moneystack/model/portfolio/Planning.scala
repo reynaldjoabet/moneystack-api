@@ -76,48 +76,51 @@ object SaveUp {
   def monthsBetween(from: LocalDate, to: LocalDate): Int =
     ChronoUnit.MONTHS.between(YearMonth.from(from), YearMonth.from(to)).toInt.max(0)
 
-  def overview(in: SaveUpInput, asOf: LocalDate): SaveUpOverview = {
+  def overview(saveUpInput: SaveUpInput, asOf: LocalDate): SaveUpOverview = {
     val progress =
-      if (in.targetAmount <= 0) BigDecimal(0)
-      else (in.currentValue / in.targetAmount).min(1).setScale(4, RoundingMode.HALF_EVEN)
-    in.targetDate match {
+      if (saveUpInput.targetAmount <= 0) BigDecimal(0)
+      else
+        (saveUpInput.currentValue / saveUpInput.targetAmount)
+          .min(1)
+          .setScale(4, RoundingMode.HALF_EVEN)
+    saveUpInput.targetDate match {
       case Some(td) =>
         val months    = monthsBetween(asOf, td).min(MaxMonths)
         val projected =
-          if (months == 0) in.currentValue
+          if (months == 0) saveUpInput.currentValue
           else
             path(
-              in.currentValue,
-              in.monthlyContribution,
-              in.expectedAnnualReturn,
+              saveUpInput.currentValue,
+              saveUpInput.monthlyContribution,
+              saveUpInput.expectedAnnualReturn,
               asOf,
               months
             ).last
         val health =
-          if (in.targetAmount <= 0) "not_applicable"
-          else if (projected >= in.targetAmount) "on_track"
-          else if (projected >= in.targetAmount * BigDecimal("0.9")) "at_risk"
+          if (saveUpInput.targetAmount <= 0) "not_applicable"
+          else if (projected >= saveUpInput.targetAmount) "on_track"
+          else if (projected >= saveUpInput.targetAmount * BigDecimal("0.9")) "at_risk"
           else "off_track"
         SaveUpOverview(
           progress,
           health,
           Some(money(projected)),
-          Some(money(requiredMonthly(in, asOf, months))),
-          completion(in, asOf),
-          trajectory(in, asOf, months)
+          Some(money(requiredMonthly(saveUpInput, asOf, months))),
+          completion(saveUpInput, asOf),
+          trajectory(saveUpInput, asOf, months)
         )
       case None =>
-        val done   = completion(in, asOf)
+        val done   = completion(saveUpInput, asOf)
         val months = done.fold(MaxMonths.min(120))(d => monthsBetween(asOf, d).max(1))
         SaveUpOverview(
           progress,
-          if (in.targetAmount <= 0) "not_applicable"
+          if (saveUpInput.targetAmount <= 0) "not_applicable"
           else if (done.isDefined) "on_track"
           else "off_track",
           None,
           None,
           done,
-          trajectory(in, asOf, months)
+          trajectory(saveUpInput, asOf, months)
         )
     }
   }
@@ -125,42 +128,73 @@ object SaveUp {
   /**
     * The contribution that reaches the target by the deadline: FV is linear in the contribution.
     */
-  def requiredMonthly(in: SaveUpInput, asOf: LocalDate, months: Int): BigDecimal =
-    if (months <= 0) (in.targetAmount - in.currentValue).max(0)
+  def requiredMonthly(saveUpInput: SaveUpInput, asOf: LocalDate, months: Int): BigDecimal =
+    if (months <= 0) (saveUpInput.targetAmount - saveUpInput.currentValue).max(0)
     else {
       val withNothing =
-        path(in.currentValue, BigDecimal(0), in.expectedAnnualReturn, asOf, months).last
-      val perUnit = path(BigDecimal(0), BigDecimal(1), in.expectedAnnualReturn, asOf, months).last
-      ((in.targetAmount - withNothing) / perUnit).max(0)
+        path(
+          saveUpInput.currentValue,
+          BigDecimal(0),
+          saveUpInput.expectedAnnualReturn,
+          asOf,
+          months
+        ).last
+      val perUnit =
+        path(BigDecimal(0), BigDecimal(1), saveUpInput.expectedAnnualReturn, asOf, months).last
+      ((saveUpInput.targetAmount - withNothing) / perUnit).max(0)
     }
 
   /**
     * The month end at which the nominal path first reaches the target, within the horizon.
     */
-  def completion(in: SaveUpInput, asOf: LocalDate): Option[LocalDate] =
-    if (in.currentValue >= in.targetAmount) Some(asOf)
+  def completion(saveUpInput: SaveUpInput, asOf: LocalDate): Option[LocalDate] =
+    if (saveUpInput.currentValue >= saveUpInput.targetAmount) Some(asOf)
     else
-      path(in.currentValue, in.monthlyContribution, in.expectedAnnualReturn, asOf, MaxMonths)
+      path(
+        saveUpInput.currentValue,
+        saveUpInput.monthlyContribution,
+        saveUpInput.expectedAnnualReturn,
+        asOf,
+        MaxMonths
+      )
         .zip(monthEnds(asOf, MaxMonths))
-        .collectFirst { case (bal, d) if bal >= in.targetAmount => d }
+        .collectFirst { case (bal, d) if bal >= saveUpInput.targetAmount => d }
 
-  def trajectory(in: SaveUpInput, asOf: LocalDate, months: Int): List[SaveUpPoint] =
+  def trajectory(saveUpInput: SaveUpInput, asOf: LocalDate, months: Int): List[SaveUpPoint] =
     if (months <= 0) Nil
     else {
       val two     = BigDecimal("0.02")
       val nominal =
-        path(in.currentValue, in.monthlyContribution, in.expectedAnnualReturn, asOf, months)
+        path(
+          saveUpInput.currentValue,
+          saveUpInput.monthlyContribution,
+          saveUpInput.expectedAnnualReturn,
+          asOf,
+          months
+        )
       val up =
-        path(in.currentValue, in.monthlyContribution, in.expectedAnnualReturn + two, asOf, months)
+        path(
+          saveUpInput.currentValue,
+          saveUpInput.monthlyContribution,
+          saveUpInput.expectedAnnualReturn + two,
+          asOf,
+          months
+        )
       val down = path(
-        in.currentValue,
-        in.monthlyContribution,
-        (in.expectedAnnualReturn - two).max(0),
+        saveUpInput.currentValue,
+        saveUpInput.monthlyContribution,
+        (saveUpInput.expectedAnnualReturn - two).max(0),
         asOf,
         months
       )
       monthEnds(asOf, months).zip(nominal.zip(up).zip(down)).map { case (d, ((n, o), p)) =>
-        SaveUpPoint(YearMonth.from(d), money(n), money(o), money(p), money(in.targetAmount))
+        SaveUpPoint(
+          YearMonth.from(d),
+          money(n),
+          money(o),
+          money(p),
+          money(saveUpInput.targetAmount)
+        )
       }
     }
 
@@ -221,53 +255,58 @@ object Fire {
   def realReturn(nominal: BigDecimal, inflation: BigDecimal): BigDecimal =
     (1 + nominal) / (1 + inflation) - 1
 
-  def validate(in: FireInput): Either[PortfolioError, Unit] = {
+  def validate(fireInput: FireInput): Either[PortfolioError, Unit] = {
     def need(ok: Boolean, msg: String) = Either.cond(ok, (), PortfolioError.InvalidInput(msg))
     for {
       _ <- need(
-             in.withdrawalRate > 0 && in.withdrawalRate < 1,
+             fireInput.withdrawalRate > 0 && fireInput.withdrawalRate < 1,
              "withdrawal rate must be between 0 and 1"
            )
-      _ <- need(in.annualExpenses > 0, "annual expenses must be positive")
+      _ <- need(fireInput.annualExpenses > 0, "annual expenses must be positive")
+      _ <-
+        need(
+          fireInput.currentAge >= 0 && fireInput.horizonAge > fireInput.currentAge && fireInput.horizonAge <= 120,
+          "horizon age must be after the current age (max 120)"
+        )
       _ <- need(
-             in.currentAge >= 0 && in.horizonAge > in.currentAge && in.horizonAge <= 120,
-             "horizon age must be after the current age (max 120)"
-           )
-      _ <- need(
-             in.retirementAge.forall(a => a >= in.currentAge && a <= in.horizonAge),
+             fireInput.retirementAge.forall(a =>
+               a >= fireInput.currentAge && a <= fireInput.horizonAge
+             ),
              "retirement age must lie between the current and horizon ages"
            )
       _ <- need(
-             in.simulations >= 0 && in.simulations <= MaxSimulations,
+             fireInput.simulations >= 0 && fireInput.simulations <= MaxSimulations,
              s"simulations must be between 0 and $MaxSimulations"
            )
-      _ <- need(in.returnVolatility >= 0, "volatility must not be negative")
+      _ <- need(fireInput.returnVolatility >= 0, "volatility must not be negative")
     } yield ()
   }
 
-  def run(in: FireInput): FireResult = {
-    val fireNumber = in.annualExpenses / in.withdrawalRate
-    val real       = realReturn(in.expectedReturn, in.inflation).toDouble
-    val years      = in.horizonAge - in.currentAge
+  def run(fireInput: FireInput): FireResult = {
+    val fireNumber = fireInput.annualExpenses / fireInput.withdrawalRate
+    val real       = realReturn(fireInput.expectedReturn, fireInput.inflation).toDouble
+    val years      = fireInput.horizonAge - fireInput.currentAge
 
     // Deterministic accumulation: the first age whose opening balance covers the FI number.
     val balances = (0 to years)
-      .scanLeft(in.currentPortfolio.toDouble)((b, _) => b * (1 + real) + in.annualSavings.toDouble)
+      .scanLeft(fireInput.currentPortfolio.toDouble)((b, _) =>
+        b * (1 + real) + fireInput.annualSavings.toDouble
+      )
       .toList
     val fiAge = balances.zipWithIndex.collectFirst {
-      case (b, i) if b >= fireNumber.toDouble => in.currentAge + i
+      case (b, i) if b >= fireNumber.toDouble => fireInput.currentAge + i
     }
-    val retireAt = in.retirementAge.orElse(fiAge).getOrElse(in.horizonAge)
+    val retireAt = fireInput.retirementAge.orElse(fiAge).getOrElse(fireInput.horizonAge)
 
-    val projection = simulatePath(in, retireAt, List.fill(years)(real))
+    val projection = simulatePath(fireInput, retireAt, List.fill(years)(real))
 
-    val rng  = new scala.util.Random(in.seed)
-    val sims = (1 to in.simulations).toList.map { _ =>
+    val random = new scala.util.Random(fireInput.seed)
+    val sims   = (1 to fireInput.simulations).toList.map { _ =>
       simulateEnds(
-        in,
+        fireInput,
         retireAt,
         years,
-        () => real + in.returnVolatility.toDouble * rng.nextGaussian()
+        () => real + fireInput.returnVolatility.toDouble * random.nextGaussian()
       )
     }
     val success =
@@ -277,21 +316,21 @@ object Fire {
       else
         BigDecimal(
           sims
-            .count(_.reachedFi(fireNumber.toDouble, retireAt - in.currentAge))
+            .count(_.reachedFi(fireNumber.toDouble, retireAt - fireInput.currentAge))
             .toDouble / sims.size
         )
     val pct = (0 until years).toList.map { i =>
       val ends         = sims.map(_.ends(i)).sorted
       def q(p: Double) =
         if (ends.isEmpty) BigDecimal(0) else money(ends(((ends.size - 1) * p).round.toInt))
-      FirePercentiles(in.currentAge + i + 1, q(0.1), q(0.5), q(0.9))
+      FirePercentiles(fireInput.currentAge + i + 1, q(0.1), q(0.5), q(0.9))
     }
 
     FireResult(
       fireNumber.setScale(2, RoundingMode.HALF_EVEN),
-      realReturn(in.expectedReturn, in.inflation).setScale(6, RoundingMode.HALF_EVEN),
+      realReturn(fireInput.expectedReturn, fireInput.inflation).setScale(6, RoundingMode.HALF_EVEN),
       fiAge,
-      fiAge.map(_ - in.currentAge),
+      fiAge.map(_ - fireInput.currentAge),
       retireAt,
       projection,
       success.setScale(4, RoundingMode.HALF_EVEN),
@@ -329,31 +368,35 @@ object Fire {
   }
 
   private def simulateEnds(
-      in: FireInput,
+      fireInput: FireInput,
       retireAt: Int,
       years: Int,
       nextReturn: () => Double
   ): Ends = {
-    val ends   = new Array[Double](years)
-    var bal    = in.currentPortfolio.toDouble
-    var lasted = true
+    val ends    = new Array[Double](years)
+    var balance = fireInput.currentPortfolio.toDouble
+    var lasted  = true
     (0 until years).foreach { i =>
-      val year = Step(in, retireAt, i, bal, nextReturn())
-      bal = year.end
+      val year = Step(fireInput, retireAt, i, balance, nextReturn())
+      balance = year.end
       lasted = lasted && year.lasted
-      ends(i) = money(bal).toDouble
+      ends(i) = money(balance).toDouble
     }
     Ends(ends, lasted)
   }
 
-  private def simulatePath(in: FireInput, retireAt: Int, returns: List[Double]): List[FireYear] =
+  private def simulatePath(
+      fireInput: FireInput,
+      retireAt: Int,
+      returns: List[Double]
+  ): List[FireYear] =
     returns.zipWithIndex
-      .foldLeft((Vector.empty[FireYear], in.currentPortfolio.toDouble)) {
+      .foldLeft((Vector.empty[FireYear], fireInput.currentPortfolio.toDouble)) {
         case ((acc, bal), (r, i)) =>
-          val year = Step(in, retireAt, i, bal, r)
+          val year = Step(fireInput, retireAt, i, bal, r)
           (
             acc :+ FireYear(
-              in.currentAge + i,
+              fireInput.currentAge + i,
               money(bal),
               money(year.contrib),
               money(year.growth),
@@ -398,25 +441,25 @@ object Amortization {
     }
 
   /**
-    * What `l` costs each month without extra payments; with fixed principal, the first month, as
+    * What `loan` costs each month without extra payments; with fixed principal, the first month, as
     * later ones cost less.
     */
-  def monthlyPayment(l: Liability): BigDecimal = l.repayment match {
-    case Repayment.Annuity        => monthlyPayment(l.principal, l.annualRate, l.termMonths)
-    case Repayment.FixedPrincipal => fixedPrincipal(l) + interestFor(l, l.principal)
+  def monthlyPayment(loan: Liability): BigDecimal = loan.repayment match {
+    case Repayment.Annuity        => monthlyPayment(loan.principal, loan.annualRate, loan.termMonths)
+    case Repayment.FixedPrincipal => fixedPrincipal(loan) + interestFor(loan, loan.principal)
   }
 
   /**
     * Rounded up, so that the last payment is a little smaller rather than one payment more.
     */
-  private def fixedPrincipal(l: Liability): BigDecimal =
-    (l.principal / l.termMonths).setScale(2, RoundingMode.CEILING)
+  private def fixedPrincipal(loan: Liability): BigDecimal =
+    (loan.principal / loan.termMonths).setScale(2, RoundingMode.CEILING)
 
   /**
     * A month's interest on `balance`.
     */
-  private def interestFor(l: Liability, balance: BigDecimal): BigDecimal = money(
-    balance * l.annualRate / 12
+  private def interestFor(loan: Liability, balance: BigDecimal): BigDecimal = money(
+    balance * loan.annualRate / 12
   )
 
   /**
@@ -445,36 +488,54 @@ object Amortization {
   ): List[AmortizationRow] = {
     val r = annualRate / 12
     @scala.annotation.tailrec
-    def loop(n: Int, bal: BigDecimal, acc: Vector[AmortizationRow]): List[AmortizationRow] =
-      if (bal <= 0 || n > maxPayments) acc.toList
+    def loop(
+        month: Int,
+        balance: BigDecimal,
+        rows: Vector[AmortizationRow]
+    ): List[AmortizationRow] =
+      if (balance <= 0 || month > maxPayments) rows.toList
       else {
-        val interest  = money(bal * r)
-        val principal = principalFor(interest).min(bal).max(0)
-        val next      = money(bal - principal)
+        val interest  = money(balance * r)
+        val principal = principalFor(interest).min(balance).max(0)
+        val next      = money(balance - principal)
         val row       = AmortizationRow(
-          n,
-          anchor.plusMonths(n.toLong),
+          month,
+          anchor.plusMonths(month.toLong),
           money(interest + principal),
           interest,
           money(principal),
           next
         )
-        if (principal == 0) (acc :+ row).toList else loop(n + 1, next, acc :+ row)
+        if (principal == 0) (rows :+ row).toList else loop(month + 1, next, rows :+ row)
       }
     loop(1, money(balance), Vector.empty)
   }
 
-  private def from(l: Liability, balance: BigDecimal, anchor: LocalDate): List[AmortizationRow] = {
-    val max = l.termMonths + 600
-    l.repayment match {
+  private def from(
+      loan: Liability,
+      balance: BigDecimal,
+      anchor: LocalDate
+  ): List[AmortizationRow] = {
+    val max = loan.termMonths + 600
+    loan.repayment match {
       case Repayment.Annuity =>
-        schedule(balance, l.annualRate, monthlyPayment(l), l.extraMonthlyPayment, anchor, max)
+        schedule(
+          balance,
+          loan.annualRate,
+          monthlyPayment(loan),
+          loan.extraMonthlyPayment,
+          anchor,
+          max
+        )
       case Repayment.FixedPrincipal =>
-        rows(balance, l.annualRate, anchor, max)(_ => fixedPrincipal(l) + l.extraMonthlyPayment)
+        rows(balance, loan.annualRate, anchor, max)(_ =>
+          fixedPrincipal(loan) + loan.extraMonthlyPayment
+        )
     }
   }
 
-  def forLiability(l: Liability): List[AmortizationRow] = from(l, l.principal, l.startDate)
+  def forLiability(loan: Liability): List[AmortizationRow] =
+    from(loan, loan.principal, loan.startDate)
 
   /**
     * Balance on `date`, from the latest statement on or before it, else from origination. If
@@ -483,25 +544,29 @@ object Amortization {
     * loan that has run for years needs a statement before its first recorded payment.
     */
   def balanceOn(
-      l: Liability,
+      loan: Liability,
       statements: List[LiabilityStatement],
       date: LocalDate,
       payments: List[LoanPayment] = Nil
   ): BigDecimal =
-    if (date.isBefore(l.startDate)) BigDecimal(0)
+    if (date.isBefore(loan.startDate)) BigDecimal(0)
     else {
-      val (known, later) = statements.partition(!_.date.isAfter(date))
-      val latest         = known.maxByOption(_.date)
-      val next           = later.map(_.date).minOption
-      val (anchor, bal)  = latest.fold((l.startDate, l.principal))(s => (s.date, s.balance))
+      val (known, later)    = statements.partition(!_.date.isAfter(date))
+      val latest            = known.maxByOption(_.date)
+      val next              = later.map(_.date).minOption
+      val (anchor, balance) =
+        latest.fold((loan.startDate, loan.principal))(s => (s.date, s.balance))
       // A statement is the balance as its day ends, so it includes that day's payments.
       val since = payments.filter(p =>
         (latest.isEmpty || p.date.isAfter(anchor)) && next.forall(p.date.isBefore)
       )
       if (since.nonEmpty)
-        money((bal - since.filter(!_.date.isAfter(date)).map(_.principal).sum).max(0))
+        money((balance - since.filter(!_.date.isAfter(date)).map(_.principal).sum).max(0))
       else
-        from(l, bal, anchor).takeWhile(!_.date.isAfter(date)).lastOption.fold(money(bal))(_.balance)
+        from(loan, balance, anchor)
+          .takeWhile(!_.date.isAfter(date))
+          .lastOption
+          .fold(money(balance))(_.balance)
     }
 
   /**
@@ -510,7 +575,7 @@ object Amortization {
     * payment takes off the projected ones, that day's included.
     */
   def owedBefore(
-      l: Liability,
+      loan: Liability,
       statements: List[LiabilityStatement],
       date: LocalDate,
       payments: List[LoanPayment]
@@ -518,7 +583,7 @@ object Amortization {
     val latest = statements.filter(!_.date.isAfter(date)).maxByOption(_.date)
     val since  =
       payments.filter(p => !p.date.isAfter(date) && latest.forall(s => p.date.isAfter(s.date)))
-    money((latest.fold(l.principal)(_.balance) - since.map(_.principal).sum).max(0))
+    money((latest.fold(loan.principal)(_.balance) - since.map(_.principal).sum).max(0))
   }
 
   /**
@@ -527,7 +592,7 @@ object Amortization {
     * don't add up to the amount, one is negative, or more principal is paid than is owed.
     */
   def split(
-      l: Liability,
+      loan: Liability,
       balance: BigDecimal,
       amount: BigDecimal,
       principal: Option[BigDecimal],
@@ -536,7 +601,8 @@ object Amortization {
   ): Option[(BigDecimal, BigDecimal, BigDecimal)] = {
     val fee  = fees.getOrElse(BigDecimal(0))
     val left = amount - fee
-    val int  = interest.orElse(principal.map(left - _)).getOrElse(interestFor(l, balance).min(left))
+    val int  =
+      interest.orElse(principal.map(left - _)).getOrElse(interestFor(loan, balance).min(left))
     val main = principal.getOrElse(left - int)
     Option.when(
       amount > 0 && List(main, int, fee).forall(

@@ -115,8 +115,17 @@ object PortfolioColumnCodecs {
 
   object LimitRow {
 
-    def of(l: ContributionLimit): LimitRow =
-      LimitRow(l.id, l.ownerId, l.name, l.year, l.limitAmount, l.currency, l.startDate, l.endDate)
+    def of(limit: ContributionLimit): LimitRow =
+      LimitRow(
+        limit.id,
+        limit.ownerId,
+        limit.name,
+        limit.year,
+        limit.limitAmount,
+        limit.currency,
+        limit.startDate,
+        limit.endDate
+      )
 
   }
 
@@ -153,17 +162,17 @@ object PortfolioColumnCodecs {
 
   object GoalRow {
 
-    def of(g: Goal): GoalRow =
+    def of(goal: Goal): GoalRow =
       GoalRow(
-        g.id,
-        g.ownerId,
-        g.name,
-        g.targetAmount,
-        g.currency,
-        g.targetDate,
-        g.monthlyContribution,
-        g.expectedAnnualReturn,
-        g.createdAt
+        goal.id,
+        goal.ownerId,
+        goal.name,
+        goal.targetAmount,
+        goal.currency,
+        goal.targetDate,
+        goal.monthlyContribution,
+        goal.expectedAnnualReturn,
+        goal.createdAt
       )
 
   }

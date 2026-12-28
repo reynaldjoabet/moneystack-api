@@ -184,18 +184,18 @@ object AccountingColumnCodecs {
 
   object RuleRow {
 
-    def of(r: BankRule): RuleRow =
+    def of(rule: BankRule): RuleRow =
       RuleRow(
-        r.id,
-        r.name,
-        r.priority,
-        r.applyTo,
-        r.conjunction,
-        r.accountId,
-        r.contactId,
-        r.autoCategorize,
-        r.active,
-        r.createdAt
+        rule.id,
+        rule.name,
+        rule.priority,
+        rule.applyTo,
+        rule.conjunction,
+        rule.accountId,
+        rule.contactId,
+        rule.autoCategorize,
+        rule.active,
+        rule.createdAt
       )
 
   }

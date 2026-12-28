@@ -17,15 +17,15 @@ final class PlanRepository(database: CommonDatabase) {
 
   import PlanRepository.*
 
-  def createBudget(b: Budget): UIO[Budget] =
+  def createBudget(budget: Budget): UIO[Budget] =
     database.runInTransaction {
-      val row = BudgetRow.of(b)
+      val row = BudgetRow.of(budget)
       val _   = sql"INSERT INTO budget.budgets ($BudgetCols) VALUES ($row)".update.run()
-      b.categoryLimits.foreach(l =>
-        sql"INSERT INTO budget.category_limits (budget_id, category_id, amount_minor) VALUES (${b.id}, $l)".update
+      budget.categoryLimits.foreach(l =>
+        sql"INSERT INTO budget.category_limits (budget_id, category_id, amount_minor) VALUES (${budget.id}, $l)".update
           .run()
       )
-      b
+      budget
     }
 
   def budgets(owner: Subject): UIO[List[Budget]] =
@@ -86,9 +86,9 @@ final class PlanRepository(database: CommonDatabase) {
             RETURNING $MarkCols""".returning[BudgetPeriodMark].run().head
     )
 
-  def createSchedule(s: Schedule): UIO[Schedule] =
+  def createSchedule(schedule: Schedule): UIO[Schedule] =
     database.run(
-      sql"INSERT INTO budget.schedules ($ScheduleCols) VALUES ($s) RETURNING $ScheduleCols"
+      sql"INSERT INTO budget.schedules ($ScheduleCols) VALUES ($schedule) RETURNING $ScheduleCols"
         .returning[Schedule]
         .run()
         .head
@@ -125,9 +125,9 @@ final class PlanRepository(database: CommonDatabase) {
             RETURNING $ScheduleCols""".returning[Schedule].run().headOption
     )
 
-  def createObjective(o: Objective): UIO[Objective] =
+  def createObjective(objective: Objective): UIO[Objective] =
     database.run(
-      sql"INSERT INTO budget.objectives ($ObjectiveCols) VALUES ($o) RETURNING $ObjectiveCols"
+      sql"INSERT INTO budget.objectives ($ObjectiveCols) VALUES ($objective) RETURNING $ObjectiveCols"
         .returning[Objective]
         .run()
         .head
@@ -153,9 +153,9 @@ final class PlanRepository(database: CommonDatabase) {
         .headOption
     )
 
-  def createRule(r: Rule): UIO[Rule] =
+  def createRule(rule: Rule): UIO[Rule] =
     database.run(
-      sql"INSERT INTO budget.rules ($RuleCols) VALUES ($r) RETURNING $RuleCols"
+      sql"INSERT INTO budget.rules ($RuleCols) VALUES ($rule) RETURNING $RuleCols"
         .returning[Rule]
         .run()
         .head

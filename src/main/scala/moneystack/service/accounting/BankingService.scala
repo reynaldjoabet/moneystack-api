@@ -24,27 +24,29 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
 
   def rules: UIO[List[BankRule]] = database.run(BankingRepository.rules)
 
-  def createRule(b: NewRule): IO[LedgerError, BankRule] =
+  def createRule(request: NewRule): IO[LedgerError, BankRule] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          _ <- BankRules.validate(b.conditions)
-          a <- posting.chart.get(b.accountId).toRight(LedgerError.UnknownAccount(b.accountId))
-          _ <- check(a.active, LedgerError.InactiveAccount(a.code))
-          _ <- b.contactId.fold(unit)(id =>
+          _       <- BankRules.validate(request.conditions)
+          account <- posting.chart
+                       .get(request.accountId)
+                       .toRight(LedgerError.UnknownAccount(request.accountId))
+          _ <- check(account.active, LedgerError.InactiveAccount(account.code))
+          _ <- request.contactId.fold(unit)(id =>
                  ContactRepository.find(id).toRight(LedgerError.UnknownContact(id)).map(_ => ())
                )
         } yield BankingRepository.createRule(
           BankRule(
             BankRuleId.assume(UUID.randomUUID()),
-            b.name,
-            b.priority.getOrElse(100),
-            b.applyTo,
-            b.conjunction,
-            b.conditions,
-            b.accountId,
-            b.contactId,
-            b.autoCategorize,
+            request.name,
+            request.priority.getOrElse(100),
+            request.applyTo,
+            request.conjunction,
+            request.conditions,
+            request.accountId,
+            request.contactId,
+            request.autoCategorize,
             active = true,
             now
           )
@@ -67,11 +69,13 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
       now   <- Clock.instant
       fresh <- database.runOrRollback {
                  for {
-                   a <- posting.chart.get(account).toRight(LedgerError.UnknownAccount(account))
-                   _ <- check(
-                          a.accountType.isMoney,
-                          LedgerError.WrongAccountType(a.code, "cash, bank or credit card")
-                        )
+                   moneyAccount <-
+                     posting.chart.get(account).toRight(LedgerError.UnknownAccount(account))
+                   _ <-
+                     check(
+                       moneyAccount.accountType.isMoney,
+                       LedgerError.WrongAccountType(moneyAccount.code, "cash, bank or credit card")
+                     )
                    _ <- check(rows.forall(_.amountMinor != 0L), LedgerError.ZeroTotal)
                  } yield BankingRepository.insertTransactions(
                    rows.map(r =>
@@ -112,9 +116,9 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
     * Each transaction is categorised in a transaction of its own, so one that can't be posted (a
     * locked period) is reported in `failed` and doesn't undo the others.
     */
-  private def applyRules(txs: List[BankTransaction], by: Subject): UIO[ImportResult] =
+  private def applyRules(transactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
     database.run(BankingRepository.rules).flatMap { rules =>
-      ZIO.foldLeft(txs)(ImportResult(0, 0, 0, 0, Nil)) { (acc, tx) =>
+      ZIO.foldLeft(transactions)(ImportResult(0, 0, 0, 0, Nil)) { (acc, tx) =>
         BankRules.firstMatch(rules, tx) match {
           case None =>
             database.run(BankingRepository.setRule(tx.id, None)).when(tx.ruleId.isDefined).as(acc)
@@ -145,18 +149,20 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
       database.runOrRollback {
         val chart = posting.chart
         for {
-          tx <- find(id)
-          _  <- check(
-                 tx.status == BankTxStatus.Uncategorized,
-                 LedgerError.InvalidTransactionState(tx.status.key, "categorize")
+          transaction <- find(id)
+          _           <- check(
+                 transaction.status == BankTxStatus.Uncategorized,
+                 LedgerError.InvalidTransactionState(transaction.status.key, "categorize")
                )
-          bank  <- chart.get(tx.accountId).toRight(LedgerError.UnknownAccount(tx.accountId))
-          rate  <- posting.rate(bank.currency, None, tx.date)
+          bank <- chart
+                    .get(transaction.accountId)
+                    .toRight(LedgerError.UnknownAccount(transaction.accountId))
+          rate  <- posting.rate(bank.currency, None, transaction.date)
           postId = UUID.randomUUID()
           header = posting.header(
-                     tx.date,
-                     tx.externalId.flatMap(e => JournalRef.option(e.take(64))),
-                     Some(FreeText.assume(tx.description)),
+                     transaction.date,
+                     transaction.externalId.flatMap(e => JournalRef.option(e.take(64))),
+                     Some(FreeText.assume(transaction.description)),
                      bank.currency,
                      rate,
                      JournalSource.BankTransaction,
@@ -164,20 +170,20 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
                      Some(by),
                      now
                    )
-          amount = PriceMinor.assume(math.abs(tx.amountMinor))
+          amount = PriceMinor.assume(math.abs(transaction.amountMinor))
           lines  =
-            if (tx.isDeposit)
+            if (transaction.isDeposit)
               List(
-                JournalLine(tx.accountId, Side.Debit, amount, None),
+                JournalLine(transaction.accountId, Side.Debit, amount, None),
                 JournalLine(account, Side.Credit, amount, contact)
               )
             else
               List(
                 JournalLine(account, Side.Debit, amount, contact),
-                JournalLine(tx.accountId, Side.Credit, amount, None)
+                JournalLine(transaction.accountId, Side.Credit, amount, None)
               )
           entry  <- posting.post(header, lines, chart)
-          updated = tx.copy(
+          updated = transaction.copy(
                       status = BankTxStatus.Categorized,
                       categoryAccountId = Some(account),
                       contactId = contact,
@@ -193,13 +199,14 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          tx      <- find(id)
-          entryId <- tx.entryId
-                       .filter(_ => tx.status == BankTxStatus.Categorized)
-                       .toRight(LedgerError.InvalidTransactionState(tx.status.key, "uncategorize"))
-          _      <- posting.reverse(entryId, tx.date, Some(by), posting.chart, now)
+          transaction <- find(id)
+          entryId     <-
+            transaction.entryId
+              .filter(_ => transaction.status == BankTxStatus.Categorized)
+              .toRight(LedgerError.InvalidTransactionState(transaction.status.key, "uncategorize"))
+          _      <- posting.reverse(entryId, transaction.date, Some(by), posting.chart, now)
           updated =
-            tx.copy(
+            transaction.copy(
               status = BankTxStatus.Uncategorized,
               categoryAccountId = None,
               contactId = None,
@@ -225,9 +232,12 @@ final class BankingService(database: CommonDatabase, posting: Posting) {
   ): IO[LedgerError, BankTransaction] =
     database.runOrRollback {
       for {
-        tx     <- find(id)
-        _      <- check(tx.status == from, LedgerError.InvalidTransactionState(tx.status.key, action))
-        updated = tx.copy(status = to)
+        transaction <- find(id)
+        _           <- check(
+               transaction.status == from,
+               LedgerError.InvalidTransactionState(transaction.status.key, action)
+             )
+        updated = transaction.copy(status = to)
         _       = BankingRepository.update(updated)
       } yield updated
     }

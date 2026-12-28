@@ -79,7 +79,7 @@ object Calendars {
 
   /**
     * `movements` are what transactions moved in or out of each of `wallets` per day until the end
-    * of `p`, where one day can stand for all before `p` and today. `recorded` counts the
+    * of `period`, where one day can stand for all before `period` and today. `recorded` counts the
     * transactions of each day. Planned payments change balances from tomorrow on: today's balance
     * is what the user has now, so a payment due today or overdue counts tomorrow.
     */
@@ -89,7 +89,7 @@ object Calendars {
       schedules: List[Schedule],
       entries: List[Entry],
       recorded: Map[LocalDate, Int],
-      p: Period,
+      period: Period,
       today: LocalDate,
       fx: FxTable,
       currency: CurrencyCode
@@ -101,18 +101,21 @@ object Calendars {
         .toList
         .flatMap(w =>
           Periods
-            .occurrences(s, today.minusDays(OverdueDays.toLong), p.to)
+            .occurrences(s, today.minusDays(OverdueDays.toLong), period.to)
             .map((_, due) =>
               CalendarPayment(s.id, s.title, s.walletId, s.txKind, due, s.amountMinor, w.currency)
             )
         )
     )
-    def signed(x: CalendarPayment) =
-      if (x.txKind == TxKind.Income) x.amountMinor else -x.amountMinor
+    def signed(payment: CalendarPayment) =
+      if (payment.txKind == TxKind.Income) payment.amountMinor else -payment.amountMinor
     val tomorrow = today.plusDays(1)
-    val expected = planned.groupBy(x => if (x.due.isAfter(today)) x.due else tomorrow)
-    val changes  =
-      (movements ++ expected.toList.flatMap((day, xs) => xs.map(x => (x.walletId, day, signed(x)))))
+    val expected =
+      planned.groupBy(payment => if (payment.due.isAfter(today)) payment.due else tomorrow)
+    val changes =
+      (movements ++ expected.toList.flatMap((day, xs) =>
+        xs.map(payment => (payment.walletId, day, signed(payment)))
+      ))
         .groupMapReduce(m => (m._1, m._2))(_._3)(_ + _)
     val changesOf = changes.toList.groupMap(_._1._1) { case ((_, day), delta) => day -> delta }
 
@@ -125,13 +128,13 @@ object Calendars {
         val opening = w.openingBalanceMinor + mine.collect {
           case (day, delta) if day.isBefore(from) => delta
         }.sum
-        w.id -> daysOf(Period(from, p.to))
+        w.id -> daysOf(Period(from, period.to))
           .scanLeft((from, opening)) { case ((_, b), day) => (day, b + mine.getOrElse(day, 0L)) }
           .drop(1)
       }.toMap
 
     val lows =
-      if (p.to.isBefore(tomorrow)) Nil
+      if (period.to.isBefore(tomorrow)) Nil
       else {
         val ahead = balances(today)
         wallets
@@ -143,7 +146,7 @@ object Calendars {
                 val cause =
                   expected
                     .getOrElse(day, Nil)
-                    .filter(x => x.walletId == w.id && x.txKind == TxKind.Expense)
+                    .filter(payment => payment.walletId == w.id && payment.txKind == TxKind.Expense)
                     .maxByOption(_.amountMinor)
                 LowBalance(w.id, w.name, w.currency, day, balance, cause)
             }
@@ -151,40 +154,42 @@ object Calendars {
           .sortBy(_.date)
       }
 
-    val inPeriod   = planned.filter(x => p.contains(x.due)).groupBy(_.due)
+    val inPeriod   = planned.filter(payment => period.contains(payment.due)).groupBy(_.due)
     val entriesOn  = entries.groupBy(_.date)
-    val perWallet  = balances(p.from)
+    val perWallet  = balances(period.from)
     val byCurrency = wallets.groupBy(_.currency).toList
     // One sum per currency and day, so that each day is converted once per currency.
-    val totals = byCurrency.map((ccy, ws) =>
-      ccy -> ws.flatMap(w => perWallet(w.id)).groupMapReduce(_._1)(_._2)(_ + _)
+    val totals = byCurrency.map((ccy, walletsOfCurrency) =>
+      ccy -> walletsOfCurrency.flatMap(w => perWallet(w.id)).groupMapReduce(_._1)(_._2)(_ + _)
     )
     for {
-      days <- daysOf(p).traverse { day =>
+      days <- daysOf(period).traverse { day =>
                 totals
                   .traverse((ccy, sums) =>
                     Reports.convert(fx, sums.getOrElse(day, 0L), ccy, currency, day)
                   )
                   .map { ofDay =>
-                    val es = entriesOn.getOrElse(day, Nil)
+                    val dayEntries = entriesOn.getOrElse(day, Nil)
                     CalendarDay(
                       day,
-                      es.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum,
-                      es.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
+                      dayEntries.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum,
+                      dayEntries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
                       recorded.getOrElse(day, 0),
                       inPeriod
                         .getOrElse(day, Nil)
-                        .sortBy(x => (x.title: String, x.scheduleId.value)),
+                        .sortBy(payment => (payment.title: String, payment.scheduleId.value)),
                       ofDay.sum
                     )
                   }
               }
       converted <-
-        inPeriod.values.flatten.toList.traverse(x =>
-          Reports.convert(fx, x.amountMinor, x.currency, currency, x.due).map(x.txKind -> _)
+        inPeriod.values.flatten.toList.traverse(payment =>
+          Reports
+            .convert(fx, payment.amountMinor, payment.currency, currency, payment.due)
+            .map(payment.txKind -> _)
         )
     } yield BudgetCalendar(
-      p,
+      period,
       currency,
       days,
       lows,
@@ -194,7 +199,7 @@ object Calendars {
     )
   }
 
-  private def daysOf(p: Period): List[LocalDate] =
-    Iterator.iterate(p.from)(_.plusDays(1)).takeWhile(!_.isAfter(p.to)).toList
+  private def daysOf(period: Period): List[LocalDate] =
+    Iterator.iterate(period.from)(_.plusDays(1)).takeWhile(!_.isAfter(period.to)).toList
 
 }

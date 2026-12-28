@@ -126,12 +126,12 @@ object FinancialReports {
       accounts: List[Account],
       totals: List[AccountTotals]
   ): ProfitAndLoss = {
-    val s           = sectionOf(accounts, totals)
-    val income      = s(Set(AccountType.Income))
-    val costOfSales = s(Set(AccountType.CostOfSales))
-    val expenses    = s(Set(AccountType.Expense))
-    val otherIncome = s(Set(AccountType.OtherIncome))
-    val otherExp    = s(Set(AccountType.OtherExpense))
+    val section     = sectionOf(accounts, totals)
+    val income      = section(Set(AccountType.Income))
+    val costOfSales = section(Set(AccountType.CostOfSales))
+    val expenses    = section(Set(AccountType.Expense))
+    val otherIncome = section(Set(AccountType.OtherIncome))
+    val otherExp    = section(Set(AccountType.OtherExpense))
     val gross       = income.totalMinor.minus(costOfSales.totalMinor)
     val operating   = gross.minus(expenses.totalMinor)
     val net         = operating.plus(otherIncome.totalMinor).minus(otherExp.totalMinor)
@@ -161,14 +161,16 @@ object FinancialReports {
       accounts: List[Account],
       totals: List[AccountTotals]
   ): BalanceSheet = {
-    val s = sectionOf(accounts, totals)
+    val section = sectionOf(accounts, totals)
     import AccountType.*
-    val currentAssets       = s(Set(Cash, Bank, AccountsReceivable, Inventory, OtherCurrentAsset))
-    val fixedAssets         = s(Set(FixedAsset))
-    val nonCurrentAssets    = s(Set(NonCurrentAsset))
-    val currentLiabilities  = s(Set(AccountsPayable, CreditCard, TaxPayable, OtherCurrentLiability))
-    val longTermLiabilities = s(Set(LongTermLiability))
-    val equity              = s(Set(Equity))
+    val currentAssets      = section(Set(Cash, Bank, AccountsReceivable, Inventory, OtherCurrentAsset))
+    val fixedAssets        = section(Set(FixedAsset))
+    val nonCurrentAssets   = section(Set(NonCurrentAsset))
+    val currentLiabilities = section(
+      Set(AccountsPayable, CreditCard, TaxPayable, OtherCurrentLiability)
+    )
+    val longTermLiabilities = section(Set(LongTermLiability))
+    val equity              = section(Set(Equity))
 
     val retained         = minor(netIncome(accounts, totals))
     val totalAssets      = sum(currentAssets, fixedAssets, nonCurrentAssets)
@@ -216,9 +218,9 @@ object FinancialReports {
       else {
         val (closing, out) = lines.foldLeft((open, Vector.empty[GeneralLedgerLine])) {
           case ((bal, acc), r) =>
-            val amount   = r.baseAmountMinor.value // into the Long running balance, as Ledger.balance works
-            val (dr, cr) = if (r.side == Side.Debit) (amount, 0L) else (0L, amount)
-            val next     = bal + Ledger.balance(a.accountType, dr, cr)
+            val amount          = r.baseAmountMinor.value // into the Long running balance, as Ledger.balance works
+            val (debit, credit) = if (r.side == Side.Debit) (amount, 0L) else (0L, amount)
+            val next            = bal + Ledger.balance(a.accountType, debit, credit)
             (
               next,
               acc :+ GeneralLedgerLine(
@@ -226,8 +228,8 @@ object FinancialReports {
                 r.date,
                 r.reference,
                 r.memo,
-                minor(dr),
-                minor(cr),
+                minor(debit),
+                minor(credit),
                 minor(next)
               )
             )

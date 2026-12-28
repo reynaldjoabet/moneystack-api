@@ -11,8 +11,8 @@ object ContactRepository {
 
   private val Cols = SqlLiteral("id, kind, name, email, currency, active, created_at")
 
-  def create(c: Contact)(using DbCon): Contact =
-    sql"INSERT INTO accounting.contacts ($Cols) VALUES ($c) RETURNING $Cols"
+  def create(contact: Contact)(using DbCon): Contact =
+    sql"INSERT INTO accounting.contacts ($Cols) VALUES ($contact) RETURNING $Cols"
       .returning[Contact]
       .run()
       .head

@@ -33,7 +33,7 @@ object Migrations {
   private def flyway(config: MigrationConfig, database: DatabaseConfig): Flyway = {
     val settings = Flyway
       .configure(getClass.getClassLoader)
-      .dataSource(source(config, database))
+      .dataSource(dataSource(config, database))
       // For a database that was started together with the server: after 1, 2 and 4 seconds. Flyway also tries a wrong
       // password again, so not longer
       .connectRetries(3)
@@ -46,20 +46,20 @@ object Migrations {
     settings.load()
   }
 
-  private def source(config: MigrationConfig, database: DatabaseConfig): PGSimpleDataSource = {
-    val source = PGSimpleDataSource()
-    source.setServerNames(Array[String | Null](database.host))
-    source.setPortNumbers(Array[Int](database.port))
-    source.setDatabaseName(database.name)
-    source.setUser(config.owner)
-    source.setPassword(config.password.stringValue)
+  private def dataSource(config: MigrationConfig, database: DatabaseConfig): PGSimpleDataSource = {
+    val dataSource = PGSimpleDataSource()
+    dataSource.setServerNames(Array[String | Null](database.host))
+    dataSource.setPortNumbers(Array[Int](database.port))
+    dataSource.setDatabaseName(database.name)
+    dataSource.setUser(config.owner)
+    dataSource.setPassword(config.password.stringValue)
     database.tls match {
       case DatabaseTls.Verified =>
-        source.setSslmode("verify-full")
-        source.setSslfactory("org.postgresql.ssl.DefaultJavaSSLFactory")
-      case DatabaseTls.Disabled => source.setSslmode("disable")
+        dataSource.setSslmode("verify-full")
+        dataSource.setSslfactory("org.postgresql.ssl.DefaultJavaSSLFactory")
+      case DatabaseTls.Disabled => dataSource.setSslmode("disable")
     }
-    source
+    dataSource
   }
 
 }

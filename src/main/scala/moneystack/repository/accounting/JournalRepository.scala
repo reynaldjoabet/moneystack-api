@@ -37,28 +37,28 @@ object JournalRepository {
     * Posts in the caller's transaction, honouring the period lock and `(source, sourceId)`
     * idempotency.
     */
-  def post(e: JournalEntry)(using DbTx): Outcome =
+  def post(entry: JournalEntry)(using DbTx): Outcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
     sql"SELECT $LockCols FROM accounting.ledger_lock WHERE id FOR SHARE"
       .query[LockRow]
       .run()
       .headOption
       .flatMap(_.toLock) match {
-      case Some(l) if l.locks(e.header.date) => Outcome.Locked(l)
-      case _                                 =>
-        val h = e.header
+      case Some(l) if l.locks(entry.header.date) => Outcome.Locked(l)
+      case _                                     =>
+        val header = entry.header
         // One statement answers both cases: our new id, or the id already posted for this source (PostgreSQL 19).
-        sql"""INSERT INTO accounting.journal_entries ($HeaderCols) VALUES ($h)
+        sql"""INSERT INTO accounting.journal_entries ($HeaderCols) VALUES ($header)
               ON CONFLICT (source, source_id) DO SELECT
               RETURNING id, old.id IS NULL"""
           .returning[(JournalEntryId, Boolean)]
           .run()
           .head match {
           case (_, true) =>
-            val _ = batchUpdate(e.lines)(l =>
-              sql"INSERT INTO accounting.journal_lines (entry_id, $LineCols) VALUES (${h.id}, $l)".update
+            val _ = batchUpdate(entry.lines)(l =>
+              sql"INSERT INTO accounting.journal_lines (entry_id, $LineCols) VALUES (${header.id}, $l)".update
             )
-            Outcome.Posted(e)
+            Outcome.Posted(entry)
           case (existing, false) => Outcome.Duplicate(existing)
         }
     }
@@ -137,9 +137,9 @@ object JournalRepository {
       .headOption
       .flatMap(_.toLock)
 
-  def setLock(l: LedgerLock)(using DbCon): Unit =
+  def setLock(lock: LedgerLock)(using DbCon): Unit =
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.ledger_lock SET ($LockCols) = ($l) WHERE id".update.run()
+      sql"UPDATE accounting.ledger_lock SET ($LockCols) = ($lock) WHERE id".update.run()
     )
 
   def clearLock(using DbCon): Unit =

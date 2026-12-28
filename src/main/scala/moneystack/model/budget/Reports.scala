@@ -218,30 +218,31 @@ object Reports {
       .map(minor)
       .toRight(BudgetError.MissingFxRate(from, to))
 
-  private def within(es: List[Entry], p: Period) = es.filter(e => p.contains(e.date))
+  private def within(entries: List[Entry], period: Period) =
+    entries.filter(e => period.contains(e.date))
 
   /**
     * @param transactions
-    *   how many are behind the entries of `p`
+    *   how many are behind the entries of `period`
     */
   def summary(
-      es: List[Entry],
-      p: Period,
+      entries: List[Entry],
+      period: Period,
       currency: CurrencyCode,
       transactions: Int
   ): Summary = {
-    val in      = within(es, p)
+    val in      = within(entries, period)
     val income  = in.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
     val expense = in.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
     Summary(
-      p.from,
-      p.to,
+      period.from,
+      period.to,
       currency,
       income,
       expense,
       income - expense,
       Option.when(income > 0)(pct(BigDecimal(income - expense), BigDecimal(income))),
-      minor(BigDecimal(expense) / p.days),
+      minor(BigDecimal(expense) / period.days),
       transactions
     )
   }
@@ -250,84 +251,94 @@ object Reports {
     * Totals per top-level category (subcategories roll up and are listed beneath).
     */
   def byCategory(
-      es: List[Entry],
-      p: Period,
+      entries: List[Entry],
+      period: Period,
       kind: CategoryKind,
       categories: List[Category]
   ): List[CategoryTotal] = {
-    val cats                         = categories.map(c => c.id -> c).toMap
-    val in                           = within(es, p).filter(_.kind == kind)
+    val categoriesById               = categories.map(c => c.id -> c).toMap
+    val in                           = within(entries, period).filter(_.kind == kind)
     val total                        = BigDecimal(in.map(_.amountMinor).sum)
-    def name(id: Option[CategoryId]) = id.flatMap(cats.get).fold("Uncategorized")(_.name)
+    def name(id: Option[CategoryId]) = id.flatMap(categoriesById.get).fold("Uncategorized")(_.name)
     def top(id: Option[CategoryId])  =
-      id.flatMap(cats.get).fold(id)(c => c.parentId.orElse(Some(c.id)))
+      id.flatMap(categoriesById.get).fold(id)(c => c.parentId.orElse(Some(c.id)))
     in.groupBy(e => top(e.categoryId))
       .toList
       .map { case (parent, rows) =>
-        val subs = rows
+        val subcategories = rows
           .filter(r => r.categoryId != parent)
           .groupBy(_.categoryId)
           .toList
-          .map { case (sub, rs) =>
-            val a = rs.map(_.amountMinor).sum
-            CategoryTotal(sub, name(sub), a, pct(BigDecimal(a), total), Nil)
+          .map { case (sub, subRows) =>
+            val amount = subRows.map(_.amountMinor).sum
+            CategoryTotal(sub, name(sub), amount, pct(BigDecimal(amount), total), Nil)
           }
           .sortBy(-_.amountMinor)
-        val a = rows.map(_.amountMinor).sum
-        CategoryTotal(parent, name(parent), a, pct(BigDecimal(a), total), subs)
+        val amount = rows.map(_.amountMinor).sum
+        CategoryTotal(parent, name(parent), amount, pct(BigDecimal(amount), total), subcategories)
       }
       .sortBy(-_.amountMinor)
   }
 
-  def bucketStart(d: LocalDate, b: Bucket): LocalDate = b match {
-    case Bucket.Day   => d
-    case Bucket.Week  => d.`with`(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    case Bucket.Month => d.withDayOfMonth(1)
+  def bucketStart(date: LocalDate, bucket: Bucket): LocalDate = bucket match {
+    case Bucket.Day   => date
+    case Bucket.Week  => date.`with`(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    case Bucket.Month => date.withDayOfMonth(1)
   }
 
   /**
     * Income and spending per bucket, including empty buckets.
     */
-  def trend(es: List[Entry], p: Period, b: Bucket): List[TrendPoint] = {
-    val step = b match {
+  def trend(entries: List[Entry], period: Period, bucket: Bucket): List[TrendPoint] = {
+    val step = bucket match {
       case Bucket.Day   => ChronoUnit.DAYS; case Bucket.Week => ChronoUnit.WEEKS;
       case Bucket.Month => ChronoUnit.MONTHS
     }
     val starts =
-      Iterator.iterate(bucketStart(p.from, b))(_.plus(1, step)).takeWhile(!_.isAfter(p.to)).toList
-    val grouped = within(es, p).groupBy(e => bucketStart(e.date, b))
+      Iterator
+        .iterate(bucketStart(period.from, bucket))(_.plus(1, step))
+        .takeWhile(!_.isAfter(period.to))
+        .toList
+    val grouped = within(entries, period).groupBy(e => bucketStart(e.date, bucket))
     starts.map { s =>
-      val rows = grouped.getOrElse(s, Nil)
-      val i    = rows.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
-      val x    = rows.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
-      TrendPoint(s, i, x, i - x)
+      val rows    = grouped.getOrElse(s, Nil)
+      val income  = rows.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
+      val expense = rows.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
+      TrendPoint(s, income, expense, income - expense)
     }
   }
 
   /**
-    * The same-length period immediately before `p`.
+    * The same-length period immediately before `period`.
     */
-  def previousPeriod(p: Period): Period = Period(p.from.minusDays(p.days), p.from.minusDays(1))
+  def previousPeriod(period: Period): Period =
+    Period(period.from.minusDays(period.days), period.from.minusDays(1))
 
   /**
     * Spending per top-level category against the previous period, biggest increase first.
     */
-  def compare(es: List[Entry], p: Period, categories: List[Category]): List[CategoryChange] = {
-    val now    = byCategory(es, p, CategoryKind.Expense, categories).map(c => c.categoryId -> c).toMap
-    val before = byCategory(es, previousPeriod(p), CategoryKind.Expense, categories)
+  def compare(
+      entries: List[Entry],
+      period: Period,
+      categories: List[Category]
+  ): List[CategoryChange] = {
+    val now = byCategory(entries, period, CategoryKind.Expense, categories)
+      .map(c => c.categoryId -> c)
+      .toMap
+    val before = byCategory(entries, previousPeriod(period), CategoryKind.Expense, categories)
       .map(c => c.categoryId -> c)
       .toMap
     (now.keySet ++ before.keySet).toList
       .map { id =>
-        val cur  = now.get(id).fold(0L)(_.amountMinor)
-        val prev = before.get(id).fold(0L)(_.amountMinor)
+        val current = now.get(id).fold(0L)(_.amountMinor)
+        val earlier = before.get(id).fold(0L)(_.amountMinor)
         CategoryChange(
           id,
           now.get(id).orElse(before.get(id)).fold("Uncategorized")(_.name),
-          cur,
-          prev,
-          cur - prev,
-          Option.when(prev != 0)(pct(BigDecimal(cur - prev), BigDecimal(prev)))
+          current,
+          earlier,
+          current - earlier,
+          Option.when(earlier != 0)(pct(BigDecimal(current - earlier), BigDecimal(earlier)))
         )
       }
       .sortBy(c => -c.changeMinor)
@@ -337,9 +348,9 @@ object Reports {
     * Money flow for a Sankey chart: income categories into "Income", out to spending categories and
     * savings.
     */
-  def cashflow(es: List[Entry], p: Period, categories: List[Category]): List[FlowLink] = {
-    val income  = byCategory(es, p, CategoryKind.Income, categories)
-    val expense = byCategory(es, p, CategoryKind.Expense, categories)
+  def cashflow(entries: List[Entry], period: Period, categories: List[Category]): List[FlowLink] = {
+    val income  = byCategory(entries, period, CategoryKind.Income, categories)
+    val expense = byCategory(entries, period, CategoryKind.Expense, categories)
     val in      = income.map(_.amountMinor).sum
     val out     = expense.map(_.amountMinor).sum
     income.filter(_.amountMinor > 0).map(c => FlowLink(c.name, "Income", c.amountMinor)) ++
@@ -351,25 +362,25 @@ object Reports {
   /**
     * Signed effect of a transaction on each wallet it touches, in the wallet's own currency.
     */
-  def effects(t: Transaction): List[(WalletId, Long)] = t.kind match {
-    case TxKind.Income   => List(t.walletId -> t.amountMinor)
-    case TxKind.Expense  => List(t.walletId -> -t.amountMinor)
+  def effects(transaction: Transaction): List[(WalletId, Long)] = transaction.kind match {
+    case TxKind.Income   => List(transaction.walletId -> transaction.amountMinor)
+    case TxKind.Expense  => List(transaction.walletId -> -transaction.amountMinor)
     case TxKind.Transfer =>
-      (t.walletId -> -t.amountMinor) :: t.toWalletId
-        .map(_ -> t.toAmountMinor.getOrElse(t.amountMinor))
+      (transaction.walletId -> -transaction.amountMinor) :: transaction.toWalletId
+        .map(_ -> transaction.toAmountMinor.getOrElse(transaction.amountMinor))
         .toList
   }
 
   def balances(
       wallets: List[Wallet],
-      txs: List[Transaction],
+      transactions: List[Transaction],
       asOf: LocalDate,
       fx: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[WalletBalance]] =
     balances(
       wallets,
-      txs.filter(!_.date.isAfter(asOf)).flatMap(effects).groupMapReduce(_._1)(_._2)(_ + _),
+      transactions.filter(!_.date.isAfter(asOf)).flatMap(effects).groupMapReduce(_._1)(_._2)(_ + _),
       asOf,
       fx,
       currency
@@ -404,34 +415,34 @@ object Reports {
     val current = Iterator.iterate(start)(_.minusDays(1)).takeWhile(dates).size
     val longest = dates.toList.sorted
       .foldLeft((0, 0, Option.empty[LocalDate])) { case ((best, run, prev), d) =>
-        val r = if (prev.contains(d.minusDays(1))) run + 1 else 1
-        (best.max(r), r, Some(d))
+        val length = if (prev.contains(d.minusDays(1))) run + 1 else 1
+        (best.max(length), length, Some(d))
       }
       ._1
     Streak(current, longest, dates(today))
   }
 
   def recap(
-      es: List[Entry],
+      entries: List[Entry],
       month: YearMonth,
       categories: List[Category],
       currency: CurrencyCode,
       transactions: Int,
       largest: Option[TransactionId]
   ): Recap = {
-    val p           = Period(month.atDay(1), month.atEndOfMonth)
-    val prev        = Period(month.minusMonths(1).atDay(1), month.minusMonths(1).atEndOfMonth)
-    val s           = summary(es, p, currency, transactions)
-    val prevExpense =
-      within(es, prev).filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
+    val period        = Period(month.atDay(1), month.atEndOfMonth)
+    val previousMonth = Period(month.minusMonths(1).atDay(1), month.minusMonths(1).atEndOfMonth)
+    val summed        = summary(entries, period, currency, transactions)
+    val prevExpense   =
+      within(entries, previousMonth).filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
     Recap(
       month,
-      s,
-      byCategory(es, p, CategoryKind.Expense, categories).take(3),
+      summed,
+      byCategory(entries, period, CategoryKind.Expense, categories).take(3),
       largest,
       prevExpense,
       Option.when(prevExpense != 0)(
-        pct(BigDecimal(s.expenseMinor - prevExpense), BigDecimal(prevExpense))
+        pct(BigDecimal(summed.expenseMinor - prevExpense), BigDecimal(prevExpense))
       )
     )
   }
@@ -445,55 +456,65 @@ object Reports {
     ids.toSet ++ categories.filter(c => c.parentId.exists(ids.contains)).map(_.id)
 
   /**
-    * Whether `b` counts `e` on whatever day it falls; `included`/`excluded` are its expanded
-    * category filters.
+    * Whether `budget` counts `entry` on whatever day it falls; `included`/`excluded` are its
+    * expanded category filters.
     */
   private def covers(
-      b: Budget,
-      e: Entry,
+      budget: Budget,
+      entry: Entry,
       included: Set[CategoryId],
       excluded: Set[CategoryId]
   ): Boolean =
-    e.kind == (if (b.income) CategoryKind.Income else CategoryKind.Expense) &&
-      !e.excludedBudgets.contains(b.id) &&
-      (b.walletIds.isEmpty || b.walletIds.contains(e.walletId)) &&
-      (b.categoryIds.isEmpty || e.categoryId.exists(included.contains)) &&
-      !e.categoryId.exists(excluded.contains)
+    entry.kind == (if (budget.income) CategoryKind.Income else CategoryKind.Expense) &&
+      !entry.excludedBudgets.contains(budget.id) &&
+      (budget.walletIds.isEmpty || budget.walletIds.contains(entry.walletId)) &&
+      (budget.categoryIds.isEmpty || entry.categoryId.exists(included.contains)) &&
+      !entry.categoryId.exists(excluded.contains)
 
   /**
-    * Entries a budget counts in `p` (already in the budget's currency).
+    * Entries a budget counts in `period` (already in the budget's currency).
     */
-  def counted(b: Budget, es: List[Entry], p: Period, categories: List[Category]): List[Entry] = {
-    val included = expand(b.categoryIds, categories)
-    val excluded = expand(b.excludedCategoryIds, categories)
-    within(es, p).filter(covers(b, _, included, excluded))
+  def counted(
+      budget: Budget,
+      entries: List[Entry],
+      period: Period,
+      categories: List[Category]
+  ): List[Entry] = {
+    val included = expand(budget.categoryIds, categories)
+    val excluded = expand(budget.excludedCategoryIds, categories)
+    within(entries, period).filter(covers(budget, _, included, excluded))
   }
 
   /**
-    * Spending in `p` that none of `budgets` counts, by category: what has no budget yet. A budget
-    * covers only the days it runs; income budgets and archived ones cover nothing.
+    * Spending in `period` that none of `budgets` counts, by category: what has no budget yet. A
+    * budget covers only the days it runs; income budgets and archived ones cover nothing.
     */
   def unbudgeted(
       budgets: List[Budget],
-      es: List[Entry],
-      p: Period,
+      entries: List[Entry],
+      period: Period,
       categories: List[Category]
   ): List[CategoryTotal] =
-    byCategory(unbudgetedEntries(budgets, es, p, categories), p, CategoryKind.Expense, categories)
+    byCategory(
+      unbudgetedEntries(budgets, entries, period, categories),
+      period,
+      CategoryKind.Expense,
+      categories
+    )
 
   /**
     * The entries behind [[unbudgeted]].
     */
   def unbudgetedEntries(
       budgets: List[Budget],
-      es: List[Entry],
-      p: Period,
+      entries: List[Entry],
+      period: Period,
       categories: List[Category]
   ): List[Entry] = {
     val spending = budgets
       .filter(b => !b.income && !b.archived)
       .map(b => (b, expand(b.categoryIds, categories), expand(b.excludedCategoryIds, categories)))
-    within(es, p).filter(e =>
+    within(entries, period).filter(e =>
       e.kind == CategoryKind.Expense &&
         !spending.exists { case (b, in, out) =>
           Periods.periodOf(b, e.date).isDefined && covers(b, e, in, out)
@@ -503,59 +524,62 @@ object Reports {
 
   /**
     * The budget's period containing `asOf`. `marks` are what the user set on its periods, by first
-    * day: a reset period starts without the previous one's rollover. `es` must cover up to 3
+    * day: a reset period starts without the previous one's rollover. `entries` must cover up to 3
     * periods before for the pace, and `planned` holds the budget's scheduled payments in the period
     * (see [[planned]]).
     */
   def status(
-      b: Budget,
-      es: List[Entry],
+      budget: Budget,
+      entries: List[Entry],
       categories: List[Category],
       asOf: LocalDate,
       marks: Map[LocalDate, BudgetPeriodMark] = Map.empty,
       planned: List[ScheduledBill] = Nil
   ): Option[BudgetStatus] =
-    Periods.periodOf(b, asOf).map { p =>
+    Periods.periodOf(budget, asOf).map { p =>
       val mark     = marks.get(p.from)
       val reset    = mark.exists(_.rolloverReset)
-      val spent    = counted(b, es, p, categories).map(_.amountMinor).sum
+      val spent    = counted(budget, entries, p, categories).map(_.amountMinor).sum
       val rollover =
-        if (!b.rollover || reset) 0L
+        if (!budget.rollover || reset) 0L
         else
           Periods
-            .previous(b, p)
+            .previous(budget, p)
             .fold(0L)(prev =>
-              (b.amountMinor - counted(b, es, prev, categories).map(_.amountMinor).sum).max(0L)
+              (budget.amountMinor - counted(budget, entries, prev, categories)
+                .map(_.amountMinor)
+                .sum).max(0L)
             )
-      val available = b.amountMinor + rollover
-      val remaining = available - spent
-      val elapsed   = ChronoUnit.DAYS.between(p.from, asOf) + 1
-      val daysLeft  = p.days - elapsed + 1
-      val cats      = categories.map(c => c.id -> c).toMap
-      val spentBy   =
-        counted(b, es, p, categories)
+      val available      = budget.amountMinor + rollover
+      val remaining      = available - spent
+      val elapsed        = ChronoUnit.DAYS.between(p.from, asOf) + 1
+      val daysLeft       = p.days - elapsed + 1
+      val categoriesById = categories.map(c => c.id -> c).toMap
+      val spentBy        =
+        counted(budget, entries, p, categories)
           .flatMap(e =>
-            e.categoryId.map(id => cats.get(id).flatMap(_.parentId).getOrElse(id) -> e.amountMinor)
+            e.categoryId
+              .map(id => categoriesById.get(id).flatMap(_.parentId).getOrElse(id) -> e.amountMinor)
           )
           .groupMapReduce(_._1)(_._2)(_ + _)
-      val limits             = b.categoryLimits.map(l => l.categoryId -> l.amountMinor).toMap
+      val limits             = budget.categoryLimits.map(l => l.categoryId -> l.amountMinor).toMap
       val (bills, uncovered) = coverage(planned.filter(x => p.contains(x.due)), remaining)
       val catRows            = (spentBy.keySet ++ limits.keySet).toList
         .map { id =>
           LimitStatus(
             id,
-            cats.get(id).fold("Uncategorized")(_.name),
+            categoriesById.get(id).fold("Uncategorized")(_.name),
             limits.get(id),
             spentBy.getOrElse(id, 0L)
           )
         }
         .sortBy(-_.spentMinor)
       BudgetStatus(
-        b.id,
-        b.name,
+        budget.id,
+        budget.name,
         p,
-        b.currency,
-        b.amountMinor,
+        budget.currency,
+        budget.amountMinor,
         rollover,
         available,
         spent,
@@ -568,7 +592,7 @@ object Reports {
         catRows,
         mark.flatMap(_.note),
         reset,
-        pace(b, es, categories, p, asOf, available, spent, planned),
+        pace(budget, entries, categories, p, asOf, available, spent, planned),
         bills,
         uncovered
       )
@@ -595,8 +619,10 @@ object Reports {
   /**
     * How many of the period's days have passed, today included, as a share of all of them.
     */
-  private def elapsedShare(p: Period, asOf: LocalDate): BigDecimal =
-    BigDecimal((ChronoUnit.DAYS.between(p.from, asOf) + 1).max(0L).min(p.days)) / p.days
+  private def elapsedShare(period: Period, asOf: LocalDate): BigDecimal =
+    BigDecimal(
+      (ChronoUnit.DAYS.between(period.from, asOf) + 1).max(0L).min(period.days)
+    ) / period.days
 
   /**
     * Past periods whose spending can set the usual pace.
@@ -607,25 +633,25 @@ object Reports {
     * See [[Pace]]. Only for the period containing `asOf`, with something available to spend.
     */
   def pace(
-      b: Budget,
-      es: List[Entry],
+      budget: Budget,
+      entries: List[Entry],
       categories: List[Category],
-      p: Period,
+      period: Period,
       asOf: LocalDate,
       available: Long,
       spent: Long,
       planned: List[ScheduledBill] = Nil
   ): Option[Pace] =
-    Option.when(p.contains(asOf) && available > 0) {
-      val share   = elapsedShare(p, asOf)
+    Option.when(period.contains(asOf) && available > 0) {
+      val share   = elapsedShare(period, asOf)
       val earlier = Iterator
-        .iterate(Periods.previous(b, p))(_.flatMap(Periods.previous(b, _)))
+        .iterate(Periods.previous(budget, period))(_.flatMap(Periods.previous(budget, _)))
         .takeWhile(_.isDefined)
         .flatten
         .take(PaceHistory)
         .toList
       val shares = earlier.flatMap { q =>
-        val in    = counted(b, es, q, categories)
+        val in    = counted(budget, entries, q, categories)
         val total = in.map(_.amountMinor).sum
         Option.when(total > 0) {
           // The same share of q's days; the small epsilon keeps rounding from counting a whole extra day.
@@ -638,7 +664,7 @@ object Reports {
           (BigDecimal(byThen) / total).max(0).min(1)
         }
       }
-      val inPeriod           = planned.filter(x => p.contains(x.due))
+      val inPeriod           = planned.filter(x => period.contains(x.due))
       val plannedTotal       = inPeriod.map(_.amountMinor).sum
       val (source, expected) =
         if (shares.size >= 2) ("history", median(shares))
@@ -657,50 +683,51 @@ object Reports {
       )
     }
 
-  private def median(xs: List[BigDecimal]): BigDecimal = {
-    val s = xs.sorted
-    if (s.size % 2 == 1) s(s.size / 2) else (s(s.size / 2 - 1) + s(s.size / 2)) / 2
+  private def median(values: List[BigDecimal]): BigDecimal = {
+    val sorted = values.sorted
+    if (sorted.size % 2 == 1) sorted(sorted.size / 2)
+    else (sorted(sorted.size / 2 - 1) + sorted(sorted.size / 2)) / 2
   }
 
   /**
-    * `b`'s scheduled payments due in `p`, in its currency, by due date: the schedules of its kind
-    * on its wallets and categories. A paid occurrence (in `paid`, by schedule and due date) counts
-    * even if the schedule has since been paused; an unpaid one only while it is active and not yet
-    * passed over; a skipped one not at all.
+    * `budget`'s scheduled payments due in `period`, in its currency, by due date: the schedules of
+    * its kind on its wallets and categories. A paid occurrence (in `paid`, by schedule and due
+    * date) counts even if the schedule has since been paused; an unpaid one only while it is active
+    * and not yet passed over; a skipped one not at all.
     */
   def planned(
-      b: Budget,
+      budget: Budget,
       schedules: List[Schedule],
       paid: Set[(ScheduleId, LocalDate)],
-      p: Period,
+      period: Period,
       categories: List[Category],
       wallets: Map[WalletId, Wallet],
       fx: FxTable
   ): Either[BudgetError, List[ScheduledBill]] = {
-    val kind     = if (b.income) TxKind.Income else TxKind.Expense
-    val included = expand(b.categoryIds, categories)
-    val excluded = expand(b.excludedCategoryIds, categories)
+    val kind     = if (budget.income) TxKind.Income else TxKind.Expense
+    val included = expand(budget.categoryIds, categories)
+    val excluded = expand(budget.excludedCategoryIds, categories)
     val mine     = schedules.filter { s =>
       s.txKind == kind &&
-      (b.walletIds.isEmpty || b.walletIds.contains(s.walletId)) &&
-      (b.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
+      (budget.walletIds.isEmpty || budget.walletIds.contains(s.walletId)) &&
+      (budget.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
       !s.categoryId.exists(excluded.contains)
     }
     mine
       .flatTraverse { s =>
-        val ccy = wallets.get(s.walletId).fold(b.currency)(_.currency)
+        val ccy = wallets.get(s.walletId).fold(budget.currency)(_.currency)
         Iterator
           .from(0)
           .map(n => n -> Periods.due(s, n))
-          .takeWhile { case (_, d) => d.exists(!_.isAfter(p.to)) }
+          .takeWhile { case (_, d) => d.exists(!_.isAfter(period.to)) }
           .collect {
             case (n, Some(d))
-                if p.contains(d) && (paid((s.id, d)) || (s.active && n >= s.nextIndex)) =>
+                if period.contains(d) && (paid((s.id, d)) || (s.active && n >= s.nextIndex)) =>
               d
           }
           .toList
           .traverse(d =>
-            convert(fx, s.amountMinor, ccy, b.currency, d)
+            convert(fx, s.amountMinor, ccy, budget.currency, d)
               .map(a => ScheduledBill(s.id, s.title, d, a, paid((s.id, d)), covered = false))
           )
       }
@@ -708,11 +735,11 @@ object Reports {
   }
 
   /**
-    * Spending in `p` under each of `tags`, as a share of those tags' spending and of income. A
+    * Spending in `period` under each of `tags`, as a share of those tags' spending and of income. A
     * refund lowers its tag's total; a transaction tagged with several of `tags` counts under each.
     */
-  def byTag(es: List[Entry], p: Period, tags: List[Tag]): List[TagTotal] = {
-    val in       = within(es, p)
+  def byTag(entries: List[Entry], period: Period, tags: List[Tag]): List[TagTotal] = {
+    val in       = within(entries, period)
     val income   = in.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
     val spending = in.filter(_.kind == CategoryKind.Expense)
     val totals   = tags.map(t => t -> spending.filter(_.tags.contains(t.id)).map(_.amountMinor).sum)
@@ -737,16 +764,16 @@ object Reports {
     * Spending in up to `periods` periods before the one containing `asOf`.
     */
   def averages(
-      b: Budget,
-      es: List[Entry],
+      budget: Budget,
+      entries: List[Entry],
       categories: List[Category],
       asOf: LocalDate,
       periods: Int
   ): BudgetAverages = {
-    val past = history(b, es, categories, asOf, periods + 1).drop(1).map(_._2)
+    val past = history(budget, entries, categories, asOf, periods + 1).drop(1).map(_._2)
     BudgetAverages(
-      b.id,
-      b.amountMinor,
+      budget.id,
+      budget.amountMinor,
       past.size,
       past.headOption,
       Option.when(past.nonEmpty)(minor(BigDecimal(past.sum) / past.size))
@@ -757,18 +784,18 @@ object Reports {
     * Past periods (most recent first) with what was counted in each, for history charts.
     */
   def history(
-      b: Budget,
-      es: List[Entry],
+      budget: Budget,
+      entries: List[Entry],
       categories: List[Category],
       asOf: LocalDate,
       periods: Int
   ): List[(Period, Long)] =
     Iterator
-      .iterate(Periods.periodOf(b, asOf))(_.flatMap(Periods.previous(b, _)))
+      .iterate(Periods.periodOf(budget, asOf))(_.flatMap(Periods.previous(budget, _)))
       .takeWhile(_.isDefined)
       .take(periods)
       .flatten
-      .map(p => p -> counted(b, es, p, categories).map(_.amountMinor).sum)
+      .map(p => p -> counted(budget, entries, p, categories).map(_.amountMinor).sum)
       .toList
 
   // ---- objectives ----
@@ -778,23 +805,23 @@ object Reports {
     * `transactions` how many there are.
     */
   def objective(
-      o: Objective,
+      goal: Objective,
       linked: List[(TxKind, Long)],
       transactions: Int
   ): ObjectiveProgress = {
     val incoming                    = linked.collect { case (TxKind.Income, a) => a }.sum
     val outgoing                    = linked.collect { case (TxKind.Expense | TxKind.Transfer, a) => a }.sum
-    val (principal, repaid, amount) = o.kind match {
+    val (principal, repaid, amount) = goal.kind match {
       case ObjectiveKind.Goal     => (outgoing, incoming, outgoing - incoming)
       case ObjectiveKind.Lent     => (outgoing, incoming, outgoing - incoming)
       case ObjectiveKind.Borrowed => (incoming, outgoing, incoming - outgoing)
     }
-    val (remaining, done) = o.kind match {
+    val (remaining, done) = goal.kind match {
       case ObjectiveKind.Goal =>
-        ((o.targetMinor - amount).max(0L), pct(BigDecimal(amount), BigDecimal(o.targetMinor)))
+        ((goal.targetMinor - amount).max(0L), pct(BigDecimal(amount), BigDecimal(goal.targetMinor)))
       case _ => (amount.max(0L), pct(BigDecimal(repaid), BigDecimal(principal)))
     }
-    ObjectiveProgress(o, principal, repaid, amount, remaining, done.min(100), transactions)
+    ObjectiveProgress(goal, principal, repaid, amount, remaining, done.min(100), transactions)
   }
 
 }

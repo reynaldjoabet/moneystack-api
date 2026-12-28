@@ -20,9 +20,9 @@ final class WalletRepository(database: CommonDatabase) {
   private val WCols =
     SqlLiteral("w.id, w.owner_id, w.name, w.kind, w.currency, w.opening_balance_minor, w.archived, w.created_at")
 
-  def create(w: Wallet): UIO[Wallet] =
+  def create(wallet: Wallet): UIO[Wallet] =
     database.run(
-      sql"INSERT INTO budget.wallets ($Cols) VALUES ($w) RETURNING $Cols"
+      sql"INSERT INTO budget.wallets ($Cols) VALUES ($wallet) RETURNING $Cols"
         .returning[Wallet]
         .run()
         .head
@@ -58,7 +58,7 @@ final class WalletRepository(database: CommonDatabase) {
     * there are too many: otherwise somebody could fill the list of a stranger, who then can't find
     * the invitations that they wait for.
     */
-  def invite(owner: Subject, s: WalletShare): UIO[Boolean] =
+  def invite(owner: Subject, share: WalletShare): UIO[Boolean] =
     database.runInTransaction {
       // Of two requests of one owner, the second one waits and then counts the invitation of the first
       val _ =
@@ -67,19 +67,19 @@ final class WalletRepository(database: CommonDatabase) {
           .run()
       val allowed =
         sql"""SELECT (SELECT count(*) FROM budget.wallet_invitations i JOIN budget.wallets w ON w.id = i.wallet_id
-                      WHERE w.owner_id = $owner AND i.user_id = ${s.userId} AND i.wallet_id <> ${s.walletId})
+                      WHERE w.owner_id = $owner AND i.user_id = ${share.userId} AND i.wallet_id <> ${share.walletId})
                        < ${WalletRepository.MaxOffers}
-                 AND (SELECT count(*) FROM (SELECT user_id FROM budget.wallet_invitations WHERE wallet_id = ${s.walletId}
-                                            UNION SELECT user_id FROM budget.wallet_shares WHERE wallet_id = ${s.walletId}) AS people
-                      WHERE user_id <> ${s.userId}) < ${WalletRepository.MaxPeople}"""
+                 AND (SELECT count(*) FROM (SELECT user_id FROM budget.wallet_invitations WHERE wallet_id = ${share.walletId}
+                                            UNION SELECT user_id FROM budget.wallet_shares WHERE wallet_id = ${share.walletId}) AS people
+                      WHERE user_id <> ${share.userId}) < ${WalletRepository.MaxPeople}"""
           .query[Boolean]
           .run()
           .contains(true)
       if (allowed) {
         val _ = sql"""INSERT INTO budget.wallet_invitations (wallet_id, user_id, created_at)
-              SELECT ${s.walletId}, ${s.userId}, ${s.createdAt}
+              SELECT ${share.walletId}, ${share.userId}, ${share.createdAt}
               WHERE NOT EXISTS (SELECT 1 FROM budget.wallet_shares
-                                WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId})
+                                WHERE wallet_id = ${share.walletId} AND user_id = ${share.userId})
               ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
       }
       allowed
@@ -102,26 +102,26 @@ final class WalletRepository(database: CommonDatabase) {
     * Turns the invitation into a share. Refused, and the invitation stays, when the user has too
     * many: reports read the categories of everybody who shares something with them.
     */
-  def accept(s: WalletShare): UIO[Either[BudgetError, Unit]] =
+  def accept(share: WalletShare): UIO[Either[BudgetError, Unit]] =
     database.runOrRollback {
       // One at a time for each user, or several at once would each find room for themselves
       val _ =
-        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('wallet_shares:' || ${s.userId}, 0))) AS l"
+        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('wallet_shares:' || ${share.userId}, 0))) AS l"
           .query[Int]
           .run()
       val invited =
-        sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = ${s.walletId} AND user_id = ${s.userId}".update
+        sql"DELETE FROM budget.wallet_invitations WHERE wallet_id = ${share.walletId} AND user_id = ${share.userId}".update
           .run() > 0
       val others =
-        sql"SELECT count(*) FROM budget.wallet_shares WHERE user_id = ${s.userId} AND wallet_id <> ${s.walletId}"
+        sql"SELECT count(*) FROM budget.wallet_shares WHERE user_id = ${share.userId} AND wallet_id <> ${share.walletId}"
           .query[Long]
           .run()
           .sum
-      if (!invited) Left(BudgetError.WalletNotFound(s.walletId))
+      if (!invited) Left(BudgetError.WalletNotFound(share.walletId))
       else if (others >= WalletRepository.MaxShared) Left(BudgetError.TooManySharedWallets)
       else {
         val _ =
-          sql"""INSERT INTO budget.wallet_shares (wallet_id, user_id, created_at) VALUES ($s)
+          sql"""INSERT INTO budget.wallet_shares (wallet_id, user_id, created_at) VALUES ($share)
                 ON CONFLICT (wallet_id, user_id) DO NOTHING""".update.run()
         Right(())
       }

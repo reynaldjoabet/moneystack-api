@@ -33,10 +33,10 @@ final class InsightService(loader: Loader) {
   ): IO[BudgetError, (Snapshot, List[Entry])] =
     loader
       .reference(user, List(currency))
-      .flatMap(snap =>
+      .flatMap(snapshot =>
         loader
-          .entries(snap, period, currency, EntryGroups(EntryDays.From(starts), tags), wallets)
-          .map(snap -> _)
+          .entries(snapshot, period, currency, EntryGroups(EntryDays.From(starts), tags), wallets)
+          .map(snapshot -> _)
       )
 
   def summary(
@@ -46,9 +46,9 @@ final class InsightService(loader: Loader) {
       wallets: Option[List[WalletId]]
   ): IO[BudgetError, Summary] =
     for {
-      (snap, es) <- entries(user, period, currency, List(period.from), wallets)
-      recorded   <- loader.recorded(snap, period, wallets)
-    } yield Reports.summary(es, period, currency, recorded.values.sum)
+      (snapshot, found) <- entries(user, period, currency, List(period.from), wallets)
+      recorded          <- loader.recorded(snapshot, period, wallets)
+    } yield Reports.summary(found, period, currency, recorded.values.sum)
 
   def categories(
       user: Subject,
@@ -57,8 +57,8 @@ final class InsightService(loader: Loader) {
       currency: CurrencyCode,
       wallets: Option[List[WalletId]]
   ): IO[BudgetError, List[CategoryTotal]] =
-    entries(user, period, currency, List(period.from), wallets).map((snap, es) =>
-      Reports.byCategory(es, period, kind, snap.categories)
+    entries(user, period, currency, List(period.from), wallets).map((snapshot, found) =>
+      Reports.byCategory(found, period, kind, snapshot.categories)
     )
 
   def trend(
@@ -71,7 +71,7 @@ final class InsightService(loader: Loader) {
     // The first bucket can begin before the period
     val starts = Reports.trend(Nil, period, bucket).map(_.start).drop(1)
     entries(user, period, currency, period.from :: starts, wallets)
-      .map((_, es) => Reports.trend(es, period, bucket))
+      .map((_, found) => Reports.trend(found, period, bucket))
   }
 
   def compare(
@@ -81,7 +81,7 @@ final class InsightService(loader: Loader) {
   ): IO[BudgetError, List[CategoryChange]] = {
     val before = Reports.previousPeriod(period).from
     entries(user, Period(before, period.to), currency, List(before, period.from))
-      .map((snap, es) => Reports.compare(es, period, snap.categories))
+      .map((snapshot, found) => Reports.compare(found, period, snapshot.categories))
   }
 
   def cashflow(
@@ -89,16 +89,16 @@ final class InsightService(loader: Loader) {
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[FlowLink]] =
-    entries(user, period, currency, List(period.from)).map((snap, es) =>
-      Reports.cashflow(es, period, snap.categories)
+    entries(user, period, currency, List(period.from)).map((snapshot, found) =>
+      Reports.cashflow(found, period, snapshot.categories)
     )
 
   def balances(user: Subject, asOf: LocalDate, currency: CurrencyCode): IO[BudgetError, Balances] =
-    loader.reference(user, List(currency)).flatMap { snap =>
-      loader.moved(snap.wallets, asOf).flatMap { moved =>
+    loader.reference(user, List(currency)).flatMap { snapshot =>
+      loader.moved(snapshot.wallets, asOf).flatMap { moved =>
         ZIO
-          .fromEither(Reports.balances(snap.wallets, moved, asOf, snap.fx, currency))
-          .map(bs => Balances(asOf, currency, bs, bs.map(_.baseMinor).sum))
+          .fromEither(Reports.balances(snapshot.wallets, moved, asOf, snapshot.fx, currency))
+          .map(found => Balances(asOf, currency, found, found.map(_.baseMinor).sum))
       }
     }
 
@@ -110,7 +110,7 @@ final class InsightService(loader: Loader) {
       period: Period,
       currency: CurrencyCode
   ): IO[BudgetError, List[(LocalDate, Long)]] =
-    loader.reference(user, List(currency)).flatMap { snap =>
+    loader.reference(user, List(currency)).flatMap { snapshot =>
       val dates =
         (Iterator
           .iterate(YearMonth.from(period.from))(_.plusMonths(1))
@@ -118,7 +118,7 @@ final class InsightService(loader: Loader) {
           .map(_.atEndOfMonth)
           .filter(!_.isAfter(period.to))
           .toList :+ period.to).distinct
-      loader.movedUntil(snap.wallets, dates).flatMap { moves =>
+      loader.movedUntil(snapshot.wallets, dates).flatMap { moves =>
         val changes = moves.groupMap(_._2)((wallet, _, delta) => wallet -> delta)
         // What each wallet moved in all by each date
         val moved = dates
@@ -128,8 +128,8 @@ final class InsightService(loader: Loader) {
           .drop(1)
         ZIO.fromEither(dates.zip(moved).traverse { (date, moved) =>
           Reports
-            .balances(snap.wallets, moved, date, snap.fx, currency)
-            .map(bs => date -> bs.map(_.baseMinor).sum)
+            .balances(snapshot.wallets, moved, date, snapshot.fx, currency)
+            .map(balances => date -> balances.map(_.baseMinor).sum)
         })
       }
     }
@@ -149,11 +149,12 @@ final class InsightService(loader: Loader) {
       transfers: Boolean
   ): IO[BudgetError, List[TagTotal]] =
     for {
-      owned      <- loader.tags(user)
-      (snap, es) <- entries(user, period, currency, List(period.from), tags = true)
-      moved      <- if (transfers) loader.taggedTransfers(snap, period, currency) else ZIO.succeed(Nil)
-      chosen      = if (tags.isEmpty) owned else owned.filter(t => tags.contains(t.id))
-    } yield Reports.byTag(es ++ moved, period, chosen)
+      owned             <- loader.tags(user)
+      (snapshot, found) <- entries(user, period, currency, List(period.from), tags = true)
+      moved             <-
+        if (transfers) loader.taggedTransfers(snapshot, period, currency) else ZIO.succeed(Nil)
+      chosen = if (tags.isEmpty) owned else owned.filter(t => tags.contains(t.id))
+    } yield Reports.byTag(found ++ moved, period, chosen)
 
   def recap(user: Subject, month: YearMonth, currency: CurrencyCode): IO[BudgetError, Recap] = {
     val before = month.minusMonths(1).atDay(1)

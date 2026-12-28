@@ -13,18 +13,18 @@ object BankingRepository {
   private val RuleCols =
     SqlLiteral("id, name, priority, apply_to, conjunction, account_id, contact_id, auto_categorize, active, created_at")
 
-  def createRule(r: BankRule)(using DbTx): BankRule = {
-    val row = RuleRow.of(r)
+  def createRule(rule: BankRule)(using DbTx): BankRule = {
+    val row = RuleRow.of(rule)
     val _   = sql"INSERT INTO accounting.bank_rules ($RuleCols) VALUES ($row)".update.run()
-    val _   = batchUpdate(r.conditions.zipWithIndex)((c, i) =>
+    val _   = batchUpdate(rule.conditions.zipWithIndex)((c, i) =>
       sql"""INSERT INTO accounting.bank_rule_conditions (rule_id, position, field, operator, value)
-            VALUES (${r.id}, ${i + 1}, $c)""".update
+            VALUES (${rule.id}, ${i + 1}, $c)""".update
     )
-    r
+    rule
   }
 
   def rules(using DbCon): List[BankRule] = {
-    val rs = sql"SELECT $RuleCols FROM accounting.bank_rules ORDER BY priority, created_at"
+    val found = sql"SELECT $RuleCols FROM accounting.bank_rules ORDER BY priority, created_at"
       .query[RuleRow]
       .run()
     val cs =
@@ -32,7 +32,7 @@ object BankingRepository {
         .query[(BankRuleId, RuleCondition)]
         .run()
     val byRule = cs.groupMap(_._1)(_._2)
-    rs.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList
+    found.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList
   }
 
   def setRuleActive(id: BankRuleId, active: Boolean)(using DbCon): Boolean =
@@ -48,13 +48,13 @@ object BankingRepository {
     * and answers the new ones. Their ids are new, so reading them back by id finds exactly the
     * inserted ones.
     */
-  def insertTransactions(txs: List[BankTransaction])(using DbTx): List[BankTransaction] =
-    if (txs.isEmpty) Nil
+  def insertTransactions(transactions: List[BankTransaction])(using DbTx): List[BankTransaction] =
+    if (transactions.isEmpty) Nil
     else {
-      val _ = batchUpdate(txs)(tx =>
+      val _ = batchUpdate(transactions)(tx =>
         sql"INSERT INTO accounting.bank_transactions ($TxCols) VALUES ($tx) ON CONFLICT (account_id, external_id) DO NOTHING".update
       )
-      val ids = txs.map(_.id)
+      val ids = transactions.map(_.id)
       sql"SELECT $TxCols FROM accounting.bank_transactions WHERE id = ANY($ids) ORDER BY tx_date, created_at, id"
         .query[BankTransaction]
         .run()
@@ -76,12 +76,12 @@ object BankingRepository {
       .run()
       .headOption
 
-  def update(tx: BankTransaction)(using DbTx): Unit =
+  def update(transaction: BankTransaction)(using DbTx): Unit =
     CommonDatabase.expectOne(
       sql"""UPDATE accounting.bank_transactions
-            SET status = ${tx.status}, rule_id = ${tx.ruleId}, category_account_id = ${tx.categoryAccountId},
-                contact_id = ${tx.contactId}, entry_id = ${tx.entryId}, posting_id = ${tx.postingId}
-            WHERE id = ${tx.id}""".update.run()
+            SET status = ${transaction.status}, rule_id = ${transaction.ruleId}, category_account_id = ${transaction.categoryAccountId},
+                contact_id = ${transaction.contactId}, entry_id = ${transaction.entryId}, posting_id = ${transaction.postingId}
+            WHERE id = ${transaction.id}""".update.run()
     )
 
   def setRule(id: BankTransactionId, rule: Option[BankRuleId])(using DbCon): Unit =

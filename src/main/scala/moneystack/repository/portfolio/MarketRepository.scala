@@ -22,16 +22,16 @@ final class MarketRepository(database: CommonDatabase) {
   /**
     * See [[MarketRepository.addOwn]].
     */
-  def createOwn(owner: Subject, a: Asset): IO[PortfolioError, Unit] =
-    database.runOrRollback(MarketRepository.addOwn(owner, List(a)))
+  def createOwn(owner: Subject, asset: Asset): IO[PortfolioError, Unit] =
+    database.runOrRollback(MarketRepository.addOwn(owner, List(asset)))
 
   /**
     * Adds an asset for all users. False if they share one with this symbol already.
     */
-  def createShared(a: Asset): UIO[Boolean] =
+  def createShared(asset: Asset): UIO[Boolean] =
     database.run(
       sql"""INSERT INTO portfolio.assets (id, symbol, name, kind, currency, created_at)
-            VALUES (${a.id}, ${a.symbol}, ${a.name}, ${a.kind}, ${a.currency}, ${a.createdAt})
+            VALUES (${asset.id}, ${asset.symbol}, ${asset.name}, ${asset.kind}, ${asset.currency}, ${asset.createdAt})
             ON CONFLICT (symbol) DO NOTHING""".update.run() == 1
     )
 
@@ -65,7 +65,7 @@ final class MarketRepository(database: CommonDatabase) {
   def assetsBySymbol(owner: Subject, symbols: List[Symbol]): UIO[List[Asset]] =
     if (symbols.isEmpty) ZIO.succeed(Nil)
     else {
-      val asked = symbols.map(s => s: String)
+      val asked = symbols.map(symbol => symbol: String)
       database
         .run(
           // The last condition matters: the symbol of somebody else's asset in portfolio.assets is its id
@@ -106,12 +106,16 @@ final class MarketRepository(database: CommonDatabase) {
   /**
     * Replaces an asset's categories under one taxonomy.
     */
-  def classify(asset: AssetId, taxonomy: Taxonomy, cs: List[Classification]): UIO[Unit] =
+  def classify(
+      asset: AssetId,
+      taxonomy: Taxonomy,
+      classifications: List[Classification]
+  ): UIO[Unit] =
     database.runInTransaction {
       val _ =
         sql"DELETE FROM portfolio.classifications WHERE asset_id = $asset AND taxonomy = $taxonomy".update
           .run()
-      val _ = batchUpdate(cs)(c =>
+      val _ = batchUpdate(classifications)(c =>
         sql"INSERT INTO portfolio.classifications (asset_id, taxonomy, category, weight_bps) VALUES ($c)".update
       )
     }
@@ -128,9 +132,9 @@ final class MarketRepository(database: CommonDatabase) {
       )
 
   // In the same order every time, so that two uploads can't deadlock
-  def upsertQuotes(qs: List[Quote]): UIO[Unit] =
+  def upsertQuotes(quotes: List[Quote]): UIO[Unit] =
     database.runInTransaction {
-      val _ = batchUpdate(qs.sortBy(q => s"${q.assetId}${q.date}"))(q =>
+      val _ = batchUpdate(quotes.sortBy(q => s"${q.assetId}${q.date}"))(q =>
         sql"""INSERT INTO portfolio.quotes (asset_id, quote_date, close) VALUES ($q)
               ON CONFLICT (asset_id, quote_date) DO UPDATE SET close = EXCLUDED.close""".update
       )
@@ -162,16 +166,16 @@ final class MarketRepository(database: CommonDatabase) {
       )
 
   /**
-    * Each asset's latest `n` quotes on or before `date`.
+    * Each asset's latest `perAsset` quotes on or before `date`.
     */
-  def recentQuotes(assets: List[AssetId], date: LocalDate, n: Int): UIO[List[Quote]] =
+  def recentQuotes(assets: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
     if (assets.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
-                WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT $n
+                WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT $perAsset
               ) q
               WHERE a.id = ANY($assets)""".query[Quote].run().toList
       )
@@ -215,9 +219,9 @@ final class MarketRepository(database: CommonDatabase) {
         .run() > 0
     )
 
-  def upsertFx(rs: List[FxRate]): UIO[Unit] =
+  def upsertFx(rates: List[FxRate]): UIO[Unit] =
     database.runInTransaction {
-      val _ = batchUpdate(rs.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
+      val _ = batchUpdate(rates.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
         sql"""INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
               ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
       )
@@ -276,8 +280,8 @@ object MarketRepository {
     * Refused when the user has the symbol already, when all users share an asset with it, or when
     * they are more than one user may have: every report reads all of the user's.
     */
-  def addOwn(owner: Subject, as: List[Asset])(using DbTx): Either[PortfolioError, Unit] =
-    if (as.isEmpty) Right(())
+  def addOwn(owner: Subject, assets: List[Asset])(using DbTx): Either[PortfolioError, Unit] =
+    if (assets.isEmpty) Right(())
     else {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
@@ -289,23 +293,23 @@ object MarketRepository {
           .query[Int]
           .run()
           .sum
-      val symbols = as.map(a => a.symbol: String)
+      val symbols = assets.map(a => a.symbol: String)
       val taken   =
         sql"""SELECT symbol FROM portfolio.assets WHERE symbol = ANY($symbols)
               UNION ALL SELECT symbol FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = ANY($symbols)"""
           .query[Symbol]
           .run()
           .headOption
-      if (before + as.size > MaxAssetsPerUser) Left(PortfolioError.TooManyAssets)
+      if (before + assets.size > MaxAssetsPerUser) Left(PortfolioError.TooManyAssets)
       else
         taken match {
           case Some(symbol) => Left(PortfolioError.DuplicateSymbol(symbol))
           case None         =>
-            val _ = batchUpdate(as)(a =>
+            val _ = batchUpdate(assets)(a =>
               sql"""INSERT INTO portfolio.assets (id, symbol, name, kind, currency, created_at)
                     VALUES (${a.id}, replace(${a.id}::text, '-', ''), ${a.name}, ${a.kind}, ${a.currency}, ${a.createdAt})""".update
             )
-            val _ = batchUpdate(as)(a =>
+            val _ = batchUpdate(assets)(a =>
               sql"INSERT INTO portfolio.own_assets (asset_id, owner_id, symbol) VALUES (${a.id}, $owner, ${a.symbol})".update
             )
             Right(())

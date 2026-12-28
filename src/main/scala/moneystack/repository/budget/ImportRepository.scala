@@ -16,19 +16,20 @@ import com.augustnagro.magnum.*
 final class ImportRepository(database: CommonDatabase) {
 
   /**
-    * Inserts those of `txs` not already recorded (by import key) and, if any were, records them as
-    * import `id` of `rows` rows, all in one transaction. `None` when every row was already there.
+    * Inserts those of `transactions` not already recorded (by import key) and, if any were, records
+    * them as import `id` of `rows` rows, all in one transaction. `None` when every row was already
+    * there.
     */
   def record(
       id: ImportId,
       owner: Subject,
       wallet: WalletId,
       rows: Int,
-      txs: List[Transaction],
+      transactions: List[Transaction],
       at: Instant
   ): UIO[Option[ImportRecord]] =
     database.runInTransaction {
-      val added = txs.flatMap(TransactionRepository.insertIfNew)
+      val added = transactions.flatMap(TransactionRepository.insertIfNew)
       Option.when(added.nonEmpty) {
         val duplicates = rows - added.size
         val imported   = added.size

@@ -57,7 +57,7 @@ final case class Scope(
   /**
     * A transfer is a flow unless its other side is inside the scope.
     */
-  def counts(f: Flow): Boolean = !(f.transfer && f.counterAccount.exists(ids.contains))
+  def counts(flow: Flow): Boolean = !(flow.transfer && flow.counterAccount.exists(ids.contains))
 
 }
 
@@ -68,8 +68,8 @@ object Valuation {
   /**
     * Market price of a position on `date`, and whether it came from a quote.
     */
-  def priceOf(pos: Position, ctx: Engine.Context, date: LocalDate): (BigDecimal, Boolean) =
-    ctx.prices.close(pos.assetId, date) match {
+  def priceOf(pos: Position, context: Engine.Context, date: LocalDate): (BigDecimal, Boolean) =
+    context.prices.close(pos.assetId, date) match {
       case Some(p) => (p, true)
       case None    => (pos.lastTradePrice.orElse(pos.averageCost).getOrElse(BigDecimal(0)), false)
     }
@@ -80,13 +80,13 @@ object Valuation {
     */
   def series(
       scope: Scope,
-      ctx: Engine.Context,
+      context: Engine.Context,
       from: LocalDate,
       to: LocalDate
   ): Either[PortfolioError, List[DailyValue]] =
     on(
       scope,
-      ctx,
+      context,
       SortedSet.from(Iterator.iterate(from)(_.plusDays(1)).takeWhile(!_.isAfter(to)))
     )
 
@@ -96,7 +96,7 @@ object Valuation {
     */
   def on(
       scope: Scope,
-      ctx: Engine.Context,
+      context: Engine.Context,
       dates: SortedSet[LocalDate]
   ): Either[PortfolioError, List[DailyValue]] = {
     val tracked  = scope.accounts.filter(_.tracking == Tracking.Activities)
@@ -123,14 +123,14 @@ object Valuation {
             for {
               stepped <- tracked.foldLeft[Either[PortfolioError, Map[InvestmentAccountId, Book]]](
                            Right(books)
-                         ) { (bs, acct) =>
-                           bs.flatMap { m =>
-                             byDay(acct.id)
+                         ) { (booksSoFar, account) =>
+                           booksSoFar.flatMap { m =>
+                             byDay(account.id)
                                .getOrElse(day, Nil)
-                               .foldLeft[Either[PortfolioError, Book]](Right(m(acct.id)))((b, a) =>
-                                 b.flatMap(Engine.step(_, a, ctx))
+                               .foldLeft[Either[PortfolioError, Book]](Right(m(account.id)))(
+                                 (b, a) => b.flatMap(Engine.step(_, a, context))
                                )
-                               .map(m.updated(acct.id, _))
+                               .map(m.updated(account.id, _))
                            }
                          }
               open     = stepped.values.toList
@@ -142,13 +142,13 @@ object Valuation {
                             .filter(scope.counts)
                             .map(_.amountBase)
                             .sum
-              invested <- if (reported) positionsValue(open, ctx, day)
+              invested <- if (reported) positionsValue(open, context, day)
                           else Right((BigDecimal(0), BigDecimal(0)))
-              cash <- if (reported) cashValue(open, ctx, day) else Right(BigDecimal(0))
+              cash <- if (reported) cashValue(open, context, day) else Right(BigDecimal(0))
               // A snapshot on a day not asked for still changes what was contributed.
               balances <-
                 if (reported || snaps.values.exists(_.contains(day)))
-                  balancedValue(balanced, snaps, ctx, day)
+                  balancedValue(balanced, snaps, context, day)
                 else Right((BigDecimal(0), BigDecimal(0)))
               (balValue, balFlow) = balances
               flow                = todayFlow + balFlow
@@ -173,7 +173,7 @@ object Valuation {
 
   private def positionsValue(
       books: List[Book],
-      ctx: Engine.Context,
+      context: Engine.Context,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
     books
@@ -184,20 +184,25 @@ object Valuation {
         for {
           sum <- acc
           mv  <-
-            ctx.fx.convert(pos.quantity * priceOf(pos, ctx, day)._1, pos.currency, ctx.base, day)
+            context.fx.convert(
+              pos.quantity * priceOf(pos, context, day)._1,
+              pos.currency,
+              context.base,
+              day
+            )
         } yield (sum._1 + mv, sum._2 + pos.costBase)
       }
 
   private def cashValue(
       books: List[Book],
-      ctx: Engine.Context,
+      context: Engine.Context,
       day: LocalDate
   ): Either[PortfolioError, BigDecimal] =
     books
       .flatMap(_.cash.toList)
       .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) {
         case (acc, (ccy, amt)) =>
-          acc.flatMap(sum => ctx.fx.convert(amt, ccy, ctx.base, day).map(sum + _))
+          acc.flatMap(sum => context.fx.convert(amt, ccy, context.base, day).map(sum + _))
       }
 
   /**
@@ -206,7 +211,7 @@ object Valuation {
   private def balancedValue(
       accounts: List[InvestmentAccount],
       snaps: Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]],
-      ctx: Engine.Context,
+      context: Engine.Context,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
     accounts.foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
@@ -223,8 +228,13 @@ object Valuation {
       for {
         sum   <- acc
         value <-
-          ctx.fx.convert(latest.map(_.balance).getOrElse(BigDecimal(0)), a.currency, ctx.base, day)
-        f <- ctx.fx.convert(flow, a.currency, ctx.base, day)
+          context.fx.convert(
+            latest.map(_.balance).getOrElse(BigDecimal(0)),
+            a.currency,
+            context.base,
+            day
+          )
+        f <- context.fx.convert(flow, a.currency, context.base, day)
       } yield (sum._1 + value, sum._2 + f)
     }
 
@@ -233,25 +243,25 @@ object Valuation {
     */
   def holdings(
       books: List[Book],
-      ctx: Engine.Context,
+      context: Engine.Context,
       asOf: LocalDate
   ): Either[PortfolioError, List[HoldingView]] = {
     val byAsset = books.flatMap(b => b.openPositions.map(b.accountId -> _)).groupBy(_._2.assetId)
     byAsset.toList
       .foldLeft[Either[PortfolioError, List[HoldingView]]](Right(Nil)) {
         case (acc, (assetId, held)) =>
-          val asset  = ctx.assets(assetId)
+          val asset  = context.assets(assetId)
           val merged = Position.of(
             assetId,
             asset.currency,
             held.flatMap(_._2.lots).toVector,
             held.flatMap(_._2.lastTradePrice).lastOption
           )
-          val (price, priced) = priceOf(merged, ctx, asOf)
-          val mv              = merged.quantity * price
+          val (price, priced) = priceOf(merged, context, asOf)
+          val marketValue     = merged.quantity * price
           for {
             list   <- acc
-            mvBase <- ctx.fx.convert(mv, asset.currency, ctx.base, asOf)
+            mvBase <- context.fx.convert(marketValue, asset.currency, context.base, asOf)
           } yield HoldingView(
             assetId,
             asset.symbol,
@@ -262,7 +272,7 @@ object Valuation {
             merged.averageCost.getOrElse(BigDecimal(0)),
             price,
             priced,
-            round2(mv),
+            round2(marketValue),
             round2(mvBase),
             round2(merged.costBase),
             round2(mvBase - merged.costBase),

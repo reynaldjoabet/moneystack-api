@@ -18,9 +18,9 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
     "id, owner_id, name, kind, tracking, currency, account_group, active, created_at"
   )
 
-  def create(a: InvestmentAccount): UIO[InvestmentAccount] =
+  def create(account: InvestmentAccount): UIO[InvestmentAccount] =
     database.run(
-      sql"INSERT INTO portfolio.accounts ($Cols) VALUES ($a) RETURNING $Cols"
+      sql"INSERT INTO portfolio.accounts ($Cols) VALUES ($account) RETURNING $Cols"
         .returning[InvestmentAccount]
         .run()
         .head
@@ -46,10 +46,10 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
         .headOption
     )
 
-  def upsertSnapshot(s: BalanceSnapshot): UIO[Unit] =
+  def upsertSnapshot(snapshot: BalanceSnapshot): UIO[Unit] =
     database
       .run(
-        sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($s)
+        sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($snapshot)
             ON CONFLICT (account_id, snapshot_date) DO UPDATE SET balance = EXCLUDED.balance, invested = EXCLUDED.invested""".update
           .run()
       )

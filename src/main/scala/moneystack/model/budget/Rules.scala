@@ -136,7 +136,7 @@ object Rules {
     else conditionErrors.fold(Right(()))(bad)
   }
 
-  def matches(rule: Rule, tx: Transaction): Boolean = matcher(rule)(tx)
+  def matches(rule: Rule, transaction: Transaction): Boolean = matcher(rule)(transaction)
 
   /**
     * As [[matches]], for many transactions: the keywords are prepared only once.
@@ -155,43 +155,44 @@ object Rules {
     case other => holds(other, _)
   }
 
-  private def textOf(field: TextField, tx: Transaction): String = (field match {
-    case TextField.Title => tx.title: String
-    case TextField.Note  => tx.note.getOrElse("")
+  private def textOf(field: TextField, transaction: Transaction): String = (field match {
+    case TextField.Title => transaction.title: String
+    case TextField.Note  => transaction.note.getOrElse("")
   }).toLowerCase
 
-  private def holds(c: Condition, tx: Transaction): Boolean = c match {
+  private def holds(condition: Condition, transaction: Transaction): Boolean = condition match {
     case Condition.Text(field, op, values) =>
-      val text = textOf(field, tx)
-      val vs   = values.map(_.toLowerCase)
+      val text   = textOf(field, transaction)
+      val wanted = values.map(_.toLowerCase)
       op match {
-        case TextOp.ContainsAny    => KeywordSearch(vs).isIn(text)
-        case TextOp.NotContainsAny => !KeywordSearch(vs).isIn(text)
-        case TextOp.StartsWithAny  => vs.exists(text.startsWith)
-        case TextOp.EndsWithAny    => vs.exists(text.endsWith)
-        case TextOp.EqualsAny      => vs.contains(text)
+        case TextOp.ContainsAny    => KeywordSearch(wanted).isIn(text)
+        case TextOp.NotContainsAny => !KeywordSearch(wanted).isIn(text)
+        case TextOp.StartsWithAny  => wanted.exists(text.startsWith)
+        case TextOp.EndsWithAny    => wanted.exists(text.endsWith)
+        case TextOp.EqualsAny      => wanted.contains(text)
         case TextOp.IsEmpty        => text.trim.isEmpty
       }
-    case Condition.Payee(in, ids)       => tx.payeeId.exists(ids.contains) == in
+    case Condition.Payee(in, ids)       => transaction.payeeId.exists(ids.contains) == in
     case Condition.Amount(op, min, max) =>
-      val a = tx.amountMinor
+      val amount = transaction.amountMinor
       op match {
-        case AmountOp.Gte     => min.exists(a >= _)
-        case AmountOp.Lte     => max.exists(a <= _)
-        case AmountOp.Between => min.exists(a >= _) && max.exists(a <= _)
-        case AmountOp.Equals  => min.contains(a)
+        case AmountOp.Gte     => min.exists(amount >= _)
+        case AmountOp.Lte     => max.exists(amount <= _)
+        case AmountOp.Between => min.exists(amount >= _) && max.exists(amount <= _)
+        case AmountOp.Equals  => min.contains(amount)
       }
-    case Condition.Kind(k)            => tx.kind == k
-    case Condition.Wallet(in, ids)    => ids.contains(tx.walletId) == in
-    case Condition.DayOfMonth(lo, hi) => tx.date.getDayOfMonth >= lo && tx.date.getDayOfMonth <= hi
+    case Condition.Kind(k)            => transaction.kind == k
+    case Condition.Wallet(in, ids)    => ids.contains(transaction.walletId) == in
+    case Condition.DayOfMonth(lo, hi) =>
+      transaction.date.getDayOfMonth >= lo && transaction.date.getDayOfMonth <= hi
   }
 
   /**
     * Applies `rule`'s actions. A category chosen by hand (or by its schedule) is never overwritten;
     * tags are added, not replaced.
     */
-  def applyTo(rule: Rule, tx: Transaction): Transaction =
-    rule.actions.foldLeft(tx) { (t, action) =>
+  def applyTo(rule: Rule, transaction: Transaction): Transaction =
+    rule.actions.foldLeft(transaction) { (t, action) =>
       action match {
         case Action.SetCategory(id) =>
           if (
@@ -229,8 +230,8 @@ object Rules {
   /**
     * Runs every matching rule in order; returns the result and the rules that matched.
     */
-  def run(rules: List[Rule], tx: Transaction): (Transaction, List[RuleId]) =
-    rules.sortBy(_.position).foldLeft((tx, List.empty[RuleId])) { case ((t, hit), r) =>
+  def run(rules: List[Rule], transaction: Transaction): (Transaction, List[RuleId]) =
+    rules.sortBy(_.position).foldLeft((transaction, List.empty[RuleId])) { case ((t, hit), r) =>
       if (matches(r, t)) (applyTo(r, t), hit :+ r.id) else (t, hit)
     }
 
@@ -238,8 +239,8 @@ object Rules {
     * As [[run]], for many transactions. One rule after the other for all of them, so that only the
     * keywords of one rule are in memory at a time.
     */
-  def runAll(rules: List[Rule], txs: List[Transaction]): List[Transaction] =
-    rules.sortBy(_.position).foldLeft(txs) { (all, rule) =>
+  def runAll(rules: List[Rule], transactions: List[Transaction]): List[Transaction] =
+    rules.sortBy(_.position).foldLeft(transactions) { (all, rule) =>
       val holds = matcher(rule)
       all.map(tx => if (holds(tx)) applyTo(rule, tx) else tx)
     }
@@ -276,8 +277,8 @@ object Payees {
     // With the spaces, only whole words match
     val search = KeywordSearch(phrases.map((name, _) => s" $name "))
     title => {
-      val t = normalize(title)
-      exact.get(t).orElse(search.longestIn(s" $t ").map(phrases(_)._2))
+      val text = normalize(title)
+      exact.get(text).orElse(search.longestIn(s" $text ").map(phrases(_)._2))
     }
   }
 

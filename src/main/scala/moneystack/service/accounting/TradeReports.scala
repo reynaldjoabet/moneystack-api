@@ -180,13 +180,13 @@ object TradeReports {
       items: List[Item],
       stocks: List[Stock]
   ): InventoryValuation = {
-    val byItem = stocks.map(s => s.itemId -> s).toMap
+    val byItem = stocks.map(stock => stock.itemId -> stock).toMap
     val rows   = items.filter(_.kind == ItemKind.Inventory).sortBy(_.sku.value: String).map { i =>
-      val s   = byItem.getOrElse(i.id, Stock(i.id, BigDecimal(0), 0L))
-      val avg = Option.when(s.quantity > 0)(
-        (BigDecimal(s.valueMinor) / s.quantity).setScale(4, RoundingMode.HALF_EVEN)
+      val stock       = byItem.getOrElse(i.id, Stock(i.id, BigDecimal(0), 0L))
+      val averageCost = Option.when(stock.quantity > 0)(
+        (BigDecimal(stock.valueMinor) / stock.quantity).setScale(4, RoundingMode.HALF_EVEN)
       )
-      InventoryRow(i.id, i.sku, i.name, s.quantity, minor(s.valueMinor), avg)
+      InventoryRow(i.id, i.sku, i.name, stock.quantity, minor(stock.valueMinor), averageCost)
     }
     InventoryValuation(asOf, currency, rows, rows.map(_.valueMinor).total)
   }

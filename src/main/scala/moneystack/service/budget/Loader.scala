@@ -36,26 +36,29 @@ final class Loader(
     * What the user sees, with the rates between their wallets and `currencies`.
     */
   def reference(user: Subject, currencies: List[CurrencyCode]): UIO[Snapshot] =
-    walletsOf(user).flatMap(ws =>
+    walletsOf(user).flatMap(wallets =>
       catalog
-        .categoriesOf(ws.map(_.ownerId).appended(user).distinct)
-        .zipWithPar(catalog.rates(currencies ++ ws.map(_.currency)))((cats, rates) =>
-          Snapshot(ws, cats, FxTable(rates))
+        .categoriesOf(wallets.map(_.ownerId).appended(user).distinct)
+        .zipWithPar(catalog.rates(currencies ++ wallets.map(_.currency)))((cats, rates) =>
+          Snapshot(wallets, cats, FxTable(rates))
         )
     )
 
-  def moved(ws: List[Wallet], asOf: LocalDate): UIO[Map[WalletId, Long]] =
-    transactions.moved(ws.map(_.id), asOf)
+  def moved(wallets: List[Wallet], asOf: LocalDate): UIO[Map[WalletId, Long]] =
+    transactions.moved(wallets.map(_.id), asOf)
 
-  def movedUntil(ws: List[Wallet], days: List[LocalDate]): UIO[List[(WalletId, LocalDate, Long)]] =
-    transactions.movedUntil(ws.map(_.id), days)
+  def movedUntil(
+      wallets: List[Wallet],
+      days: List[LocalDate]
+  ): UIO[List[(WalletId, LocalDate, Long)]] =
+    transactions.movedUntil(wallets.map(_.id), days)
 
   def movedByDay(
-      ws: List[Wallet],
+      wallets: List[Wallet],
       from: LocalDate,
       asOf: LocalDate
   ): UIO[List[(WalletId, LocalDate, Long)]] =
-    transactions.movedByDay(ws.map(_.id), from, asOf)
+    transactions.movedByDay(wallets.map(_.id), from, asOf)
 
   /**
     * The income and spending of `period` in `currency`, optionally limited to some of the wallets
@@ -153,7 +156,7 @@ final class Loader(
     * The days `user` recorded anything in a wallet they can see.
     */
   def loggedDays(user: Subject): UIO[Set[LocalDate]] =
-    walletsOf(user).flatMap(ws => transactions.loggedDays(ws.map(_.id), user))
+    walletsOf(user).flatMap(wallets => transactions.loggedDays(wallets.map(_.id), user))
 
   /**
     * The tags `user` made.

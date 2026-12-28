@@ -70,14 +70,16 @@ object CsvImport {
   }
 
   private def row(cols: List[String], cells: List[String], line: Int): Either[String, ImportRow] = {
-    val m                                                     = cols.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
+    val cellOf                                                = cols.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
     def dec(name: String): Either[String, Option[BigDecimal]] =
-      m.get(name)
+      cellOf
+        .get(name)
         .traverseOpt(v =>
           DecimalText.parse(v.replace(",", "")).toRight(s"line $line: $name is not a number: $v")
         )
     for {
-      date <- m.get("date")
+      date <- cellOf
+                .get("date")
                 .toRight(s"line $line: date is required")
                 .flatMap(d =>
                   scala.util
@@ -87,21 +89,25 @@ object CsvImport {
                     .map(_ => s"line $line: invalid date $d")
                 )
                 .flatMap(d => InputLimits.date(d).left.map(problem => s"line $line: $problem"))
-      kind <- m.get("type")
+      kind <- cellOf
+                .get("type")
                 .toRight(s"line $line: type is required")
                 .flatMap(t => ActivityType.parse(t).left.map(e => s"line $line: $e"))
       currency <-
-        m.get("currency")
+        cellOf
+          .get("currency")
           .toRight(s"line $line: currency is required")
           .flatMap(c => CurrencyCode.either(c.toUpperCase).left.map(e => s"line $line: $e"))
       symbol <-
-        m.get("symbol")
+        cellOf
+          .get("symbol")
           .traverseOpt(s => Symbol.either(s).left.map(e => s"line $line: invalid symbol $s ($e)"))
       qty    <- dec("quantity")
       price  <- dec("unit_price").flatMap(p => if (p.isDefined) Right(p) else dec("price"))
       amount <- dec("amount")
       fee    <- dec("fee")
-      note   <- m.get("note")
+      note   <- cellOf
+                .get("note")
                 .traverseOpt(n => FreeText.either(n.take(8000)).left.map(e => s"line $line: $e"))
     } yield ImportRow(
       line,
@@ -113,7 +119,7 @@ object CsvImport {
       amount,
       fee.getOrElse(BigDecimal(0)),
       currency,
-      m.get("external").exists(v => Set("true", "yes", "1", "y").contains(v.toLowerCase)),
+      cellOf.get("external").exists(v => Set("true", "yes", "1", "y").contains(v.toLowerCase)),
       note
     )
   }

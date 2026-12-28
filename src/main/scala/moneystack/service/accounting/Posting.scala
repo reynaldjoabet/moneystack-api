@@ -80,10 +80,10 @@ final class Posting(val baseCurrency: CurrencyCode) {
         case JournalRepository.Outcome.Locked(l) =>
           Left(LedgerError.PeriodLocked(header.date, l.lockThrough))
         case JournalRepository.Outcome.Duplicate(existing) =>
-          val sid = header.sourceId.getOrElse(header.id.value)
+          val sourceId = header.sourceId.getOrElse(header.id.value)
           if (header.source == JournalSource.Reversal)
-            Left(LedgerError.AlreadyReversed(JournalEntryId.assume(sid), existing))
-          else Left(LedgerError.DuplicatePosting(header.source, sid))
+            Left(LedgerError.AlreadyReversed(JournalEntryId.assume(sourceId), existing))
+          else Left(LedgerError.DuplicatePosting(header.source, sourceId))
       }
     }
 
@@ -99,19 +99,20 @@ final class Posting(val baseCurrency: CurrencyCode) {
   )(using
       DbTx
   ): Either[LedgerError, JournalEntry] =
-    JournalRepository.find(entryId).toRight(LedgerError.EntryNotFound(entryId)).flatMap { orig =>
-      val h = header(
-        date,
-        orig.header.reference,
-        Some(FreeText.assume(s"Reversal of entry ${entryId.value}")),
-        orig.header.currency,
-        orig.header.exchangeRate,
-        JournalSource.Reversal,
-        Some(entryId.value),
-        by,
-        now
-      )
-      post(h, Ledger.reversalOf(orig), chart, allowInactive = true)
+    JournalRepository.find(entryId).toRight(LedgerError.EntryNotFound(entryId)).flatMap {
+      original =>
+        val reversal = header(
+          date,
+          original.header.reference,
+          Some(FreeText.assume(s"Reversal of entry ${entryId.value}")),
+          original.header.currency,
+          original.header.exchangeRate,
+          JournalSource.Reversal,
+          Some(entryId.value),
+          by,
+          now
+        )
+        post(reversal, Ledger.reversalOf(original), chart, allowInactive = true)
     }
 
 }

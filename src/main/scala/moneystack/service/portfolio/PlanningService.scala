@@ -20,46 +20,46 @@ final class PlanningService(
 
   import PlanningService.*
 
-  def createGoal(owner: Subject, b: NewGoal): IO[PortfolioError, Goal] =
+  def createGoal(owner: Subject, request: NewGoal): IO[PortfolioError, Goal] =
     for {
       _ <- check(
-             isPositiveAmount(b.targetAmount),
+             isPositiveAmount(request.targetAmount),
              PortfolioError.InvalidInput("the target must be positive")
            )
       _ <- check(
-             b.monthlyContribution.forall(_ >= 0),
+             request.monthlyContribution.forall(_ >= 0),
              PortfolioError.InvalidInput("the monthly contribution must not be negative")
            )
       _ <- check(
-             validReturn(b.expectedAnnualReturn),
+             validReturn(request.expectedAnnualReturn),
              PortfolioError.InvalidInput("expected return must be between -20% and 50%")
            )
       _ <-
         check(
-          b.funding.map(_.accountId).distinct.size == b.funding.size,
+          request.funding.map(_.accountId).distinct.size == request.funding.size,
           PortfolioError.InvalidInput("each account may fund a goal once")
         )
       owned <- accounts.list(owner)
-      _     <- ZIO.foreachDiscard(b.funding)(f =>
+      _     <- ZIO.foreachDiscard(request.funding)(f =>
              found(owned.find(_.id == f.accountId), PortfolioError.AccountNotFound(f.accountId))
            )
-      id  <- uuid
-      now <- Clock.instant
-      g   <- plans.createGoal(
-             Goal(
-               GoalId.assume(id),
-               owner,
-               b.name,
-               b.targetAmount,
-               b.currency,
-               b.targetDate,
-               b.monthlyContribution.getOrElse(BigDecimal(0)),
-               b.expectedAnnualReturn.getOrElse(BigDecimal(0)),
-               b.funding,
-               now
-             )
-           )
-    } yield g
+      id   <- uuid
+      now  <- Clock.instant
+      goal <- plans.createGoal(
+                Goal(
+                  GoalId.assume(id),
+                  owner,
+                  request.name,
+                  request.targetAmount,
+                  request.currency,
+                  request.targetDate,
+                  request.monthlyContribution.getOrElse(BigDecimal(0)),
+                  request.expectedAnnualReturn.getOrElse(BigDecimal(0)),
+                  request.funding,
+                  now
+                )
+              )
+    } yield goal
 
   def deleteGoal(owner: Subject, id: GoalId): IO[PortfolioError, Unit] =
     plans.deleteGoal(owner, id).flatMap(deleted => check(deleted, PortfolioError.GoalNotFound(id)))
@@ -70,52 +70,52 @@ final class PlanningService(
     */
   def goals(owner: Subject, asOf: LocalDate): IO[PortfolioError, List[GoalProgress]] =
     for {
-      gs     <- plans.goals(owner)
+      saved  <- plans.goals(owner)
       values <- ZIO
-                  .foreach(gs.map(_.currency).distinct)(ccy =>
+                  .foreach(saved.map(_.currency).distinct)(ccy =>
                     portfolio.accountValues(owner, asOf, ccy).map(ccy -> _)
                   )
                   .map(_.toMap)
-    } yield gs.map { g =>
-      val byAccount = values(g.currency)
-      val current   = g.funding
+    } yield saved.map { goal =>
+      val byAccount = values(goal.currency)
+      val current   = goal.funding
         .map(f => byAccount.getOrElse(f.accountId, BigDecimal(0)) * f.shareBps.value / 10_000)
         .sum
         .setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
       GoalProgress(
-        g,
+        goal,
         current,
         SaveUp.overview(
           SaveUpInput(
             current,
-            g.targetAmount,
-            g.targetDate,
-            g.monthlyContribution,
-            g.expectedAnnualReturn
+            goal.targetAmount,
+            goal.targetDate,
+            goal.monthlyContribution,
+            goal.expectedAnnualReturn
           ),
           asOf
         )
       )
     }
 
-  def saveUp(in: SaveUpInput, asOf: LocalDate): Either[PortfolioError, SaveUpOverview] =
+  def saveUp(saveUpInput: SaveUpInput, asOf: LocalDate): Either[PortfolioError, SaveUpOverview] =
     for {
       _ <- Either.cond(
-             in.targetAmount > 0 && in.currentValue >= 0 && in.monthlyContribution >= 0,
+             saveUpInput.targetAmount > 0 && saveUpInput.currentValue >= 0 && saveUpInput.monthlyContribution >= 0,
              (),
              PortfolioError.InvalidInput(
                "amounts must not be negative and the target must be positive"
              )
            )
       _ <- Either.cond(
-             validReturn(Some(in.expectedAnnualReturn)),
+             validReturn(Some(saveUpInput.expectedAnnualReturn)),
              (),
              PortfolioError.InvalidInput("expected return must be between -20% and 50%")
            )
-    } yield SaveUp.overview(in, asOf)
+    } yield SaveUp.overview(saveUpInput, asOf)
 
-  def fire(in: FireInput): Either[PortfolioError, FireResult] =
-    Fire.validate(in).map(_ => Fire.run(in))
+  def fire(fireInput: FireInput): Either[PortfolioError, FireResult] =
+    Fire.validate(fireInput).map(_ => Fire.run(fireInput))
 
   private def validReturn(r: Option[BigDecimal]): Boolean = r.forall(r => r >= -0.2 && r <= 0.5)
 

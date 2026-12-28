@@ -299,8 +299,8 @@ object Ledger {
     val debit  = total(lines, Side.Debit)
     val credit = total(lines, Side.Credit)
 
-    def check(l: JournalLine): Option[LedgerError] = accounts.get(l.accountId) match {
-      case None                                                                 => Some(LedgerError.UnknownAccount(l.accountId))
+    def check(line: JournalLine): Option[LedgerError] = accounts.get(line.accountId) match {
+      case None                                                                 => Some(LedgerError.UnknownAccount(line.accountId))
       case Some(a) if !a.active && !allowInactive                               => Some(LedgerError.InactiveAccount(a.code))
       case Some(a) if a.currency != baseCurrency && a.currency != entryCurrency =>
         Some(LedgerError.CurrencyMismatch(a.code, a.currency, entryCurrency))
@@ -400,6 +400,6 @@ object Ledger {
   private def total(lines: List[JournalLine], side: Side): Long =
     lines.filter(_.side == side).map(minor).sum
 
-  private def minor(l: JournalLine): Long = l.amountMinor.value
+  private def minor(line: JournalLine): Long = line.amountMinor.value
 
 }

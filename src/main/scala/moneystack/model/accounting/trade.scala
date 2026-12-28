@@ -344,9 +344,9 @@ object Trade {
       .map { case (l, p) => l.lineNo -> (p.baseAmountMinor.value: Long) }
       .toMap
 
-  def status(d: Document, paidMinor: Long): DocumentStatus =
-    if (d.voidedOn.isDefined) DocumentStatus.Void
-    else if (paidMinor >= d.totalMinor.value) DocumentStatus.Paid
+  def status(document: Document, paidMinor: Long): DocumentStatus =
+    if (document.voidedOn.isDefined) DocumentStatus.Void
+    else if (paidMinor >= document.totalMinor.value) DocumentStatus.Paid
     else if (paidMinor > 0L) DocumentStatus.PartiallyPaid
     else DocumentStatus.Open
 
@@ -354,9 +354,15 @@ object Trade {
     * The share of a document's booked base amount that an allocation clears. The allocation that
     * completes payment takes whatever is left, so the receivable/payable nets to exactly zero.
     */
-  def documentBase(d: Document, paidMinor: Long, paidBaseMinor: Long, amountMinor: Long): Long =
-    if (paidMinor + amountMinor == d.totalMinor.value) d.controlBaseMinor.value - paidBaseMinor
-    else Ledger.convert(amountMinor, d.exchangeRate)
+  def documentBase(
+      document: Document,
+      paidMinor: Long,
+      paidBaseMinor: Long,
+      amountMinor: Long
+  ): Long =
+    if (paidMinor + amountMinor == document.totalMinor.value)
+      document.controlBaseMinor.value - paidBaseMinor
+    else Ledger.convert(amountMinor, document.exchangeRate)
 
   /**
     * Realised exchange difference on a settlement, in base currency. `diff` is the sum of (base at

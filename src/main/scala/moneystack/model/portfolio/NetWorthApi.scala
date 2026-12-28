@@ -84,26 +84,26 @@ object NetWorthApi {
     * The owner's share of an asset on `date`: the latest valuation, else a vehicle's depreciated
     * price, else the purchase price; nothing before purchase.
     */
-  def assetValue(a: AltAsset, valuations: List[AltValuation], date: LocalDate): BigDecimal =
-    if (date.isBefore(a.purchaseDate)) BigDecimal(0)
+  def assetValue(asset: AltAsset, valuations: List[AltValuation], date: LocalDate): BigDecimal =
+    if (date.isBefore(asset.purchaseDate)) BigDecimal(0)
     else {
       val gross = valuations
-        .filter(v => v.assetId == a.id && !v.date.isAfter(date))
+        .filter(v => v.assetId == asset.id && !v.date.isAfter(date))
         .maxByOption(_.date)
         .map(_.value)
         .orElse(
-          a.vehicleClass.map(c =>
+          asset.vehicleClass.map(c =>
             Depreciation.value(
-              a.purchasePrice,
-              a.purchaseDate,
+              asset.purchasePrice,
+              asset.purchaseDate,
               c,
-              a.pace.getOrElse(DepreciationPace.Average),
+              asset.pace.getOrElse(DepreciationPace.Average),
               date
             )
           )
         )
-        .getOrElse(a.purchasePrice)
-      gross * a.ownershipBps.value / 10_000
+        .getOrElse(asset.purchasePrice)
+      gross * asset.ownershipBps.value / 10_000
     }
 
 }

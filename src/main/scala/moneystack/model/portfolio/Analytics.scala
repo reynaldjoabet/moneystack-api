@@ -88,9 +88,11 @@ object Analytics {
         case AssetKindTaxonomy => List(h.kind.key -> h.marketValueBase)
         case CurrencyTaxonomy  => List((h.currency: String) -> h.marketValueBase)
         case _                 =>
-          val cs     = byAsset.getOrElse(h.assetId, Nil)
-          val shares = cs.map(c => c.category -> h.marketValueBase * c.weightBps.value / 10_000)
-          val rest   = h.marketValueBase - shares.map(_._2).sum
+          val ownClassifications = byAsset.getOrElse(h.assetId, Nil)
+          val shares             = ownClassifications.map(c =>
+            c.category -> h.marketValueBase * c.weightBps.value / 10_000
+          )
+          val rest = h.marketValueBase - shares.map(_._2).sum
           if (rest > 0) shares :+ (Unclassified -> rest) else shares
       }
     } ++ Option.when(cash != 0)(CashCategory -> cash)
@@ -117,11 +119,13 @@ object Analytics {
   def drift(slices: List[Slice], targets: List[AllocationTarget]): List[DriftRow] = {
     val total  = slices.map(_.value).sum
     val actual = slices.map(s => s.category -> s.value).toMap
-    val wanted = targets.map(t => (t.category: String) -> BigDecimal(t.weightBps.value) / 100).toMap
+    val wanted = targets
+      .map(targetPct => (targetPct.category: String) -> BigDecimal(targetPct.weightBps.value) / 100)
+      .toMap
     (actual.keySet ++ wanted.keySet).toList.sorted.map { c =>
-      val a = pct(actual.getOrElse(c, BigDecimal(0)), total)
-      val t = wanted.getOrElse(c, BigDecimal(0)).setScale(4)
-      DriftRow(c, actual.getOrElse(c, BigDecimal(0)), a, t, a - t)
+      val actualPct = pct(actual.getOrElse(c, BigDecimal(0)), total)
+      val targetPct = wanted.getOrElse(c, BigDecimal(0)).setScale(4)
+      DriftRow(c, actual.getOrElse(c, BigDecimal(0)), actualPct, targetPct, actualPct - targetPct)
     }
   }
 
@@ -134,10 +138,10 @@ object Analytics {
     val current: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
     val total                            = current.values.sum + newCash
     val goal                             = targets.map(t => (t.category: String) -> total * t.weightBps.value / 10_000).toMap
-    val cats                             = (current.keySet ++ goal.keySet).toList.sorted
+    val categories                       = (current.keySet ++ goal.keySet).toList.sorted
     mode match {
       case RebalanceMode.Full =>
-        cats.map(c =>
+        categories.map(c =>
           RebalanceRow(
             c,
             money(current.getOrElse(c, BigDecimal(0))),
@@ -146,13 +150,13 @@ object Analytics {
           )
         )
       case RebalanceMode.BuyOnly =>
-        val shortfall = cats
+        val shortfall = categories
           .map(c =>
             c -> (goal.getOrElse(c, BigDecimal(0)) - current.getOrElse(c, BigDecimal(0))).max(0)
           )
           .toMap
         val need = shortfall.values.sum
-        cats.map { c =>
+        categories.map { c =>
           val trade = if (need == 0) BigDecimal(0) else newCash * shortfall(c) / need
           RebalanceRow(
             c,
@@ -170,8 +174,8 @@ object Analytics {
       to: LocalDate,
       asOf: LocalDate
   ): IncomeSummary = {
-    val in                         = events.filter(e => !e.date.isBefore(from) && !e.date.isAfter(to))
-    def sum(es: List[IncomeEvent]) = money(es.map(_.amountBase).sum)
+    val in                             = events.filter(e => !e.date.isBefore(from) && !e.date.isAfter(to))
+    def sum(events: List[IncomeEvent]) = money(events.map(_.amountBase).sum)
     IncomeSummary(
       total = sum(in),
       dividends = sum(in.filter(_.kind == ActivityType.Dividend)),

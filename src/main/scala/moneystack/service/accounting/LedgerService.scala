@@ -58,35 +58,44 @@ final class LedgerService(database: CommonDatabase, posting: Posting) {
 
   def accounts: UIO[List[Account]] = database.run(LedgerAccountRepository.list)
 
-  def createAccount(b: NewAccount): IO[LedgerError, Account] =
+  def createAccount(request: NewAccount): IO[LedgerError, Account] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         val existing = LedgerAccountRepository.list
         for {
-          _ <- check(!existing.exists(_.code == b.code), LedgerError.DuplicateAccountCode(b.code))
-          p <- b.parentId match {
-                 case None      => Right(None)
-                 case Some(pid) =>
-                   existing.find(_.id == pid).toRight(LedgerError.UnknownParent(pid)).map(Some(_))
-               }
-          _ <- p.filter(_.accountType.root != b.accountType.root)
-                 .map(pa => LedgerError.ParentTypeMismatch(pa.accountType.root, b.accountType.root))
-                 .toLeft(())
-          a <- LedgerAccountRepository
-                 .create(
-                   Account(
-                     AccountId.assume(UUID.randomUUID()),
-                     b.code,
-                     b.name,
-                     b.accountType,
-                     b.currency.getOrElse(base),
-                     b.parentId,
-                     active = true,
-                     now
-                   )
+          _ <- check(
+                 !existing.exists(_.code == request.code),
+                 LedgerError.DuplicateAccountCode(request.code)
+               )
+          parent <- request.parentId match {
+                      case None      => Right(None)
+                      case Some(pid) =>
+                        existing
+                          .find(_.id == pid)
+                          .toRight(LedgerError.UnknownParent(pid))
+                          .map(Some(_))
+                    }
+          _ <- parent
+                 .filter(_.accountType.root != request.accountType.root)
+                 .map(pa =>
+                   LedgerError.ParentTypeMismatch(pa.accountType.root, request.accountType.root)
                  )
-                 .toRight(LedgerError.DuplicateAccountCode(b.code)) // created at the same moment by another request
-        } yield a
+                 .toLeft(())
+          created <- LedgerAccountRepository
+                       .create(
+                         Account(
+                           AccountId.assume(UUID.randomUUID()),
+                           request.code,
+                           request.name,
+                           request.accountType,
+                           request.currency.getOrElse(base),
+                           request.parentId,
+                           active = true,
+                           now
+                         )
+                       )
+                       .toRight(LedgerError.DuplicateAccountCode(request.code)) // created at the same moment by another request
+        } yield created
       }
     }
 
@@ -97,7 +106,7 @@ final class LedgerService(database: CommonDatabase, posting: Posting) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         posting.rate(draft.currency, draft.exchangeRate, draft.date).flatMap { rate =>
-          val h = posting.header(
+          val header = posting.header(
             draft.date,
             draft.reference,
             draft.memo,
@@ -108,7 +117,7 @@ final class LedgerService(database: CommonDatabase, posting: Posting) {
             Some(by),
             now
           )
-          posting.post(h, draft.lines, posting.chart)
+          posting.post(header, draft.lines, posting.chart)
         }
       }
     }
@@ -124,14 +133,17 @@ final class LedgerService(database: CommonDatabase, posting: Posting) {
   def entries(from: LocalDate, to: LocalDate, limit: Int): UIO[List[JournalEntry]] =
     database.run(JournalRepository.list(from, to, limit))
 
-  def setRate(r: FxRate): UIO[Unit] = database.run(ExchangeRateRepository.upsert(r))
+  def setRate(rate: FxRate): UIO[Unit] = database.run(ExchangeRateRepository.upsert(rate))
 
   def rates(currency: CurrencyCode): UIO[List[FxRate]] =
     database.run(ExchangeRateRepository.history(currency, 90))
 
-  def lock: UIO[Option[LedgerLock]]     = database.run(JournalRepository.lock)
-  def setLock(l: LedgerLock): UIO[Unit] = database.runInTransaction(JournalRepository.setLock(l))
-  def clearLock: UIO[Unit]              = database.runInTransaction(JournalRepository.clearLock)
+  def lock: UIO[Option[LedgerLock]] = database.run(JournalRepository.lock)
+
+  def setLock(lock: LedgerLock): UIO[Unit] =
+    database.runInTransaction(JournalRepository.setLock(lock))
+
+  def clearLock: UIO[Unit] = database.runInTransaction(JournalRepository.clearLock)
 
   def trialBalance(asOf: LocalDate): UIO[FinancialReports.TrialBalance] =
     database.runInTransaction(
@@ -175,8 +187,8 @@ final class LedgerService(database: CommonDatabase, posting: Posting) {
   ): IO[LedgerError, FinancialReports.GeneralLedger] =
     ZIO.fromEither(period(from, to)) *>
       database.runInTransaction {
-        val accts  = LedgerAccountRepository.list
-        val scoped = account.fold(accts)(id => accts.filter(_.id == id))
+        val accounts = LedgerAccountRepository.list
+        val scoped   = account.fold(accounts)(id => accounts.filter(_.id == id))
         FinancialReports.generalLedger(
           from,
           to,

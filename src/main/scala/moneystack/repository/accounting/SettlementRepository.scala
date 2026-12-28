@@ -21,10 +21,10 @@ object SettlementRepository {
     "document_id, amount_minor, base_minor, document_base_minor"
   )
 
-  def insert(st: Settlement, allocations: List[Allocation])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.settlements ($Cols) VALUES ($st)".update.run()
+  def insert(settlement: Settlement, allocations: List[Allocation])(using DbTx): Unit = {
+    val _ = sql"INSERT INTO accounting.settlements ($Cols) VALUES ($settlement)".update.run()
     val _ = batchUpdate(allocations)(a =>
-      sql"INSERT INTO accounting.settlement_allocations (settlement_id, $AllocationCols) VALUES (${st.id}, $a)".update
+      sql"INSERT INTO accounting.settlement_allocations (settlement_id, $AllocationCols) VALUES (${settlement.id}, $a)".update
     )
   }
 
@@ -42,10 +42,10 @@ object SettlementRepository {
       .headOption
       .map(withAllocations)
 
-  private def withAllocations(st: Settlement)(using DbCon): SettlementDetails =
+  private def withAllocations(settlement: Settlement)(using DbCon): SettlementDetails =
     SettlementDetails(
-      st,
-      sql"SELECT $AllocationCols FROM accounting.settlement_allocations WHERE settlement_id = ${st.id} ORDER BY document_id"
+      settlement,
+      sql"SELECT $AllocationCols FROM accounting.settlement_allocations WHERE settlement_id = ${settlement.id} ORDER BY document_id"
         .query[Allocation]
         .run()
         .toList

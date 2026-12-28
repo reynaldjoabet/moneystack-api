@@ -19,9 +19,9 @@ final class BalanceSheetRepository(database: CommonDatabase) {
        vehicle_class, pace, notes, active, created_at"""
   )
 
-  def createAsset(a: AltAsset): UIO[AltAsset] =
+  def createAsset(asset: AltAsset): UIO[AltAsset] =
     database.run(
-      sql"INSERT INTO portfolio.alt_assets ($AssetCols) VALUES ($a) RETURNING $AssetCols"
+      sql"INSERT INTO portfolio.alt_assets ($AssetCols) VALUES ($asset) RETURNING $AssetCols"
         .returning[AltAsset]
         .run()
         .head
@@ -43,10 +43,10 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .headOption
     )
 
-  def upsertValuation(v: AltValuation): UIO[Unit] =
+  def upsertValuation(valuation: AltValuation): UIO[Unit] =
     database
       .run(
-        sql"""INSERT INTO portfolio.alt_valuations (asset_id, valuation_date, value, source) VALUES ($v)
+        sql"""INSERT INTO portfolio.alt_valuations (asset_id, valuation_date, value, source) VALUES ($valuation)
             ON CONFLICT (asset_id, valuation_date) DO UPDATE SET value = EXCLUDED.value, source = EXCLUDED.source""".update
           .run()
       )
@@ -66,9 +66,9 @@ final class BalanceSheetRepository(database: CommonDatabase) {
        secured_by, active, created_at, repayment"""
   )
 
-  def createLiability(l: Liability): UIO[Liability] =
+  def createLiability(loan: Liability): UIO[Liability] =
     database.run(
-      sql"INSERT INTO portfolio.liabilities ($LiabilityCols) VALUES ($l) RETURNING $LiabilityCols"
+      sql"INSERT INTO portfolio.liabilities ($LiabilityCols) VALUES ($loan) RETURNING $LiabilityCols"
         .returning[Liability]
         .run()
         .head
@@ -90,10 +90,10 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .headOption
     )
 
-  def upsertStatement(s: LiabilityStatement): UIO[Unit] =
+  def upsertStatement(statement: LiabilityStatement): UIO[Unit] =
     database
       .run(
-        sql"""INSERT INTO portfolio.liability_statements (liability_id, statement_date, balance) VALUES ($s)
+        sql"""INSERT INTO portfolio.liability_statements (liability_id, statement_date, balance) VALUES ($statement)
             ON CONFLICT (liability_id, statement_date) DO UPDATE SET balance = EXCLUDED.balance""".update
           .run()
       )
