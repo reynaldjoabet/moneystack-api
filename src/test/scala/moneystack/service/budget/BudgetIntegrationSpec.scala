@@ -11,8 +11,11 @@ import moneystack.model.budget.MoneyApi.{Filter, TransferPair}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
 import moneystack.model.Frequency
-import moneystack.service.budget.BudgetPlanService.NewRecurringTransaction
-import moneystack.service.budget.MoneyService.{NewTransaction, NewWallet}
+import moneystack.service.budget.BudgetPlanService.{
+  NewRecurringTransaction,
+  NewRejectedRecurringTransaction
+}
+import moneystack.service.budget.MoneyService.{NewPayee, NewTransaction, NewWallet}
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
 
@@ -60,6 +63,37 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     expense(wallet, amount, date, title).copy(kind = TransactionKind.Income)
 
   private def csv(rows: String*) = ("date,description,amount" +: rows).mkString("", "\n", "\n")
+
+  /**
+    * The recurring transaction of a suggestion, with the payments it was found by.
+    */
+  private def accepted(suggestion: RecurringTransactionSuggestion) = NewRecurringTransaction(
+    RecurringTransactionKind.Subscription,
+    suggestion.title,
+    suggestion.walletId,
+    suggestion.txKind,
+    suggestion.amountMinor,
+    suggestion.categoryId,
+    suggestion.payeeId,
+    None,
+    suggestion.frequency,
+    Some(suggestion.interval),
+    suggestion.nextDue,
+    None,
+    None,
+    None,
+    None,
+    pastTransactionIds = Some(suggestion.transactionIds)
+  )
+
+  private def rejected(suggestion: RecurringTransactionSuggestion) =
+    NewRejectedRecurringTransaction(
+      suggestion.walletId,
+      suggestion.txKind,
+      suggestion.payeeId,
+      suggestion.title,
+      suggestion.amountMinor
+    )
 
   private def category(owner: Subject, name: String) =
     module.flatMap(_.money.categories(owner)).map(_.find(_.name == name).get)
@@ -174,6 +208,204 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
           List(("Gym", 5, 3_500L, date(7, 5))),
         suggestion.frequency == Frequency.Monthly,
         afterwards.isEmpty
+      )
+    },
+    test(
+      "a payment that is missed, made twice or has a new number each time is still suggested, and so are two plans of one payee"
+    ) {
+      val me    = newUser
+      val today = date(6, 20)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        apple          <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        add             = (newTransaction: NewTransaction) =>
+                budgetServices.money.addTransaction(me, newTransaction)
+        pay = (title: Title, amount: Long, days: List[LocalDate]) =>
+                ZIO.foreachDiscard(days)(day => add(expense(mine, amount, day, title)))
+        payApple = (title: Title, amount: Long, days: List[LocalDate]) =>
+                     ZIO.foreachDiscard(days)(day =>
+                       add(expense(mine, amount, day, title).copy(payeeId = Some(apple.id)))
+                     )
+        monthly = (day: Int) => (1 to 6).toList.map(month => date(month, day))
+        _      <- pay(Title("Missed one"), 1_000, monthly(1).filterNot(_ == date(3, 1)))
+        _      <- pay(Title("Paid twice"), 1_000, date(4, 2) :: monthly(2))
+        _      <- ZIO.foreachDiscard(monthly(3).zipWithIndex)((day, i) =>
+               add(expense(mine, 1_000, day, Title.either(s"Ref ${1234560 + i} $day").toOption.get))
+             )
+        _ <- payApple(Title("Cloud"), 299, monthly(4))
+        _ <- payApple(Title("Music"), 1_099, monthly(18))
+        // Closer in price, half a month apart: together they would look like every two weeks
+        _ <- pay(Title("Phones"), 999, monthly(1))
+        _ <- pay(Title("Phones"), 1_099, monthly(16))
+        // One plan that became dearer
+        _ <- pay(Title("Dearer"), 999, monthly(8).take(3))
+        _ <- pay(Title("Dearer"), 1_199, monthly(8).drop(3))
+        _ <- pay(Title("Water"), 5_000, List(date(1, 5).minusMonths(4), date(1, 5), date(5, 5)))
+        _ <- pay(Title("Київстар"), 1_000, monthly(6))
+        _ <- pay(Title("100001"), 1_000, monthly(7))
+        // None of these has a rhythm
+        _ <- pay(Title("Coffee"), 400, (0 to 40).toList.map(n => today.minusDays(2L * n)))
+        _ <- pay(
+               Title("Now and then"),
+               1_000,
+               List(date(1, 1), date(1, 20), date(3, 1), date(3, 31), date(6, 1))
+             )
+        _           <- pay(Title("Half are out of step"), 1_000, monthly(1) ++ monthly(12).take(3))
+        suggestions <- budgetServices.plans.recurringTransactionSuggestions(me, today, 50)
+      } yield assertTrue(
+        suggestions
+          .map(s => (s.title: String, s.amountMinor, s.frequency, s.interval, s.count))
+          .toSet == Set(
+          ("Missed one", 1_000L, Frequency.Monthly, 1, 5),
+          ("Paid twice", 1_000L, Frequency.Monthly, 1, 7),
+          ("Ref 1234565 2026-06-03", 1_000L, Frequency.Monthly, 1, 6),
+          ("Cloud", 299L, Frequency.Monthly, 1, 6),
+          ("Music", 1_099L, Frequency.Monthly, 1, 6),
+          ("Phones", 999L, Frequency.Monthly, 1, 6),
+          ("Phones", 1_099L, Frequency.Monthly, 1, 6),
+          ("Dearer", 1_199L, Frequency.Monthly, 1, 6),
+          ("Water", 5_000L, Frequency.Monthly, 4, 3),
+          ("Київстар", 1_000L, Frequency.Monthly, 1, 6),
+          ("100001", 1_000L, Frequency.Monthly, 1, 6)
+        ),
+        suggestions.size == 11,
+        // One for each day, the newest first
+        suggestions
+          .find(_.title == Title("Paid twice"))
+          .exists(s => s.transactionIds.distinct.size == 6)
+      )
+    },
+    test("an accepted suggestion takes its payments over, and another plan of the payee is still suggested") {
+      val me    = newUser
+      val today = date(6, 20)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        apple          <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        pay             = (title: Title, amount: Long, months: List[Int]) =>
+                ZIO.foreach(months)(month =>
+                  budgetServices.money.addTransaction(
+                    me,
+                    expense(mine, amount, date(month, 4), title).copy(payeeId = Some(apple.id))
+                  )
+                )
+        cloud                <- pay(Title("Cloud"), 299, List(1, 2, 3, 4, 5, 6))
+        _                    <- pay(Title("Music"), 1_099, List(1, 2, 3, 4, 5, 6))
+        suggestions          <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        suggestion            = suggestions.find(_.amountMinor == 299).get
+        recurringTransaction <-
+          budgetServices.plans.createRecurringTransaction(me, accepted(suggestion))
+        afterwards   <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        transactions <- budgetServices.money.transactions(me, all)
+        linked        =
+          transactions.filter(_.recurringTransactionId.contains(recurringTransaction.id))
+        again <- budgetServices.plans.createRecurringTransaction(me, accepted(suggestion)).flip
+        paid  <- budgetServices.plans.pay(me, recurringTransaction.id, None, None)
+      } yield assertTrue(
+        suggestion.transactionIds == cloud.reverse.map(_.id),
+        linked.map(_.id).toSet == cloud.map(_.id).toSet,
+        linked.forall(transaction => transaction.dueDate.contains(transaction.date)),
+        afterwards.map(_.amountMinor) == List(1_099L),
+        again match { case BudgetError.Invalid(_) => true; case _ => false },
+        paid.dueDate.contains(date(7, 4))
+      )
+    },
+    test("refused: past payments that aren't the owner's or can't be one of it, and then nothing is made") {
+      val (me, other) = (newUser, newUser)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        second         <- wallet(me, Title("Second"))
+        theirs         <- wallet(other, Title("Theirs"))
+        add             = (owner: Subject, newTransaction: NewTransaction) =>
+                budgetServices.money.addTransaction(owner, newTransaction).map(_.id)
+        good      <- add(me, expense(mine, 500, date(1, 1), Title("Gym")))
+        sameDay   <- add(me, expense(mine, 500, date(1, 1), Title("Gym")))
+        salary    <- add(me, income(mine, 500, date(1, 2), Title("Gym")))
+        late      <- add(me, expense(mine, 500, date(3, 1), Title("Gym")))
+        elsewhere <- add(me, expense(second, 500, date(1, 3), Title("Gym")))
+        hers      <- add(other, expense(theirs, 500, date(1, 4), Title("Gym")))
+        create     = (transactionIds: List[TransactionId]) =>
+                   budgetServices.plans.createRecurringTransaction(
+                     me,
+                     NewRecurringTransaction(
+                       RecurringTransactionKind.Bill,
+                       Title("Gym"),
+                       mine.id,
+                       TransactionKind.Expense,
+                       500,
+                       None,
+                       None,
+                       None,
+                       Frequency.Monthly,
+                       None,
+                       date(3, 1),
+                       None,
+                       None,
+                       None,
+                       None,
+                       pastTransactionIds = Some(transactionIds)
+                     )
+                   )
+        invalid <- ZIO.foreach(List(sameDay, salary, late))(id => create(List(good, id)).flip)
+        missing <- ZIO.foreach(List(elsewhere, hers))(id => create(List(good, id)).flip)
+        tooMany <- create(List.fill(121)(TransactionId.assume(UUID.randomUUID()))).flip
+        made    <- budgetServices.plans.recurringTransactions(me)
+        before  <- budgetServices.money.transactions(me, all)
+        _       <- create(List(good, good))
+        after   <- budgetServices.money.transactions(me, all)
+      } yield assertTrue(
+        invalid.forall { case BudgetError.Invalid(_) => true; case _ => false },
+        missing == List(elsewhere, hers).map(BudgetError.TransactionNotFound(_)),
+        tooMany == BudgetError.Invalid("at most 120 past transactions"),
+        made.isEmpty,
+        before.forall(_.recurringTransactionId.isEmpty),
+        after.filter(_.recurringTransactionId.isDefined).map(_.id) == List(good)
+      )
+    },
+    test("a rejected suggestion stays away until it is restored, and only for that user") {
+      val (me, other) = (newUser, newUser)
+      val today       = date(6, 10)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        pay             = (amount: Long, days: List[LocalDate]) =>
+                ZIO.foreachDiscard(days)(day =>
+                  budgetServices.money.addTransaction(me, expense(mine, amount, day, Title("Shop")))
+                )
+        _           <- pay(1_000, List(date(3, 5), date(4, 5), date(5, 5), date(6, 5)))
+        suggested    = budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        suggestions <- suggested
+        reject       = (owner: Subject, suggestion: RecurringTransactionSuggestion) =>
+                   budgetServices.plans.rejectRecurringTransaction(owner, rejected(suggestion))
+        first      <- reject(me, suggestions.head)
+        second     <- reject(me, suggestions.head)
+        afterwards <- suggested
+        listed     <- budgetServices.plans.rejectedRecurringTransactions(me)
+        // Something else at the same shop is still suggested
+        _           <- pay(9_000, List(date(3, 9), date(4, 9), date(5, 9), date(6, 9)))
+        another     <- suggested
+        notTheirs   <- reject(other, suggestions.head).flip
+        theirList   <- budgetServices.plans.rejectedRecurringTransactions(other)
+        notRestored <-
+          budgetServices.plans.restoreRejectedRecurringTransaction(other, first.id).flip
+        stillThere <- budgetServices.plans.rejectedRecurringTransactions(me)
+        _          <- budgetServices.plans.restoreRejectedRecurringTransaction(me, first.id)
+        restored   <- suggested
+        gone       <- budgetServices.plans.restoreRejectedRecurringTransaction(me, first.id).flip
+      } yield assertTrue(
+        suggestions.size == 1,
+        second.id == first.id,
+        afterwards.isEmpty,
+        listed.map(_.id) == List(first.id),
+        another.map(_.amountMinor) == List(9_000L),
+        notTheirs == BudgetError.WalletNotFound(mine.id),
+        theirList.isEmpty,
+        notRestored == BudgetError.RejectedRecurringTransactionNotFound(first.id),
+        stillThere.size == 1,
+        restored.map(_.amountMinor).toSet == Set(1_000L, 9_000L),
+        gone == BudgetError.RejectedRecurringTransactionNotFound(first.id)
       )
     },
     test("refused: writing to a wallet shared read-only") {

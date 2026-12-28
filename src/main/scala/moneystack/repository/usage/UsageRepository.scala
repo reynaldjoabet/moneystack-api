@@ -50,6 +50,7 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) * 10 FROM budget.tags WHERE owner_id = $user
             UNION ALL SELECT count(*) * 10 FROM budget.objectives WHERE owner_id = $user
             UNION ALL SELECT count(*) * 50 FROM budget.recurring_transactions WHERE owner_id = $user
+            UNION ALL SELECT count(*) * 10 FROM budget.rejected_recurring_transactions WHERE owner_id = $user
             UNION ALL SELECT count(*) * 50 + coalesce(sum(cardinality(wallet_ids) + cardinality(category_ids)
                                                           + cardinality(excluded_category_ids)), 0) / 10
               FROM budget.budgets WHERE owner_id = $user

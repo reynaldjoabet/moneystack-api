@@ -368,6 +368,21 @@ final case class RecurringTransaction(
   def advanced: RecurringTransaction = copy(nextIndex = nextIndex + 1, movedTo = None)
 }
 
+/**
+  * What the owner said is no recurring transaction, so that it isn't suggested again: with this
+  * payee or title, and for about this amount.
+  */
+final case class RejectedRecurringTransaction(
+    id: RejectedRecurringTransactionId,
+    ownerId: Subject,
+    walletId: WalletId,
+    txKind: TransactionKind,
+    payeeId: Option[PayeeId],
+    title: Title,
+    amountMinor: Long,
+    createdAt: Instant
+)
+
 // ---------- Objectives ----------
 
 enum ObjectiveKind(val key: String) derives CanEqual {
@@ -415,6 +430,7 @@ enum BudgetError derives CanEqual {
   case TransactionNotFound(id: TransactionId)
   case BudgetNotFound(id: BudgetId)
   case RecurringTransactionNotFound(id: RecurringTransactionId)
+  case RejectedRecurringTransactionNotFound(id: RejectedRecurringTransactionId)
   case ObjectiveNotFound(id: ObjectiveId)
   case RuleNotFound(id: RuleId)
   case ReadOnlyWallet(id: WalletId)

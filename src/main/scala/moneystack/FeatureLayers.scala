@@ -34,7 +34,8 @@ private[moneystack] object FeatureLayers {
       "accounting.reconciled_lines",
       "budget.wallet_invitations",
       "portfolio.own_assets",
-      "budget.recurring_transactions"
+      "budget.recurring_transactions",
+      "budget.rejected_recurring_transactions"
     )
 
   /**

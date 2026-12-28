@@ -244,6 +244,16 @@ object HostileInputSpec extends ZIOSpecDefault {
     ),
     Valid(
       "POST",
+      "/budget/recurring-transactions/rejected",
+      List(
+        "walletId"    -> s"\"$wallet\"",
+        "txKind"      -> "\"expense\"",
+        "title"       -> text,
+        "amountMinor" -> "100"
+      )
+    ),
+    Valid(
+      "POST",
       "/budget/objectives",
       List(
         "kind"         -> "\"goal\"",
@@ -337,6 +347,7 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/budget/calendar",
     "/budget/calendar?loans=true",
     "/budget/recurring-transactions/suggestions",
+    "/budget/recurring-transactions/rejected",
     "/budget/upcoming",
     "/budget/subscriptions/cost",
     "/budget/subscriptions/cost?loans=true",

@@ -33,7 +33,8 @@ class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
             last,
             3,
             shortestGap,
-            longestGap
+            longestGap,
+            Nil
           )
         ),
         Map(checking.id -> CurrencyCode.USD),
@@ -48,6 +49,7 @@ class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
     assertEquals(suggested(28, 28), Some((Frequency.Weekly, 4, date(6, 29))))
     assertEquals(suggested(28, 31), Some((Frequency.Monthly, 1, date(7, 1))))
     assertEquals(suggested(89, 92), Some((Frequency.Monthly, 3, date(9, 1))))
+    assertEquals(suggested(120, 123), Some((Frequency.Monthly, 4, date(10, 1))))
     assertEquals(suggested(181, 184), Some((Frequency.Monthly, 6, date(12, 1))))
     assertEquals(suggested(365, 366), Some((Frequency.Yearly, 1, date(6, 1, 2027))))
   }

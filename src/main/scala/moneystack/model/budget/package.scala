@@ -39,6 +39,11 @@ object RecurringTransactionId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 
+type RejectedRecurringTransactionId = RejectedRecurringTransactionId.T
+object RejectedRecurringTransactionId extends RefinedType[UUID, Pure] {
+  given CanEqual[T, T] = CanEqual.derived
+}
+
 type ObjectiveId = ObjectiveId.T
 object ObjectiveId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived

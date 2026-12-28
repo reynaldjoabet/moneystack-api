@@ -84,6 +84,9 @@ object BudgetJson {
   given JsonEncoder[RecurringTransactionSuggestion] =
     DeriveJsonEncoder.gen[RecurringTransactionSuggestion]
 
+  given JsonEncoder[RejectedRecurringTransaction] =
+    DeriveJsonEncoder.gen[RejectedRecurringTransaction]
+
   given JsonEncoder[CalendarLoanPayment] = DeriveJsonEncoder.gen[CalendarLoanPayment]
   given JsonEncoder[CalendarDay]         = DeriveJsonEncoder.gen[CalendarDay]
   given JsonEncoder[LowBalance]          = DeriveJsonEncoder.gen[LowBalance]
@@ -112,6 +115,9 @@ object BudgetJson {
 
   given JsonDecoder[BudgetPlanApi.NewRecurringTransaction] =
     DeriveJsonDecoder.gen[BudgetPlanApi.NewRecurringTransaction]
+
+  given JsonDecoder[BudgetPlanApi.NewRejectedRecurringTransaction] =
+    DeriveJsonDecoder.gen[BudgetPlanApi.NewRejectedRecurringTransaction]
 
   given JsonDecoder[BudgetPlanApi.NewObjective] = DeriveJsonDecoder.gen[BudgetPlanApi.NewObjective]
 

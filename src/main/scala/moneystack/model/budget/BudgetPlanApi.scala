@@ -59,8 +59,28 @@ object BudgetPlanApi {
       /**
         * Due on the last day of the month, for monthly and yearly recurring transactions.
         */
-      lastDayOfMonth: Option[Boolean] = None
+      lastDayOfMonth: Option[Boolean] = None,
+      /**
+        * Payments it already had, such as those of a suggestion. They become part of it.
+        */
+      pastTransactionIds: Option[List[TransactionId]] = None
   )
+
+  /**
+    * A suggestion that is no recurring transaction, with the fields as they were suggested.
+    */
+  final case class NewRejectedRecurringTransaction(
+      walletId: WalletId,
+      txKind: TransactionKind,
+      payeeId: Option[PayeeId],
+      title: Title,
+      amountMinor: Long
+  )
+
+  /**
+    * The most rejected suggestions listed.
+    */
+  val MaxRejectedRecurringTransactions = 500
 
   final case class RecurringTransactionView(
       recurringTransaction: RecurringTransaction,

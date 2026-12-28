@@ -78,10 +78,12 @@ object OwnershipSpec extends ZIOSpecDefault {
       imported: String,
       budget: String,
       recurringTransaction: String,
+      rejectedRecurringTransaction: String,
       objective: String
   )
 
   private val nothing = Belongings(
+    Unknown,
     Unknown,
     Unknown,
     Unknown,
@@ -165,6 +167,8 @@ object OwnershipSpec extends ZIOSpecDefault {
         )
       recurringTransaction <-
         created("/budget/recurring-transactions", newRecurringTransaction(wallet))
+      rejectedRecurringTransaction <-
+        created("/budget/recurring-transactions/rejected", newRejectedRecurringTransaction(wallet))
       objective <-
         created("/budget/objectives", s"""{"kind":"goal","name":"O","targetMinor":100,$usd}""")
     } yield Belongings(
@@ -188,6 +192,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       imported,
       budget,
       recurringTransaction,
+      rejectedRecurringTransaction,
       objective
     )
   }
@@ -200,6 +205,9 @@ object OwnershipSpec extends ZIOSpecDefault {
 
   private def newRecurringTransaction(wallet: String, more: String = "") =
     s"""{"kind":"bill","title":"S","walletId":"$wallet","txKind":"expense","amountMinor":5,"frequency":"monthly","startDate":"2026-01-01"$more}"""
+
+  private def newRejectedRecurringTransaction(wallet: String, more: String = "") =
+    s"""{"walletId":"$wallet","txKind":"expense","title":"R","amountMinor":5$more}"""
 
   /**
     * Hers in the address.
@@ -307,6 +315,10 @@ object OwnershipSpec extends ZIOSpecDefault {
         s"/budget/recurring-transactions/$recurringTransaction/next-date",
         """{"date":"2026-01-02"}"""
       ),
+      Attack(
+        "DELETE",
+        s"/budget/recurring-transactions/rejected/$rejectedRecurringTransaction"
+      ),
       Attack("POST", s"/budget/objectives/$objective/archive", shut)
     )
   }
@@ -403,6 +415,21 @@ object OwnershipSpec extends ZIOSpecDefault {
         "POST",
         "/budget/recurring-transactions",
         newRecurringTransaction(bensBelongings.wallet, s""","payeeId":"$payee"""")
+      ),
+      Attack(
+        "POST",
+        "/budget/recurring-transactions",
+        newRecurringTransaction(bensBelongings.wallet, s""","pastTransactionIds":["$expense"]""")
+      ),
+      Attack(
+        "POST",
+        "/budget/recurring-transactions/rejected",
+        newRejectedRecurringTransaction(wallet)
+      ),
+      Attack(
+        "POST",
+        "/budget/recurring-transactions/rejected",
+        newRejectedRecurringTransaction(bensBelongings.wallet, s""","payeeId":"$payee"""")
       ),
       Attack("POST", "/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}""")),
       Attack(
@@ -639,6 +666,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/budget/calendar?loans=true",
         "/budget/subscriptions/cost?loans=true",
         "/budget/recurring-transactions/suggestions",
+        "/budget/recurring-transactions/rejected",
         "/budget/objectives",
         "/budget/export?from=2026-01-01&to=2026-12-31",
         "/budget/insights/categories?from=2026-01-01&to=2026-12-31",

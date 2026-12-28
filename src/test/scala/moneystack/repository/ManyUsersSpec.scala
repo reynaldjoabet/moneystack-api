@@ -55,6 +55,7 @@ object ManyUsersSpec extends ZIOSpecDefault {
     "/budget/budgets",
     "/budget/recurring-transactions",
     "/budget/recurring-transactions/suggestions",
+    "/budget/recurring-transactions/rejected",
     "/budget/upcoming",
     s"/budget/calendar?$period",
     "/budget/objectives",
@@ -88,6 +89,7 @@ object ManyUsersSpec extends ZIOSpecDefault {
       "INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor) SELECT id, 1, id, 1 FROM others",
       "INSERT INTO budget.budgets (id, owner_id, name, amount_minor, currency, recurrence, start_date) SELECT id, sub, 'B', 1, 'USD', 'monthly', '2026-01-01' FROM others",
       "INSERT INTO budget.recurring_transactions (id, owner_id, kind, title, wallet_id, tx_kind, amount_minor, frequency, start_date) SELECT id, sub, 'bill', 'S', id, 'expense', 1, 'monthly', '2026-01-01' FROM others",
+      "INSERT INTO budget.rejected_recurring_transactions (id, owner_id, wallet_id, tx_kind, title, amount_minor, created_at) SELECT id, sub, id, 'expense', 'R', 1, now() FROM others",
       "INSERT INTO budget.objectives (id, owner_id, kind, name, target_minor, currency) SELECT id, sub, 'goal', 'O', 1, 'USD' FROM others",
       "INSERT INTO budget.rules (id, owner_id, name, position, conditions, actions) SELECT id, sub, 'R', 1, '[]', '[]' FROM others",
       "ANALYZE"

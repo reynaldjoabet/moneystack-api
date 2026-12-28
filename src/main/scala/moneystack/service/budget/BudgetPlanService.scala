@@ -452,6 +452,13 @@ final class BudgetPlanService(
       _ <- ZIO.foreachDiscard(newRecurringTransaction.payeeId)(p =>
              check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
            )
+      pastTransactionIds = newRecurringTransaction.pastTransactionIds.getOrElse(Nil).distinct
+      _                 <- check(
+             pastTransactionIds.sizeIs <= RecurringTransactionSuggestions.MaxTransactions,
+             BudgetError.Invalid(
+               s"at most ${RecurringTransactionSuggestions.MaxTransactions} past transactions"
+             )
+           )
       id                        <- newId
       now                       <- Clock.instant
       savedRecurringTransaction <- plans.createRecurringTransaction(
@@ -477,7 +484,8 @@ final class BudgetPlanService(
                                        active = true,
                                        now,
                                        newRecurringTransaction.lastDayOfMonth.getOrElse(false)
-                                     )
+                                     ),
+                                     pastTransactionIds
                                    )
     } yield savedRecurringTransaction
 
@@ -569,6 +577,59 @@ final class BudgetPlanService(
     } yield RecurringTransactionSuggestions
       .from(repeatedTransactionGroups, ownWallets.map(w => w.id -> w.currency).toMap, today)
       .take(limit)
+
+  /**
+    * Doesn't suggest it again, nor what is like it.
+    */
+  def rejectRecurringTransaction(
+      owner: Subject,
+      newRejectedRecurringTransaction: NewRejectedRecurringTransaction
+  ): IO[BudgetError, RejectedRecurringTransaction] = {
+    import newRejectedRecurringTransaction.*
+    for {
+      ownWallets <- wallets.owned(owner)
+      payees     <- catalog.payees(owner)
+      _          <- check(ownWallets.exists(_.id == walletId), BudgetError.WalletNotFound(walletId))
+      _          <- ZIO.foreachDiscard(payeeId)(p =>
+             check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
+           )
+      _ <- check(
+             txKind != TransactionKind.Transfer,
+             BudgetError.Invalid("recurring transactions record income or expenses")
+           )
+      _                            <- check(amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
+      id                           <- newId
+      now                          <- Clock.instant
+      rejectedRecurringTransaction <- plans.rejectRecurringTransaction(
+                                        RejectedRecurringTransaction(
+                                          RejectedRecurringTransactionId.assume(id),
+                                          owner,
+                                          walletId,
+                                          txKind,
+                                          payeeId,
+                                          title,
+                                          amountMinor,
+                                          now
+                                        )
+                                      )
+    } yield rejectedRecurringTransaction
+  }
+
+  def rejectedRecurringTransactions(owner: Subject): UIO[List[RejectedRecurringTransaction]] =
+    plans.rejectedRecurringTransactions(owner, MaxRejectedRecurringTransactions)
+
+  /**
+    * Lets it be suggested again.
+    */
+  def restoreRejectedRecurringTransaction(
+      owner: Subject,
+      rejectedRecurringTransactionId: RejectedRecurringTransactionId
+  ): IO[BudgetError, Unit] =
+    plans
+      .restoreRejectedRecurringTransaction(owner, rejectedRecurringTransactionId)
+      .flatMap(
+        check(_, BudgetError.RejectedRecurringTransactionNotFound(rejectedRecurringTransactionId))
+      )
 
   private def ownedRecurringTransaction(
       owner: Subject,

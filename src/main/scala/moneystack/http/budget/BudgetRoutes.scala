@@ -442,6 +442,23 @@ final class BudgetRoutes(
         plans.createRecurringTransaction(user, newRecurringTransaction)
       )
     ),
+    Method.GET / "budget" / "recurring-transactions" / "rejected" -> handler((_: Request) =>
+      respond(user => plans.rejectedRecurringTransactions(user))
+    ),
+    Method.POST / "budget" / "recurring-transactions" / "rejected" -> handler((req: Request) =>
+      withBody[BudgetPlanService.NewRejectedRecurringTransaction, RejectedRecurringTransaction](
+        req,
+        Status.Created
+      )((user, newRejectedRecurringTransaction) =>
+        plans.rejectRecurringTransaction(user, newRejectedRecurringTransaction)
+      )
+    ),
+    Method.DELETE / "budget" / "recurring-transactions" / "rejected" / uuid("id") -> handler(
+      (id: UUID, _: Request) =>
+        noContent(user =>
+          plans.restoreRejectedRecurringTransaction(user, RejectedRecurringTransactionId.assume(id))
+        )
+    ),
     Method.POST / "budget" / "recurring-transactions" / "process" -> handler((req: Request) =>
       withUser(user =>
         for {
@@ -739,7 +756,8 @@ object BudgetRoutes {
     budgetError match {
       case WalletNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) |
           TransactionNotFound(_) | BudgetNotFound(_) | RecurringTransactionNotFound(_) |
-          ObjectiveNotFound(_) | RuleNotFound(_) | ImportNotFound(_) =>
+          RejectedRecurringTransactionNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) |
+          ImportNotFound(_) =>
         ApiError.Missing(budgetError.toString)
       case ReadOnlyWallet(_) => ApiError.Forbidden(budgetError.toString)
       case RecurringTransactionFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) |

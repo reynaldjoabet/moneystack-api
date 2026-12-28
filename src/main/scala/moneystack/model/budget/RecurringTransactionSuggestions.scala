@@ -8,8 +8,10 @@ import moneystack.model.Frequency
 
 /**
   * Past transactions of one wallet that may be a recurring one: with the same payee, or without one
-  * the same title. The title, category and amount are those of the last one, and the gaps are the
-  * fewest and the most days from one to the next.
+  * the same title, and for about the same amount. The title, category and amount are those of the
+  * last one. The gaps are the fewest and the most days from one to the next, without the few that
+  * are out of step, as after a payment that was missed. `transactionIds` has the newest ones first,
+  * and one for each day.
   */
 final case class RepeatedTransactionGroup(
     walletId: WalletId,
@@ -21,12 +23,13 @@ final case class RepeatedTransactionGroup(
     lastDate: LocalDate,
     count: Int,
     shortestGap: Int,
-    longestGap: Int
+    longestGap: Int,
+    transactionIds: List[TransactionId]
 )
 
 /**
   * A recurring transaction the user may want to make: it has what `NewRecurringTransaction` asks
-  * for, and starts on `nextDue`.
+  * for, and starts on `nextDue`. `transactionIds` can be its `pastTransactionIds`.
   */
 final case class RecurringTransactionSuggestion(
     walletId: WalletId,
@@ -40,7 +43,8 @@ final case class RecurringTransactionSuggestion(
     interval: Int,
     lastDate: LocalDate,
     nextDue: LocalDate,
-    count: Int
+    count: Int,
+    transactionIds: List[TransactionId]
 )
 
 /**
@@ -58,6 +62,12 @@ object RecurringTransactionSuggestions {
     * next.
     */
   val MinCount = 3
+
+  /**
+    * The most transactions that a suggestion names, and that a new recurring transaction can take
+    * over. Something weekly has 109 of them in `MonthsBack`.
+    */
+  val MaxTransactions = 120
 
   /**
     * Every gap between two payments is from `shortest` to `longest` days. A bank books a payment
@@ -78,9 +88,15 @@ object RecurringTransactionSuggestions {
     Rhythm(Frequency.Monthly, 1, 25, 36),
     Rhythm(Frequency.Monthly, 2, 56, 66),
     Rhythm(Frequency.Monthly, 3, 86, 96),
+    Rhythm(Frequency.Monthly, 4, 116, 127),
     Rhythm(Frequency.Monthly, 6, 176, 189),
     Rhythm(Frequency.Yearly, 1, 360, 371)
   )
+
+  /**
+    * The shortest and the longest gap of each rhythm, for the query that looks for them.
+    */
+  val gapRanges: List[(Int, Int)] = Rhythms.map(rhythm => (rhythm.shortest, rhythm.longest))
 
   /**
     * Leaves out what has no steady rhythm, and what has stopped: nothing came for two times its
@@ -113,7 +129,8 @@ object RecurringTransactionSuggestions {
       rhythm.interval,
       repeatedTransactionGroup.lastDate,
       after(repeatedTransactionGroup.lastDate, rhythm, 1),
-      repeatedTransactionGroup.count
+      repeatedTransactionGroup.count,
+      repeatedTransactionGroup.transactionIds
     )
 
   private def after(date: LocalDate, rhythm: Rhythm, times: Int): LocalDate =

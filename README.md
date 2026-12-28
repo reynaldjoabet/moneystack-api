@@ -89,7 +89,14 @@ If the keys, the authorization server or the database cannot be reached, request
   months before it that it may give back, and for an expense the income of the six months after it. The
   same amount comes first, then the same payee, then the closest day.
 - `GET /budget/recurring-transactions/suggestions` answers payments and income that came back at least 3 times in the
-  last 25 months, on steady days and for about the same amount, and that are no recurring transaction yet.
+  last 25 months, on steady days and for about the same amount, and that are no recurring transaction yet. One
+  payment in between that was missed or made twice doesn't matter, nor do dates and long numbers in the title. Two
+  plans of one payee are two suggestions if their amounts differ.
+- To accept a suggestion, send its `transactionIds` as `pastTransactionIds` to `POST /budget/recurring-transactions`:
+  they become payments of it. At most 120, on different days before `startDate`.
+- To reject one, send its `walletId`, `txKind`, `payeeId`, `title` and `amountMinor` to
+  `POST /budget/recurring-transactions/rejected`. It isn't suggested again unless its amount changes by more than about
+  a quarter. `GET` on the same address lists the newest 500, and `DELETE` with the id lets it be suggested again.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
   import removes it.
 - An asset that a user adds (`POST /portfolio/assets`, or an unknown symbol in an import) is only

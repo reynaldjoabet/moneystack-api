@@ -20,9 +20,17 @@ final class BudgetPlanRepository(database: CommonDatabase) {
 
   /**
     * `owner`'s income and expenses from `from` to `to` that came back at least
-    * `RecurringTransactionSuggestions.MinCount` times, on days of their own and for about the same
-    * amount, the most frequent first. Without those that a recurring transaction recorded, or that
-    * are one already, stopped or not: the user knows about it.
+    * `RecurringTransactionSuggestions.MinCount` times with one of its rhythms, the most frequent
+    * first. Three of four gaps have to be close to the usual one, so one payment that was missed or
+    * made twice doesn't matter.
+    *
+    * Those of one payee or title are taken together if they have a rhythm. If not, they can be
+    * several things, such as two plans of one company: then each of about the same amount is looked
+    * at by itself, and then each of exactly the same.
+    *
+    * Without what a recurring transaction recorded or has taken over, and what is like it, or like
+    * a recurring transaction, stopped or not, or like something the user rejected: they know about
+    * it.
     */
   def repeatedTransactionGroups(
       owner: Subject,
@@ -31,43 +39,148 @@ final class BudgetPlanRepository(database: CommonDatabase) {
       to: LocalDate
   ): UIO[List[RepeatedTransactionGroup]] =
     if (walletIds.isEmpty) ZIO.succeed(Nil)
-    else
+    else {
+      val (shortestGaps, longestGaps) = RecurringTransactionSuggestions.gapRanges.unzip
       database.connect(
         sql"""WITH dated AS (
                 SELECT t.id, t.wallet_id, t.kind, t.payee_id, t.title, t.category_id, t.amount_minor, t.tx_date,
-                       coalesce(t.payee_id::text, lower(t.title)) AS name
+                       CASE WHEN t.payee_id IS NULL THEN ${plainTitle(
+            "t.title"
+          )} ELSE t.payee_id::text END AS name
                 FROM budget.transactions t
                 WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
                   AND t.kind IN ('income', 'expense') AND t.recurring_transaction_id IS NULL
-              ), spaced AS (
-                SELECT d.*, d.tx_date - lag(d.tx_date) OVER (PARTITION BY d.wallet_id, d.kind, d.name
-                                                             ORDER BY d.tx_date, d.id) AS gap
+              ), frequent AS (
+                SELECT d.*, count(*) OVER (PARTITION BY d.wallet_id, d.kind, d.name) AS times,
+                       lag(d.amount_minor) OVER (PARTITION BY d.wallet_id, d.kind, d.name
+                                                 ORDER BY d.amount_minor, d.id) AS amount_below
                 FROM dated d
+              ), alike AS (
+                -- A new number at each amount that is more than a quarter above the one below it
+                SELECT f.*, count(*) FILTER (WHERE f.amount_minor::numeric * 4 > f.amount_below::numeric * 5)
+                              OVER (PARTITION BY f.wallet_id, f.kind, f.name ORDER BY f.amount_minor, f.id) AS amounts
+                FROM frequent f
+                WHERE f.times >= ${RecurringTransactionSuggestions.MinCount}
+              ), parted AS (
+                SELECT a.*, part.level, part.number
+                FROM alike a CROSS JOIN LATERAL (VALUES (1, 0::int8), (2, a.amounts), (3, a.amount_minor)) AS part(level, number)
+              ), spaced AS (
+                SELECT p.*, p.tx_date - lag(p.tx_date) OVER (PARTITION BY p.wallet_id, p.kind, p.name, p.level, p.number
+                                                             ORDER BY p.tx_date, p.id) AS gap
+                FROM parted p
               ), repeated AS (
-                SELECT s.wallet_id, s.kind, s.payee_id,
-                       (array_agg(s.title ORDER BY s.tx_date DESC))[1] AS title,
-                       (array_agg(s.category_id ORDER BY s.tx_date DESC))[1] AS category_id,
-                       (array_agg(s.amount_minor ORDER BY s.tx_date DESC))[1] AS amount_minor,
+                SELECT s.wallet_id, s.kind, s.payee_id, s.name, s.level, min(s.tx_date) AS first_date,
+                       (array_agg(s.title ORDER BY s.tx_date DESC, s.id DESC))[1] AS title,
+                       (array_agg(s.category_id ORDER BY s.tx_date DESC, s.id DESC))[1] AS category_id,
+                       (array_agg(s.amount_minor ORDER BY s.tx_date DESC, s.id DESC))[1] AS amount_minor,
+                       min(s.amount_minor) AS lowest, max(s.amount_minor) AS highest,
                        max(s.tx_date) AS last_date, count(*)::int4 AS times,
-                       min(s.gap) AS shortest_gap, max(s.gap) AS longest_gap
+                       array_agg(s.gap) FILTER (WHERE s.gap > 0) AS gaps,
+                       percentile_disc(0.5) WITHIN GROUP (ORDER BY s.gap) FILTER (WHERE s.gap > 0) AS usual_gap,
+                       (array_agg(s.id ORDER BY s.tx_date DESC, s.id DESC) FILTER (WHERE s.gap IS DISTINCT FROM 0))
+                         [1:${RecurringTransactionSuggestions.MaxTransactions}] AS transaction_ids
                 FROM spaced s
-                GROUP BY s.wallet_id, s.kind, s.payee_id, s.name
-                HAVING count(*) >= ${RecurringTransactionSuggestions.MinCount} AND min(s.gap) > 0
-                   AND max(s.gap) - min(s.gap) <= $MaxGapDifference AND max(s.amount_minor) / 2 <= min(s.amount_minor)
+                GROUP BY s.wallet_id, s.kind, s.payee_id, s.name, s.level, s.number
+                HAVING count(*) >= ${RecurringTransactionSuggestions.MinCount} AND max(s.amount_minor) / 2 <= min(s.amount_minor)
+              ), steady AS (
+                SELECT r.*, near.shortest_gap, near.longest_gap
+                FROM repeated r CROSS JOIN LATERAL (
+                  SELECT count(*) AS times, min(g.gap) AS shortest_gap, max(g.gap) AS longest_gap
+                  FROM unnest(r.gaps) AS g(gap)
+                  -- A day for something weekly, five for something monthly, and never more than six
+                  WHERE abs(g.gap - r.usual_gap) <= least(greatest(r.usual_gap / 6, 1), 6)
+                ) AS near
+                WHERE near.times >= ${RecurringTransactionSuggestions.MinCount - 1}
+                  AND near.times * 4 >= cardinality(r.gaps) * 3
+                  AND EXISTS (SELECT 1 FROM unnest($shortestGaps, $longestGaps) AS rhythm(shortest, longest)
+                              WHERE near.shortest_gap >= rhythm.shortest AND near.longest_gap <= rhythm.longest)
+              ), single AS (
+                -- Two amounts that each have a rhythm in the same months are two plans. When a price goes up, the new
+                -- amount only starts after the old one
+                SELECT s.* FROM steady s
+                WHERE s.level = 3 OR NOT EXISTS (
+                  SELECT 1 FROM steady a JOIN steady b
+                    ON b.wallet_id = a.wallet_id AND b.kind = a.kind AND b.name = a.name AND b.level = 3
+                      AND b.lowest > a.lowest AND b.first_date < a.last_date AND a.first_date < b.last_date
+                  WHERE a.wallet_id = s.wallet_id AND a.kind = s.kind AND a.name = s.name AND a.level = 3
+                    AND a.lowest >= s.lowest AND b.highest <= s.highest)
+              ), known AS (
+                SELECT wallet_id, tx_kind AS kind, payee_id, ${plainTitle(
+            "title"
+          )} AS name, amount_minor
+                FROM budget.recurring_transactions WHERE wallet_id = ANY($walletIds)
+                UNION
+                SELECT wallet_id, tx_kind, payee_id, ${plainTitle("title")}, amount_minor
+                FROM budget.rejected_recurring_transactions WHERE wallet_id = ANY($walletIds)
+                UNION
+                SELECT wallet_id, kind, payee_id, ${plainTitle("title")}, amount_minor
+                FROM budget.transactions
+                WHERE wallet_id = ANY($walletIds) AND tx_date BETWEEN $from AND $to AND recurring_transaction_id IS NOT NULL
               )
-              SELECT r.wallet_id, r.kind, r.payee_id, r.title, r.category_id, r.amount_minor, r.last_date, r.times,
-                     r.shortest_gap, r.longest_gap
-              FROM repeated r
+              SELECT s.wallet_id, s.kind, s.payee_id, s.title, s.category_id, s.amount_minor, s.last_date, s.times,
+                     s.shortest_gap, s.longest_gap, s.transaction_ids
+              FROM single s
               WHERE NOT EXISTS (
-                SELECT 1 FROM budget.recurring_transactions p
-                WHERE p.wallet_id = r.wallet_id AND p.tx_kind = r.kind
-                  AND (p.payee_id = r.payee_id OR lower(p.title) = lower(r.title))
+                SELECT 1 FROM single whole
+                WHERE whole.wallet_id = s.wallet_id AND whole.kind = s.kind AND whole.name = s.name AND whole.level < s.level
+                  AND whole.lowest <= s.lowest AND whole.highest >= s.highest
+              ) AND NOT EXISTS (
+                SELECT 1 FROM known k
+                WHERE k.wallet_id = s.wallet_id AND k.kind = s.kind
+                  AND (k.payee_id = s.payee_id OR k.name = ${plainTitle("s.title")})
+                  AND k.amount_minor::numeric * 5 >= s.lowest::numeric * 4
+                  AND k.amount_minor::numeric * 4 <= s.highest::numeric * 5
               )
-              ORDER BY r.times DESC, r.last_date DESC, r.title, r.wallet_id, r.kind LIMIT $MaxRepeated"""
+              ORDER BY s.times DESC, s.last_date DESC, s.title, s.wallet_id, s.kind, s.amount_minor LIMIT $MaxRepeated"""
           .query[RepeatedTransactionGroup]
           .run()
           .toList
       )
+    }
+
+  /**
+    * Remembers what the user doesn't want suggested; the one that is there if it was rejected
+    * before.
+    */
+  def rejectRecurringTransaction(
+      rejectedRecurringTransaction: RejectedRecurringTransaction
+  ): UIO[RejectedRecurringTransaction] =
+    database.connect(
+      sql"""INSERT INTO budget.rejected_recurring_transactions ($RejectedRecurringTransactionColumns)
+            VALUES ($rejectedRecurringTransaction)
+            ON CONFLICT (wallet_id, tx_kind, payee_id, title, amount_minor) DO UPDATE SET title = EXCLUDED.title
+            RETURNING $RejectedRecurringTransactionColumns"""
+        .returning[RejectedRecurringTransaction]
+        .run()
+        .head
+    )
+
+  /**
+    * The newest first.
+    */
+  def rejectedRecurringTransactions(
+      owner: Subject,
+      limit: Int
+  ): UIO[List[RejectedRecurringTransaction]] =
+    database.connect(
+      sql"""SELECT $RejectedRecurringTransactionColumns FROM budget.rejected_recurring_transactions
+            WHERE owner_id = $owner ORDER BY created_at DESC, id LIMIT $limit"""
+        .query[RejectedRecurringTransaction]
+        .run()
+        .toList
+    )
+
+  /**
+    * Lets it be suggested again; false if it wasn't rejected.
+    */
+  def restoreRejectedRecurringTransaction(
+      owner: Subject,
+      rejectedRecurringTransactionId: RejectedRecurringTransactionId
+  ): UIO[Boolean] =
+    database.connect(
+      sql"""DELETE FROM budget.rejected_recurring_transactions
+            WHERE id = $rejectedRecurringTransactionId AND owner_id = $owner""".update.run() > 0
+    )
 
   def createBudget(budget: Budget): UIO[Budget] =
     database.transact {
@@ -142,15 +255,23 @@ final class BudgetPlanRepository(database: CommonDatabase) {
             RETURNING $PeriodMarkColumns""".returning[BudgetPeriodMark].run().head
     )
 
+  /**
+    * With `pastTransactionIds`, which become part of it, each due on the day it was paid. All of
+    * them, or nothing is made.
+    */
   def createRecurringTransaction(
-      recurringTransaction: RecurringTransaction
-  ): UIO[RecurringTransaction] =
-    database.connect(
-      sql"INSERT INTO budget.recurring_transactions ($RecurringTransactionColumns) VALUES ($recurringTransaction) RETURNING $RecurringTransactionColumns"
-        .returning[RecurringTransaction]
-        .run()
-        .head
-    )
+      recurringTransaction: RecurringTransaction,
+      pastTransactionIds: List[TransactionId]
+  ): IO[BudgetError, RecurringTransaction] =
+    database.transactOrRollback {
+      val savedRecurringTransaction =
+        sql"INSERT INTO budget.recurring_transactions ($RecurringTransactionColumns) VALUES ($recurringTransaction) RETURNING $RecurringTransactionColumns"
+          .returning[RecurringTransaction]
+          .run()
+          .head
+      if (pastTransactionIds.isEmpty) Right(savedRecurringTransaction)
+      else linkPast(recurringTransaction, pastTransactionIds).map(_ => savedRecurringTransaction)
+    }
 
   def recurringTransactions(owner: Subject): UIO[List[RecurringTransaction]] =
     database.connect(
@@ -259,10 +380,7 @@ final class BudgetPlanRepository(database: CommonDatabase) {
 
 object BudgetPlanRepository {
 
-  // More than any of the rhythms in `RecurringTransactionSuggestions` allows
-  private val MaxGapDifference = 14
-
-  // Of the groups, before the ones without a rhythm are left out
+  // Of the groups, before the ones that have stopped are left out
   private val MaxRepeated = 1_000
 
   /**
@@ -280,6 +398,19 @@ object BudgetPlanRepository {
        start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at, last_day_of_month, moved_to"""
   )
 
+  private val RejectedRecurringTransactionColumns = SqlLiteral(
+    "id, owner_id, wallet_id, tx_kind, payee_id, title, amount_minor, created_at"
+  )
+
+  /**
+    * The title in `column` in lower case, without what a bank changes in it each time: dates,
+    * numbers of six digits or more, and signs. The whole title if nothing else is in it.
+    */
+  private def plainTitle(column: String): SqlLiteral = SqlLiteral(
+    s"""coalesce(nullif(trim(regexp_replace(regexp_replace(lower($column),
+          '\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{1,4}|\\d{6,}', ' ', 'g'), '[\\s#*/.,:;_()-]+', ' ', 'g')), ''), lower($column))"""
+  )
+
   private val ObjectiveColumns = SqlLiteral(
     "id, owner_id, kind, name, target_minor, currency, due_date, counterparty, archived, created_at"
   )
@@ -287,6 +418,45 @@ object BudgetPlanRepository {
   private val RuleColumns = SqlLiteral(
     "id, owner_id, name, position, enabled, match_all, conditions, actions, match_count, created_at"
   )
+
+  /**
+    * Makes `transactionIds` payments of `recurringTransaction` inside the caller's transaction.
+    * Refused if one isn't the owner's, or can't have been a payment of it.
+    */
+  private def linkPast(
+      recurringTransaction: RecurringTransaction,
+      transactionIds: List[TransactionId]
+  )(using DbTx): Either[BudgetError, Unit] = {
+    val wanted = transactionIds.distinct
+    // Locked in the order of their ids, so that two requests can't deadlock
+    val found =
+      sql"""SELECT id, tx_date, kind = ${recurringTransaction.txKind} AND recurring_transaction_id IS NULL
+                                AND tx_date < ${recurringTransaction.startDate}
+            FROM budget.transactions
+            WHERE id = ANY($wanted) AND wallet_id = ${recurringTransaction.walletId}
+              AND owner_id = ${recurringTransaction.ownerId}
+            ORDER BY id FOR NO KEY UPDATE"""
+        .query[(TransactionId, LocalDate, Boolean)]
+        .run()
+    val foundIds = found.map(_._1).toSet
+    wanted.find(!foundIds(_)) match {
+      case Some(transactionId)         => Left(BudgetError.TransactionNotFound(transactionId))
+      case None if !found.forall(_._3) =>
+        Left(
+          BudgetError.Invalid(
+            "past transactions are of the same kind, before the start, and of no recurring transaction yet"
+          )
+        )
+      case None if found.map(_._2).distinct.size < found.size =>
+        Left(BudgetError.Invalid("past transactions are on different days"))
+      case None =>
+        val linked =
+          sql"""UPDATE budget.transactions SET recurring_transaction_id = ${recurringTransaction.id}, due_date = tx_date
+                WHERE id = ANY($wanted)""".update.run()
+        if (linked == wanted.size) Right(())
+        else throw IllegalStateException(s"Linked $linked transactions instead of ${wanted.size}")
+    }
+  }
 
   /**
     * Moves a recurring transaction on to occurrence `next` inside the caller's transaction, if it

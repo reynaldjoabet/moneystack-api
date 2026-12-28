@@ -34,6 +34,9 @@ object BudgetColumnCodecs {
   given recurringTransactionId: DbCodec[RecurringTransactionId] =
     ColumnCodecs.uuidOf(RecurringTransactionId.assume, _.value)
 
+  given rejectedRecurringTransactionId: DbCodec[RejectedRecurringTransactionId] =
+    ColumnCodecs.uuidOf(RejectedRecurringTransactionId.assume, _.value)
+
   given objectiveId: DbCodec[ObjectiveId]  = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
   given ruleId: DbCodec[RuleId]            = ColumnCodecs.uuidOf(RuleId.assume, _.value)
   given importId: DbCodec[ImportId]        = ColumnCodecs.uuidOf(ImportId.assume, _.value)
@@ -77,19 +80,20 @@ object BudgetColumnCodecs {
   given repeatedTransactionGroup: DbCodec[RepeatedTransactionGroup] = DbCodec.derived
   given largestExpense: DbCodec[LargestExpense]                     = DbCodec.derived
 
-  given wallet: DbCodec[Wallet]                             = DbCodec.derived
-  given share: DbCodec[WalletShare]                         = DbCodec.derived
-  given invitation: DbCodec[WalletInvitation]               = DbCodec.derived
-  given category: DbCodec[Category]                         = DbCodec.derived
-  given payee: DbCodec[Payee]                               = DbCodec.derived
-  given tag: DbCodec[Tag]                                   = DbCodec.derived
-  given split: DbCodec[Split]                               = DbCodec.derived
-  given limit: DbCodec[CategoryLimit]                       = DbCodec.derived
-  given periodMark: DbCodec[BudgetPeriodMark]               = DbCodec.derived
-  given recurringTransaction: DbCodec[RecurringTransaction] = DbCodec.derived
-  given objective: DbCodec[Objective]                       = DbCodec.derived
-  given fxQuote: DbCodec[FxQuote]                           = DbCodec.derived
-  given importRecord: DbCodec[ImportRecord]                 = DbCodec.derived
+  given wallet: DbCodec[Wallet]                                             = DbCodec.derived
+  given share: DbCodec[WalletShare]                                         = DbCodec.derived
+  given invitation: DbCodec[WalletInvitation]                               = DbCodec.derived
+  given category: DbCodec[Category]                                         = DbCodec.derived
+  given payee: DbCodec[Payee]                                               = DbCodec.derived
+  given tag: DbCodec[Tag]                                                   = DbCodec.derived
+  given split: DbCodec[Split]                                               = DbCodec.derived
+  given limit: DbCodec[CategoryLimit]                                       = DbCodec.derived
+  given periodMark: DbCodec[BudgetPeriodMark]                               = DbCodec.derived
+  given recurringTransaction: DbCodec[RecurringTransaction]                 = DbCodec.derived
+  given rejectedRecurringTransaction: DbCodec[RejectedRecurringTransaction] = DbCodec.derived
+  given objective: DbCodec[Objective]                                       = DbCodec.derived
+  given fxQuote: DbCodec[FxQuote]                                           = DbCodec.derived
+  given importRecord: DbCodec[ImportRecord]                                 = DbCodec.derived
 
   /**
     * JSON in a text column; a value that doesn't decode is a mistake of ours, as with the other
