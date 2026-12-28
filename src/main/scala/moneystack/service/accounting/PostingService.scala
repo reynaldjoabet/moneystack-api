@@ -79,10 +79,10 @@ final class PostingService(val baseCurrency: CurrencyCode) {
         case JournalRepository.Outcome.Posted(e) => Right(e)
         case JournalRepository.Outcome.Locked(l) =>
           Left(LedgerError.PeriodLocked(header.date, l.lockThrough))
-        case JournalRepository.Outcome.Duplicate(existing) =>
+        case JournalRepository.Outcome.Duplicate(existingId) =>
           val sourceId = header.sourceId.getOrElse(header.id.value)
           if (header.source == JournalSource.Reversal)
-            Left(LedgerError.AlreadyReversed(JournalEntryId.assume(sourceId), existing))
+            Left(LedgerError.AlreadyReversed(JournalEntryId.assume(sourceId), existingId))
           else Left(LedgerError.DuplicatePosting(header.source, sourceId))
       }
     }

@@ -129,9 +129,9 @@ object TradeReports {
       rates: List[TaxRate],
       activity: List[TaxActivity]
   ): SalesTax = {
-    def of(rate: TaxRateId, kind: DocumentKind) =
+    def of(taxRateId: TaxRateId, kind: DocumentKind) =
       activity
-        .find(a => a.taxRateId == rate && a.kind == kind)
+        .find(a => a.taxRateId == taxRateId && a.kind == kind)
         .fold((0L, 0L))(a => (a.taxableBaseMinor, a.taxBaseMinor))
 
     val rows =

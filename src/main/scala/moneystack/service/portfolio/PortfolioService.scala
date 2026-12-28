@@ -143,19 +143,19 @@ final class PortfolioService(
     * Only for an asset that all users share.
     */
   def classifyShared(
-      asset: AssetId,
+      assetId: AssetId,
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
-    allShared(List(asset)) *> classify(asset, taxonomy, categories)
+    allShared(List(assetId)) *> classify(assetId, taxonomy, categories)
 
   def classifyOwn(
       owner: Subject,
-      asset: AssetId,
+      assetId: AssetId,
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
-    ownAsset(owner, asset) *> classify(asset, taxonomy, categories)
+    ownAsset(owner, assetId) *> classify(assetId, taxonomy, categories)
 
   private def allShared(ids: List[AssetId]): IO[PortfolioError, Unit] =
     market
@@ -168,7 +168,7 @@ final class PortfolioService(
     market.isOwn(owner, id).flatMap(check(_, PortfolioError.AssetNotFound(id)))
 
   private def classify(
-      asset: AssetId,
+      assetId: AssetId,
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
@@ -184,8 +184,8 @@ final class PortfolioService(
              PortfolioError.InvalidTargets("each category may appear once")
            )
       classifications =
-        categories.map((category, weight) => Classification(asset, taxonomy, category, weight))
-      _ <- market.classify(asset, taxonomy, classifications)
+        categories.map((category, weight) => Classification(assetId, taxonomy, category, weight))
+      _ <- market.classify(assetId, taxonomy, classifications)
     } yield classifications
 
   /**
@@ -199,10 +199,12 @@ final class PortfolioService(
     */
   def addOwnQuotes(
       owner: Subject,
-      asset: AssetId,
+      assetId: AssetId,
       prices: List[ClosePrice]
   ): IO[PortfolioError, Int] =
-    ownAsset(owner, asset) *> addQuotes(prices.map(price => Quote(asset, price.date, price.close)))
+    ownAsset(owner, assetId) *> addQuotes(
+      prices.map(price => Quote(assetId, price.date, price.close))
+    )
 
   private def addQuotes(quotes: List[Quote]): IO[PortfolioError, Int] =
     for {
@@ -278,13 +280,13 @@ final class PortfolioService(
 
   def activities(
       owner: Subject,
-      account: Option[InvestmentAccountId],
+      accountId: Option[InvestmentAccountId],
       from: LocalDate,
       to: LocalDate,
       limit: Int
   ): UIO[List[Activity]] =
     accountsRepo.list(owner).flatMap { all =>
-      val ids = account.fold(all.map(_.id))(id => all.filter(_.id == id).map(_.id))
+      val ids = accountId.fold(all.map(_.id))(id => all.filter(_.id == id).map(_.id))
       activityRepo.between(ids, from, to, limit)
     }
 
@@ -343,19 +345,19 @@ final class PortfolioService(
     */
   private def replayed[A](
       owner: Subject,
-      account: InvestmentAccountId,
+      accountId: InvestmentAccountId,
       change: List[Activity] => List[Activity],
       created: List[Asset] = Nil
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    load(owner, Some(List(account)), CurrencyCode.USD).flatMap { (_, context) =>
-      activityRepo.change(account) { current =>
+    load(owner, Some(List(accountId)), CurrencyCode.USD).flatMap { (_, context) =>
+      activityRepo.change(accountId) { current =>
         val changed = change(current)
         // Read again: `change` can bring new ones, and so can a request at the same moment
         val used   = MarketRepository.usable(owner, changed.flatMap(_.assetId).distinct)
         val assets = (used ++ created).map(a => a.id -> a).toMap
         // Validation is about quantities, not values, so missing FX rates must not block it.
         Engine
-          .replay(account, changed, context.copy(assets = assets, fx = FxTable.unity))
+          .replay(accountId, changed, context.copy(assets = assets, fx = FxTable.unity))
           .map(_ => ())
       }(write)
     }
@@ -409,13 +411,13 @@ final class PortfolioService(
 
   def importCsv(
       owner: Subject,
-      account: InvestmentAccountId,
+      accountId: InvestmentAccountId,
       csv: String,
       dryRun: Boolean
   ): IO[PortfolioError, ImportReport] = {
     val parsed = CsvImport.parse(csv)
     for {
-      investmentAccount <- owned(owner, account)
+      investmentAccount <- owned(owner, accountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Activities,
              PortfolioError.WrongTracking(investmentAccount.id, "activities")
@@ -445,7 +447,7 @@ final class PortfolioService(
                 uuid.map(id =>
                   Activity(
                     ActivityId.assume(id),
-                    account,
+                    accountId,
                     row.symbol.flatMap(symbol => bySymbol.get(symbol)),
                     row.kind,
                     row.date,
@@ -457,12 +459,12 @@ final class PortfolioService(
                     row.external,
                     None,
                     row.note,
-                    Some(row.key(account)),
+                    Some(row.key(accountId)),
                     now
                   )
                 )
               )
-      existing <- activityRepo.forAccounts(List(account)).map(_.map(_.importKey).toSet)
+      existing <- activityRepo.forAccounts(List(accountId)).map(_.map(_.importKey).toSet)
       fresh     = rows.filterNot(activity => existing(activity.importKey)).distinctBy(_.importKey)
       _        <- ZIO.foreachDiscard(fresh)(activity =>
              from(Engine.validate(activity, catalogue.map(asset => asset.id -> asset).toMap))
@@ -473,7 +475,7 @@ final class PortfolioService(
           // Another import may have added some of them since
           replayed(
             owner,
-            account,
+            accountId,
             current => {
               val known = current.map(_.importKey).toSet
               current ++ fresh.filterNot(activity => known(activity.importKey))

@@ -66,12 +66,12 @@ object DocumentRepository {
       kind: DocumentKind,
       from: LocalDate,
       to: LocalDate,
-      contact: Option[ContactId],
+      contactId: Option[ContactId],
       limit: Int
   )(using
       DbCon
   ): List[(Document, Long)] = {
-    val byContact: Frag = contact.fold(sql"")(c => sql"AND contact_id = $c")
+    val byContact: Frag = contactId.fold(sql"")(c => sql"AND contact_id = $c")
     sql"""SELECT $Cols,
                  (SELECT COALESCE(SUM(a.amount_minor), 0)::int8 FROM $ActiveAllocations WHERE a.document_id = documents.id)
           FROM accounting.documents

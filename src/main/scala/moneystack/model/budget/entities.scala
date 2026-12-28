@@ -218,12 +218,12 @@ final case class Transaction(
   def refunded: List[TransactionId] = (refundOf.toList ++ splits.flatMap(_.refundOf)).distinct
 
   /**
-    * What `user` may see of it, who can see `wallets`. Of a transfer that comes from a wallet they
-    * can't see, that is what the statement of the receiving wallet would say: the day, the title
-    * and the amount. The note and the links are about the other wallet.
+    * What `user` may see of it, who can see `walletIds`. Of a transfer that comes from a wallet
+    * they can't see, that is what the statement of the receiving wallet would say: the day, the
+    * title and the amount. The note and the links are about the other wallet.
     */
-  def seenBy(user: Subject, wallets: Set[WalletId]): Transaction =
-    if (ownerId == user || wallets(walletId)) this
+  def seenBy(user: Subject, walletIds: Set[WalletId]): Transaction =
+    if (ownerId == user || walletIds(walletId)) this
     else
       copy(
         note = None,

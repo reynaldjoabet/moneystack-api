@@ -196,8 +196,8 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
   def reconciliation(id: ReconciliationId): IO[LedgerError, ReconciliationView] =
     database.runOrRollback(find(id).flatMap(view))
 
-  def reconciliations(account: AccountId): UIO[List[Reconciliation]] =
-    database.run(OfficeRepository.reconciliations(account))
+  def reconciliations(accountId: AccountId): UIO[List[Reconciliation]] =
+    database.run(OfficeRepository.reconciliations(accountId))
 
   def setCleared(
       id: ReconciliationId,

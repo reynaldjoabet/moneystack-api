@@ -183,12 +183,12 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
   def generalLedger(
       from: LocalDate,
       to: LocalDate,
-      account: Option[AccountId]
+      accountId: Option[AccountId]
   ): IO[LedgerError, FinancialReports.GeneralLedger] =
     ZIO.fromEither(period(from, to)) *>
       database.runInTransaction {
         val accounts = LedgerAccountRepository.list
-        val scoped   = account.fold(accounts)(id => accounts.filter(_.id == id))
+        val scoped   = accountId.fold(accounts)(id => accounts.filter(_.id == id))
         FinancialReports.generalLedger(
           from,
           to,

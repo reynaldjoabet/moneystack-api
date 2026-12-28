@@ -117,19 +117,21 @@ final class BalanceSheetRepository(database: CommonDatabase) {
     * payments at the same moment, the second one waits and then sees the first, so together they
     * can't pay more than is owed.
     */
-  def addPayment(loan: LiabilityId)(
+  def addPayment(liabilityId: LiabilityId)(
       payment: (List[LiabilityStatement], List[LoanPayment]) => Either[PortfolioError, LoanPayment]
   ): IO[PortfolioError, LoanPayment] =
     database.runOrRollback {
-      val _ = sql"SELECT id FROM portfolio.liabilities WHERE id = $loan FOR NO KEY UPDATE"
+      val _ = sql"SELECT id FROM portfolio.liabilities WHERE id = $liabilityId FOR NO KEY UPDATE"
         .query[LiabilityId]
         .run()
       val statements =
         sql"""SELECT liability_id, statement_date, balance FROM portfolio.liability_statements
-              WHERE liability_id = $loan ORDER BY statement_date""".query[LiabilityStatement].run()
+              WHERE liability_id = $liabilityId ORDER BY statement_date"""
+          .query[LiabilityStatement]
+          .run()
       val payments =
         sql"""SELECT $PaymentCols FROM portfolio.loan_payments
-              WHERE liability_id = $loan ORDER BY payment_date, created_at"""
+              WHERE liability_id = $liabilityId ORDER BY payment_date, created_at"""
           .query[LoanPayment]
           .run()
       payment(statements.toList, payments.toList).map(p =>
@@ -152,10 +154,10 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .toList
     )
 
-  def deletePayment(owner: Subject, liability: LiabilityId, id: LoanPaymentId): UIO[Boolean] =
+  def deletePayment(owner: Subject, liabilityId: LiabilityId, id: LoanPaymentId): UIO[Boolean] =
     database.run(
       sql"""DELETE FROM portfolio.loan_payments p USING portfolio.liabilities l
-            WHERE p.id = $id AND p.liability_id = $liability AND l.id = p.liability_id AND l.owner_id = $owner""".update
+            WHERE p.id = $id AND p.liability_id = $liabilityId AND l.id = p.liability_id AND l.owner_id = $owner""".update
         .run() > 0
     )
 

@@ -150,9 +150,9 @@ final class MoneyService(
                ZIO.fromEither(Drafts.usable(p))
              )
         ownTags <- catalog.tags(owner)
-        tags     = request.defaultTags.getOrElse(Nil).distinct
-        _       <- fewTags(tags)
-        _       <- ZIO.foreachDiscard(tags)(t =>
+        tagIds   = request.defaultTags.getOrElse(Nil).distinct
+        _       <- fewTags(tagIds)
+        _       <- ZIO.foreachDiscard(tagIds)(t =>
                check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
              )
         _ <- check(
@@ -169,7 +169,7 @@ final class MoneyService(
                         request.parentId,
                         request.colour,
                         archived = false,
-                        tags
+                        tagIds
                       )
                     )
       } yield category
@@ -189,21 +189,23 @@ final class MoneyService(
   def setDefaultTags(
       owner: Subject,
       id: CategoryId,
-      tags: List[TagId],
+      tagIds: List[TagId],
       apply: Boolean
   ): IO[BudgetError, DefaultTags] =
     for {
-      _       <- fewTags(tags.distinct)
+      _       <- fewTags(tagIds.distinct)
       ownTags <- catalog.tags(owner)
       _       <-
-        ZIO.foreachDiscard(tags)(t => check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t)))
+        ZIO.foreachDiscard(tagIds)(t =>
+          check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
+        )
       out <- catalog
-               .setDefaultTags(owner, id, tags.distinct, apply)
+               .setDefaultTags(owner, id, tagIds.distinct, apply)
                .someOrFail(BudgetError.CategoryNotFound(id))
     } yield DefaultTags(out._1, out._2)
 
-  private def fewTags(tags: List[TagId]): IO[BudgetError, Unit] = check(
-    tags.sizeIs <= Tag.MaxPerItem,
+  private def fewTags(tagIds: List[TagId]): IO[BudgetError, Unit] = check(
+    tagIds.sizeIs <= Tag.MaxPerItem,
     BudgetError.Invalid(s"a category has at most ${Tag.MaxPerItem} default tags")
   )
 
@@ -555,18 +557,18 @@ final class MoneyService(
       .flatMap(gone => check(gone, BudgetError.TransactionNotFound(pair.expenseId)))
 
   /**
-    * Makes `ids` transfers to `wallet` (expenses) or from it (income); with `dryRun` it only
+    * Makes `ids` transfers to `walletId` (expenses) or from it (income); with `dryRun` it only
     * counts.
     */
   def toTransfers(
       owner: Subject,
       ids: List[TransactionId],
-      wallet: WalletId,
+      walletId: WalletId,
       dryRun: Boolean
   ): IO[BudgetError, BulkTransfer] =
     for {
       _                 <- bulk(ids)
-      other             <- ownedWallet(owner, wallet)
+      other             <- ownedWallet(owner, walletId)
       wallets           <- walletRepo.owned(owner)
       own               <- mine(owner, ids)
       refunded          <- txRepo.refundedAmong(ids.distinct)
@@ -707,13 +709,13 @@ final class MoneyService(
 
   def importCsv(
       owner: Subject,
-      wallet: WalletId,
+      walletId: WalletId,
       csv: String,
       dryRun: Boolean
   ): IO[BudgetError, ImportReport] = {
     val parsed = BudgetCsv.parse(csv)
     for {
-      target     <- ownedWallet(owner, wallet)
+      target     <- ownedWallet(owner, walletId)
       _          <- check(parsed.errors.isEmpty, BudgetError.ImportFailed(parsed.errors))
       known      <- txRepo.importKeys(target.id)
       fresh       = parsed.rows.distinctBy(_.key(target.id)).filterNot(r => known(r.key(target.id)))

@@ -32,7 +32,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       name: Title,
       priority: Int,
       auto: Boolean,
-      account: AccountId,
+      accountId: AccountId,
       conditions: RuleCondition*
   ) =
     NewRule(
@@ -41,7 +41,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       RuleApplyTo.Both,
       Conjunction.All,
       conditions.toList,
-      account,
+      accountId,
       None,
       auto
     )

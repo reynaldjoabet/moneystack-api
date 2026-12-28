@@ -107,25 +107,25 @@ final class MarketRepository(database: CommonDatabase) {
     * Replaces an asset's categories under one taxonomy.
     */
   def classify(
-      asset: AssetId,
+      assetId: AssetId,
       taxonomy: Taxonomy,
       classifications: List[Classification]
   ): UIO[Unit] =
     database.runInTransaction {
       val _ =
-        sql"DELETE FROM portfolio.classifications WHERE asset_id = $asset AND taxonomy = $taxonomy".update
+        sql"DELETE FROM portfolio.classifications WHERE asset_id = $assetId AND taxonomy = $taxonomy".update
           .run()
       val _ = batchUpdate(classifications)(c =>
         sql"INSERT INTO portfolio.classifications (asset_id, taxonomy, category, weight_bps) VALUES ($c)".update
       )
     }
 
-  def classifications(assets: List[AssetId]): UIO[List[Classification]] =
-    if (assets.isEmpty) ZIO.succeed(Nil)
+  def classifications(assetIds: List[AssetId]): UIO[List[Classification]] =
+    if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT asset_id, taxonomy, category, weight_bps FROM portfolio.classifications
-              WHERE asset_id = ANY($assets) ORDER BY asset_id, taxonomy, category"""
+              WHERE asset_id = ANY($assetIds) ORDER BY asset_id, taxonomy, category"""
           .query[Classification]
           .run()
           .toList
@@ -140,11 +140,11 @@ final class MarketRepository(database: CommonDatabase) {
       )
     }
 
-  def quotes(assets: List[AssetId]): UIO[List[Quote]] =
-    if (assets.isEmpty) ZIO.succeed(Nil)
+  def quotes(assetIds: List[AssetId]): UIO[List[Quote]] =
+    if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
-        sql"SELECT asset_id, quote_date, close FROM portfolio.quotes WHERE asset_id = ANY($assets) ORDER BY asset_id, quote_date"
+        sql"SELECT asset_id, quote_date, close FROM portfolio.quotes WHERE asset_id = ANY($assetIds) ORDER BY asset_id, quote_date"
           .query[Quote]
           .run()
           .toList
@@ -153,8 +153,8 @@ final class MarketRepository(database: CommonDatabase) {
   /**
     * Each asset's latest quote on or before `date`.
     */
-  def latestQuotes(assets: List[AssetId], date: LocalDate): UIO[List[Quote]] =
-    if (assets.isEmpty) ZIO.succeed(Nil)
+  def latestQuotes(assetIds: List[AssetId], date: LocalDate): UIO[List[Quote]] =
+    if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
@@ -162,14 +162,14 @@ final class MarketRepository(database: CommonDatabase) {
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
                 WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT 1
               ) q
-              WHERE a.id = ANY($assets)""".query[Quote].run().toList
+              WHERE a.id = ANY($assetIds)""".query[Quote].run().toList
       )
 
   /**
     * Each asset's latest `perAsset` quotes on or before `date`.
     */
-  def recentQuotes(assets: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
-    if (assets.isEmpty) ZIO.succeed(Nil)
+  def recentQuotes(assetIds: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
+    if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
@@ -177,7 +177,7 @@ final class MarketRepository(database: CommonDatabase) {
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
                 WHERE asset_id = a.id AND quote_date <= $date ORDER BY quote_date DESC LIMIT $perAsset
               ) q
-              WHERE a.id = ANY($assets)""".query[Quote].run().toList
+              WHERE a.id = ANY($assetIds)""".query[Quote].run().toList
       )
 
   /**
@@ -197,25 +197,25 @@ final class MarketRepository(database: CommonDatabase) {
   /**
     * False if there is no such asset for `owner`; watching one twice changes nothing.
     */
-  def watch(owner: Subject, asset: AssetId, at: Instant): UIO[Boolean] =
+  def watch(owner: Subject, assetId: AssetId, at: Instant): UIO[Boolean] =
     database.runInTransaction {
       val exists =
         sql"""SELECT a.id FROM $AssetTables
-              WHERE a.id = $asset AND (o.asset_id IS NULL OR o.owner_id = $owner) FOR KEY SHARE OF a"""
+              WHERE a.id = $assetId AND (o.asset_id IS NULL OR o.owner_id = $owner) FOR KEY SHARE OF a"""
           .query[AssetId]
           .run()
           .nonEmpty
       if (exists) {
         val _ =
-          sql"""INSERT INTO portfolio.watchlist (owner_id, asset_id, added_at) VALUES ($owner, $asset, $at)
+          sql"""INSERT INTO portfolio.watchlist (owner_id, asset_id, added_at) VALUES ($owner, $assetId, $at)
                       ON CONFLICT DO NOTHING""".update.run()
       }
       exists
     }
 
-  def unwatch(owner: Subject, asset: AssetId): UIO[Boolean] =
+  def unwatch(owner: Subject, assetId: AssetId): UIO[Boolean] =
     database.run(
-      sql"DELETE FROM portfolio.watchlist WHERE owner_id = $owner AND asset_id = $asset".update
+      sql"DELETE FROM portfolio.watchlist WHERE owner_id = $owner AND asset_id = $assetId".update
         .run() > 0
     )
 

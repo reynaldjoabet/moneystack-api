@@ -212,11 +212,11 @@ final class NetWorthService(
   def deletePayment(
       owner: Subject,
       id: LiabilityId,
-      payment: LoanPaymentId
+      paymentId: LoanPaymentId
   ): IO[PortfolioError, Unit] =
     balanceSheet
-      .deletePayment(owner, id, payment)
-      .flatMap(deleted => check(deleted, PortfolioError.LoanPaymentNotFound(payment)))
+      .deletePayment(owner, id, paymentId)
+      .flatMap(deleted => check(deleted, PortfolioError.LoanPaymentNotFound(paymentId)))
 
   def schedule(owner: Subject, id: LiabilityId): IO[PortfolioError, Schedule] =
     liability(owner, id).map { loan =>

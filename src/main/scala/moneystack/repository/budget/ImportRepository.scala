@@ -23,7 +23,7 @@ final class ImportRepository(database: CommonDatabase) {
   def record(
       id: ImportId,
       owner: Subject,
-      wallet: WalletId,
+      walletId: WalletId,
       rows: Int,
       transactions: List[Transaction],
       at: Instant
@@ -35,12 +35,12 @@ final class ImportRepository(database: CommonDatabase) {
         val imported   = added.size
         val _          =
           sql"""INSERT INTO budget.imports (id, owner_id, wallet_id, rows, imported, duplicates, created_at)
-                      VALUES ($id, $owner, $wallet, $rows, $imported, $duplicates, $at)""".update
+                      VALUES ($id, $owner, $walletId, $rows, $imported, $duplicates, $at)""".update
             .run()
         val ids = added.map(_.id)
         val _   = sql"""INSERT INTO budget.import_transactions (import_id, transaction_id)
                       SELECT $id, unnest($ids)""".update.run()
-        ImportRecord(id, wallet, rows, imported, duplicates, imported, at)
+        ImportRecord(id, walletId, rows, imported, duplicates, imported, at)
       }
     }
 

@@ -52,10 +52,10 @@ class PositionTotalsSuite extends munit.FunSuite {
           Instant.EPOCH
         )
       )
-    val ids                                                                            = accounts.map(_.id)
-    def number(max: Int, scale: Int)                                                   = BigDecimal(1L + random.nextInt(max), scale)
-    def pick[A](from: List[A])                                                         = from(random.nextInt(from.size))
-    def activity(account: InvestmentAccountId, i: Int, held: Map[AssetId, BigDecimal]) = {
+    val ids                                                                              = accounts.map(_.id)
+    def number(max: Int, scale: Int)                                                     = BigDecimal(1L + random.nextInt(max), scale)
+    def pick[A](from: List[A])                                                           = from(random.nextInt(from.size))
+    def activity(accountId: InvestmentAccountId, i: Int, held: Map[AssetId, BigDecimal]) = {
       val asset = pick(assets)
       val owned = held.getOrElse(asset.id, BigDecimal(0))
       // Everything held now and then, so that positions close and open again
@@ -95,7 +95,7 @@ class PositionTotalsSuite extends munit.FunSuite {
       }
       val found = Activity(
         ActivityId.assume(uuid(random)),
-        account,
+        accountId,
         Some(asset.id).filter(_ => kind != ActivityType.Deposit && kind != ActivityType.Withdrawal),
         kind,
         start.plusDays(i.toLong * 380 / 300),
@@ -151,10 +151,10 @@ class PositionTotalsSuite extends munit.FunSuite {
   test("a position's totals are those of its lots after every activity") {
     (1 to 20).foreach { seed =>
       val (scope, context) = generate(seed)
-      scope.activities.foreach { (account, activities) =>
+      scope.activities.foreach { (accountId, activities) =>
         val books = Engine
           .ordered(activities)
-          .scanLeft(Book.empty(account))((book, activity) =>
+          .scanLeft(Book.empty(accountId))((book, activity) =>
             Engine
               .step(book, activity, context)
               .fold(error => fail(s"seed $seed: $error"), identity)

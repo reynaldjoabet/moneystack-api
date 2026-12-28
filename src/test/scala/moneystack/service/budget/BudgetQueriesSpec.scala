@@ -148,16 +148,16 @@ object BudgetQueriesSpec extends ZIOSpecDefault {
           TxKind.Transfer
         )
       )
-      val amount   = 3L + draw.nextInt(20_000)
-      val bought   = before.filter(_.kind == TxKind.Expense)
-      def purchase = Option.when(kind == TxKind.Income && bought.nonEmpty)(one(bought).id)
-      val refund   = some(0.4)(purchase).flatten
-      val splits   =
+      val amount     = 3L + draw.nextInt(20_000)
+      val bought     = before.filter(_.kind == TxKind.Expense)
+      def purchaseId = Option.when(kind == TxKind.Income && bought.nonEmpty)(one(bought).id)
+      val refund     = some(0.4)(purchaseId).flatten
+      val splits     =
         if (kind == TxKind.Transfer || refund.isDefined) Nil
         else
           some(0.3)(
             List(1L, amount - 1).map(a =>
-              Split(one(categories).id, a, None, few(tags).map(_.id), some(0.3)(purchase).flatten)
+              Split(one(categories).id, a, None, few(tags).map(_.id), some(0.3)(purchaseId).flatten)
             )
           ).getOrElse(Nil)
       Fixtures

@@ -98,7 +98,7 @@ object PortfolioColumnCodecs {
       endDate: Option[LocalDate]
   ) derives DbCodec {
 
-    def toLimit(accounts: List[InvestmentAccountId]): ContributionLimit =
+    def toLimit(accountIds: List[InvestmentAccountId]): ContributionLimit =
       ContributionLimit(
         id,
         ownerId,
@@ -106,7 +106,7 @@ object PortfolioColumnCodecs {
         year,
         limitAmount,
         currency,
-        accounts,
+        accountIds,
         startDate,
         endDate
       )

@@ -119,7 +119,7 @@ final class InsightService(loader: BudgetDataLoader) {
           .filter(!_.isAfter(period.to))
           .toList :+ period.to).distinct
       loader.movedUntil(snapshot.wallets, dates).flatMap { moves =>
-        val changes = moves.groupMap(_._2)((wallet, _, delta) => wallet -> delta)
+        val changes = moves.groupMap(_._2)((walletId, _, delta) => walletId -> delta)
         // What each wallet moved in all by each date
         val moved = dates
           .scanLeft(Map.empty[WalletId, Long])((so, date) =>
@@ -138,13 +138,13 @@ final class InsightService(loader: BudgetDataLoader) {
     loader.loggedDays(user).map(Reports.streak(_, today))
 
   /**
-    * Spending under each of `tags` (all of the user's when empty), as in [[Reports.byTag]]. With
+    * Spending under each of `tagIds` (all of the user's when empty), as in [[Reports.byTag]]. With
     * `transfers`, tagged transfers count as spending too, such as money moved to savings.
     */
   def tags(
       user: Subject,
       period: Period,
-      tags: List[TagId],
+      tagIds: List[TagId],
       currency: CurrencyCode,
       transfers: Boolean
   ): IO[BudgetError, List[TagTotal]] =
@@ -153,7 +153,7 @@ final class InsightService(loader: BudgetDataLoader) {
       (snapshot, found) <- entries(user, period, currency, List(period.from), tags = true)
       moved             <-
         if (transfers) loader.taggedTransfers(snapshot, period, currency) else ZIO.succeed(Nil)
-      chosen = if (tags.isEmpty) owned else owned.filter(t => tags.contains(t.id))
+      chosen = if (tagIds.isEmpty) owned else owned.filter(t => tagIds.contains(t.id))
     } yield Reports.byTag(found ++ moved, period, chosen)
 
   def recap(user: Subject, month: YearMonth, currency: CurrencyCode): IO[BudgetError, Recap] = {

@@ -28,9 +28,9 @@ final case class ImportRow(
   /**
     * Stable per account, so re-importing the same file adds nothing.
     */
-  def key(account: InvestmentAccountId): String = {
+  def key(accountId: InvestmentAccountId): String = {
     val raw = List(
-      account.value.toString,
+      accountId.value.toString,
       date.toString,
       kind.key,
       symbol.fold("")(identity),

@@ -61,10 +61,10 @@ object BankingRepository {
         .toList
     }
 
-  def transactions(account: Option[AccountId], status: Option[BankTxStatus], limit: Int)(using
+  def transactions(accountId: Option[AccountId], status: Option[BankTxStatus], limit: Int)(using
       DbCon
   ): List[BankTransaction] = {
-    val byAccount: Frag = account.fold(sql"")(a => sql"AND account_id = $a")
+    val byAccount: Frag = accountId.fold(sql"")(a => sql"AND account_id = $a")
     val byStatus: Frag  = status.fold(sql"")(s => sql"AND status = $s")
     sql"""SELECT $TxCols FROM accounting.bank_transactions WHERE true $byAccount $byStatus
           ORDER BY tx_date DESC, created_at DESC LIMIT $limit""".query[BankTransaction].run().toList
@@ -84,9 +84,9 @@ object BankingRepository {
             WHERE id = ${transaction.id}""".update.run()
     )
 
-  def setRule(id: BankTransactionId, rule: Option[BankRuleId])(using DbCon): Unit =
+  def setRule(id: BankTransactionId, ruleId: Option[BankRuleId])(using DbCon): Unit =
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.bank_transactions SET rule_id = $rule WHERE id = $id".update.run()
+      sql"UPDATE accounting.bank_transactions SET rule_id = $ruleId WHERE id = $id".update.run()
     )
 
 }

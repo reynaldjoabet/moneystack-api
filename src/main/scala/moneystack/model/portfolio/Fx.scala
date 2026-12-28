@@ -29,8 +29,8 @@ extension (fx: FxTable) {
   */
 final class PriceTable private (closes: Map[AssetId, TreeMap[LocalDate, BigDecimal]]) {
 
-  def close(asset: AssetId, date: LocalDate): Option[BigDecimal] =
-    closes.get(asset).flatMap(_.rangeTo(date).lastOption.map(_._2))
+  def close(assetId: AssetId, date: LocalDate): Option[BigDecimal] =
+    closes.get(assetId).flatMap(_.rangeTo(date).lastOption.map(_._2))
 
 }
 

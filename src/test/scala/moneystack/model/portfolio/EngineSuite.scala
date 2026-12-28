@@ -42,7 +42,7 @@ class EngineSuite extends munit.FunSuite {
       fee: String = "0",
       currency: CurrencyCode = usd,
       external: Boolean = false,
-      counter: Option[InvestmentAccountId] = None
+      counterAccountId: Option[InvestmentAccountId] = None
   ): Activity = {
     seq += 1
     Activity(
@@ -57,7 +57,7 @@ class EngineSuite extends munit.FunSuite {
       BigDecimal(fee),
       asset.fold(currency)(_.currency),
       external,
-      counter,
+      counterAccountId,
       None,
       None,
       Instant.EPOCH.plusSeconds(seq)
@@ -149,9 +149,9 @@ class EngineSuite extends munit.FunSuite {
 
   test("transfers to a known account are internal; external ones are contributions") {
     val book = replay(
-      activity(ActivityType.TransferIn, 1, amount = "500", counter = Some(other)),
+      activity(ActivityType.TransferIn, 1, amount = "500", counterAccountId = Some(other)),
       activity(ActivityType.TransferIn, 2, amount = "300", external = true),
-      activity(ActivityType.TransferIn, 3, Some(aapl), "2", "100", counter = Some(other))
+      activity(ActivityType.TransferIn, 3, Some(aapl), "2", "100", counterAccountId = Some(other))
     ).toOption.get
     assertEquals(book.netContribution, BigDecimal(300))
     assertEquals(book.flows.size, 3)

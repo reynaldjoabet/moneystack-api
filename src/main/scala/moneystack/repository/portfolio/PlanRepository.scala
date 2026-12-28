@@ -90,7 +90,7 @@ final class PlanRepository(database: CommonDatabase) {
       val funding = sql"""SELECT f.goal_id, f.account_id, f.share_bps FROM portfolio.goal_funding f
                           JOIN portfolio.goals g ON g.id = f.goal_id WHERE g.owner_id = $owner
                           ORDER BY f.account_id""".query[(GoalId, InvestmentAccountId, Bps)].run()
-      val byGoal = funding.groupMap(_._1)((_, account, share) => GoalFunding(account, share))
+      val byGoal = funding.groupMap(_._1)((_, accountId, share) => GoalFunding(accountId, share))
       gs.map(g => g.toGoal(byGoal.getOrElse(g.id, Vector.empty).toList)).toList
     }
 

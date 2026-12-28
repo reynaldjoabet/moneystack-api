@@ -71,8 +71,8 @@ object OfficeRepository {
         .run()
   }
 
-  def events(document: DocumentId)(using DbCon): List[DocumentEvent] =
-    sql"SELECT document_id, kind, note, by_user, at FROM accounting.document_events WHERE document_id = $document ORDER BY at, id"
+  def events(documentId: DocumentId)(using DbCon): List[DocumentEvent] =
+    sql"SELECT document_id, kind, note, by_user, at FROM accounting.document_events WHERE document_id = $documentId ORDER BY at, id"
       .query[DocumentEvent]
       .run()
       .toList
@@ -113,10 +113,10 @@ object OfficeRepository {
     * Records that occurrence `n` was issued as `document` and moves the template on; the template
     * must be locked.
     */
-  def recordRun(id: RecurringId, n: Int, document: DocumentId)(using DbTx): Unit = {
+  def recordRun(id: RecurringId, n: Int, documentId: DocumentId)(using DbTx): Unit = {
     val next = n + 1
     val _    =
-      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($id, $n, $document)".update
+      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($id, $n, $documentId)".update
         .run()
     CommonDatabase.expectOne(
       sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $id AND next_index = $n".update
@@ -153,14 +153,14 @@ object OfficeRepository {
       .run()
       .headOption
 
-  def reconciliations(account: AccountId)(using DbCon): List[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $account ORDER BY period_end DESC"
+  def reconciliations(accountId: AccountId)(using DbCon): List[Reconciliation] =
+    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $accountId ORDER BY period_end DESC"
       .query[Reconciliation]
       .run()
       .toList
 
-  def lastClosed(account: AccountId)(using DbCon): Option[Reconciliation] =
-    sql"""SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $account AND status = 'closed'
+  def lastClosed(accountId: AccountId)(using DbCon): Option[Reconciliation] =
+    sql"""SELECT $ReconCols FROM accounting.reconciliations WHERE account_id = $accountId AND status = 'closed'
           ORDER BY period_end DESC, closed_at DESC LIMIT 1""".query[Reconciliation].run().headOption
 
   /**

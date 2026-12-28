@@ -64,12 +64,12 @@ final class PlanRepository(database: CommonDatabase) {
     * Sets the note, keeping the rollover reset.
     */
   def setPeriodNote(
-      budget: BudgetId,
+      budgetId: BudgetId,
       start: LocalDate,
       note: Option[String]
   ): UIO[BudgetPeriodMark] =
     database.run(
-      sql"""INSERT INTO budget.budget_periods (budget_id, period_start, note) VALUES ($budget, $start, $note)
+      sql"""INSERT INTO budget.budget_periods (budget_id, period_start, note) VALUES ($budgetId, $start, $note)
             ON CONFLICT (budget_id, period_start) DO UPDATE SET note = EXCLUDED.note RETURNING $MarkCols"""
         .returning[BudgetPeriodMark]
         .run()
@@ -79,9 +79,13 @@ final class PlanRepository(database: CommonDatabase) {
   /**
     * Sets the rollover reset, keeping the note.
     */
-  def setRolloverReset(budget: BudgetId, start: LocalDate, reset: Boolean): UIO[BudgetPeriodMark] =
+  def setRolloverReset(
+      budgetId: BudgetId,
+      start: LocalDate,
+      reset: Boolean
+  ): UIO[BudgetPeriodMark] =
     database.run(
-      sql"""INSERT INTO budget.budget_periods (budget_id, period_start, rollover_reset) VALUES ($budget, $start, $reset)
+      sql"""INSERT INTO budget.budget_periods (budget_id, period_start, rollover_reset) VALUES ($budgetId, $start, $reset)
             ON CONFLICT (budget_id, period_start) DO UPDATE SET rollover_reset = EXCLUDED.rollover_reset
             RETURNING $MarkCols""".returning[BudgetPeriodMark].run().head
     )

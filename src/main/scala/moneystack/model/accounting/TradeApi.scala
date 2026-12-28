@@ -105,22 +105,22 @@ object TradeApi {
                     .toRight(LedgerError.UnknownItem(id))
                     .flatMap(it => Either.cond(it.active, it, LedgerError.InactiveItem(it.sku)))
                 )
-        account <- item match {
-                     case Some(item) if item.kind == ItemKind.Inventory =>
-                       Right(
-                         if (kind == DocumentKind.Invoice) item.incomeAccountId
-                         else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
-                       )
-                     case Some(item) =>
-                       Right(
-                         l.accountId.getOrElse(
+        accountId <- item match {
+                       case Some(item) if item.kind == ItemKind.Inventory =>
+                         Right(
                            if (kind == DocumentKind.Invoice) item.incomeAccountId
-                           else item.expenseAccountId
+                           else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
                          )
-                       )
-                     case None =>
-                       l.accountId.toRight(LedgerError.LineAccountRequired(no))
-                   }
+                       case Some(item) =>
+                         Right(
+                           l.accountId.getOrElse(
+                             if (kind == DocumentKind.Invoice) item.incomeAccountId
+                             else item.expenseAccountId
+                           )
+                         )
+                       case None =>
+                         l.accountId.toRight(LedgerError.LineAccountRequired(no))
+                     }
         price <- l.unitPriceMinor
                    .orElse(
                      item.flatMap(it =>
@@ -144,7 +144,7 @@ object TradeApi {
           l.description,
           l.quantity,
           price,
-          account,
+          accountId,
           l.taxRateId,
           rate.map(_.rateBps),
           AmountMinor.assume(amount),

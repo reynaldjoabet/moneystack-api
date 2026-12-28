@@ -44,11 +44,11 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
       .collect { case error: SQLException => s"${error.getMessage}" }
       .mkString(" ")
 
-  private def received(account: AccountId, amount: Long) =
+  private def received(accountId: AccountId, amount: Long) =
     books.flatMap(
       _.cash.moneyIn(
         CashService.NewMovement(
-          account,
+          accountId,
           SystemAccounts.Sales.id,
           PriceMinor.assume(amount),
           day,
@@ -68,12 +68,12 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
     )
   )
 
-  private def line(entry: UUID, number: Int, account: AccountId, side: String, amount: Long)(using
+  private def line(entry: UUID, number: Int, accountId: AccountId, side: String, amount: Long)(using
       DbTx
   ): Unit = {
     val _ =
       sql"""INSERT INTO accounting.journal_lines (entry_id, line_no, account_id, side, amount_minor, base_amount_minor)
-            VALUES ($entry, $number, $account, $side, $amount, $amount)""".update.run()
+            VALUES ($entry, $number, $accountId, $side, $amount, $amount)""".update.run()
   }
 
   private val login = suite("the server's login to the database")(

@@ -15,19 +15,19 @@ import com.augustnagro.magnum.*
 final class ActivityRepository(database: CommonDatabase) {
 
   /**
-    * Changes the activities of `account` with `write`, if `check` allows it for those that are
+    * Changes the activities of `accountId` with `write`, if `check` allows it for those that are
     * there now. Of two changes at the same moment, the second one waits and then sees the first:
     * otherwise two sales could each find enough shares for itself, and not for both. When `write`
     * refuses, nothing of it stays.
     */
-  def change[A](account: InvestmentAccountId)(
+  def change[A](accountId: InvestmentAccountId)(
       check: List[Activity] => DbTx ?=> Either[PortfolioError, Unit]
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     database.runOrRollback {
-      val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $account FOR NO KEY UPDATE"
+      val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $accountId FOR NO KEY UPDATE"
         .query[InvestmentAccountId]
         .run()
-      check(ActivityRepository.of(List(account))).flatMap(_ => write)
+      check(ActivityRepository.of(List(accountId))).flatMap(_ => write)
     }
 
   /**
@@ -51,13 +51,13 @@ final class ActivityRepository(database: CommonDatabase) {
       )
 
   /**
-    * The activity, if it is in one of `accounts`.
+    * The activity, if it is in one of `accountIds`.
     */
-  def find(id: ActivityId, accounts: List[InvestmentAccountId]): UIO[Option[Activity]] =
-    if (accounts.isEmpty) ZIO.none
+  def find(id: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
+    if (accountIds.isEmpty) ZIO.none
     else
       database.run(
-        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $id AND account_id = ANY($accounts)"
+        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $id AND account_id = ANY($accountIds)"
           .query[Activity]
           .run()
           .headOption
@@ -77,8 +77,8 @@ object ActivityRepository {
        counter_account_id, note, import_key, created_at"""
   )
 
-  private def of(accounts: List[InvestmentAccountId])(using DbCon): List[Activity] =
-    sql"SELECT $Cols FROM portfolio.activities WHERE account_id = ANY($accounts) ORDER BY activity_date, created_at, id"
+  private def of(accountIds: List[InvestmentAccountId])(using DbCon): List[Activity] =
+    sql"SELECT $Cols FROM portfolio.activities WHERE account_id = ANY($accountIds) ORDER BY activity_date, created_at, id"
       .query[Activity]
       .run()
       .toList
@@ -115,8 +115,8 @@ object ActivityRepository {
       .run()
       .headOption
 
-  def delete(id: ActivityId, account: InvestmentAccountId)(using DbTx): Boolean =
-    sql"DELETE FROM portfolio.activities WHERE id = $id AND account_id = $account".update
+  def delete(id: ActivityId, accountId: InvestmentAccountId)(using DbTx): Boolean =
+    sql"DELETE FROM portfolio.activities WHERE id = $id AND account_id = $accountId".update
       .run() > 0
 
   val layer: URLayer[CommonDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]

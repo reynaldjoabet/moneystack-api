@@ -19,7 +19,7 @@ class TradeSuite extends munit.FunSuite {
 
   private def line(
       no: Int,
-      account: AccountId,
+      accountId: AccountId,
       amount: Long,
       taxRate: Option[(TaxRateId, Int)]
   ): DocumentLine =
@@ -29,7 +29,7 @@ class TradeSuite extends munit.FunSuite {
       None,
       Quantity.assume(BigDecimal(1)),
       PriceMinor.assume(amount.max(1L)),
-      account,
+      accountId,
       taxRate.map(_._1),
       taxRate.map(r => Bps.assume(r._2)),
       AmountMinor.assume(amount),
@@ -94,7 +94,7 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("the allocation completing payment clears the booked base exactly") {
-    val doc = Document(
+    val document = Document(
       id(DocumentId.assume),
       DocumentKind.Invoice,
       "INV-000001",
@@ -114,9 +114,9 @@ class TradeSuite extends munit.FunSuite {
       None,
       Instant.EPOCH
     )
-    val first  = Trade.documentBase(doc, 0L, 0L, 333L)      // round(333 * 1.0833) = 361
-    val second = Trade.documentBase(doc, 333L, first, 333L) // 361
-    val last   = Trade.documentBase(doc, 666L, first + second, 334L)
+    val first  = Trade.documentBase(document, 0L, 0L, 333L)      // round(333 * 1.0833) = 361
+    val second = Trade.documentBase(document, 333L, first, 333L) // 361
+    val last   = Trade.documentBase(document, 666L, first + second, 334L)
     assertEquals(first + second + last, 1_083L)
   }
 
@@ -148,7 +148,7 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("status follows payments and voids") {
-    val doc = Document(
+    val document = Document(
       id(DocumentId.assume),
       DocumentKind.Bill,
       "BILL-000001",
@@ -168,11 +168,11 @@ class TradeSuite extends munit.FunSuite {
       None,
       Instant.EPOCH
     )
-    assertEquals(Trade.status(doc, 0L), DocumentStatus.Open)
-    assertEquals(Trade.status(doc, 200L), DocumentStatus.PartiallyPaid)
-    assertEquals(Trade.status(doc, 500L), DocumentStatus.Paid)
+    assertEquals(Trade.status(document, 0L), DocumentStatus.Open)
+    assertEquals(Trade.status(document, 200L), DocumentStatus.PartiallyPaid)
+    assertEquals(Trade.status(document, 500L), DocumentStatus.Paid)
     assertEquals(
-      Trade.status(doc.copy(voidedOn = Some(LocalDate.of(2026, 1, 2))), 0L),
+      Trade.status(document.copy(voidedOn = Some(LocalDate.of(2026, 1, 2))), 0L),
       DocumentStatus.Void
     )
   }

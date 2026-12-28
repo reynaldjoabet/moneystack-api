@@ -57,7 +57,7 @@ object Fixtures {
       to: Option[Wallet] = None,
       toAmount: Option[Long] = None,
       refundOf: Option[Transaction] = None,
-      objective: Option[ObjectiveId] = None
+      objectiveId: Option[ObjectiveId] = None
   ): Transaction =
     Transaction(
       TransactionId.assume(UUID.randomUUID()),
@@ -76,7 +76,7 @@ object Fixtures {
       to.map(_.id),
       toAmount,
       refundOf.map(_.id),
-      objective,
+      objectiveId,
       None,
       None,
       Nil,

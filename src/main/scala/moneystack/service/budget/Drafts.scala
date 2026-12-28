@@ -38,9 +38,9 @@ object Drafts {
     */
   val MaxSplits = 200
 
-  private def fewTags(tags: List[TagId]): Either[BudgetError, Unit] =
+  private def fewTags(tagIds: List[TagId]): Either[BudgetError, Unit] =
     check(
-      tags.sizeIs <= Tag.MaxPerItem,
+      tagIds.sizeIs <= Tag.MaxPerItem,
       BudgetError.Invalid(s"at most ${Tag.MaxPerItem} tags at once")
     )
 
@@ -143,15 +143,15 @@ object Drafts {
                )
            )
     } yield {
-      val payee = request.payeeId.orElse(
+      val payeeId = request.payeeId.orElse(
         Option.when(request.kind != TxKind.Transfer)(has.payeeOf(request.title).map(_.id)).flatten
       )
-      val (cat, source) = request.categoryId
+      val (categoryId, source) = request.categoryId
         .map(_ -> CategorySource.Manual)
         .orElse(
           Option
             .when(request.kind != TxKind.Transfer && splits.isEmpty)(
-              payee
+              payeeId
                 .flatMap(p => has.payees.find(_.id == p))
                 .flatMap(defaultCategory(_, catKind, has.categories))
                 .map(_ -> CategorySource.Payee)
@@ -170,9 +170,9 @@ object Drafts {
         request.date,
         request.title,
         request.note,
-        cat,
+        categoryId,
         source,
-        payee,
+        payeeId,
         request.tags.getOrElse(Nil).distinct,
         splits.map(s => s.copy(tags = s.tags.distinct)),
         request.toWalletId,

@@ -18,8 +18,8 @@ object InMemoryReports {
   ): Either[BudgetError, List[(TransactionId, Entry)]] = {
     val byId = transactions.map(t => t.id -> t).toMap
     // A refund of an excluded purchase is left out too, so the category's spending can't go negative.
-    def ofExcluded(purchase: Option[TransactionId]) =
-      purchase.flatMap(byId.get).exists(_.excludeFromStats)
+    def ofExcluded(purchaseId: Option[TransactionId]) =
+      purchaseId.flatMap(byId.get).exists(_.excludeFromStats)
     def excluded(transaction: Transaction) =
       transaction.excludeFromStats || ofExcluded(transaction.refundOf)
     transactions
@@ -48,9 +48,9 @@ object InMemoryReports {
                   if (kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
                 def entry(
                     kind: CategoryKind,
-                    category: Option[CategoryId],
+                    categoryId: Option[CategoryId],
                     amount: Long,
-                    tags: List[TagId]
+                    tagIds: List[TagId]
                 ) =
                   converted(amount)
                     .map(a =>
@@ -58,10 +58,10 @@ object InMemoryReports {
                         transaction.date,
                         transaction.walletId,
                         kind,
-                        category,
+                        categoryId,
                         a,
                         transaction.excludedBudgets,
-                        tags
+                        tagIds
                       )
                     )
                 val parts =
@@ -76,15 +76,15 @@ object InMemoryReports {
                     )
                   else
                     transaction.splits.filterNot(split => ofExcluded(split.refundOf)).map { split =>
-                      val tags = (transaction.tags ++ split.tags).distinct
+                      val tagIds = (transaction.tags ++ split.tags).distinct
                       if (split.refundOf.isDefined)
                         entry(
                           CategoryKind.Expense,
                           Some(split.categoryId),
                           -split.amountMinor,
-                          tags
+                          tagIds
                         )
-                      else entry(categoryKind, Some(split.categoryId), split.amountMinor, tags)
+                      else entry(categoryKind, Some(split.categoryId), split.amountMinor, tagIds)
                     }
                 parts.sequence.map(_.reverse ++ list)
             }

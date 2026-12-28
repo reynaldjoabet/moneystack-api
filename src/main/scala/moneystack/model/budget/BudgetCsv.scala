@@ -25,10 +25,10 @@ final case class CsvRow(
   /**
     * Stable per wallet, so re-importing a statement adds nothing.
     */
-  def key(wallet: WalletId): String = {
+  def key(walletId: WalletId): String = {
     val raw =
       List(
-        wallet.value.toString,
+        walletId.value.toString,
         date.toString,
         kind.key,
         amountMinor.toString,

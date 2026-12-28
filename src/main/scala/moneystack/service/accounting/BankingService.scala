@@ -61,7 +61,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     * Imports the rows not seen before (by external id), then runs the rules over the new ones.
     */
   def importTransactions(
-      account: AccountId,
+      accountId: AccountId,
       rows: List[NewTransaction],
       by: Subject
   ): IO[LedgerError, ImportResult] =
@@ -70,7 +70,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
       fresh <- database.runOrRollback {
                  for {
                    moneyAccount <-
-                     posting.chart.get(account).toRight(LedgerError.UnknownAccount(account))
+                     posting.chart.get(accountId).toRight(LedgerError.UnknownAccount(accountId))
                    _ <-
                      check(
                        moneyAccount.accountType.isMoney,
@@ -81,7 +81,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
                    rows.map(r =>
                      BankTransaction(
                        BankTransactionId.assume(UUID.randomUUID()),
-                       account,
+                       accountId,
                        r.date,
                        r.description,
                        r.amountMinor,
@@ -101,11 +101,11 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     } yield applied.copy(imported = fresh.size, duplicates = rows.size - fresh.size)
 
   def transactions(
-      account: Option[AccountId],
+      accountId: Option[AccountId],
       status: Option[BankTxStatus],
       limit: Int
   ): UIO[List[BankTransaction]] =
-    database.run(BankingRepository.transactions(account, status, limit))
+    database.run(BankingRepository.transactions(accountId, status, limit))
 
   def runRules(by: Subject): UIO[ImportResult] =
     database
@@ -141,8 +141,8 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
 
   def categorize(
       id: BankTransactionId,
-      account: AccountId,
-      contact: Option[ContactId],
+      accountId: AccountId,
+      contactId: Option[ContactId],
       by: Subject
   ): IO[LedgerError, BankTransaction] =
     Clock.instant.flatMap { now =>
@@ -175,18 +175,18 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
             if (transaction.isDeposit)
               List(
                 JournalLine(transaction.accountId, Side.Debit, amount, None),
-                JournalLine(account, Side.Credit, amount, contact)
+                JournalLine(accountId, Side.Credit, amount, contactId)
               )
             else
               List(
-                JournalLine(account, Side.Debit, amount, contact),
+                JournalLine(accountId, Side.Debit, amount, contactId),
                 JournalLine(transaction.accountId, Side.Credit, amount, None)
               )
           entry  <- posting.post(header, lines, chart)
           updated = transaction.copy(
                       status = BankTxStatus.Categorized,
-                      categoryAccountId = Some(account),
-                      contactId = contact,
+                      categoryAccountId = Some(accountId),
+                      contactId = contactId,
                       entryId = Some(entry.header.id),
                       postingId = Some(postId)
                     )

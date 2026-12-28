@@ -93,7 +93,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     }
 
   private def event(
-      document: DocumentId,
+      documentId: DocumentId,
       kind: DocumentEventKind,
       note: Option[FreeText],
       by: Subject
@@ -101,34 +101,35 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          doc  <- DocumentRepository.find(document).toRight(LedgerError.DocumentNotFound(document))
-          _    <- doc.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          added = DocumentEvent(document, kind, note, Some(by), now)
+          document <-
+            DocumentRepository.find(documentId).toRight(LedgerError.DocumentNotFound(documentId))
+          _    <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          added = DocumentEvent(documentId, kind, note, Some(by), now)
           _     = OfficeRepository.addEvent(added)
         } yield added
       }
     }
 
   def markSent(
-      document: DocumentId,
+      documentId: DocumentId,
       note: Option[FreeText],
       by: Subject
   ): IO[LedgerError, DocumentEvent] =
-    event(document, DocumentEventKind.Sent, note, by)
+    event(documentId, DocumentEventKind.Sent, note, by)
 
   def remind(
-      document: DocumentId,
+      documentId: DocumentId,
       note: Option[FreeText],
       by: Subject
   ): IO[LedgerError, DocumentEvent] =
-    event(document, DocumentEventKind.Reminder, note, by)
+    event(documentId, DocumentEventKind.Reminder, note, by)
 
-  def history(document: DocumentId): IO[LedgerError, List[DocumentEvent]] =
+  def history(documentId: DocumentId): IO[LedgerError, List[DocumentEvent]] =
     database.runOrRollback(
       DocumentRepository
-        .find(document)
-        .toRight(LedgerError.DocumentNotFound(document))
-        .map(_ => OfficeRepository.events(document))
+        .find(documentId)
+        .toRight(LedgerError.DocumentNotFound(documentId))
+        .map(_ => OfficeRepository.events(documentId))
     )
 
   private def recurringView(recurring: Recurring): Option[RecurringView] =
@@ -225,9 +226,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                           by,
                           now
                         )
-                        .map { doc =>
-                          OfficeRepository.recordRun(r.id, n, doc.document.id)
-                          Some(doc.document.id)
+                        .map { documentDetails =>
+                          OfficeRepository.recordRun(r.id, n, documentDetails.document.id)
+                          Some(documentDetails.document.id)
                         }
                   }
                 }

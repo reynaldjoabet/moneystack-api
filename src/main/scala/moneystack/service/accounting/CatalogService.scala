@@ -82,16 +82,19 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
           }
 
         for {
-          income <- account(request.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
-                      _.root == RootType.Income
-                    )
-          expense <- account(
-                       request.expenseAccountId.getOrElse(
-                         if (inventory) SystemAccounts.CostOfGoodsSold.id
-                         else SystemAccounts.GeneralExpenses.id
-                       ),
-                       if (inventory) "cost of sales or expense" else "expense or asset"
-                     )(t => t.root == RootType.Expense || (!inventory && t.root == RootType.Asset))
+          incomeAccountId <-
+            account(request.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
+              _.root == RootType.Income
+            )
+          expenseAccountId <- account(
+                                request.expenseAccountId.getOrElse(
+                                  if (inventory) SystemAccounts.CostOfGoodsSold.id
+                                  else SystemAccounts.GeneralExpenses.id
+                                ),
+                                if (inventory) "cost of sales or expense" else "expense or asset"
+                              )(t =>
+                                t.root == RootType.Expense || (!inventory && t.root == RootType.Asset)
+                              )
           stock <-
             if (inventory)
               account(
@@ -110,8 +113,8 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
                         request.kind,
                         request.sellPriceMinor,
                         request.costPriceMinor,
-                        income,
-                        expense,
+                        incomeAccountId,
+                        expenseAccountId,
                         stock,
                         active = true,
                         now

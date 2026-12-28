@@ -320,8 +320,8 @@ object Trade {
       kind: DocumentKind,
       contactId: ContactId,
       lines: List[DocumentLine],
-      controlAccount: AccountId,
-      taxAccount: AccountId
+      controlAccountId: AccountId,
+      taxAccountId: AccountId
   ): List[JournalLine] = {
     val lineSide = kind.controlSide.opposite
     val total    = lines.map(l => l.amountMinor.plus(l.taxMinor)).total
@@ -329,9 +329,9 @@ object Trade {
     val taxSums  = taxes.map(_._1).distinct.map(id => taxes.filter(_._1 == id).map(_._2).total)
 
     // Ledger.line works in plain minor units (Long), like the rest of the ledger engine.
-    Ledger.line(controlAccount, kind.controlSide, total.value, Some(contactId)).toList ++
+    Ledger.line(controlAccountId, kind.controlSide, total.value, Some(contactId)).toList ++
       lines.flatMap(l => Ledger.line(l.accountId, lineSide, l.amountMinor.value, None)) ++
-      taxSums.flatMap(sum => Ledger.line(taxAccount, lineSide, sum.value, None))
+      taxSums.flatMap(sum => Ledger.line(taxAccountId, lineSide, sum.value, None))
   }
 
   /**
@@ -373,10 +373,10 @@ object Trade {
       kind: DocumentKind,
       contactId: ContactId,
       diff: Long,
-      controlAccount: AccountId,
-      fxAccount: AccountId
+      controlAccountId: AccountId,
+      fxAccountId: AccountId
   ): List[JournalLine] =
-    Ledger.line(controlAccount, kind.controlSide, diff, Some(contactId)).toList ++
-      Ledger.line(fxAccount, kind.controlSide.opposite, diff, None).toList
+    Ledger.line(controlAccountId, kind.controlSide, diff, Some(contactId)).toList ++
+      Ledger.line(fxAccountId, kind.controlSide.opposite, diff, None).toList
 
 }
