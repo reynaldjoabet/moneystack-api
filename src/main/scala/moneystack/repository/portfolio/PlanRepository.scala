@@ -40,31 +40,33 @@ final class PlanRepository(database: CommonDatabase) {
     "id, owner_id, name, contribution_year, limit_amount, currency, start_date, end_date"
   )
 
-  def createLimit(limit: ContributionLimit): UIO[ContributionLimit] =
+  def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
     database.runInTransaction {
-      val row = LimitRow.of(limit)
-      val _   = sql"INSERT INTO portfolio.contribution_limits ($LimitCols) VALUES ($row)".update.run()
-      val _   = batchUpdate(limit.accountIds)(a =>
-        sql"INSERT INTO portfolio.contribution_limit_accounts (limit_id, account_id) VALUES (${limit.id}, $a)".update
+      val limitRow = LimitRow.of(contributionLimit)
+      val _        =
+        sql"INSERT INTO portfolio.contribution_limits ($LimitCols) VALUES ($limitRow)".update.run()
+      val _ = batchUpdate(contributionLimit.accountIds)(a =>
+        sql"INSERT INTO portfolio.contribution_limit_accounts (limit_id, account_id) VALUES (${contributionLimit.id}, $a)".update
       )
-      limit
+      contributionLimit
     }
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
     database.runInTransaction {
-      val found = sql"""SELECT $LimitCols FROM portfolio.contribution_limits WHERE owner_id = $owner
+      val foundLimitRows =
+        sql"""SELECT $LimitCols FROM portfolio.contribution_limits WHERE owner_id = $owner
                            ORDER BY contribution_year DESC, name""".query[LimitRow].run()
       val accounts =
         sql"""SELECT la.limit_id, la.account_id FROM portfolio.contribution_limit_accounts la
                            JOIN portfolio.contribution_limits l ON l.id = la.limit_id WHERE l.owner_id = $owner
                            ORDER BY la.account_id""".query[(LimitId, InvestmentAccountId)].run()
       val byLimit = accounts.groupMap(_._1)(_._2)
-      found.map(l => l.toLimit(byLimit.getOrElse(l.id, Vector.empty).toList)).toList
+      foundLimitRows.map(l => l.toLimit(byLimit.getOrElse(l.id, Vector.empty).toList)).toList
     }
 
-  def deleteLimit(owner: Subject, id: LimitId): UIO[Boolean] =
+  def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =
     database.run(
-      sql"DELETE FROM portfolio.contribution_limits WHERE id = $id AND owner_id = $owner".update
+      sql"DELETE FROM portfolio.contribution_limits WHERE id = $limitId AND owner_id = $owner".update
         .run() > 0
     )
 
@@ -73,9 +75,9 @@ final class PlanRepository(database: CommonDatabase) {
 
   def createGoal(goal: Goal): UIO[Goal] =
     database.runInTransaction {
-      val row = GoalRow.of(goal)
-      val _   = sql"INSERT INTO portfolio.goals ($GoalCols) VALUES ($row)".update.run()
-      val _   = batchUpdate(goal.funding)(f =>
+      val goalRow = GoalRow.of(goal)
+      val _       = sql"INSERT INTO portfolio.goals ($GoalCols) VALUES ($goalRow)".update.run()
+      val _       = batchUpdate(goal.funding)(f =>
         sql"INSERT INTO portfolio.goal_funding (goal_id, account_id, share_bps) VALUES (${goal.id}, ${f.accountId}, ${f.shareBps})".update
       )
       goal
@@ -90,13 +92,15 @@ final class PlanRepository(database: CommonDatabase) {
       val funding = sql"""SELECT f.goal_id, f.account_id, f.share_bps FROM portfolio.goal_funding f
                           JOIN portfolio.goals g ON g.id = f.goal_id WHERE g.owner_id = $owner
                           ORDER BY f.account_id""".query[(GoalId, InvestmentAccountId, Bps)].run()
-      val byGoal = funding.groupMap(_._1)((_, accountId, share) => GoalFunding(accountId, share))
+      val byGoal = funding.groupMap(_._1)((_, investmentAccountId, bps) =>
+        GoalFunding(investmentAccountId, bps)
+      )
       gs.map(g => g.toGoal(byGoal.getOrElse(g.id, Vector.empty).toList)).toList
     }
 
-  def deleteGoal(owner: Subject, id: GoalId): UIO[Boolean] =
+  def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =
     database.run(
-      sql"DELETE FROM portfolio.goals WHERE id = $id AND owner_id = $owner".update.run() > 0
+      sql"DELETE FROM portfolio.goals WHERE id = $goalId AND owner_id = $owner".update.run() > 0
     )
 
 }

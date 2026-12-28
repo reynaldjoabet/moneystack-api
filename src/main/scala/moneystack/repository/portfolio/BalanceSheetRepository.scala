@@ -19,9 +19,9 @@ final class BalanceSheetRepository(database: CommonDatabase) {
        vehicle_class, pace, notes, active, created_at"""
   )
 
-  def createAsset(asset: AltAsset): UIO[AltAsset] =
+  def createAsset(altAsset: AltAsset): UIO[AltAsset] =
     database.run(
-      sql"INSERT INTO portfolio.alt_assets ($AssetCols) VALUES ($asset) RETURNING $AssetCols"
+      sql"INSERT INTO portfolio.alt_assets ($AssetCols) VALUES ($altAsset) RETURNING $AssetCols"
         .returning[AltAsset]
         .run()
         .head
@@ -35,9 +35,13 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .toList
     )
 
-  def setAssetActive(owner: Subject, id: AltAssetId, active: Boolean): UIO[Option[AltAsset]] =
+  def setAssetActive(
+      owner: Subject,
+      altAssetId: AltAssetId,
+      active: Boolean
+  ): UIO[Option[AltAsset]] =
     database.run(
-      sql"UPDATE portfolio.alt_assets SET active = $active WHERE id = $id AND owner_id = $owner RETURNING $AssetCols"
+      sql"UPDATE portfolio.alt_assets SET active = $active WHERE id = $altAssetId AND owner_id = $owner RETURNING $AssetCols"
         .returning[AltAsset]
         .run()
         .headOption
@@ -82,9 +86,13 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .toList
     )
 
-  def setLiabilityActive(owner: Subject, id: LiabilityId, active: Boolean): UIO[Option[Liability]] =
+  def setLiabilityActive(
+      owner: Subject,
+      liabilityId: LiabilityId,
+      active: Boolean
+  ): UIO[Option[Liability]] =
     database.run(
-      sql"UPDATE portfolio.liabilities SET active = $active WHERE id = $id AND owner_id = $owner RETURNING $LiabilityCols"
+      sql"UPDATE portfolio.liabilities SET active = $active WHERE id = $liabilityId AND owner_id = $owner RETURNING $LiabilityCols"
         .returning[Liability]
         .run()
         .headOption
@@ -154,10 +162,14 @@ final class BalanceSheetRepository(database: CommonDatabase) {
         .toList
     )
 
-  def deletePayment(owner: Subject, liabilityId: LiabilityId, id: LoanPaymentId): UIO[Boolean] =
+  def deletePayment(
+      owner: Subject,
+      liabilityId: LiabilityId,
+      loanPaymentId: LoanPaymentId
+  ): UIO[Boolean] =
     database.run(
       sql"""DELETE FROM portfolio.loan_payments p USING portfolio.liabilities l
-            WHERE p.id = $id AND p.liability_id = $liabilityId AND l.id = p.liability_id AND l.owner_id = $owner""".update
+            WHERE p.id = $loanPaymentId AND p.liability_id = $liabilityId AND l.id = p.liability_id AND l.owner_id = $owner""".update
         .run() > 0
     )
 

@@ -28,18 +28,18 @@ object ItemRepository {
       .returning[Item]
       .run()
       .headOption
-      .map { saved =>
+      .map { savedItem =>
         if (item.kind == ItemKind.Inventory) {
           val _ = sql"INSERT INTO accounting.item_stock (item_id) VALUES (${item.id})".update.run()
         }
-        saved
+        savedItem
       }
 
   def list(using DbCon): List[Item] =
     sql"SELECT $Cols FROM accounting.items ORDER BY sku".query[Item].run().toList
 
-  def setActive(id: ItemId, active: Boolean)(using DbCon): Option[Item] =
-    sql"UPDATE accounting.items SET active = $active WHERE id = $id RETURNING $Cols"
+  def setActive(itemId: ItemId, active: Boolean)(using DbCon): Option[Item] =
+    sql"UPDATE accounting.items SET active = $active WHERE id = $itemId RETURNING $Cols"
       .returning[Item]
       .run()
       .headOption
@@ -47,28 +47,28 @@ object ItemRepository {
   /**
     * Locks the positions in id order, so concurrent postings can't deadlock, and answers them.
     */
-  def lockStock(ids: List[ItemId])(using DbTx): Map[ItemId, Stock] = {
-    val distinct = ids.distinct
+  def lockStock(itemIds: List[ItemId])(using DbTx): Map[ItemId, Stock] = {
+    val distinct = itemIds.distinct
     sql"""SELECT item_id, quantity, value_minor FROM accounting.item_stock WHERE item_id = ANY($distinct)
           ORDER BY item_id FOR NO KEY UPDATE""".query[Stock].run().map(s => s.itemId -> s).toMap
   }
 
   /**
-    * Records `moved` and sets the position to `after`.
+    * Records `inventoryMove` and sets the position to `afterStock`.
     */
-  def move(moved: InventoryMove, after: Stock)(using DbTx): Unit = {
+  def move(inventoryMove: InventoryMove, afterStock: Stock)(using DbTx): Unit = {
     val _ =
       sql"""INSERT INTO accounting.inventory_moves (item_id, move_date, quantity, value_minor, source, source_id)
-                  VALUES ($moved)""".update.run()
+                  VALUES ($inventoryMove)""".update.run()
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.item_stock SET quantity = ${after.quantity}, value_minor = ${after.valueMinor} WHERE item_id = ${after.itemId}".update
+      sql"UPDATE accounting.item_stock SET quantity = ${afterStock.quantity}, value_minor = ${afterStock.valueMinor} WHERE item_id = ${afterStock.itemId}".update
         .run()
     )
   }
 
-  def movesFor(source: JournalSource, sourceId: UUID)(using DbCon): List[InventoryMove] =
+  def movesFor(journalSource: JournalSource, sourceId: UUID)(using DbCon): List[InventoryMove] =
     sql"""SELECT item_id, move_date, quantity, value_minor, source, source_id FROM accounting.inventory_moves
-          WHERE source = $source AND source_id = $sourceId ORDER BY id"""
+          WHERE source = $journalSource AND source_id = $sourceId ORDER BY id"""
       .query[InventoryMove]
       .run()
       .toList

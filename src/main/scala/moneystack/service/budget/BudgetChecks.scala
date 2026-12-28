@@ -11,11 +11,11 @@ import moneystack.model.budget.BudgetError
   */
 private[service] object BudgetChecks {
 
-  inline def check(ok: Boolean, error: => BudgetError): IO[BudgetError, Unit] =
-    if (ok) ZIO.unit else ZIO.fail(error)
+  inline def check(ok: Boolean, budgetError: => BudgetError): IO[BudgetError, Unit] =
+    if (ok) ZIO.unit else ZIO.fail(budgetError)
 
-  inline def found[A](value: Option[A], error: => BudgetError): IO[BudgetError, A] =
-    ZIO.fromOption(value).orElseFail(error)
+  inline def found[A](value: Option[A], budgetError: => BudgetError): IO[BudgetError, A] =
+    ZIO.fromOption(value).orElseFail(budgetError)
 
   /**
     * A new row id.

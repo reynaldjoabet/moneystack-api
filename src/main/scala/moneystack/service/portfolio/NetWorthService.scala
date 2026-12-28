@@ -32,52 +32,56 @@ final class NetWorthService(
 
   def altAssets(owner: Subject): UIO[List[AltAsset]] = balanceSheet.assets(owner)
 
-  def createAltAsset(owner: Subject, request: NewAltAsset): IO[PortfolioError, AltAsset] =
+  def createAltAsset(owner: Subject, newAltAsset: NewAltAsset): IO[PortfolioError, AltAsset] =
     for {
       _ <- check(
-             request.purchasePrice >= 0 && request.acquisitionCosts.forall(_ >= 0),
+             newAltAsset.purchasePrice >= 0 && newAltAsset.acquisitionCosts.forall(_ >= 0),
              PortfolioError.InvalidInput("prices must not be negative")
            )
       _ <- check(
-             (request.kind == AltAssetKind.Vehicle) == request.vehicleClass.isDefined,
+             (newAltAsset.kind == AltAssetKind.Vehicle) == newAltAsset.vehicleClass.isDefined,
              PortfolioError.InvalidInput("vehicles, and only vehicles, take a vehicle class")
            )
       _ <- check(
-             request.ownershipBps.forall(share => share.value > 0 && share.value <= 10_000),
+             newAltAsset.ownershipBps.forall(share => share.value > 0 && share.value <= 10_000),
              PortfolioError.InvalidInput("ownership must be between 1 and 10000 bps")
            )
-      id      <- uuid
-      now     <- Clock.instant
-      created <- balanceSheet.createAsset(
-                   AltAsset(
-                     AltAssetId.assume(id),
-                     owner,
-                     request.kind,
-                     request.name,
-                     request.currency,
-                     request.purchasePrice,
-                     request.purchaseDate,
-                     request.ownershipBps.getOrElse(Bps(10_000)),
-                     request.acquisitionCosts.getOrElse(BigDecimal(0)),
-                     request.vehicleClass,
-                     request.vehicleClass.map(_ =>
-                       request.pace.getOrElse(DepreciationPace.Average)
-                     ),
-                     request.notes,
-                     active = true,
-                     now
-                   )
-                 )
-    } yield created
+      id              <- uuid
+      now             <- Clock.instant
+      createdAltAsset <- balanceSheet.createAsset(
+                           AltAsset(
+                             AltAssetId.assume(id),
+                             owner,
+                             newAltAsset.kind,
+                             newAltAsset.name,
+                             newAltAsset.currency,
+                             newAltAsset.purchasePrice,
+                             newAltAsset.purchaseDate,
+                             newAltAsset.ownershipBps.getOrElse(Bps(10_000)),
+                             newAltAsset.acquisitionCosts.getOrElse(BigDecimal(0)),
+                             newAltAsset.vehicleClass,
+                             newAltAsset.vehicleClass.map(_ =>
+                               newAltAsset.pace.getOrElse(DepreciationPace.Average)
+                             ),
+                             newAltAsset.notes,
+                             active = true,
+                             now
+                           )
+                         )
+    } yield createdAltAsset
 
-  def setAltAssetActive(owner: Subject, id: AltAssetId, active: Boolean): UIO[Option[AltAsset]] =
-    balanceSheet.setAssetActive(owner, id, active)
+  def setAltAssetActive(
+      owner: Subject,
+      altAssetId: AltAssetId,
+      active: Boolean
+  ): UIO[Option[AltAsset]] =
+    balanceSheet.setAssetActive(owner, altAssetId, active)
 
   def addValuation(owner: Subject, valuation: AltValuation): IO[PortfolioError, AltValuation] =
     for {
-      assets <- balanceSheet.assets(owner)
-      _      <- check(
-             assets.exists(_.id == valuation.assetId),
+      altAssets <- balanceSheet.assets(owner)
+      _         <- check(
+             altAssets.exists(_.id == valuation.assetId),
              PortfolioError.AltAssetNotFound(valuation.assetId)
            )
       _ <-
@@ -87,52 +91,56 @@ final class NetWorthService(
 
   def liabilities(owner: Subject): UIO[List[Liability]] = balanceSheet.liabilities(owner)
 
-  def createLiability(owner: Subject, request: NewLiability): IO[PortfolioError, Liability] =
+  def createLiability(owner: Subject, newLiability: NewLiability): IO[PortfolioError, Liability] =
     for {
       _ <- check(
-             isPositiveAmount(request.principal),
+             isPositiveAmount(newLiability.principal),
              PortfolioError.InvalidInput("the principal must be positive")
            )
       _ <- check(
-             isYearlyRate(request.annualRate),
+             isYearlyRate(newLiability.annualRate),
              PortfolioError.InvalidInput("the annual rate is a fraction between 0 and 1")
            )
       _ <- check(
-             request.termMonths >= 1 && request.termMonths <= 600,
+             newLiability.termMonths >= 1 && newLiability.termMonths <= 600,
              PortfolioError.InvalidInput("the term must be 1 to 600 months")
            )
       _ <- check(
-             request.extraMonthlyPayment.forall(_ >= 0),
+             newLiability.extraMonthlyPayment.forall(_ >= 0),
              PortfolioError.InvalidInput("extra payments must not be negative")
            )
-      assets <- balanceSheet.assets(owner)
-      _      <- ZIO.foreachDiscard(request.securedBy)(id =>
-             found(assets.find(_.id == id), PortfolioError.AltAssetNotFound(id))
+      altAssets <- balanceSheet.assets(owner)
+      _         <- ZIO.foreachDiscard(newLiability.securedBy)(id =>
+             found(altAssets.find(_.id == id), PortfolioError.AltAssetNotFound(id))
            )
-      id      <- uuid
-      now     <- Clock.instant
-      created <- balanceSheet.createLiability(
-                   Liability(
-                     LiabilityId.assume(id),
-                     owner,
-                     request.kind,
-                     request.name,
-                     request.currency,
-                     request.principal,
-                     request.annualRate,
-                     request.termMonths,
-                     request.startDate,
-                     request.extraMonthlyPayment.getOrElse(BigDecimal(0)),
-                     request.securedBy,
-                     active = true,
-                     now,
-                     request.repayment.getOrElse(Repayment.Annuity)
-                   )
-                 )
-    } yield created
+      id               <- uuid
+      now              <- Clock.instant
+      createdLiability <- balanceSheet.createLiability(
+                            Liability(
+                              LiabilityId.assume(id),
+                              owner,
+                              newLiability.kind,
+                              newLiability.name,
+                              newLiability.currency,
+                              newLiability.principal,
+                              newLiability.annualRate,
+                              newLiability.termMonths,
+                              newLiability.startDate,
+                              newLiability.extraMonthlyPayment.getOrElse(BigDecimal(0)),
+                              newLiability.securedBy,
+                              active = true,
+                              now,
+                              newLiability.repayment.getOrElse(Repayment.Annuity)
+                            )
+                          )
+    } yield createdLiability
 
-  def setLiabilityActive(owner: Subject, id: LiabilityId, active: Boolean): UIO[Option[Liability]] =
-    balanceSheet.setLiabilityActive(owner, id, active)
+  def setLiabilityActive(
+      owner: Subject,
+      liabilityId: LiabilityId,
+      active: Boolean
+  ): UIO[Option[Liability]] =
+    balanceSheet.setLiabilityActive(owner, liabilityId, active)
 
   def addStatement(
       owner: Subject,
@@ -149,18 +157,20 @@ final class NetWorthService(
       _ <- balanceSheet.upsertStatement(statement)
     } yield statement
 
-  private def liability(owner: Subject, id: LiabilityId): IO[PortfolioError, Liability] =
+  private def liability(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, Liability] =
     balanceSheet
       .liabilities(owner)
       .flatMap(liabilities =>
-        found(liabilities.find(_.id == id), PortfolioError.LiabilityNotFound(id))
+        found(liabilities.find(_.id == liabilityId), PortfolioError.LiabilityNotFound(liabilityId))
       )
 
   /**
     * A loan's recorded payments, oldest first.
     */
-  def payments(owner: Subject, id: LiabilityId): IO[PortfolioError, List[LoanPayment]] =
-    liability(owner, id) *> balanceSheet.payments(owner).map(_.filter(_.liabilityId == id))
+  def payments(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, List[LoanPayment]] =
+    liability(owner, liabilityId) *> balanceSheet
+      .payments(owner)
+      .map(_.filter(_.liabilityId == liabilityId))
 
   /**
     * Records a payment. From the first one on, the balance follows recorded payments instead of the
@@ -168,65 +178,70 @@ final class NetWorthService(
     */
   def addPayment(
       owner: Subject,
-      id: LiabilityId,
-      request: NewLoanPayment
+      liabilityId: LiabilityId,
+      newLoanPayment: NewLoanPayment
   ): IO[PortfolioError, LoanPayment] =
     for {
-      loan <- liability(owner, id)
+      loan <- liability(owner, liabilityId)
       _    <- check(
-             !request.date.isBefore(loan.startDate),
+             !newLoanPayment.date.isBefore(loan.startDate),
              PortfolioError.InvalidInput("the payment is before the loan starts")
            )
-      paymentId <- uuid
-      now       <- Clock.instant
-      recorded  <- balanceSheet.addPayment(id) { (statements, payments) =>
-                    val owed = Amortization.owedBefore(loan, statements, request.date, payments)
-                    Amortization
-                      .split(
-                        loan,
-                        owed,
-                        request.amount,
-                        request.principal,
-                        request.interest,
-                        request.fees
-                      )
-                      .map((principal, interest, fees) =>
-                        LoanPayment(
-                          LoanPaymentId.assume(paymentId),
-                          id,
-                          request.date,
-                          principal,
-                          interest,
-                          fees,
-                          now
-                        )
-                      )
-                      .toRight(
-                        PortfolioError.InvalidInput(
-                          s"principal, interest and fees must not be negative, add up to the amount, and pay at most the $owed owed"
-                        )
-                      )
-                  }
-    } yield recorded
+      paymentId           <- uuid
+      now                 <- Clock.instant
+      recordedLoanPayment <- balanceSheet.addPayment(liabilityId) { (statements, payments) =>
+                               val owed = Amortization.owedBefore(
+                                 loan,
+                                 statements,
+                                 newLoanPayment.date,
+                                 payments
+                               )
+                               Amortization
+                                 .split(
+                                   loan,
+                                   owed,
+                                   newLoanPayment.amount,
+                                   newLoanPayment.principal,
+                                   newLoanPayment.interest,
+                                   newLoanPayment.fees
+                                 )
+                                 .map((principal, interest, fees) =>
+                                   LoanPayment(
+                                     LoanPaymentId.assume(paymentId),
+                                     liabilityId,
+                                     newLoanPayment.date,
+                                     principal,
+                                     interest,
+                                     fees,
+                                     now
+                                   )
+                                 )
+                                 .toRight(
+                                   PortfolioError.InvalidInput(
+                                     s"principal, interest and fees must not be negative, add up to the amount, and pay at most the $owed owed"
+                                   )
+                                 )
+                             }
+    } yield recordedLoanPayment
 
   def deletePayment(
       owner: Subject,
-      id: LiabilityId,
+      liabilityId: LiabilityId,
       paymentId: LoanPaymentId
   ): IO[PortfolioError, Unit] =
     balanceSheet
-      .deletePayment(owner, id, paymentId)
+      .deletePayment(owner, liabilityId, paymentId)
       .flatMap(deleted => check(deleted, PortfolioError.LoanPaymentNotFound(paymentId)))
 
-  def schedule(owner: Subject, id: LiabilityId): IO[PortfolioError, Schedule] =
-    liability(owner, id).map { loan =>
-      val rows = Amortization.forLiability(loan)
+  def schedule(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, Schedule] =
+    liability(owner, liabilityId).map { loan =>
+      val amortizationRows = Amortization.forLiability(loan)
       Schedule(
         loan,
         Amortization.monthlyPayment(loan),
-        money(rows.map(_.interest).sum),
-        rows.lastOption.map(_.date),
-        rows
+        money(amortizationRows.map(_.interest).sum),
+        amortizationRows.lastOption.map(_.date),
+        amortizationRows
       )
     }
 
@@ -247,17 +262,17 @@ final class NetWorthService(
       owner
     ) <&>
       balanceSheet.statements(owner) <&> balanceSheet.payments(owner)).flatMap(
-      (assets, valuations, liabilities, statements, payments) =>
+      (altAssets, valuations, liabilities, statements, payments) =>
         market
-          .fxRates(base, assets.map(_.currency) ++ liabilities.map(_.currency))
-          .map(rates =>
+          .fxRates(base, altAssets.map(_.currency) ++ liabilities.map(_.currency))
+          .map(fxRates =>
             Parts(
-              assets.filter(asset => asset.active && !without(asset.kind)),
+              altAssets.filter(asset => asset.active && !without(asset.kind)),
               valuations.groupBy(_.assetId),
               liabilities.filter(_.active),
               statements.groupBy(_.liabilityId),
               payments.groupBy(_.liabilityId),
-              FxTable(rates)
+              FxTable(fxRates)
             )
           )
     )
@@ -268,16 +283,18 @@ final class NetWorthService(
       date: LocalDate
   ): IO[PortfolioError, (List[Line], List[Line])] =
     for {
-      owned <- ZIO.foreach(parts.altAssets)(asset =>
-                 from(
-                   parts.fx.convert(
-                     assetValue(asset, parts.valuations.getOrElse(asset.id, Nil), date),
-                     asset.currency,
-                     base,
-                     date
-                   )
-                 ).map(value => Line(asset.id.value, asset.name, asset.kind.key, money(value)))
-               )
+      ownedLines <- ZIO.foreach(parts.altAssets)(altAsset =>
+                      from(
+                        parts.fx.convert(
+                          assetValue(altAsset, parts.valuations.getOrElse(altAsset.id, Nil), date),
+                          altAsset.currency,
+                          base,
+                          date
+                        )
+                      ).map(value =>
+                        Line(altAsset.id.value, altAsset.name, altAsset.kind.key, money(value))
+                      )
+                    )
       owed <- ZIO.foreach(parts.liabilities)(loan =>
                 from(
                   parts.fx.convert(
@@ -294,7 +311,7 @@ final class NetWorthService(
                 )
                   .map(value => Line(loan.id.value, loan.name, loan.kind.key, money(value)))
               )
-    } yield (owned.filter(_.value != 0), owed.filter(_.value != 0))
+    } yield (ownedLines.filter(_.value != 0), owed.filter(_.value != 0))
 
   /**
     * Without the other assets of the kinds in `without`; the loans that paid for them stay.
@@ -306,23 +323,28 @@ final class NetWorthService(
       without: Set[AltAssetKind] = Set.empty
   ): IO[PortfolioError, NetWorth] =
     for {
-      values             <- portfolio.accountValues(owner, asOf, base)
-      investmentAccounts <- accounts.list(owner)
-      otherParts         <- parts(owner, base, without)
-      (owned, owing)     <- otherLines(otherParts, base, asOf)
+      values              <- portfolio.accountValues(owner, asOf, base)
+      investmentAccounts  <- accounts.list(owner)
+      otherParts          <- parts(owner, base, without)
+      (ownedLines, owing) <- otherLines(otherParts, base, asOf)
     } yield {
       val accountLines = investmentAccounts
         .filter(account => values.get(account.id).exists(_ != 0))
-        .map(account =>
-          Line(account.id.value, account.name, account.kind.key, money(values(account.id)))
+        .map(investmentAccount =>
+          Line(
+            investmentAccount.id.value,
+            investmentAccount.name,
+            investmentAccount.kind.key,
+            money(values(investmentAccount.id))
+          )
         )
-      val assets = accountLines.map(_.value).sum + owned.map(_.value).sum
+      val assets = accountLines.map(_.value).sum + ownedLines.map(_.value).sum
       val owed   = owing.map(_.value).sum
       NetWorth(
         asOf,
         base,
         accountLines,
-        owned,
+        ownedLines,
         owing,
         money(assets),
         money(owed),
@@ -352,9 +374,9 @@ final class NetWorthService(
       totals     <- portfolio.totalsOn(owner, SortedSet.from(dates), base)
       otherParts <- parts(owner, base, without)
       points     <- ZIO.foreach(dates) { date =>
-                  otherLines(otherParts, base, date).map { (owned, owing) =>
+                  otherLines(otherParts, base, date).map { (ownedLines, owing) =>
                     val investments = totals.getOrElse(date, BigDecimal(0))
-                    val otherAssets = owned.map(_.value).sum
+                    val otherAssets = ownedLines.map(_.value).sum
                     val liabilities = owing.map(_.value).sum
                     Point(
                       date,

@@ -307,8 +307,8 @@ object Trade {
       unitPriceMinor: Long
   ): Long = (quantity * unitPriceMinor).setScale(0, RoundingMode.HALF_EVEN).toLongExact
 
-  def lineTax(amountMinor: Long, rate: Option[Bps]): Long =
-    rate.fold(0L)(bps =>
+  def lineTax(amountMinor: Long, taxBps: Option[Bps]): Long =
+    taxBps.fold(0L)(bps =>
       (BigDecimal(amountMinor) * bps.value / 10_000).setScale(0, RoundingMode.HALF_EVEN).toLongExact
     )
 
@@ -317,28 +317,28 @@ object Trade {
     * document line, then one per tax rate (in order of appearance).
     */
   def postingLines(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       contactId: ContactId,
-      lines: List[DocumentLine],
+      documentLines: List[DocumentLine],
       controlAccountId: AccountId,
       taxAccountId: AccountId
   ): List[JournalLine] = {
-    val lineSide = kind.controlSide.opposite
-    val total    = lines.map(l => l.amountMinor.plus(l.taxMinor)).total
-    val taxes    = lines.flatMap(l => l.taxRateId.map(_ -> l.taxMinor))
+    val lineSide = documentKind.controlSide.opposite
+    val total    = documentLines.map(l => l.amountMinor.plus(l.taxMinor)).total
+    val taxes    = documentLines.flatMap(l => l.taxRateId.map(_ -> l.taxMinor))
     val taxSums  = taxes.map(_._1).distinct.map(id => taxes.filter(_._1 == id).map(_._2).total)
 
     // Ledger.line works in plain minor units (Long), like the rest of the ledger engine.
-    Ledger.line(controlAccountId, kind.controlSide, total.value, Some(contactId)).toList ++
-      lines.flatMap(l => Ledger.line(l.accountId, lineSide, l.amountMinor.value, None)) ++
+    Ledger.line(controlAccountId, documentKind.controlSide, total.value, Some(contactId)).toList ++
+      documentLines.flatMap(l => Ledger.line(l.accountId, lineSide, l.amountMinor.value, None)) ++
       taxSums.flatMap(sum => Ledger.line(taxAccountId, lineSide, sum.value, None))
   }
 
   /**
     * Base-currency value of each non-zero document line, read back from the posted entry.
     */
-  def lineBases(posted: List[PostedLine], lines: List[DocumentLine]): Map[Int, Long] =
-    lines
+  def lineBases(posted: List[PostedLine], documentLines: List[DocumentLine]): Map[Int, Long] =
+    documentLines
       .filterNot(_.amountMinor.isZero)
       .zip(posted.drop(1))
       .map { case (l, p) => l.lineNo -> (p.baseAmountMinor.value: Long) }
@@ -370,13 +370,13 @@ object Trade {
     * payments.
     */
   def fxLines(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       contactId: ContactId,
       diff: Long,
       controlAccountId: AccountId,
       fxAccountId: AccountId
   ): List[JournalLine] =
-    Ledger.line(controlAccountId, kind.controlSide, diff, Some(contactId)).toList ++
-      Ledger.line(fxAccountId, kind.controlSide.opposite, diff, None).toList
+    Ledger.line(controlAccountId, documentKind.controlSide, diff, Some(contactId)).toList ++
+      Ledger.line(fxAccountId, documentKind.controlSide.opposite, diff, None).toList
 
 }

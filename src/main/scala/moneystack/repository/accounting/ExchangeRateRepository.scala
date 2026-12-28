@@ -12,8 +12,8 @@ import com.augustnagro.magnum.*
   */
 object ExchangeRateRepository {
 
-  def upsert(rate: FxRate)(using DbCon): Unit = {
-    val _ = sql"""INSERT INTO accounting.exchange_rates (currency, rate_date, rate) VALUES ($rate)
+  def upsert(fxRate: FxRate)(using DbCon): Unit = {
+    val _ = sql"""INSERT INTO accounting.exchange_rates (currency, rate_date, rate) VALUES ($fxRate)
                   ON CONFLICT (currency, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
       .run()
   }

@@ -35,8 +35,8 @@ object LedgerAccountRepository {
   def list(using DbCon): List[Account] =
     sql"SELECT $Cols FROM accounting.ledger_accounts ORDER BY code".query[Account].run().toList
 
-  def setActive(id: AccountId, active: Boolean)(using DbCon): Option[Account] =
-    sql"UPDATE accounting.ledger_accounts SET active = $active WHERE id = $id RETURNING $Cols"
+  def setActive(accountId: AccountId, active: Boolean)(using DbCon): Option[Account] =
+    sql"UPDATE accounting.ledger_accounts SET active = $active WHERE id = $accountId RETURNING $Cols"
       .returning[Account]
       .run()
       .headOption

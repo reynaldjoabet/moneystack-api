@@ -32,11 +32,11 @@ object AmountMinor extends RefinedType[Long, Pure] {
   // The arithmetic throws ArithmeticException on overflow instead of wrapping around to a wrong amount.
   extension (amount: AmountMinor) {
 
-    inline def plus(other: AmountMinor): AmountMinor =
-      assume(Math.addExact(amount.value, other.value))
+    inline def plus(otherMinor: AmountMinor): AmountMinor =
+      assume(Math.addExact(amount.value, otherMinor.value))
 
-    inline def minus(other: AmountMinor): AmountMinor =
-      assume(Math.subtractExact(amount.value, other.value))
+    inline def minus(otherMinor: AmountMinor): AmountMinor =
+      assume(Math.subtractExact(amount.value, otherMinor.value))
 
     inline def negate: AmountMinor = assume(Math.negateExact(amount.value))
 

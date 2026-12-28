@@ -31,36 +31,45 @@ final class FxTable private (
     unit: Boolean
 ) {
 
-  def rate(from: CurrencyCode, to: CurrencyCode, date: LocalDate): Option[BigDecimal] =
-    if (from == to || unit) Some(BigDecimal(1))
+  def rate(
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
+      date: LocalDate
+  ): Option[BigDecimal] =
+    if (fromCurrency == toCurrency || unit) Some(BigDecimal(1))
     else
       FxTable
-        .at(rates.get((from, to)), date)
+        .at(rates.get((fromCurrency, toCurrency)), date)
         .orElse(
-          FxTable.at(rates.get((to, from)), date).filter(_.signum != 0).map(BigDecimal(1) / _)
+          FxTable
+            .at(rates.get((toCurrency, fromCurrency)), date)
+            .filter(_.signum != 0)
+            .map(BigDecimal(1) / _)
         )
 
   /**
     * The rate on `first`, and each day until `last` on which it changes. Empty without a rate.
     */
   def steps(
-      from: CurrencyCode,
-      to: CurrencyCode,
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
       first: LocalDate,
       last: LocalDate
   ): List[(LocalDate, BigDecimal)] = {
-    val changes = List((from, to), (to, from)).flatMap(rates.get).flatMap(_.keysIterator)
+    val changes = List((fromCurrency, toCurrency), (toCurrency, fromCurrency))
+      .flatMap(rates.get)
+      .flatMap(_.keysIterator)
     // From a day that is not after any date asked for
     (first :: changes.filter(day => day.isAfter(first) && !day.isAfter(last))).distinct.sorted
-      .flatMap(day => rate(from, to, day).map(day -> _))
+      .flatMap(day => rate(fromCurrency, toCurrency, day).map(day -> _))
   }
 
   def convertOpt(
       amount: BigDecimal,
-      from: CurrencyCode,
-      to: CurrencyCode,
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
       date: LocalDate
-  ): Option[BigDecimal] = rate(from, to, date).map(amount * _)
+  ): Option[BigDecimal] = rate(fromCurrency, toCurrency, date).map(amount * _)
 
 }
 
@@ -73,9 +82,9 @@ object FxTable {
     */
   val unity: FxTable = new FxTable(Map.empty, unit = true)
 
-  def apply(quotes: List[FxQuote]): FxTable =
+  def apply(fxQuotes: List[FxQuote]): FxTable =
     new FxTable(
-      quotes
+      fxQuotes
         .groupBy(quote => (quote.from, quote.to))
         .view
         .mapValues(found => TreeMap.from(found.map(quote => quote.date -> quote.rate)))

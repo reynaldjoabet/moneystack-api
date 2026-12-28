@@ -51,14 +51,14 @@ object TradeReports {
     * Buckets each open document by days past due as of `asOf`: current, 1-30, 31-60, 61-90, 90+.
     */
   def aging(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       asOf: LocalDate,
       currency: CurrencyCode,
       contacts: List[Contact],
-      items: List[OpenItem]
+      openItems: List[OpenItem]
   ): Aging = {
-    val open = items.filter(_.openMinor > 0L)
-    val docs = open.map { i =>
+    val unsettledOpenItems = openItems.filter(_.openMinor > 0L)
+    val agingDocuments     = unsettledOpenItems.map { i =>
       AgingDocument(
         i.documentId,
         i.number,
@@ -70,18 +70,25 @@ object TradeReports {
         minor(i.openBaseMinor)
       )
     }
-    val names = contacts.map(c => c.id -> c.name).toMap
-    val rows  = docs
+    val names     = contacts.map(c => c.id -> c.name).toMap
+    val agingRows = agingDocuments
       .groupBy(_.contactId)
       .toList
       .flatMap { case (id, ds) =>
         names.get(id).map(name => AgingRow(id, name, buckets(ds)))
       }
       .sortBy(_.name: String)
-    Aging(kind, asOf, currency, rows, buckets(docs), docs.sortBy(d => (-d.daysOverdue, d.number)))
+    Aging(
+      documentKind,
+      asOf,
+      currency,
+      agingRows,
+      buckets(agingDocuments),
+      agingDocuments.sortBy(d => (-d.daysOverdue, d.number))
+    )
   }
 
-  private def buckets(docs: List[AgingDocument]): AgingBuckets = {
+  private def buckets(agingDocuments: List[AgingDocument]): AgingBuckets = {
     def bucket(daysOverdue: Long): Int = daysOverdue match {
       case 0L            => 0
       case n if n <= 30L => 1
@@ -90,9 +97,13 @@ object TradeReports {
       case _             => 4
     }
     val sums =
-      docs.groupMap(d => bucket(d.daysOverdue))(_.openBaseMinor).view.mapValues(_.total).toMap
+      agingDocuments
+        .groupMap(d => bucket(d.daysOverdue))(_.openBaseMinor)
+        .view
+        .mapValues(_.total)
+        .toMap
     def in(i: Int) = sums.getOrElse(i, AmountMinor.Zero)
-    AgingBuckets(in(0), in(1), in(2), in(3), in(4), docs.map(_.openBaseMinor).total)
+    AgingBuckets(in(0), in(1), in(2), in(3), in(4), agingDocuments.map(_.openBaseMinor).total)
   }
 
   // ---- sales tax liability ----
@@ -126,17 +137,19 @@ object TradeReports {
       from: LocalDate,
       to: LocalDate,
       currency: CurrencyCode,
-      rates: List[TaxRate],
-      activity: List[TaxActivity]
+      taxRates: List[TaxRate],
+      taxActivities: List[TaxActivity]
   ): SalesTax = {
-    def of(taxRateId: TaxRateId, kind: DocumentKind) =
-      activity
-        .find(a => a.taxRateId == taxRateId && a.kind == kind)
+    def of(taxRateId: TaxRateId, documentKind: DocumentKind) =
+      taxActivities
+        .find(a => a.taxRateId == taxRateId && a.kind == documentKind)
         .fold((0L, 0L))(a => (a.taxableBaseMinor, a.taxBaseMinor))
 
-    val rows =
-      rates.filter(r => activity.exists(_.taxRateId == r.id)).sortBy(_.code.value: String).map {
-        r =>
+    val salesTaxRows =
+      taxRates
+        .filter(r => taxActivities.exists(_.taxRateId == r.id))
+        .sortBy(_.code.value: String)
+        .map { r =>
           val (salesTaxable, collected) = of(r.id, DocumentKind.Invoice)
           val (purchTaxable, paid)      = of(r.id, DocumentKind.Bill)
           SalesTaxRow(
@@ -150,10 +163,10 @@ object TradeReports {
             minor(paid),
             minor(collected - paid)
           )
-      }
-    val collected = rows.map(_.taxCollectedMinor).total
-    val paid      = rows.map(_.taxPaidMinor).total
-    SalesTax(from, to, currency, rows, collected, paid, collected.minus(paid))
+        }
+    val collected = salesTaxRows.map(_.taxCollectedMinor).total
+    val paidMinor = salesTaxRows.map(_.taxPaidMinor).total
+    SalesTax(from, to, currency, salesTaxRows, collected, paidMinor, collected.minus(paidMinor))
   }
 
   // ---- inventory valuation ----
@@ -180,15 +193,16 @@ object TradeReports {
       items: List[Item],
       stocks: List[Stock]
   ): InventoryValuation = {
-    val byItem = stocks.map(stock => stock.itemId -> stock).toMap
-    val rows   = items.filter(_.kind == ItemKind.Inventory).sortBy(_.sku.value: String).map { i =>
-      val stock       = byItem.getOrElse(i.id, Stock(i.id, BigDecimal(0), 0L))
-      val averageCost = Option.when(stock.quantity > 0)(
-        (BigDecimal(stock.valueMinor) / stock.quantity).setScale(4, RoundingMode.HALF_EVEN)
-      )
-      InventoryRow(i.id, i.sku, i.name, stock.quantity, minor(stock.valueMinor), averageCost)
-    }
-    InventoryValuation(asOf, currency, rows, rows.map(_.valueMinor).total)
+    val byItem        = stocks.map(stock => stock.itemId -> stock).toMap
+    val inventoryRows =
+      items.filter(_.kind == ItemKind.Inventory).sortBy(_.sku.value: String).map { i =>
+        val stock       = byItem.getOrElse(i.id, Stock(i.id, BigDecimal(0), 0L))
+        val averageCost = Option.when(stock.quantity > 0)(
+          (BigDecimal(stock.valueMinor) / stock.quantity).setScale(4, RoundingMode.HALF_EVEN)
+        )
+        InventoryRow(i.id, i.sku, i.name, stock.quantity, minor(stock.valueMinor), averageCost)
+      }
+    InventoryValuation(asOf, currency, inventoryRows, inventoryRows.map(_.valueMinor).total)
   }
 
   private def minor(l: Long): AmountMinor = AmountMinor.assume(l)

@@ -35,63 +35,66 @@ final class PlanService(
 
   // ---- budgets ----
 
-  def createBudget(owner: Subject, request: NewBudget): IO[BudgetError, Budget] =
+  def createBudget(owner: Subject, newBudget: NewBudget): IO[BudgetError, Budget] =
     for {
       ownWallets <- wallets.owned(owner)
       categories <- catalog.categories(owner)
-      len         = request.periodLength.getOrElse(1)
-      _          <- check(request.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
+      len         = newBudget.periodLength.getOrElse(1)
+      _          <- check(newBudget.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
       _          <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
       _          <- check(
-             request.recurrence != Recurrence.Custom || request.endDate.isDefined,
+             newBudget.recurrence != Recurrence.Custom || newBudget.endDate.isDefined,
              BudgetError.Invalid("a custom budget needs an end date")
            )
       _ <- check(
-             request.endDate.forall(!_.isBefore(request.startDate)),
+             newBudget.endDate.forall(!_.isBefore(newBudget.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
-      _ <- ZIO.foreachDiscard(request.walletIds.getOrElse(Nil))(w =>
+      _ <- ZIO.foreachDiscard(newBudget.walletIds.getOrElse(Nil))(w =>
              check(ownWallets.exists(_.id == w), BudgetError.WalletNotFound(w))
            )
-      chosen = request.categoryIds.getOrElse(Nil) ++ request.excludedCategoryIds.getOrElse(
-                 Nil
-               ) ++ request.categoryLimits.getOrElse(Nil).map(_.categoryId)
+      chosenCategoryIds =
+        newBudget.categoryIds.getOrElse(Nil) ++ newBudget.excludedCategoryIds.getOrElse(
+          Nil
+        ) ++ newBudget.categoryLimits.getOrElse(Nil).map(_.categoryId)
       _ <-
-        ZIO.foreachDiscard(chosen)(c =>
+        ZIO.foreachDiscard(chosenCategoryIds)(c =>
           check(categories.exists(_.id == c), BudgetError.CategoryNotFound(c))
         )
       _ <- check(
-             request.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
+             newBudget.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
              BudgetError.Invalid("category limits must be positive")
            )
-      id  <- uuid
-      now <- Clock.instant
-      out <- plans.createBudget(
-               Budget(
-                 BudgetId.assume(id),
-                 owner,
-                 request.name,
-                 request.amountMinor,
-                 request.currency,
-                 request.recurrence,
-                 len,
-                 request.startDate,
-                 request.endDate,
-                 request.walletIds.getOrElse(Nil).distinct,
-                 request.categoryIds.getOrElse(Nil).distinct,
-                 request.excludedCategoryIds.getOrElse(Nil).distinct,
-                 request.income.getOrElse(false),
-                 request.rollover.getOrElse(false),
-                 request.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
-                 request.pinned.getOrElse(false),
-                 archived = false,
-                 now
-               )
-             )
-    } yield out
+      id          <- uuid
+      now         <- Clock.instant
+      savedBudget <- plans.createBudget(
+                       Budget(
+                         BudgetId.assume(id),
+                         owner,
+                         newBudget.name,
+                         newBudget.amountMinor,
+                         newBudget.currency,
+                         newBudget.recurrence,
+                         len,
+                         newBudget.startDate,
+                         newBudget.endDate,
+                         newBudget.walletIds.getOrElse(Nil).distinct,
+                         newBudget.categoryIds.getOrElse(Nil).distinct,
+                         newBudget.excludedCategoryIds.getOrElse(Nil).distinct,
+                         newBudget.income.getOrElse(false),
+                         newBudget.rollover.getOrElse(false),
+                         newBudget.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
+                         newBudget.pinned.getOrElse(false),
+                         archived = false,
+                         now
+                       )
+                     )
+    } yield savedBudget
 
-  def deleteBudget(owner: Subject, id: BudgetId): IO[BudgetError, Unit] =
-    plans.deleteBudget(owner, id).flatMap(deleted => check(deleted, BudgetError.BudgetNotFound(id)))
+  def deleteBudget(owner: Subject, budgetId: BudgetId): IO[BudgetError, Unit] =
+    plans
+      .deleteBudget(owner, budgetId)
+      .flatMap(deleted => check(deleted, BudgetError.BudgetNotFound(budgetId)))
 
   /**
     * Every unarchived budget with its current period; budgets not running on `asOf` have no status.
@@ -117,14 +120,14 @@ final class PlanService(
       val byStart =
         marks.groupBy(_.budgetId).view.mapValues(_.map(m => m.periodStart -> m).toMap).toMap
       for {
-        snapshot <- loader.reference(owner, ownBudgets.map(_.currency))
-        paid     <- span.fold(ZIO.succeed(Set.empty))(loader.paid(snapshot, _))
+        budgetSnapshot <- loader.reference(owner, ownBudgets.map(_.currency))
+        paid           <- span.fold(ZIO.succeed(Set.empty))(loader.paid(budgetSnapshot, _))
         // Of each day, because a budget's pace looks at a part of its earlier periods
         byCurrency <- ZIO
                         .foreach(ownBudgets.map(_.currency).distinct)(c =>
                           span
                             .fold(ZIO.succeed(Nil))(
-                              loader.entries(snapshot, _, c, EntryGroups(EntryDays.Each))
+                              loader.entries(budgetSnapshot, _, c, EntryGroups(EntryDays.Each))
                             )
                             .map(c -> _)
                         )
@@ -141,9 +144,9 @@ final class PlanService(
                       schedules,
                       paid,
                       p,
-                      snapshot.categories,
-                      snapshot.walletsById,
-                      snapshot.fx
+                      budgetSnapshot.categories,
+                      budgetSnapshot.walletsById,
+                      budgetSnapshot.fx
                     )
                 )
                 .map { planned =>
@@ -151,7 +154,14 @@ final class PlanService(
                   BudgetView(
                     b,
                     Reports
-                      .status(b, byCurrency(b.currency), snapshot.categories, asOf, marks, planned)
+                      .status(
+                        b,
+                        byCurrency(b.currency),
+                        budgetSnapshot.categories,
+                        asOf,
+                        marks,
+                        planned
+                      )
                   )
                 }
             }
@@ -159,16 +169,22 @@ final class PlanService(
       } yield views
     }
 
-  private def budget(owner: Subject, id: BudgetId): IO[BudgetError, Budget] =
+  private def budget(owner: Subject, budgetId: BudgetId): IO[BudgetError, Budget] =
     plans
       .budgets(owner)
-      .flatMap(budgets => found(budgets.find(_.id == id), BudgetError.BudgetNotFound(id)))
+      .flatMap(budgets =>
+        found(budgets.find(_.id == budgetId), BudgetError.BudgetNotFound(budgetId))
+      )
 
   /**
     * The budget, if `owner` has it and `start` begins one of its periods.
     */
-  private def periodOf(owner: Subject, id: BudgetId, start: LocalDate): IO[BudgetError, Budget] =
-    budget(owner, id).tap(b =>
+  private def periodOf(
+      owner: Subject,
+      budgetId: BudgetId,
+      start: LocalDate
+  ): IO[BudgetError, Budget] =
+    budget(owner, budgetId).tap(b =>
       check(
         Periods.periodOf(b, start).exists(_.from.isEqual(start)),
         BudgetError.Invalid(s"$start doesn't start a period of this budget")
@@ -180,17 +196,17 @@ final class PlanService(
     */
   def setPeriodNote(
       owner: Subject,
-      id: BudgetId,
+      budgetId: BudgetId,
       start: LocalDate,
       note: Option[String]
   ): IO[BudgetError, BudgetPeriodMark] = {
     val text = note.map(_.trim).filter(_.nonEmpty)
-    periodOf(owner, id, start) *>
+    periodOf(owner, budgetId, start) *>
       check(
         text.forall(_.length <= 2000),
         BudgetError.Invalid("a note is at most 2000 characters")
       ) *>
-      plans.setPeriodNote(id, start, text)
+      plans.setPeriodNote(budgetId, start, text)
   }
 
   /**
@@ -198,25 +214,25 @@ final class PlanService(
     */
   def setRolloverReset(
       owner: Subject,
-      id: BudgetId,
+      budgetId: BudgetId,
       start: LocalDate,
       reset: Boolean
   ): IO[BudgetError, BudgetPeriodMark] =
-    periodOf(owner, id, start) *> plans.setRolloverReset(id, start, reset)
+    periodOf(owner, budgetId, start) *> plans.setRolloverReset(budgetId, start, reset)
 
   def budgetHistory(
       owner: Subject,
-      id: BudgetId,
+      budgetId: BudgetId,
       asOf: LocalDate,
       periods: Int
   ): IO[BudgetError, List[PeriodSpend]] =
     for {
-      current             <- budget(owner, id)
-      count                = periods.max(1).min(60)
-      (snapshot, entries) <- spending(owner, current, asOf, count)
+      currentBudget             <- budget(owner, budgetId)
+      count                      = periods.max(1).min(60)
+      (budgetSnapshot, entries) <- spending(owner, currentBudget, asOf, count)
     } yield Reports
-      .history(current, entries, snapshot.categories, asOf, count)
-      .map((p, s) => PeriodSpend(p, s, current.amountMinor))
+      .history(currentBudget, entries, budgetSnapshot.categories, asOf, count)
+      .map((p, s) => PeriodSpend(p, s, currentBudget.amountMinor))
 
   /**
     * What was recorded in each of the last `count` periods of the budget, up to the one containing
@@ -239,18 +255,18 @@ final class PlanService(
           .take(count)
       )
       .sortBy(_.from)
-    loader.reference(owner, List(budget.currency)).flatMap { snapshot =>
+    loader.reference(owner, List(budget.currency)).flatMap { budgetSnapshot =>
       periods.headOption
         .zip(periods.lastOption)
-        .fold(ZIO.succeed(Nil))((first, last) =>
+        .fold(ZIO.succeed(Nil))((firstPeriod, lastPeriod) =>
           loader.entries(
-            snapshot,
-            Period(first.from, last.to),
+            budgetSnapshot,
+            Period(firstPeriod.from, lastPeriod.to),
             budget.currency,
             EntryGroups(EntryDays.From(periods.map(_.from)))
           )
         )
-        .map(snapshot -> _)
+        .map(budgetSnapshot -> _)
     }
   }
 
@@ -259,15 +275,15 @@ final class PlanService(
     */
   def budgetAverages(
       owner: Subject,
-      id: BudgetId,
+      budgetId: BudgetId,
       asOf: LocalDate,
       periods: Int
   ): IO[BudgetError, BudgetAverages] = {
     val count = periods.max(1).min(MaxAveragePeriods)
     for {
-      current             <- budget(owner, id)
-      (snapshot, entries) <- spending(owner, current, asOf, count + 1)
-    } yield Reports.averages(current, entries, snapshot.categories, asOf, count)
+      currentBudget             <- budget(owner, budgetId)
+      (budgetSnapshot, entries) <- spending(owner, currentBudget, asOf, count + 1)
+    } yield Reports.averages(currentBudget, entries, budgetSnapshot.categories, asOf, count)
   }
 
   /**
@@ -275,20 +291,23 @@ final class PlanService(
     */
   def budgetTransactions(
       owner: Subject,
-      id: BudgetId,
+      budgetId: BudgetId,
       asOf: LocalDate
   ): IO[BudgetError, PeriodTransactions] =
     for {
-      current <- budget(owner, id)
-      p       <-
+      currentBudget <- budget(owner, budgetId)
+      p             <-
         found(
-          Periods.periodOf(current, asOf),
+          Periods.periodOf(currentBudget, asOf),
           BudgetError.Invalid(s"the budget isn't running on $asOf")
         )
-      snapshot     <- loader.reference(owner, List(current.currency))
-      entries      <- loader.entriesByTransaction(snapshot, p, current.currency)
-      in            = Reports.counted(current, entries.map(_._2), p, snapshot.categories).toSet
-      transactions <- loader.newest(entries.collect { case (id, entry) if in(entry) => id })
+      budgetSnapshot <- loader.reference(owner, List(currentBudget.currency))
+      entries        <- loader.entriesByTransaction(budgetSnapshot, p, currentBudget.currency)
+      countedEntries  =
+        Reports.counted(currentBudget, entries.map(_._2), p, budgetSnapshot.categories).toSet
+      transactions <- loader.newest(entries.collect {
+                        case (id, entry) if countedEntries(entry) => id
+                      })
     } yield PeriodTransactions(p, transactions)
 
   /**
@@ -300,11 +319,11 @@ final class PlanService(
       currency: CurrencyCode
   ): IO[BudgetError, List[CategoryTotal]] =
     for {
-      budgets  <- plans.budgets(owner)
-      snapshot <- loader.reference(owner, List(currency))
+      budgets        <- plans.budgets(owner)
+      budgetSnapshot <- loader.reference(owner, List(currency))
       // Of each day, because a budget covers only the days it runs
-      entries <- loader.entries(snapshot, period, currency, EntryGroups(EntryDays.Each))
-    } yield Reports.unbudgeted(budgets, entries, period, snapshot.categories)
+      entries <- loader.entries(budgetSnapshot, period, currency, EntryGroups(EntryDays.Each))
+    } yield Reports.unbudgeted(budgets, entries, period, budgetSnapshot.categories)
 
   /**
     * The transactions behind [[unbudgeted]], newest first.
@@ -315,11 +334,16 @@ final class PlanService(
       currency: CurrencyCode
   ): IO[BudgetError, PeriodTransactions] =
     for {
-      budgets      <- plans.budgets(owner)
-      snapshot     <- loader.reference(owner, List(currency))
-      entries      <- loader.entriesByTransaction(snapshot, period, currency)
-      in            = Reports.unbudgetedEntries(budgets, entries.map(_._2), period, snapshot.categories).toSet
-      transactions <- loader.newest(entries.collect { case (id, entry) if in(entry) => id })
+      budgets        <- plans.budgets(owner)
+      budgetSnapshot <- loader.reference(owner, List(currency))
+      entries        <- loader.entriesByTransaction(budgetSnapshot, period, currency)
+      countedEntries  =
+        Reports
+          .unbudgetedEntries(budgets, entries.map(_._2), period, budgetSnapshot.categories)
+          .toSet
+      transactions <- loader.newest(entries.collect {
+                        case (id, entry) if countedEntries(entry) => id
+                      })
     } yield PeriodTransactions(period, transactions)
 
   /**
@@ -337,132 +361,141 @@ final class PlanService(
              period.days <= Calendars.MaxDays,
              BudgetError.Invalid(s"a calendar has at most ${Calendars.MaxDays} days")
            )
-      ownWallets <- wallets.owned(owner).map(_.filterNot(_.archived))
-      schedules  <- plans.schedules(owner)
-      snapshot   <- loader.reference(owner, List(currency))
-      only        = Some(ownWallets.map(_.id))
-      moves      <- loader.movedByDay(
+      ownWallets     <- wallets.owned(owner).map(_.filterNot(_.archived))
+      schedules      <- plans.schedules(owner)
+      budgetSnapshot <- loader.reference(owner, List(currency))
+      only            = Some(ownWallets.map(_.id))
+      moves          <- loader.movedByDay(
                  ownWallets,
                  if (period.from.isBefore(today)) period.from else today,
                  period.to
                )
-      entries <- loader.entries(snapshot, period, currency, EntryGroups(EntryDays.Each), only)
-      count   <- loader.recorded(snapshot, period, only)
-      out     <- ZIO.fromEither(
-               Calendars.build(
-                 ownWallets,
-                 moves,
-                 schedules,
-                 entries,
-                 count,
-                 period,
-                 today,
-                 snapshot.fx,
-                 currency
-               )
-             )
-    } yield out
+      entries        <- loader.entries(budgetSnapshot, period, currency, EntryGroups(EntryDays.Each), only)
+      count          <- loader.recorded(budgetSnapshot, period, only)
+      budgetCalendar <- ZIO.fromEither(
+                          Calendars.build(
+                            ownWallets,
+                            moves,
+                            schedules,
+                            entries,
+                            count,
+                            period,
+                            today,
+                            budgetSnapshot.fx,
+                            currency
+                          )
+                        )
+    } yield budgetCalendar
 
   // ---- schedules ----
 
-  def createSchedule(owner: Subject, request: NewSchedule): IO[BudgetError, Schedule] =
+  def createSchedule(owner: Subject, newSchedule: NewSchedule): IO[BudgetError, Schedule] =
     for {
       ownWallets <- wallets.owned(owner)
       categories <- catalog.categories(owner)
       payees     <- catalog.payees(owner)
       _          <- check(
-             ownWallets.exists(_.id == request.walletId),
-             BudgetError.WalletNotFound(request.walletId)
+             ownWallets.exists(_.id == newSchedule.walletId),
+             BudgetError.WalletNotFound(newSchedule.walletId)
            )
       _ <- check(
-             request.txKind != TxKind.Transfer,
+             newSchedule.txKind != TxKind.Transfer,
              BudgetError.Invalid("schedules record income or expenses")
            )
-      _ <- check(request.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
+      _ <- check(newSchedule.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
       _ <- check(
-             request.interval.forall(i => i >= 1 && i <= 366),
+             newSchedule.interval.forall(i => i >= 1 && i <= 366),
              BudgetError.Invalid("the interval must be 1-366")
            )
       _ <- check(
-             request.maxOccurrences.forall(_ > 0),
+             newSchedule.maxOccurrences.forall(_ > 0),
              BudgetError.Invalid("max occurrences must be positive")
            )
       _ <- check(
-             request.endDate.forall(!_.isBefore(request.startDate)),
+             newSchedule.endDate.forall(!_.isBefore(newSchedule.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
       _ <- check(
-             request.remindDaysBefore.forall(d => d >= 0 && d <= 60),
+             newSchedule.remindDaysBefore.forall(d => d >= 0 && d <= 60),
              BudgetError.Invalid("reminders are 0-60 days ahead")
            )
-      _ <- ZIO.foreachDiscard(request.categoryId)(c =>
-             check(
-               categories.exists(x =>
-                 x.id == c && (x.kind == CategoryKind.Income) == (request.txKind == TxKind.Income)
-               ),
-               BudgetError.CategoryNotFound(c)
-             )
-           )
-      _ <- ZIO.foreachDiscard(request.categoryId.flatMap(c => categories.find(_.id == c)))(c =>
+      _ <-
+        ZIO.foreachDiscard(newSchedule.categoryId)(c =>
+          check(
+            categories.exists(x =>
+              x.id == c && (x.kind == CategoryKind.Income) == (newSchedule.txKind == TxKind.Income)
+            ),
+            BudgetError.CategoryNotFound(c)
+          )
+        )
+      _ <- ZIO.foreachDiscard(newSchedule.categoryId.flatMap(c => categories.find(_.id == c)))(c =>
              ZIO.fromEither(Drafts.usable(c))
            )
       _ <- check(
-             !request.lastDayOfMonth.contains(
+             !newSchedule.lastDayOfMonth.contains(
                true
-             ) || request.frequency == Frequency.Monthly || request.frequency == Frequency.Yearly,
+             ) || newSchedule.frequency == Frequency.Monthly || newSchedule.frequency == Frequency.Yearly,
              BudgetError.Invalid("the last day of the month is for monthly and yearly schedules")
            )
-      _ <- ZIO.foreachDiscard(request.payeeId)(p =>
+      _ <- ZIO.foreachDiscard(newSchedule.payeeId)(p =>
              check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
            )
-      id  <- uuid
-      now <- Clock.instant
-      out <- plans.createSchedule(
-               Schedule(
-                 ScheduleId.assume(id),
-                 owner,
-                 request.kind,
-                 request.title,
-                 request.walletId,
-                 request.txKind,
-                 request.amountMinor,
-                 request.categoryId,
-                 request.payeeId,
-                 request.note,
-                 request.frequency,
-                 request.interval.getOrElse(1),
-                 request.startDate,
-                 request.endDate,
-                 request.maxOccurrences,
-                 request.autoPay.getOrElse(false),
-                 request.remindDaysBefore.getOrElse(3),
-                 0,
-                 active = true,
-                 now,
-                 request.lastDayOfMonth.getOrElse(false)
-               )
-             )
-    } yield out
+      id            <- uuid
+      now           <- Clock.instant
+      savedSchedule <- plans.createSchedule(
+                         Schedule(
+                           ScheduleId.assume(id),
+                           owner,
+                           newSchedule.kind,
+                           newSchedule.title,
+                           newSchedule.walletId,
+                           newSchedule.txKind,
+                           newSchedule.amountMinor,
+                           newSchedule.categoryId,
+                           newSchedule.payeeId,
+                           newSchedule.note,
+                           newSchedule.frequency,
+                           newSchedule.interval.getOrElse(1),
+                           newSchedule.startDate,
+                           newSchedule.endDate,
+                           newSchedule.maxOccurrences,
+                           newSchedule.autoPay.getOrElse(false),
+                           newSchedule.remindDaysBefore.getOrElse(3),
+                           0,
+                           active = true,
+                           now,
+                           newSchedule.lastDayOfMonth.getOrElse(false)
+                         )
+                       )
+    } yield savedSchedule
 
-  def setScheduleActive(owner: Subject, id: ScheduleId, active: Boolean): UIO[Option[Schedule]] =
-    plans.setScheduleActive(owner, id, active)
+  def setScheduleActive(
+      owner: Subject,
+      scheduleId: ScheduleId,
+      active: Boolean
+  ): UIO[Option[Schedule]] =
+    plans.setScheduleActive(owner, scheduleId, active)
 
   /**
     * Moves the next payment only, to a day between the ones around it; `None` puts it back on its
     * own day.
     */
-  def moveNext(owner: Subject, id: ScheduleId, to: Option[LocalDate]): IO[BudgetError, Schedule] =
+  def moveNext(
+      owner: Subject,
+      scheduleId: ScheduleId,
+      to: Option[LocalDate]
+  ): IO[BudgetError, Schedule] =
     for {
-      schedule <- owned(owner, id)
-      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(id))
+      schedule <- owned(owner, scheduleId)
+      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(scheduleId))
       _        <- check(
              to.forall(Periods.canMoveTo(schedule, _)),
              BudgetError.Invalid("the date must be between the previous payment and the one after")
            )
-      moved <- plans
-                 .moveNext(owner, id, schedule.nextIndex, to)
-                 .someOrFail(BudgetError.Invalid("the schedule changed meanwhile; retry"))
-    } yield moved
+      movedSchedule <- plans
+                         .moveNext(owner, scheduleId, schedule.nextIndex, to)
+                         .someOrFail(BudgetError.Invalid("the schedule changed meanwhile; retry"))
+    } yield movedSchedule
 
   def schedules(owner: Subject): UIO[List[ScheduleView]] =
     plans
@@ -495,14 +528,16 @@ final class PlanService(
         .sortBy(_.due)
     }
 
-  private def owned(owner: Subject, id: ScheduleId): IO[BudgetError, Schedule] =
+  private def owned(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Schedule] =
     plans
       .schedules(owner)
-      .flatMap(schedules => found(schedules.find(_.id == id), BudgetError.ScheduleNotFound(id)))
+      .flatMap(schedules =>
+        found(schedules.find(_.id == scheduleId), BudgetError.ScheduleNotFound(scheduleId))
+      )
 
   /**
-    * Records occurrence `s.nextIndex` and moves the schedule on, in one transaction. `auto` marks a
-    * payment nobody confirmed, which waits for review.
+    * Records occurrence `schedule.nextIndex` and moves the schedule on, in one transaction. `auto`
+    * marks a payment nobody confirmed, which waits for review.
     */
   private def record(
       schedule: Schedule,
@@ -519,20 +554,24 @@ final class PlanService(
           Drafts.payment(schedule, TransactionId.assume(id), on, amount, categories, auto, now),
           BudgetError.ScheduleFinished(schedule.id)
         )
-      saved <- database.runOrRollback {
-                 val already = BudgetError.AlreadyRecorded(schedule.id, day)
-                 TransactionRepository.insertIfNew(made) match {
-                   case None        => Left(already)
-                   case Some(saved) =>
-                     Either.cond(
-                       PlanRepository
-                         .advance(schedule.id, schedule.nextIndex, schedule.nextIndex + 1),
-                       saved,
-                       already
-                     )
-                 }
-               }
-    } yield saved
+      savedTransaction <- database.runOrRollback {
+                            val alreadyRecorded = BudgetError.AlreadyRecorded(schedule.id, day)
+                            TransactionRepository.insertIfNew(made) match {
+                              case None                      => Left(alreadyRecorded)
+                              case Some(insertedTransaction) =>
+                                Either.cond(
+                                  PlanRepository
+                                    .advance(
+                                      schedule.id,
+                                      schedule.nextIndex,
+                                      schedule.nextIndex + 1
+                                    ),
+                                  insertedTransaction,
+                                  alreadyRecorded
+                                )
+                            }
+                          }
+    } yield savedTransaction
 
   /**
     * Records the next occurrence as a transaction (optionally on another date or for another
@@ -540,21 +579,21 @@ final class PlanService(
     */
   def pay(
       owner: Subject,
-      id: ScheduleId,
+      scheduleId: ScheduleId,
       on: Option[LocalDate],
       amountMinor: Option[Long]
   ): IO[BudgetError, Transaction] =
     for {
-      schedule    <- owned(owner, id)
+      schedule    <- owned(owner, scheduleId)
       _           <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
       categories  <- catalog.categories(owner)
       transaction <- record(schedule, on, amountMinor, categories, auto = false)
     } yield transaction
 
-  def skip(owner: Subject, id: ScheduleId): IO[BudgetError, Option[LocalDate]] =
+  def skip(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Option[LocalDate]] =
     for {
-      schedule <- owned(owner, id)
-      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(id))
+      schedule <- owned(owner, scheduleId)
+      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(scheduleId))
       moved    <- database.runInTransaction(
                  PlanRepository.advance(schedule.id, schedule.nextIndex, schedule.nextIndex + 1)
                )
@@ -591,7 +630,7 @@ final class PlanService(
       asOf: LocalDate
   ): IO[BudgetError, SubscriptionCost] =
     (plans.schedules(owner) <&> loader.reference(owner, List(currency))).flatMap {
-      (schedules, snapshot) =>
+      (schedules, budgetSnapshot) =>
         val subs =
           schedules.filter(s =>
             s.active && s.kind == ScheduleKind.Subscription && s.txKind == TxKind.Expense && Periods
@@ -601,8 +640,8 @@ final class PlanService(
         ZIO.fromEither(
           subs
             .traverse { s =>
-              val ccy = snapshot.walletsById.get(s.walletId).fold(currency)(_.currency)
-              Reports.convert(snapshot.fx, Periods.monthlyCost(s).toLong, ccy, currency, asOf)
+              val ccy = budgetSnapshot.walletsById.get(s.walletId).fold(currency)(_.currency)
+              Reports.convert(budgetSnapshot.fx, Periods.monthlyCost(s).toLong, ccy, currency, asOf)
             }
             .map(ms => SubscriptionCost(currency, ms.sum, ms.sum * 12, subs.size))
         )
@@ -610,21 +649,21 @@ final class PlanService(
 
   // ---- objectives ----
 
-  def createObjective(owner: Subject, request: NewObjective): IO[BudgetError, Objective] =
+  def createObjective(owner: Subject, newObjective: NewObjective): IO[BudgetError, Objective] =
     for {
-      _         <- check(request.targetMinor > 0, BudgetError.Invalid("the target must be positive"))
+      _         <- check(newObjective.targetMinor > 0, BudgetError.Invalid("the target must be positive"))
       id        <- uuid
       now       <- Clock.instant
       objective <- plans.createObjective(
                      Objective(
                        ObjectiveId.assume(id),
                        owner,
-                       request.kind,
-                       request.name,
-                       request.targetMinor,
-                       request.currency,
-                       request.dueDate,
-                       request.counterparty,
+                       newObjective.kind,
+                       newObjective.name,
+                       newObjective.targetMinor,
+                       newObjective.currency,
+                       newObjective.dueDate,
+                       newObjective.counterparty,
                        archived = false,
                        now
                      )
@@ -633,23 +672,23 @@ final class PlanService(
 
   def setObjectiveArchived(
       owner: Subject,
-      id: ObjectiveId,
+      objectiveId: ObjectiveId,
       archived: Boolean
   ): UIO[Option[Objective]] =
-    plans.setObjectiveArchived(owner, id, archived)
+    plans.setObjectiveArchived(owner, objectiveId, archived)
 
   def objectives(owner: Subject): IO[BudgetError, List[ObjectiveProgress]] =
     for {
-      saved    <- plans.objectives(owner)
-      snapshot <- loader.reference(owner, saved.map(_.currency))
-      linked   <- loader.linked(snapshot)
-      progress <- ZIO.fromEither(saved.traverse { objective =>
-                    val sums = linked.getOrElse(objective.id, Nil)
-                    sums
-                      .traverse(_.in(objective.currency, snapshot.fx))
-                      .map(Reports.objective(objective, _, sums.map(_.count).sum.toInt))
-                  })
-    } yield progress
+      savedObjectives     <- plans.objectives(owner)
+      budgetSnapshot      <- loader.reference(owner, savedObjectives.map(_.currency))
+      linked              <- loader.linked(budgetSnapshot)
+      objectiveProgresses <- ZIO.fromEither(savedObjectives.traverse { objective =>
+                               val sums = linked.getOrElse(objective.id, Nil)
+                               sums
+                                 .traverse(_.in(objective.currency, budgetSnapshot.fx))
+                                 .map(Reports.objective(objective, _, sums.map(_.count).sum.toInt))
+                             })
+    } yield objectiveProgresses
 
 }
 

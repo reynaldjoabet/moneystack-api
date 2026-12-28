@@ -50,8 +50,8 @@ object WorkflowApi {
 
     val codec: JsonCodec[TradeApi.NewDocument] = DeriveJsonCodec.gen[TradeApi.NewDocument]
 
-    def write(document: TradeApi.NewDocument): String =
-      codec.encoder.encodeJson(document, None).toString
+    def write(newDocument: TradeApi.NewDocument): String =
+      codec.encoder.encodeJson(newDocument, None).toString
 
     def read(text: String): Either[LedgerError, TradeApi.NewDocument] =
       codec.decoder.decodeJson(text).left.map(LedgerError.InvalidDraft(_))

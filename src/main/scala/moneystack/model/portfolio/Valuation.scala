@@ -119,32 +119,32 @@ object Valuation {
 
       days
         .foldLeft[Either[PortfolioError, State]](Right(init)) { (acc, day) =>
-          acc.flatMap { case (books, contributed, out) =>
+          acc.flatMap { case (books, contributed, dailyValues) =>
             for {
               stepped <- tracked.foldLeft[Either[PortfolioError, Map[InvestmentAccountId, Book]]](
                            Right(books)
-                         ) { (booksSoFar, account) =>
+                         ) { (booksSoFar, investmentAccount) =>
                            booksSoFar.flatMap { m =>
-                             byDay(account.id)
+                             byDay(investmentAccount.id)
                                .getOrElse(day, Nil)
-                               .foldLeft[Either[PortfolioError, Book]](Right(m(account.id)))(
-                                 (b, a) => b.flatMap(Engine.step(_, a, context))
-                               )
-                               .map(m.updated(account.id, _))
+                               .foldLeft[Either[PortfolioError, Book]](
+                                 Right(m(investmentAccount.id))
+                               )((b, a) => b.flatMap(Engine.step(_, a, context)))
+                               .map(m.updated(investmentAccount.id, _))
                            }
                          }
-              open     = stepped.values.toList
-              reported = dates(day)
+              openBooks = stepped.values.toList
+              reported  = dates(day)
               // Only a book that changed today has new flows.
-              changed   = open.filter(b => b ne books(b.accountId))
-              todayFlow = changed
+              changedBooks = openBooks.filter(b => b ne books(b.accountId))
+              todayFlow    = changedBooks
                             .flatMap(b => b.flows.drop(books(b.accountId).flows.size))
                             .filter(scope.counts)
                             .map(_.amountBase)
                             .sum
-              invested <- if (reported) positionsValue(open, context, day)
+              invested <- if (reported) positionsValue(openBooks, context, day)
                           else Right((BigDecimal(0), BigDecimal(0)))
-              cash <- if (reported) cashValue(open, context, day) else Right(BigDecimal(0))
+              cash <- if (reported) cashValue(openBooks, context, day) else Right(BigDecimal(0))
               // A snapshot on a day not asked for still changes what was contributed.
               balances <-
                 if (reported || snaps.values.exists(_.contains(day)))
@@ -152,7 +152,7 @@ object Valuation {
                 else Right((BigDecimal(0), BigDecimal(0)))
               (balValue, balFlow) = balances
               flow                = todayFlow + balFlow
-              shown               =
+              updatedDailyValues  =
                 if (reported)
                   DailyValue(
                     day,
@@ -162,9 +162,9 @@ object Valuation {
                     round2(invested._2),
                     round2(contributed + flow),
                     round2(flow)
-                  ) :: out
-                else out
-            } yield (stepped, contributed + flow, shown)
+                  ) :: dailyValues
+                else dailyValues
+            } yield (stepped, contributed + flow, updatedDailyValues)
           }
         }
         .map(_._3.reverse)
@@ -209,17 +209,17 @@ object Valuation {
     * Latest snapshot value of balance accounts, and the change in invested amount on snapshot days.
     */
   private def balancedValue(
-      accounts: List[InvestmentAccount],
+      investmentAccounts: List[InvestmentAccount],
       snaps: Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]],
       context: Engine.Context,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
-    accounts.foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
+    investmentAccounts.foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
       Right((BigDecimal(0), BigDecimal(0)))
     ) { (acc, a) =>
-      val series = snaps(a.id)
-      val latest = series.rangeTo(day).lastOption.map(_._2)
-      val flow   = series
+      val series                = snaps(a.id)
+      val latestBalanceSnapshot = series.rangeTo(day).lastOption.map(_._2)
+      val flow                  = series
         .get(day)
         .map { s =>
           s.invested - series.rangeUntil(day).lastOption.map(_._2.invested).getOrElse(BigDecimal(0))
@@ -229,7 +229,7 @@ object Valuation {
         sum   <- acc
         value <-
           context.fx.convert(
-            latest.map(_.balance).getOrElse(BigDecimal(0)),
+            latestBalanceSnapshot.map(_.balance).getOrElse(BigDecimal(0)),
             a.currency,
             context.base,
             day
@@ -260,8 +260,8 @@ object Valuation {
           val (price, priced) = priceOf(merged, context, asOf)
           val marketValue     = merged.quantity * price
           for {
-            list   <- acc
-            mvBase <- context.fx.convert(marketValue, asset.currency, context.base, asOf)
+            holdingViews <- acc
+            mvBase       <- context.fx.convert(marketValue, asset.currency, context.base, asOf)
           } yield HoldingView(
             assetId,
             asset.symbol,
@@ -284,7 +284,7 @@ object Valuation {
             ),
             BigDecimal(0),
             held.map(_._1).distinct
-          ) :: list
+          ) :: holdingViews
       }
       .map { holdings =>
         val total = holdings.map(_.marketValueBase).sum

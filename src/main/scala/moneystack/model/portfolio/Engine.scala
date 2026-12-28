@@ -61,31 +61,36 @@ final case class Position private (
     */
   def take(wanted: BigDecimal): (Position, Vector[Lot]) = {
     @tailrec
-    def loop(rest: Vector[Lot], taken: Vector[Lot], need: BigDecimal): (Vector[Lot], Vector[Lot]) =
-      rest match {
-        case lot +: later if need > 0 =>
-          if (lot.quantity <= need) loop(later, taken :+ lot, need - lot.quantity)
+    def loop(
+        restLots: Vector[Lot],
+        taken: Vector[Lot],
+        need: BigDecimal
+    ): (Vector[Lot], Vector[Lot]) =
+      restLots match {
+        case lot +: laterLots if need > 0 =>
+          if (lot.quantity <= need) loop(laterLots, taken :+ lot, need - lot.quantity)
           else {
-            val share = need / lot.quantity
-            val used  =
+            val share   = need / lot.quantity
+            val usedLot =
               lot.copy(quantity = need, cost = lot.cost * share, costBase = lot.costBase * share)
-            val kept = lot.copy(
+            val keptLot = lot.copy(
               quantity = lot.quantity - need,
-              cost = lot.cost - used.cost,
-              costBase = lot.costBase - used.costBase
+              cost = lot.cost - usedLot.cost,
+              costBase = lot.costBase - usedLot.costBase
             )
-            (kept +: later, taken :+ used)
+            (keptLot +: laterLots, taken :+ usedLot)
           }
-        case _ => (rest, taken)
+        case _ => (restLots, taken)
       }
 
-    val (left, taken) = loop(lots, Vector.empty, wanted)
-    val remaining     =
+    val (remainingLots, taken) = loop(lots, Vector.empty, wanted)
+    val remaining              =
       // Nothing is left of the totals either, not even a rounding difference
-      if (left.isEmpty) Position.empty(assetId, currency).copy(lastTradePrice = lastTradePrice)
+      if (remainingLots.isEmpty)
+        Position.empty(assetId, currency).copy(lastTradePrice = lastTradePrice)
       else
         copy(
-          lots = left,
+          lots = remainingLots,
           quantity = quantity - taken.map(_.quantity).sum,
           cost = cost - taken.map(_.cost).sum,
           costBase = costBase - taken.map(_.costBase).sum
@@ -193,8 +198,8 @@ final case class Book(
 
 object Book {
 
-  def empty(accountId: InvestmentAccountId): Book =
-    Book(accountId, Map.empty, Map.empty, Vector.empty, Vector.empty, Vector.empty)
+  def empty(investmentAccountId: InvestmentAccountId): Book =
+    Book(investmentAccountId, Map.empty, Map.empty, Vector.empty, Vector.empty, Vector.empty)
 
 }
 
@@ -224,13 +229,13 @@ object Engine {
     (activity.kind == ActivityType.TransferIn || activity.kind == ActivityType.TransferOut) && activity.assetId.isDefined
 
   def replay(
-      accountId: InvestmentAccountId,
+      investmentAccountId: InvestmentAccountId,
       activities: List[Activity],
       context: Context
   ): Either[PortfolioError, Book] =
-    ordered(activities).foldLeft[Either[PortfolioError, Book]](Right(Book.empty(accountId)))(
-      (acc, a) => acc.flatMap(step(_, a, context))
-    )
+    ordered(activities).foldLeft[Either[PortfolioError, Book]](
+      Right(Book.empty(investmentAccountId))
+    )((acc, a) => acc.flatMap(step(_, a, context)))
 
   /**
     * Checks an activity's shape before it is applied.
@@ -243,11 +248,11 @@ object Engine {
     for {
       asset <- activity.assetId.traverseAsset(assets)
       _     <- need(!activity.kind.needsAsset || asset.isDefined, "an asset is required")
-      _     <- asset.fold(Right(()))(known =>
+      _     <- asset.fold(Right(()))(knownAsset =>
              Either.cond(
-               known.currency == activity.currency,
+               knownAsset.currency == activity.currency,
                (),
-               PortfolioError.CurrencyMismatch(known.currency, activity.currency)
+               PortfolioError.CurrencyMismatch(knownAsset.currency, activity.currency)
              )
            )
       _ <- need(activity.fee >= 0, "fee must not be negative")
@@ -312,9 +317,9 @@ object Engine {
           val proceeds = qty * price - activity.fee
           for {
             taken        <- take(book, activity, qty, context)
-            (pos, slices) = taken
+            (pos, lots)   = taken
             proceedsBase <- toBase(proceeds)
-            disposals     = allocateProceeds(book.accountId, activity, slices, proceeds, proceedsBase)
+            disposals     = allocateProceeds(book.accountId, activity, lots, proceeds, proceedsBase)
           } yield book.copy(
             positions = book.positions.updated(pos.assetId, pos.traded(price)),
             cash = cash(proceeds),
@@ -420,14 +425,14 @@ object Engine {
               )
             }
           } else
-            take(book, activity, -qty, context).map { case (pos, slices) =>
+            take(book, activity, -qty, context).map { case (pos, lots) =>
               book.copy(
                 positions = book.positions.updated(pos.assetId, pos),
                 cash = cash(-activity.fee),
                 disposals = book.disposals ++ allocateProceeds(
                   book.accountId,
                   activity,
-                  slices,
+                  lots,
                   BigDecimal(0),
                   BigDecimal(0)
                 )
@@ -437,8 +442,8 @@ object Engine {
     }
 
   private def position(book: Book, activity: Activity): Position = {
-    val id = activity.assetId.get
-    book.positions.getOrElse(id, Position.empty(id, activity.currency))
+    val assetId = activity.assetId.get
+    book.positions.getOrElse(assetId, Position.empty(assetId, activity.currency))
   }
 
   /**
@@ -469,23 +474,23 @@ object Engine {
     * they sum exactly.
     */
   private def allocateProceeds(
-      accountId: InvestmentAccountId,
+      investmentAccountId: InvestmentAccountId,
       activity: Activity,
-      slices: Vector[Lot],
+      lots: Vector[Lot],
       proceeds: BigDecimal,
       proceedsBase: BigDecimal
   ): Vector[Disposal] = {
-    val total                                         = slices.map(_.quantity).sum
+    val total                                         = lots.map(_.quantity).sum
     def split(amount: BigDecimal): Vector[BigDecimal] =
-      if (slices.isEmpty || total == 0) slices.map(_ => BigDecimal(0))
+      if (lots.isEmpty || total == 0) lots.map(_ => BigDecimal(0))
       else {
-        val init = slices.init.map(l => amount * l.quantity / total)
+        val init = lots.init.map(l => amount * l.quantity / total)
         init :+ (amount - init.sum)
       }
-    slices.zip(split(proceeds)).zip(split(proceedsBase)).map { case ((l, p), pb) =>
+    lots.zip(split(proceeds)).zip(split(proceedsBase)).map { case ((l, p), pb) =>
       Disposal(
         activity.id,
-        accountId,
+        investmentAccountId,
         activity.assetId.get,
         activity.date,
         l.quantity,
@@ -498,10 +503,10 @@ object Engine {
     }
   }
 
-  extension (id: Option[AssetId]) {
+  extension (assetId: Option[AssetId]) {
 
     private def traverseAsset(assets: Map[AssetId, Asset]): Either[PortfolioError, Option[Asset]] =
-      id match {
+      assetId match {
         case None    => Right(None)
         case Some(x) => assets.get(x).map(Some(_)).toRight(PortfolioError.AssetNotFound(x))
       }

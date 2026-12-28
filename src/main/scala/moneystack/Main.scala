@@ -11,15 +11,16 @@ import resourceserver.ResourceServerApp
 object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.config, _.server) {
 
   def api(
-      config: ApplicationConfig,
+      applicationConfig: ApplicationConfig,
       database: Option[CommonDatabase]
-  ): ZIO[Scope, Throwable, ApiDefinition] = FeatureLayers.api(config.money, config.usage, database)
+  ): ZIO[Scope, Throwable, ApiDefinition] =
+    FeatureLayers.api(applicationConfig.money, applicationConfig.usage, database)
 
   /**
     * In development the tables are made here. In production the job in `deploy/migrations` did it.
     */
-  override def beforeStart(config: ApplicationConfig): Task[Unit] =
-    (config.migration, config.server.proofStore) match {
+  override def beforeStart(applicationConfig: ApplicationConfig): Task[Unit] =
+    (applicationConfig.migration, applicationConfig.server.proofStore) match {
       case (Some(migration), ProofStoreConfig.Postgres(database)) =>
         Migrations.run(migration, database)
       case (None, _) | (_, ProofStoreConfig.Memory) => ZIO.unit

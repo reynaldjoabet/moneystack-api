@@ -91,11 +91,11 @@ object Calendars {
       recorded: Map[LocalDate, Int],
       period: Period,
       today: LocalDate,
-      fx: FxTable,
+      fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, BudgetCalendar] = {
-    val byId    = wallets.map(w => w.id -> w).toMap
-    val planned = schedules.flatMap(s =>
+    val byId                    = wallets.map(w => w.id -> w).toMap
+    val plannedCalendarPayments = schedules.flatMap(s =>
       byId
         .get(s.walletId)
         .toList
@@ -111,7 +111,9 @@ object Calendars {
       if (payment.txKind == TxKind.Income) payment.amountMinor else -payment.amountMinor
     val tomorrow = today.plusDays(1)
     val expected =
-      planned.groupBy(payment => if (payment.due.isAfter(today)) payment.due else tomorrow)
+      plannedCalendarPayments.groupBy(payment =>
+        if (payment.due.isAfter(today)) payment.due else tomorrow
+      )
     val changes =
       (movements ++ expected.toList.flatMap((day, xs) =>
         xs.map(payment => (payment.walletId, day, signed(payment)))
@@ -154,7 +156,8 @@ object Calendars {
           .sortBy(_.date)
       }
 
-    val inPeriod   = planned.filter(payment => period.contains(payment.due)).groupBy(_.due)
+    val inPeriod =
+      plannedCalendarPayments.filter(payment => period.contains(payment.due)).groupBy(_.due)
     val entriesOn  = entries.groupBy(_.date)
     val perWallet  = balances(period.from)
     val byCurrency = wallets.groupBy(_.currency).toList
@@ -166,7 +169,7 @@ object Calendars {
       days <- daysOf(period).traverse { day =>
                 totals
                   .traverse((ccy, sums) =>
-                    Reports.convert(fx, sums.getOrElse(day, 0L), ccy, currency, day)
+                    Reports.convert(fxTable, sums.getOrElse(day, 0L), ccy, currency, day)
                   )
                   .map { ofDay =>
                     val dayEntries = entriesOn.getOrElse(day, Nil)
@@ -185,7 +188,7 @@ object Calendars {
       converted <-
         inPeriod.values.flatten.toList.traverse(payment =>
           Reports
-            .convert(fx, payment.amountMinor, payment.currency, currency, payment.due)
+            .convert(fxTable, payment.amountMinor, payment.currency, currency, payment.due)
             .map(payment.txKind -> _)
         )
     } yield BudgetCalendar(

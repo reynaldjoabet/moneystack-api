@@ -165,14 +165,14 @@ object AccountingColumnCodecs {
       createdAt: Instant
   ) derives DbCodec {
 
-    def toRule(conditions: List[RuleCondition]): BankRule =
+    def toRule(ruleConditions: List[RuleCondition]): BankRule =
       BankRule(
         id,
         name,
         priority,
         applyTo,
         conjunction,
-        conditions,
+        ruleConditions,
         accountId,
         contactId,
         autoCategorize,
@@ -184,18 +184,18 @@ object AccountingColumnCodecs {
 
   object RuleRow {
 
-    def of(rule: BankRule): RuleRow =
+    def of(bankRule: BankRule): RuleRow =
       RuleRow(
-        rule.id,
-        rule.name,
-        rule.priority,
-        rule.applyTo,
-        rule.conjunction,
-        rule.accountId,
-        rule.contactId,
-        rule.autoCategorize,
-        rule.active,
-        rule.createdAt
+        bankRule.id,
+        bankRule.name,
+        bankRule.priority,
+        bankRule.applyTo,
+        bankRule.conjunction,
+        bankRule.accountId,
+        bankRule.contactId,
+        bankRule.autoCategorize,
+        bankRule.active,
+        bankRule.createdAt
       )
 
   }

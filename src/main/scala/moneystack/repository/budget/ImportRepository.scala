@@ -17,11 +17,11 @@ final class ImportRepository(database: CommonDatabase) {
 
   /**
     * Inserts those of `transactions` not already recorded (by import key) and, if any were, records
-    * them as import `id` of `rows` rows, all in one transaction. `None` when every row was already
-    * there.
+    * them as import `importId` of `rows` rows, all in one transaction. `None` when every row was
+    * already there.
     */
   def record(
-      id: ImportId,
+      importId: ImportId,
       owner: Subject,
       walletId: WalletId,
       rows: Int,
@@ -29,18 +29,18 @@ final class ImportRepository(database: CommonDatabase) {
       at: Instant
   ): UIO[Option[ImportRecord]] =
     database.runInTransaction {
-      val added = transactions.flatMap(TransactionRepository.insertIfNew)
-      Option.when(added.nonEmpty) {
-        val duplicates = rows - added.size
-        val imported   = added.size
+      val addedTransactions = transactions.flatMap(TransactionRepository.insertIfNew)
+      Option.when(addedTransactions.nonEmpty) {
+        val duplicates = rows - addedTransactions.size
+        val imported   = addedTransactions.size
         val _          =
           sql"""INSERT INTO budget.imports (id, owner_id, wallet_id, rows, imported, duplicates, created_at)
-                      VALUES ($id, $owner, $walletId, $rows, $imported, $duplicates, $at)""".update
+                      VALUES ($importId, $owner, $walletId, $rows, $imported, $duplicates, $at)""".update
             .run()
-        val ids = added.map(_.id)
+        val ids = addedTransactions.map(_.id)
         val _   = sql"""INSERT INTO budget.import_transactions (import_id, transaction_id)
-                      SELECT $id, unnest($ids)""".update.run()
-        ImportRecord(id, walletId, rows, imported, duplicates, imported, at)
+                      SELECT $importId, unnest($ids)""".update.run()
+        ImportRecord(importId, walletId, rows, imported, duplicates, imported, at)
       }
     }
 
@@ -55,13 +55,13 @@ final class ImportRepository(database: CommonDatabase) {
     )
 
   /**
-    * Deletes the transactions import `id` added that are still there, then the import; `None` if
-    * `owner` has no such import.
+    * Deletes the transactions import `importId` added that are still there, then the import; `None`
+    * if `owner` has no such import.
     */
-  def undo(owner: Subject, id: ImportId): UIO[Option[Int]] =
+  def undo(owner: Subject, importId: ImportId): UIO[Option[Int]] =
     database.runInTransaction {
       // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
-      sql"SELECT id FROM budget.imports WHERE id = $id AND owner_id = $owner FOR UPDATE"
+      sql"SELECT id FROM budget.imports WHERE id = $importId AND owner_id = $owner FOR UPDATE"
         .query[ImportId]
         .run()
         .headOption
@@ -70,8 +70,10 @@ final class ImportRepository(database: CommonDatabase) {
           // for an imported income that became a transfer.
           val deleted = sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
                             WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.wallet_id IN (t.wallet_id, t.to_wallet_id)
-                            AND i.id = $id""".update.run()
-          CommonDatabase.expectOne(sql"DELETE FROM budget.imports WHERE id = $id".update.run())
+                            AND i.id = $importId""".update.run()
+          CommonDatabase.expectOne(
+            sql"DELETE FROM budget.imports WHERE id = $importId".update.run()
+          )
           deleted
         }
     }

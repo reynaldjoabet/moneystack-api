@@ -20,11 +20,11 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
 
   import CashService.*
 
-  private def account(chart: Map[AccountId, Account], id: AccountId): R[Account] =
-    chart.get(id).toRight(LedgerError.UnknownAccount(id))
+  private def account(chart: Map[AccountId, Account], accountId: AccountId): R[Account] =
+    chart.get(accountId).toRight(LedgerError.UnknownAccount(accountId))
 
-  private def money(chart: Map[AccountId, Account], id: AccountId): R[Account] =
-    account(chart, id).flatMap(a =>
+  private def money(chart: Map[AccountId, Account], accountId: AccountId): R[Account] =
+    account(chart, accountId).flatMap(a =>
       check(
         a.accountType.isMoney,
         LedgerError.WrongAccountType(a.code, "cash, bank or credit card")
@@ -32,7 +32,7 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
     )
 
   private def movement(
-      request: NewMovement,
+      newMovement: NewMovement,
       by: Subject,
       inbound: Boolean
   ): IO[LedgerError, JournalEntry] =
@@ -40,85 +40,91 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
       database.runOrRollback {
         val chart = posting.chart
         for {
-          cash    <- money(chart, request.accountId)
-          counter <- account(chart, request.counterAccountId)
-          _       <- check(
+          cashAccount <- money(chart, newMovement.accountId)
+          counter     <- account(chart, newMovement.counterAccountId)
+          _           <- check(
                  !counter.accountType.isMoney,
                  LedgerError.WrongAccountType(
                    counter.code,
                    "a non-money account (use a transfer between money accounts)"
                  )
                )
-          _ <- request.contactId.traverse_(c =>
+          _ <- newMovement.contactId.traverse_(c =>
                  ContactRepository.find(c).toRight(LedgerError.UnknownContact(c))
                )
-          ccy    = request.currency.getOrElse(cash.currency)
-          rate  <- posting.rate(ccy, request.exchangeRate, request.date)
-          header = posting.header(
-                     request.date,
-                     request.reference,
-                     request.memo,
+          ccy           = newMovement.currency.getOrElse(cashAccount.currency)
+          exchangeRate <- posting.rate(ccy, newMovement.exchangeRate, newMovement.date)
+          header        = posting.header(
+                     newMovement.date,
+                     newMovement.reference,
+                     newMovement.memo,
                      ccy,
-                     rate,
+                     exchangeRate,
                      if (inbound) JournalSource.MoneyIn else JournalSource.MoneyOut,
                      None,
                      Some(by),
                      now
                    )
-          lines =
+          journalLines =
             if (inbound)
               List(
-                JournalLine(cash.id, Side.Debit, request.amountMinor, None),
-                JournalLine(counter.id, Side.Credit, request.amountMinor, request.contactId)
+                JournalLine(cashAccount.id, Side.Debit, newMovement.amountMinor, None),
+                JournalLine(counter.id, Side.Credit, newMovement.amountMinor, newMovement.contactId)
               )
             else
               List(
-                JournalLine(counter.id, Side.Debit, request.amountMinor, request.contactId),
-                JournalLine(cash.id, Side.Credit, request.amountMinor, None)
+                JournalLine(counter.id, Side.Debit, newMovement.amountMinor, newMovement.contactId),
+                JournalLine(cashAccount.id, Side.Credit, newMovement.amountMinor, None)
               )
-          entry <- posting.post(header, lines, chart)
-        } yield entry
+          journalEntry <- posting.post(header, journalLines, chart)
+        } yield journalEntry
       }
     }
 
-  def moneyIn(request: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
-    movement(request, by, inbound = true)
+  def moneyIn(newMovement: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
+    movement(newMovement, by, inbound = true)
 
-  def moneyOut(request: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
-    movement(request, by, inbound = false)
+  def moneyOut(newMovement: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
+    movement(newMovement, by, inbound = false)
 
-  def transfer(request: NewTransfer, by: Subject): IO[LedgerError, JournalEntry] =
+  def transfer(newTransfer: NewTransfer, by: Subject): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         val chart = posting.chart
         for {
-          from <- money(chart, request.fromAccountId)
-          to   <- money(chart, request.toAccountId)
-          _    <- check(
-                 from.id != to.id,
+          fromAccount <- money(chart, newTransfer.fromAccountId)
+          toAccount   <- money(chart, newTransfer.toAccountId)
+          _           <- check(
+                 fromAccount.id != toAccount.id,
                  LedgerError.InvalidDraft("a transfer needs two different accounts")
                )
-          rate  <- posting.rate(from.currency, request.exchangeRate, request.date)
+          exchangeRate <-
+            posting.rate(fromAccount.currency, newTransfer.exchangeRate, newTransfer.date)
           header = posting.header(
-                     request.date,
-                     request.reference,
-                     request.memo,
-                     from.currency,
-                     rate,
+                     newTransfer.date,
+                     newTransfer.reference,
+                     newTransfer.memo,
+                     fromAccount.currency,
+                     exchangeRate,
                      JournalSource.Transfer,
                      None,
                      Some(by),
                      now
                    )
-          entry <- posting.post(
-                     header,
-                     List(
-                       JournalLine(to.id, Side.Debit, request.amountMinor, None),
-                       JournalLine(from.id, Side.Credit, request.amountMinor, None)
-                     ),
-                     chart
-                   )
-        } yield entry
+          journalEntry <- posting.post(
+                            header,
+                            List(
+                              JournalLine(toAccount.id, Side.Debit, newTransfer.amountMinor, None),
+                              JournalLine(
+                                fromAccount.id,
+                                Side.Credit,
+                                newTransfer.amountMinor,
+                                None
+                              )
+                            ),
+                            chart
+                          )
+        } yield journalEntry
       }
     }
 
@@ -132,7 +138,7 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
       .get(reconciliation.accountId)
       .toRight(LedgerError.UnknownAccount(reconciliation.accountId))
       .map { account =>
-        val lines = OfficeRepository.accountLines(reconciliation).map { l =>
+        val reconLines = OfficeRepository.accountLines(reconciliation).map { l =>
           val amount =
             if (account.currency == posting.baseCurrency) l.baseAmountMinor else l.amountMinor
           val signed =
@@ -140,12 +146,12 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
             else Ledger.balance(account.accountType, 0, amount)
           ReconLine(l.entryId, l.lineNo, l.date, l.reference, l.memo, signed, l.cleared)
         }
-        val (cleared, diff) = Reconcile.difference(reconciliation, lines)
-        ReconciliationView(reconciliation, lines, cleared, diff)
+        val (cleared, diff) = Reconcile.difference(reconciliation, reconLines)
+        ReconciliationView(reconciliation, reconLines, cleared, diff)
       }
 
   def startReconciliation(
-      request: NewReconciliation,
+      newReconciliation: NewReconciliation,
       by: Subject
   ): IO[LedgerError, ReconciliationView] =
     Clock.instant.flatMap { now =>
@@ -153,31 +159,37 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
         val stillOpen =
           LedgerError.InvalidDraft("finish the open reconciliation on this account first")
         for {
-          _ <- money(posting.chart, request.accountId)
+          _ <- money(posting.chart, newReconciliation.accountId)
           _ <- check(
-                 !request.periodEnd.isBefore(request.periodStart),
-                 LedgerError.InvalidPeriod(request.periodStart, request.periodEnd)
+                 !newReconciliation.periodEnd.isBefore(newReconciliation.periodStart),
+                 LedgerError.InvalidPeriod(
+                   newReconciliation.periodStart,
+                   newReconciliation.periodEnd
+                 )
                )
           _ <- check(
                  !OfficeRepository
-                   .reconciliations(request.accountId)
+                   .reconciliations(newReconciliation.accountId)
                    .exists(_.status == ReconciliationStatus.Open),
                  stillOpen
                )
-          last = OfficeRepository.lastClosed(request.accountId)
-          _   <- check(
-                 last.forall(_.periodEnd.isBefore(request.periodStart)),
-                 LedgerError.InvalidPeriod(request.periodStart, request.periodEnd)
+          lastReconciliation = OfficeRepository.lastClosed(newReconciliation.accountId)
+          _                 <- check(
+                 lastReconciliation.forall(_.periodEnd.isBefore(newReconciliation.periodStart)),
+                 LedgerError.InvalidPeriod(
+                   newReconciliation.periodStart,
+                   newReconciliation.periodEnd
+                 )
                )
           reconciliation <- OfficeRepository
                               .createReconciliation(
                                 Reconciliation(
                                   ReconciliationId.assume(UUID.randomUUID()),
-                                  request.accountId,
-                                  request.periodStart,
-                                  request.periodEnd,
-                                  last.fold(0L)(_.closingMinor),
-                                  request.closingMinor,
+                                  newReconciliation.accountId,
+                                  newReconciliation.periodStart,
+                                  newReconciliation.periodEnd,
+                                  lastReconciliation.fold(0L)(_.closingMinor),
+                                  newReconciliation.closingMinor,
                                   ReconciliationStatus.Open,
                                   by,
                                   now,
@@ -190,58 +202,61 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
       }
     }
 
-  private def find(id: ReconciliationId)(using DbCon): R[Reconciliation] =
-    OfficeRepository.reconciliation(id).toRight(LedgerError.ReconciliationNotFound(id))
+  private def find(reconciliationId: ReconciliationId)(using DbCon): R[Reconciliation] =
+    OfficeRepository
+      .reconciliation(reconciliationId)
+      .toRight(LedgerError.ReconciliationNotFound(reconciliationId))
 
-  def reconciliation(id: ReconciliationId): IO[LedgerError, ReconciliationView] =
-    database.runOrRollback(find(id).flatMap(view))
+  def reconciliation(reconciliationId: ReconciliationId): IO[LedgerError, ReconciliationView] =
+    database.runOrRollback(find(reconciliationId).flatMap(view))
 
   def reconciliations(accountId: AccountId): UIO[List[Reconciliation]] =
     database.run(OfficeRepository.reconciliations(accountId))
 
   def setCleared(
-      id: ReconciliationId,
+      reconciliationId: ReconciliationId,
       lines: List[(JournalEntryId, Int)],
       cleared: Boolean
   ): IO[LedgerError, ReconciliationView] =
     database.runOrRollback {
       for {
-        reconciliation <- open(id)
-        current        <- view(reconciliation)
-        _              <-
+        reconciliation            <- open(reconciliationId)
+        currentReconciliationView <- view(reconciliation)
+        _                         <-
           lines.traverse_((e, n) =>
             check(
-              current.lines.exists(l => l.entryId == e && l.lineNo == n),
+              currentReconciliationView.lines.exists(l => l.entryId == e && l.lineNo == n),
               LedgerError.LineNotOnAccount(e, n)
             )
           )
-        _      = OfficeRepository.setCleared(id, lines, cleared)
+        _      = OfficeRepository.setCleared(reconciliationId, lines, cleared)
         shown <- view(reconciliation)
       } yield shown
     }
 
-  def closeReconciliation(id: ReconciliationId): IO[LedgerError, ReconciliationView] =
+  def closeReconciliation(reconciliationId: ReconciliationId): IO[LedgerError, ReconciliationView] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          found <- open(id)
-          shown <- view(found)
-          _     <-
+          foundReconciliation <- open(reconciliationId)
+          shown               <- view(foundReconciliation)
+          _                   <-
             check(
               shown.differenceMinor == 0L,
               LedgerError.ReconciliationUnbalanced(shown.differenceMinor)
             )
-          _ <- check(OfficeRepository.close(id, now), LedgerError.ReconciliationClosed) // closed at the same moment by another request
+          _ <-
+            check(OfficeRepository.close(reconciliationId, now), LedgerError.ReconciliationClosed) // closed at the same moment by another request
         } yield shown.copy(reconciliation =
-          found.copy(status = ReconciliationStatus.Closed, closedAt = Some(now))
+          foundReconciliation.copy(status = ReconciliationStatus.Closed, closedAt = Some(now))
         )
       }
     }
 
-  private def open(id: ReconciliationId)(using DbTx): R[Reconciliation] =
+  private def open(reconciliationId: ReconciliationId)(using DbTx): R[Reconciliation] =
     OfficeRepository
-      .reconciliationForUpdate(id)
-      .toRight(LedgerError.ReconciliationNotFound(id))
+      .reconciliationForUpdate(reconciliationId)
+      .toRight(LedgerError.ReconciliationNotFound(reconciliationId))
       .flatMap(r =>
         check(r.status == ReconciliationStatus.Open, LedgerError.ReconciliationClosed).as(r)
       )

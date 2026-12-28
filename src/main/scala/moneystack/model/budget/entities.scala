@@ -116,10 +116,11 @@ object Tag {
   val MaxPerItem = 50
 
   /**
-    * `own`, and as many of `more` as there is room for.
+    * `ownTagIds`, and as many of `more` as there is room for.
     */
-  def added(own: List[TagId], more: List[TagId]): List[TagId] =
-    if (more.isEmpty) own else (own ++ more).distinct.take(MaxPerItem.max(own.size))
+  def added(ownTagIds: List[TagId], more: List[TagId]): List[TagId] =
+    if (more.isEmpty) ownTagIds
+    else (ownTagIds ++ more).distinct.take(MaxPerItem.max(ownTagIds.size))
 
 }
 
@@ -236,12 +237,12 @@ final case class Transaction(
       )
 
   /**
-    * Without its links to purchases other than `known`, which then stay plain income.
+    * Without its links to purchases other than `knownTransactionIds`, which then stay plain income.
     */
-  def keepingRefundsOf(known: Set[TransactionId]): Transaction =
+  def keepingRefundsOf(knownTransactionIds: Set[TransactionId]): Transaction =
     copy(
-      refundOf = refundOf.filter(known),
-      splits = splits.map(s => s.copy(refundOf = s.refundOf.filter(known)))
+      refundOf = refundOf.filter(knownTransactionIds),
+      splits = splits.map(s => s.copy(refundOf = s.refundOf.filter(knownTransactionIds)))
     )
 
 }

@@ -105,8 +105,8 @@ object Rules {
   def validate(conditions: List[Condition], actions: List[Action]): Either[BudgetError, Unit] = {
     def bad(msg: String) = Left(BudgetError.Invalid(msg))
     val conditionErrors  = conditions.collectFirst {
-      case Condition.Text(_, op, vs)
-          if op != TextOp.IsEmpty && (vs.isEmpty || vs.exists(_.trim.isEmpty)) =>
+      case Condition.Text(_, textOp, vs)
+          if textOp != TextOp.IsEmpty && (vs.isEmpty || vs.exists(_.trim.isEmpty)) =>
         "text conditions need non-blank keywords"
       case Condition.Text(_, _, vs) if vs.size > MaxKeywords || vs.exists(_.length > 64) =>
         s"at most $MaxKeywords keywords of 64 characters"
@@ -149,22 +149,22 @@ object Rules {
     }
 
   private def prepared(condition: Condition): Transaction => Boolean = condition match {
-    case Condition.Text(field, op, values) if SearchesText(op) =>
-      val search = KeywordSearch(values.map(_.toLowerCase))
-      tx => search.isIn(textOf(field, tx)) == (op == TextOp.ContainsAny)
+    case Condition.Text(textField, textOp, values) if SearchesText(textOp) =>
+      val keywordSearch = KeywordSearch(values.map(_.toLowerCase))
+      tx => keywordSearch.isIn(textOf(textField, tx)) == (textOp == TextOp.ContainsAny)
     case other => holds(other, _)
   }
 
-  private def textOf(field: TextField, transaction: Transaction): String = (field match {
+  private def textOf(textField: TextField, transaction: Transaction): String = (textField match {
     case TextField.Title => transaction.title: String
     case TextField.Note  => transaction.note.getOrElse("")
   }).toLowerCase
 
   private def holds(condition: Condition, transaction: Transaction): Boolean = condition match {
-    case Condition.Text(field, op, values) =>
-      val text   = textOf(field, transaction)
+    case Condition.Text(textField, textOp, values) =>
+      val text   = textOf(textField, transaction)
       val wanted = values.map(_.toLowerCase)
-      op match {
+      textOp match {
         case TextOp.ContainsAny    => KeywordSearch(wanted).isIn(text)
         case TextOp.NotContainsAny => !KeywordSearch(wanted).isIn(text)
         case TextOp.StartsWithAny  => wanted.exists(text.startsWith)
@@ -172,10 +172,10 @@ object Rules {
         case TextOp.EqualsAny      => wanted.contains(text)
         case TextOp.IsEmpty        => text.trim.isEmpty
       }
-    case Condition.Payee(in, ids)       => transaction.payeeId.exists(ids.contains) == in
-    case Condition.Amount(op, min, max) =>
+    case Condition.Payee(in, ids)             => transaction.payeeId.exists(ids.contains) == in
+    case Condition.Amount(amountOp, min, max) =>
       val amount = transaction.amountMinor
-      op match {
+      amountOp match {
         case AmountOp.Gte     => min.exists(amount >= _)
         case AmountOp.Lte     => max.exists(amount <= _)
         case AmountOp.Between => min.exists(amount >= _) && max.exists(amount <= _)
@@ -194,17 +194,17 @@ object Rules {
   def applyTo(rule: Rule, transaction: Transaction): Transaction =
     rule.actions.foldLeft(transaction) { (t, action) =>
       action match {
-        case Action.SetCategory(id) =>
+        case Action.SetCategory(categoryId) =>
           if (
             t.categorySource == CategorySource.Manual || t.categorySource == CategorySource.Schedule || t.kind == TxKind.Transfer ||
             t.splits.nonEmpty
           ) t
-          else t.copy(categoryId = Some(id), categorySource = CategorySource.Rule)
-        case Action.AddTags(ids)     => t.copy(tags = Tag.added(t.tags, ids))
-        case Action.SetPayee(id)     => t.copy(payeeId = Some(id))
-        case Action.SetNote(mode, v) =>
+          else t.copy(categoryId = Some(categoryId), categorySource = CategorySource.Rule)
+        case Action.AddTags(ids)         => t.copy(tags = Tag.added(t.tags, ids))
+        case Action.SetPayee(id)         => t.copy(payeeId = Some(id))
+        case Action.SetNote(noteMode, v) =>
           val current = t.note.getOrElse("")
-          val next    = mode match {
+          val next    = noteMode match {
             case NoteMode.Replace => v
             case NoteMode.Append  => if (current.isEmpty) v else s"$current $v"
             case NoteMode.Prepend => if (current.isEmpty) v else s"$v $current"
@@ -240,9 +240,9 @@ object Rules {
     * keywords of one rule are in memory at a time.
     */
   def runAll(rules: List[Rule], transactions: List[Transaction]): List[Transaction] =
-    rules.sortBy(_.position).foldLeft(transactions) { (all, rule) =>
+    rules.sortBy(_.position).foldLeft(transactions) { (allTransactions, rule) =>
       val holds = matcher(rule)
-      all.map(tx => if (holds(tx)) applyTo(rule, tx) else tx)
+      allTransactions.map(tx => if (holds(tx)) applyTo(rule, tx) else tx)
     }
 
 }
@@ -275,10 +275,10 @@ object Payees {
     val exact   = named.reverseIterator.toMap // the first of several with the same name
     val phrases = named.filter(_._1.nonEmpty)
     // With the spaces, only whole words match
-    val search = KeywordSearch(phrases.map((name, _) => s" $name "))
+    val keywordSearch = KeywordSearch(phrases.map((name, _) => s" $name "))
     title => {
       val text = normalize(title)
-      exact.get(text).orElse(search.longestIn(s" $text ").map(phrases(_)._2))
+      exact.get(text).orElse(keywordSearch.longestIn(s" $text ").map(phrases(_)._2))
     }
   }
 

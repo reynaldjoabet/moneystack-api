@@ -25,8 +25,8 @@ final class BankingRoutes(banking: BankingService) {
       run(_ => banking.rules)
     ),
     Method.POST / "accountant" / "banking" / "rules" -> handler((req: Request) =>
-      withBody[BankingService.NewRule, BankRule](req, Status.Created)((_, body) =>
-        banking.createRule(body)
+      withBody[BankingService.NewRule, BankRule](req, Status.Created)((_, newRule) =>
+        banking.createRule(newRule)
       )
     ),
     Method.POST / "accountant" / "banking" / "rules" / "run" -> handler((_: Request) =>
@@ -37,9 +37,9 @@ final class BankingRoutes(banking: BankingService) {
         authed(_ =>
           JsonBody
             .read[AccountingJson.ActiveBody](req)
-            .flatMap(body =>
+            .flatMap(activeBody =>
               banking
-                .setRuleActive(BankRuleId.assume(id), body.active)
+                .setRuleActive(BankRuleId.assume(id), activeBody.active)
                 .map(found => Response.status(if (found) Status.NoContent else Status.NotFound))
             )
         )
@@ -60,16 +60,17 @@ final class BankingRoutes(banking: BankingService) {
         for {
           account <-
             QueryReader.optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
-          status       <- QueryReader.optional(req, "status")(BankTxStatus.parse)
-          limit        <- QueryReader.limit(req)
-          transactions <- banking.transactions(account, status, limit)
-        } yield JsonBody.ok(transactions)
+          bankTxStatus     <- QueryReader.optional(req, "status")(BankTxStatus.parse)
+          limit            <- QueryReader.limit(req)
+          bankTransactions <- banking.transactions(account, bankTxStatus, limit)
+        } yield JsonBody.ok(bankTransactions)
       )
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "categorize" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.CategorizeBody, BankTransaction](req)((user, body) =>
-          banking.categorize(transaction(id), body.accountId, body.contactId, user)
+        withBody[AccountingJson.CategorizeBody, BankTransaction](req)((user, categorizeBody) =>
+          banking
+            .categorize(transaction(id), categorizeBody.accountId, categorizeBody.contactId, user)
         )
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid(

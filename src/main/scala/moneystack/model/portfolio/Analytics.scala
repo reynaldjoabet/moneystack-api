@@ -133,13 +133,13 @@ object Analytics {
       slices: List[Slice],
       targets: List[AllocationTarget],
       newCash: BigDecimal,
-      mode: RebalanceMode
+      rebalanceMode: RebalanceMode
   ): List[RebalanceRow] = {
     val current: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
     val total                            = current.values.sum + newCash
     val goal                             = targets.map(t => (t.category: String) -> total * t.weightBps.value / 10_000).toMap
     val categories                       = (current.keySet ++ goal.keySet).toList.sorted
-    mode match {
+    rebalanceMode match {
       case RebalanceMode.Full =>
         categories.map(c =>
           RebalanceRow(
@@ -174,16 +174,17 @@ object Analytics {
       to: LocalDate,
       asOf: LocalDate
   ): IncomeSummary = {
-    val in                             = events.filter(e => !e.date.isBefore(from) && !e.date.isAfter(to))
+    val periodEvents                   = events.filter(e => !e.date.isBefore(from) && !e.date.isAfter(to))
     def sum(events: List[IncomeEvent]) = money(events.map(_.amountBase).sum)
     IncomeSummary(
-      total = sum(in),
-      dividends = sum(in.filter(_.kind == ActivityType.Dividend)),
-      interest = sum(in.filter(_.kind == ActivityType.Interest)),
-      byMonth = in.groupBy(e => YearMonth.from(e.date)).toList.sortBy(_._1).map { case (m, es) =>
-        m -> sum(es)
+      total = sum(periodEvents),
+      dividends = sum(periodEvents.filter(_.kind == ActivityType.Dividend)),
+      interest = sum(periodEvents.filter(_.kind == ActivityType.Interest)),
+      byMonth = periodEvents.groupBy(e => YearMonth.from(e.date)).toList.sortBy(_._1).map {
+        case (m, incomeEvents) =>
+          m -> sum(incomeEvents)
       },
-      byAsset = in
+      byAsset = periodEvents
         .flatMap(e => e.assetId.map(_ -> e))
         .groupBy(_._1)
         .toList
@@ -199,15 +200,15 @@ object Analytics {
     * window (the calendar year unless dates are given).
     */
   def limitProgress(
-      limit: ContributionLimit,
+      contributionLimit: ContributionLimit,
       books: List[Book],
-      fx: FxTable,
+      fxTable: FxTable,
       base: CurrencyCode
   ): Either[PortfolioError, LimitProgress] = {
-    val from  = limit.startDate.getOrElse(LocalDate.of(limit.year, 1, 1))
-    val to    = limit.endDate.getOrElse(LocalDate.of(limit.year, 12, 31))
+    val from  = contributionLimit.startDate.getOrElse(LocalDate.of(contributionLimit.year, 1, 1))
+    val to    = contributionLimit.endDate.getOrElse(LocalDate.of(contributionLimit.year, 12, 31))
     val flows = books
-      .filter(b => limit.accountIds.contains(b.accountId))
+      .filter(b => contributionLimit.accountIds.contains(b.accountId))
       .flatMap(
         _.flows.filter(f =>
           !(f.transfer && f.counterAccount.isDefined) && f.amountBase > 0 && !f.date
@@ -216,16 +217,18 @@ object Analytics {
       )
     flows
       .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) { (acc, f) =>
-        acc.flatMap(s => fx.convert(f.amountBase, base, limit.currency, f.date).map(s + _))
+        acc.flatMap(s =>
+          fxTable.convert(f.amountBase, base, contributionLimit.currency, f.date).map(s + _)
+        )
       }
       .map { contributed =>
         LimitProgress(
-          limit,
+          contributionLimit,
           from,
           to,
           money(contributed),
-          money((limit.limitAmount - contributed).max(0)),
-          pct(contributed, limit.limitAmount)
+          money((contributionLimit.limitAmount - contributed).max(0)),
+          pct(contributed, contributionLimit.limitAmount)
         )
       }
   }

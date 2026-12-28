@@ -44,8 +44,8 @@ final class PostingService(val baseCurrency: CurrencyCode) {
       reference: Option[JournalRef],
       memo: Option[FreeText],
       currency: CurrencyCode,
-      rate: ExchangeRate,
-      source: JournalSource,
+      exchangeRate: ExchangeRate,
+      journalSource: JournalSource,
       sourceId: Option[UUID],
       by: Option[Subject],
       now: Instant
@@ -56,8 +56,8 @@ final class PostingService(val baseCurrency: CurrencyCode) {
       reference,
       memo,
       currency,
-      rate,
-      source,
+      exchangeRate,
+      journalSource,
       sourceId,
       by,
       now
@@ -68,14 +68,14 @@ final class PostingService(val baseCurrency: CurrencyCode) {
     */
   def post(
       header: JournalHeader,
-      lines: List[JournalLine],
+      journalLines: List[JournalLine],
       chart: Map[AccountId, Account],
       allowInactive: Boolean = false
   )(using
       DbTx
   ): Either[LedgerError, JournalEntry] =
-    Ledger.entry(header, lines, baseCurrency, chart, allowInactive).flatMap { entry =>
-      JournalRepository.post(entry) match {
+    Ledger.entry(header, journalLines, baseCurrency, chart, allowInactive).flatMap { journalEntry =>
+      JournalRepository.post(journalEntry) match {
         case JournalRepository.Outcome.Posted(e) => Right(e)
         case JournalRepository.Outcome.Locked(l) =>
           Left(LedgerError.PeriodLocked(header.date, l.lockThrough))
@@ -101,7 +101,7 @@ final class PostingService(val baseCurrency: CurrencyCode) {
   ): Either[LedgerError, JournalEntry] =
     JournalRepository.find(entryId).toRight(LedgerError.EntryNotFound(entryId)).flatMap {
       original =>
-        val reversal = header(
+        val reversalJournalHeader = header(
           date,
           original.header.reference,
           Some(FreeText.assume(s"Reversal of entry ${entryId.value}")),
@@ -112,7 +112,7 @@ final class PostingService(val baseCurrency: CurrencyCode) {
           by,
           now
         )
-        post(reversal, Ledger.reversalOf(original), chart, allowInactive = true)
+        post(reversalJournalHeader, Ledger.reversalOf(original), chart, allowInactive = true)
     }
 
 }

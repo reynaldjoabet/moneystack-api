@@ -20,28 +20,31 @@ final class PlanningService(
 
   import PlanningService.*
 
-  def createGoal(owner: Subject, request: NewGoal): IO[PortfolioError, Goal] =
+  def createGoal(owner: Subject, newGoal: NewGoal): IO[PortfolioError, Goal] =
     for {
       _ <- check(
-             isPositiveAmount(request.targetAmount),
+             isPositiveAmount(newGoal.targetAmount),
              PortfolioError.InvalidInput("the target must be positive")
            )
       _ <- check(
-             request.monthlyContribution.forall(_ >= 0),
+             newGoal.monthlyContribution.forall(_ >= 0),
              PortfolioError.InvalidInput("the monthly contribution must not be negative")
            )
       _ <- check(
-             validReturn(request.expectedAnnualReturn),
+             validReturn(newGoal.expectedAnnualReturn),
              PortfolioError.InvalidInput("expected return must be between -20% and 50%")
            )
       _ <-
         check(
-          request.funding.map(_.accountId).distinct.size == request.funding.size,
+          newGoal.funding.map(_.accountId).distinct.size == newGoal.funding.size,
           PortfolioError.InvalidInput("each account may fund a goal once")
         )
-      owned <- accounts.list(owner)
-      _     <- ZIO.foreachDiscard(request.funding)(f =>
-             found(owned.find(_.id == f.accountId), PortfolioError.AccountNotFound(f.accountId))
+      ownedInvestmentAccounts <- accounts.list(owner)
+      _                       <- ZIO.foreachDiscard(newGoal.funding)(f =>
+             found(
+               ownedInvestmentAccounts.find(_.id == f.accountId),
+               PortfolioError.AccountNotFound(f.accountId)
+             )
            )
       id   <- uuid
       now  <- Clock.instant
@@ -49,20 +52,22 @@ final class PlanningService(
                 Goal(
                   GoalId.assume(id),
                   owner,
-                  request.name,
-                  request.targetAmount,
-                  request.currency,
-                  request.targetDate,
-                  request.monthlyContribution.getOrElse(BigDecimal(0)),
-                  request.expectedAnnualReturn.getOrElse(BigDecimal(0)),
-                  request.funding,
+                  newGoal.name,
+                  newGoal.targetAmount,
+                  newGoal.currency,
+                  newGoal.targetDate,
+                  newGoal.monthlyContribution.getOrElse(BigDecimal(0)),
+                  newGoal.expectedAnnualReturn.getOrElse(BigDecimal(0)),
+                  newGoal.funding,
                   now
                 )
               )
     } yield goal
 
-  def deleteGoal(owner: Subject, id: GoalId): IO[PortfolioError, Unit] =
-    plans.deleteGoal(owner, id).flatMap(deleted => check(deleted, PortfolioError.GoalNotFound(id)))
+  def deleteGoal(owner: Subject, goalId: GoalId): IO[PortfolioError, Unit] =
+    plans
+      .deleteGoal(owner, goalId)
+      .flatMap(deleted => check(deleted, PortfolioError.GoalNotFound(goalId)))
 
   /**
     * Each goal's funded value on `asOf` and its projection. Goals in the same currency share one
@@ -70,13 +75,13 @@ final class PlanningService(
     */
   def goals(owner: Subject, asOf: LocalDate): IO[PortfolioError, List[GoalProgress]] =
     for {
-      saved  <- plans.goals(owner)
-      values <- ZIO
-                  .foreach(saved.map(_.currency).distinct)(ccy =>
+      savedGoals <- plans.goals(owner)
+      values     <- ZIO
+                  .foreach(savedGoals.map(_.currency).distinct)(ccy =>
                     portfolio.accountValues(owner, asOf, ccy).map(ccy -> _)
                   )
                   .map(_.toMap)
-    } yield saved.map { goal =>
+    } yield savedGoals.map { goal =>
       val byAccount = values(goal.currency)
       val current   = goal.funding
         .map(f => byAccount.getOrElse(f.accountId, BigDecimal(0)) * f.shareBps.value / 10_000)

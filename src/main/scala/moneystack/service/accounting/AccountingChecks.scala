@@ -14,7 +14,8 @@ private[service] object AccountingChecks {
 
   val unit: R[Unit] = Right(())
 
-  inline def check(ok: Boolean, error: => LedgerError): R[Unit] = if (ok) unit else Left(error)
+  inline def check(ok: Boolean, ledgerError: => LedgerError): R[Unit] =
+    if (ok) unit else Left(ledgerError)
 
   def period(from: LocalDate, to: LocalDate): R[Unit] =
     check(!from.isAfter(to), LedgerError.InvalidPeriod(from, to))

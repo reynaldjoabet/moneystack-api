@@ -53,19 +53,19 @@ object AccountingRoutes {
     * No `case _`: a new error does not compile until it has an answer. None of them hold anything
     * internal.
     */
-  private def failed(error: LedgerError): ApiError = {
+  private def failed(ledgerError: LedgerError): ApiError = {
     import LedgerError.*
-    error match {
+    ledgerError match {
       case EntryNotFound(_) | DocumentNotFound(_) | SettlementNotFound(_) | BankTransactionNotFound(
             _
           ) | DraftNotFound(_) | RecurringNotFound(_) | ReconciliationNotFound(_) =>
-        ApiError.Missing(error.toString)
+        ApiError.Missing(ledgerError.toString)
       case PeriodLocked(_, _) | AlreadyReversed(_, _) | DuplicateAccountCode(_) |
           DuplicateCode(_, _) | DuplicatePosting(_, _) | AlreadyVoided(_) | DocumentHasPayments |
           InvalidTransactionState(_, _) | InsufficientStock(_, _, _) |
           StockAlreadyConsumed(_, _, _) | OverAllocation(_, _, _) | ReconciliationClosed |
           ReconciliationUnbalanced(_) =>
-        ApiError.Conflict(error.toString)
+        ApiError.Conflict(ledgerError.toString)
       case TooFewLines | AmountTooLarge | Unbalanced(_, _) | UnknownAccount(_) | InactiveAccount(
             _
           ) | CurrencyMismatch(_, _, _) | MissingExchangeRate(_, _) | UnknownParent(_) |
@@ -75,7 +75,7 @@ object AccountingRoutes {
           LineAccountRequired(_) | LinePriceRequired(_) | DueBeforeIssue(_, _) |
           VoidBeforeIssue(_, _) | AllocationMismatch(_, _) | InvalidRule(_) | InvalidDraft(_) |
           LineNotOnAccount(_, _) =>
-        ApiError.Invalid(error.toString)
+        ApiError.Invalid(ledgerError.toString)
     }
   }
 

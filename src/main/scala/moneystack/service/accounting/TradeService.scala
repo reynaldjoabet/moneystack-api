@@ -39,40 +39,56 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   // ---- documents ----
 
   def createDocument(
-      kind: DocumentKind,
-      request: NewDocument,
+      documentKind: DocumentKind,
+      newDocument: NewDocument,
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
-    Clock.instant.flatMap(now => database.runOrRollback(createDocumentIn(kind, request, by, now)))
+    Clock.instant.flatMap(now =>
+      database.runOrRollback(createDocumentIn(documentKind, newDocument, by, now))
+    )
 
   /**
     * Issues a document inside the caller's transaction, with its Issued event.
     */
-  def createDocumentIn(kind: DocumentKind, request: NewDocument, by: Subject, now: Instant)(using
+  def createDocumentIn(
+      documentKind: DocumentKind,
+      newDocument: NewDocument,
+      by: Subject,
+      now: Instant
+  )(using
       DbTx
   ): R[DocumentDetails] = {
     val itemMap = ItemRepository.list.map(i => i.id -> i).toMap
-    val due     = request.dueDate.getOrElse(request.date.plusDays(30))
+    val due     = newDocument.dueDate.getOrElse(newDocument.date.plusDays(30))
     for {
       contact <-
-        contactFor(ContactRepository.find(request.contactId), request.contactId, kind.contactKind)
-      _     <- check(request.lines.nonEmpty, LedgerError.NoLines)
-      _     <- check(!due.isBefore(request.date), LedgerError.DueBeforeIssue(request.date, due))
-      lines <-
-        resolveLines(kind, request.lines, itemMap, TaxRateRepository.list.map(r => r.id -> r).toMap)
+        contactFor(
+          ContactRepository.find(newDocument.contactId),
+          newDocument.contactId,
+          documentKind.contactKind
+        )
+      _             <- check(newDocument.lines.nonEmpty, LedgerError.NoLines)
+      _             <- check(!due.isBefore(newDocument.date), LedgerError.DueBeforeIssue(newDocument.date, due))
+      documentLines <-
+        resolveLines(
+          documentKind,
+          newDocument.lines,
+          itemMap,
+          TaxRateRepository.list.map(r => r.id -> r).toMap
+        )
       _ <- check(
-             lines.map(l => l.amountMinor.plus(l.taxMinor)).total.isPositive,
+             documentLines.map(l => l.amountMinor.plus(l.taxMinor)).total.isPositive,
              LedgerError.ZeroTotal
            )
-      rate            <- posting.rate(contact.currency, request.exchangeRate, request.date)
+      exchangeRate    <- posting.rate(contact.currency, newDocument.exchangeRate, newDocument.date)
       documentDetails <- issue(
-                           kind,
+                           documentKind,
                            DocumentId.assume(UUID.randomUUID()),
                            contact,
-                           request,
+                           newDocument,
                            due,
-                           rate,
-                           lines,
+                           exchangeRate,
+                           documentLines,
                            itemMap,
                            posting.chart,
                            by,
@@ -86,63 +102,69 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   }
 
   private def issue(
-      kind: DocumentKind,
-      id: DocumentId,
+      documentKind: DocumentKind,
+      documentId: DocumentId,
       contact: Contact,
-      request: NewDocument,
+      newDocument: NewDocument,
       due: LocalDate,
-      rate: ExchangeRate,
-      lines: List[DocumentLine],
+      exchangeRate: ExchangeRate,
+      documentLines: List[DocumentLine],
       itemMap: Map[ItemId, Item],
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
   )(using DbTx): R[DocumentDetails] = {
-    val subtotal = lines.map(_.amountMinor).total
-    val tax      = lines.map(_.taxMinor).total
-    val number   = f"${kind.prefix}-${DocumentRepository.nextNumber(kind.key)}%06d"
+    val subtotal = documentLines.map(_.amountMinor).total
+    val taxMinor = documentLines.map(_.taxMinor).total
+    val number   = f"${documentKind.prefix}-${DocumentRepository.nextNumber(documentKind.key)}%06d"
     val header   =
       posting.header(
-        request.date,
+        newDocument.date,
         JournalRef.option(number),
-        request.memo,
+        newDocument.memo,
         contact.currency,
-        rate,
-        kind.documentSource,
-        Some(id.value),
+        exchangeRate,
+        documentKind.documentSource,
+        Some(documentId.value),
         Some(by),
         now
       )
     for {
-      entry <-
+      journalEntry <-
         posting.post(
           header,
-          Trade.postingLines(kind, contact.id, lines, controlAccount(kind), taxAccount(kind)),
+          Trade.postingLines(
+            documentKind,
+            contact.id,
+            documentLines,
+            controlAccount(documentKind),
+            taxAccount(documentKind)
+          ),
           chart
         )
       document = Document(
-                   id,
-                   kind,
+                   documentId,
+                   documentKind,
                    number,
                    contact.id,
-                   request.date,
+                   newDocument.date,
                    due,
                    contact.currency,
-                   rate,
-                   request.reference,
-                   request.memo,
+                   exchangeRate,
+                   newDocument.reference,
+                   newDocument.memo,
                    subtotal,
-                   tax,
-                   PriceMinor.assume(subtotal.plus(tax).value), // checked above: the total is positive
-                   entry.lines.head.baseAmountMinor,
-                   entry.header.id,
+                   taxMinor,
+                   PriceMinor.assume(subtotal.plus(taxMinor).value), // checked above: the total is positive
+                   journalEntry.lines.head.baseAmountMinor,
+                   journalEntry.header.id,
                    None,
                    Some(by),
                    now
                  )
-      _  = DocumentRepository.insert(document, lines)
-      _ <- moveStock(document, lines, entry, itemMap, chart, by, now)
-    } yield DocumentDetails(document, lines, AmountMinor.assume(0L), DocumentStatus.Open)
+      _  = DocumentRepository.insert(document, documentLines)
+      _ <- moveStock(document, documentLines, journalEntry, itemMap, chart, by, now)
+    } yield DocumentDetails(document, documentLines, AmountMinor.assume(0L), DocumentStatus.Open)
   }
 
   /**
@@ -151,14 +173,14 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     */
   private def moveStock(
       document: Document,
-      lines: List[DocumentLine],
-      entry: JournalEntry,
+      documentLines: List[DocumentLine],
+      journalEntry: JournalEntry,
       itemMap: Map[ItemId, Item],
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
   )(using DbTx): R[Unit] = {
-    val stocked = lines.flatMap(l =>
+    val stocked = documentLines.flatMap(l =>
       l.itemId.flatMap(itemMap.get).filter(_.kind == ItemKind.Inventory).map(l -> _)
     )
     if (stocked.isEmpty) unit
@@ -166,10 +188,10 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       val stocks = ItemRepository.lockStock(stocked.map(_._2.id))
       document.kind match {
         case DocumentKind.Bill =>
-          val bases = Trade.lineBases(entry.lines, lines)
+          val bases = Trade.lineBases(journalEntry.lines, documentLines)
           val _     = stocked.foldLeft(stocks) { case (st, (l, item)) =>
-            val value = bases.getOrElse(l.lineNo, 0L)
-            val after = st(item.id).add(l.quantity.value, value)
+            val value      = bases.getOrElse(l.lineNo, 0L)
+            val afterStock = st(item.id).add(l.quantity.value, value)
             ItemRepository.move(
               InventoryMove(
                 item.id,
@@ -179,9 +201,9 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                 JournalSource.Bill,
                 document.id.value
               ),
-              after
+              afterStock
             )
-            st.updated(item.id, after)
+            st.updated(item.id, afterStock)
           }
           unit
 
@@ -194,8 +216,8 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                           if (stock.quantity < qty)
                             Left(LedgerError.InsufficientStock(item.sku, stock.quantity, qty))
                           else {
-                            val cost  = stock.costOf(qty)
-                            val after = stock.add(-qty, -cost)
+                            val cost       = stock.costOf(qty)
+                            val afterStock = stock.add(-qty, -cost)
                             ItemRepository.move(
                               InventoryMove(
                                 item.id,
@@ -205,9 +227,9 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                                 JournalSource.InventoryIssue,
                                 document.id.value
                               ),
-                              after
+                              afterStock
                             )
-                            Right((st.updated(item.id, after), acc :+ (item -> cost)))
+                            Right((st.updated(item.id, afterStock), acc :+ (item -> cost)))
                           }
                       }
             cogs = issued._2.flatMap { (item, cost) =>
@@ -242,13 +264,13 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     }
   }
 
-  def document(id: DocumentId): UIO[Option[DocumentDetails]] =
+  def document(documentId: DocumentId): UIO[Option[DocumentDetails]] =
     database.runInTransaction {
-      DocumentRepository.find(id).map { document =>
-        val (paid, _) = DocumentRepository.paid(id)
+      DocumentRepository.find(documentId).map { document =>
+        val (paid, _) = DocumentRepository.paid(documentId)
         DocumentDetails(
           document,
-          DocumentRepository.lines(id),
+          DocumentRepository.lines(documentId),
           AmountMinor.assume(paid),
           Trade.status(document, paid)
         )
@@ -256,28 +278,34 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     }
 
   def documents(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       from: LocalDate,
       to: LocalDate,
       contactId: Option[ContactId],
       limit: Int
   ): UIO[List[DocumentSummary]] =
     database
-      .run(DocumentRepository.list(kind, from, to, contactId, limit))
+      .run(DocumentRepository.list(documentKind, from, to, contactId, limit))
       .map(_.map { (document, paid) =>
         DocumentSummary(document, AmountMinor.assume(paid), Trade.status(document, paid))
       })
 
-  def voidDocument(id: DocumentId, date: LocalDate, by: Subject): IO[LedgerError, DocumentDetails] =
+  def voidDocument(
+      documentId: DocumentId,
+      date: LocalDate,
+      by: Subject
+  ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         val chart = posting.chart
         for {
-          document <- DocumentRepository.findForUpdate(id).toRight(LedgerError.DocumentNotFound(id))
-          _        <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          _        <-
+          document <- DocumentRepository
+                        .findForUpdate(documentId)
+                        .toRight(LedgerError.DocumentNotFound(documentId))
+          _ <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          _ <-
             check(!date.isBefore(document.date), LedgerError.VoidBeforeIssue(document.date, date))
-          _ <- check(DocumentRepository.paid(id)._1 == 0L, LedgerError.DocumentHasPayments)
+          _ <- check(DocumentRepository.paid(documentId)._1 == 0L, LedgerError.DocumentHasPayments)
           _ <- posting.reverse(document.entryId, date, Some(by), chart, now)
           _ <- document.kind match {
                  case DocumentKind.Invoice =>
@@ -289,10 +317,10 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                    } yield ()
                  case DocumentKind.Bill => restock(document, JournalSource.Bill, date)
                }
-          _ = DocumentRepository.markVoided(id, date)
+          _ = DocumentRepository.markVoided(documentId, date)
           _ = OfficeRepository.addEvent(
                 DocumentEvent(
-                  id,
+                  documentId,
                   DocumentEventKind.Voided,
                   FreeText.option(s"voided on $date"),
                   Some(by),
@@ -301,7 +329,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
               )
         } yield DocumentDetails(
           document.copy(voidedOn = Some(date)),
-          DocumentRepository.lines(id),
+          DocumentRepository.lines(documentId),
           AmountMinor.assume(0L),
           DocumentStatus.Void
         )
@@ -314,19 +342,19 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     */
   private def restock(
       document: Document,
-      source: JournalSource,
+      journalSource: JournalSource,
       date: LocalDate
   )(using DbTx): R[Unit] = {
-    val moves = ItemRepository.movesFor(source, document.id.value)
+    val moves = ItemRepository.movesFor(journalSource, document.id.value)
     if (moves.isEmpty) unit
     else {
       lazy val skus = ItemRepository.list.map(i => i.id -> i.sku).toMap
       moves
         .foldLeftM(ItemRepository.lockStock(moves.map(_.itemId))) { (st, m) =>
-          val stock = st(m.itemId)
-          val after = stock.add(-m.quantity, -m.valueMinor)
+          val stock      = st(m.itemId)
+          val afterStock = stock.add(-m.quantity, -m.valueMinor)
           if (
-            after.quantity < 0 || after.valueMinor < 0L || (after.quantity == 0 && after.valueMinor != 0L)
+            afterStock.quantity < 0 || afterStock.valueMinor < 0L || (afterStock.quantity == 0 && afterStock.valueMinor != 0L)
           )
             Left(
               LedgerError.StockAlreadyConsumed(
@@ -345,9 +373,9 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                 JournalSource.Reversal,
                 document.id.value
               ),
-              after
+              afterStock
             )
-            Right(st.updated(m.itemId, after))
+            Right(st.updated(m.itemId, afterStock))
           }
         }
         .void
@@ -357,40 +385,43 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   // ---- settlements ----
 
   def settle(
-      kind: DocumentKind,
-      request: NewSettlement,
+      documentKind: DocumentKind,
+      newSettlement: NewSettlement,
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         val chart = posting.chart
-        val ids   = request.allocations.map(_.documentId)
+        val ids   = newSettlement.allocations.map(_.documentId)
         for {
           contact <- contactFor(
-                       ContactRepository.find(request.contactId),
-                       request.contactId,
-                       kind.contactKind
+                       ContactRepository.find(newSettlement.contactId),
+                       newSettlement.contactId,
+                       documentKind.contactKind
                      )
-          _ <- check(request.allocations.nonEmpty, LedgerError.NoLines)
+          _ <- check(newSettlement.allocations.nonEmpty, LedgerError.NoLines)
           _ <- ids
                  .diff(ids.distinct)
                  .headOption
                  .map(d => LedgerError.AllocationMismatch(d, "allocated more than once"))
                  .toLeft(())
           account <-
-            chart.get(request.accountId).toRight(LedgerError.UnknownAccount(request.accountId))
+            chart
+              .get(newSettlement.accountId)
+              .toRight(LedgerError.UnknownAccount(newSettlement.accountId))
           _ <- check(
                  account.accountType.isMoney,
                  LedgerError.WrongAccountType(account.code, "cash, bank or credit card")
                )
-          rate    <- posting.rate(contact.currency, request.exchangeRate, request.date)
+          exchangeRate <-
+            posting.rate(contact.currency, newSettlement.exchangeRate, newSettlement.date)
           details <-
             record(
-              kind,
+              documentKind,
               SettlementId.assume(UUID.randomUUID()),
               contact,
-              request,
-              rate,
+              newSettlement,
+              exchangeRate,
               chart,
               by,
               now
@@ -411,59 +442,65 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     }
 
   private def record(
-      kind: DocumentKind,
-      id: SettlementId,
+      documentKind: DocumentKind,
+      settlementId: SettlementId,
       contact: Contact,
-      request: NewSettlement,
-      rate: ExchangeRate,
+      newSettlement: NewSettlement,
+      exchangeRate: ExchangeRate,
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
   )(using DbTx): R[SettlementDetails] =
     for {
       // Documents are locked in id order, so two settlements of the same documents can't deadlock.
-      allocs <- request.allocations
+      allocs <- newSettlement.allocations
                   .sortBy(_.documentId.value)
-                  .traverse(a => allocate(kind, contact, request.date, a))
+                  .traverse(a => allocate(documentKind, contact, newSettlement.date, a))
       number =
-        f"${kind.settlementPrefix}-${DocumentRepository.nextNumber(settlementSeries(kind))}%06d"
+        f"${documentKind.settlementPrefix}-${DocumentRepository.nextNumber(settlementSeries(documentKind))}%06d"
       total  = allocs.map(_.amountMinor.value: Long).sum
       header =
         posting.header(
-          request.date,
+          newSettlement.date,
           JournalRef.option(number),
-          request.memo,
+          newSettlement.memo,
           contact.currency,
-          rate,
-          kind.settlementSource,
-          Some(id.value),
+          exchangeRate,
+          documentKind.settlementSource,
+          Some(settlementId.value),
           Some(by),
           now
         )
-      lines =
-        JournalLine(request.accountId, kind.controlSide, PriceMinor.assume(total), None) ::
+      journalLines =
+        JournalLine(
+          newSettlement.accountId,
+          documentKind.controlSide,
+          PriceMinor.assume(total),
+          None
+        ) ::
           allocs.map(a =>
             JournalLine(
-              controlAccount(kind),
-              kind.controlSide.opposite,
+              controlAccount(documentKind),
+              documentKind.controlSide.opposite,
               a.amountMinor,
               Some(contact.id)
             )
           )
-      entry <- posting.post(header, lines, chart)
-      booked = allocs.zip(entry.lines.drop(1)).map((a, p) => a.copy(baseMinor = p.baseAmountMinor))
-      diff   = booked.map(a => a.baseMinor.minus(a.documentBaseMinor)).total
-      fx    <-
+      journalEntry     <- posting.post(header, journalLines, chart)
+      bookedAllocations =
+        allocs.zip(journalEntry.lines.drop(1)).map((a, p) => a.copy(baseMinor = p.baseAmountMinor))
+      diff = bookedAllocations.map(a => a.baseMinor.minus(a.documentBaseMinor)).total
+      fx  <-
         if (diff.isZero) Right(None)
         else {
           val entryHeader = posting.header(
-            request.date,
+            newSettlement.date,
             JournalRef.option(number),
             None,
             base,
             ExchangeRate.One,
             JournalSource.FxRealized,
-            Some(id.value),
+            Some(settlementId.value),
             Some(by),
             now
           )
@@ -471,10 +508,10 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
             .post(
               entryHeader,
               Trade.fxLines(
-                kind,
+                documentKind,
                 contact.id,
                 diff.value,
-                controlAccount(kind),
+                controlAccount(documentKind),
                 SystemAccounts.ExchangeGainLoss.id
               ),
               chart
@@ -482,32 +519,32 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
             .map(e => Some(e.header.id))
         }
       settlement = Settlement(
-                     id,
-                     kind,
+                     settlementId,
+                     documentKind,
                      number,
                      contact.id,
-                     request.date,
+                     newSettlement.date,
                      contact.currency,
-                     rate,
-                     request.accountId,
-                     request.reference,
-                     request.memo,
+                     exchangeRate,
+                     newSettlement.accountId,
+                     newSettlement.reference,
+                     newSettlement.memo,
                      PriceMinor.assume(total),
-                     entry.header.id,
+                     journalEntry.header.id,
                      fx,
                      None,
                      Some(by),
                      now
                    )
-      _ = SettlementRepository.insert(settlement, booked)
-    } yield SettlementDetails(settlement, booked)
+      _ = SettlementRepository.insert(settlement, bookedAllocations)
+    } yield SettlementDetails(settlement, bookedAllocations)
 
   /**
     * Locks the document and checks the allocation fits; the base at settlement rate is filled in
     * after posting.
     */
   private def allocate(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       contact: Contact,
       date: LocalDate,
       requested: NewAllocation
@@ -519,8 +556,11 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                     .findForUpdate(requested.documentId)
                     .toRight(LedgerError.DocumentNotFound(requested.documentId))
       _ <- check(
-             document.kind == kind && document.contactId == contact.id,
-             LedgerError.AllocationMismatch(document.id, s"not a ${kind.key} of this contact")
+             document.kind == documentKind && document.contactId == contact.id,
+             LedgerError.AllocationMismatch(
+               document.id,
+               s"not a ${documentKind.key} of this contact"
+             )
            )
       _ <- check(
              document.voidedOn.isEmpty,
@@ -543,19 +583,19 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       AmountMinor.assume(Trade.documentBase(document, paid, paidBase, requested.amountMinor.value))
     )
 
-  def settlement(id: SettlementId): UIO[Option[SettlementDetails]] =
-    database.runInTransaction(SettlementRepository.find(id))
+  def settlement(settlementId: SettlementId): UIO[Option[SettlementDetails]] =
+    database.runInTransaction(SettlementRepository.find(settlementId))
 
   def settlements(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       from: LocalDate,
       to: LocalDate,
       limit: Int
   ): UIO[List[Settlement]] =
-    database.run(SettlementRepository.list(kind, from, to, limit))
+    database.run(SettlementRepository.list(documentKind, from, to, limit))
 
   def voidSettlement(
-      id: SettlementId,
+      settlementId: SettlementId,
       date: LocalDate,
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
@@ -564,7 +604,9 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
         val chart = posting.chart
         for {
           details <-
-            SettlementRepository.findForUpdate(id).toRight(LedgerError.SettlementNotFound(id))
+            SettlementRepository
+              .findForUpdate(settlementId)
+              .toRight(LedgerError.SettlementNotFound(settlementId))
           settlement = details.settlement
           _         <- settlement.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
           _         <- check(
@@ -573,34 +615,41 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                )
           _ <- posting.reverse(settlement.entryId, date, Some(by), chart, now)
           _ <- settlement.fxEntryId.traverse_(e => posting.reverse(e, date, Some(by), chart, now))
-          _  = SettlementRepository.markVoided(id, date)
+          _  = SettlementRepository.markVoided(settlementId, date)
         } yield details.copy(settlement = settlement.copy(voidedOn = Some(date)))
       }
     }
 
   // ---- inventory adjustments ----
 
-  def adjustStock(request: NewAdjustment, by: Subject): IO[LedgerError, InventoryAdjustment] =
+  def adjustStock(newAdjustment: NewAdjustment, by: Subject): IO[LedgerError, InventoryAdjustment] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
           item <-
             ItemRepository.list
-              .find(_.id == request.itemId)
-              .toRight(LedgerError.UnknownItem(request.itemId))
+              .find(_.id == newAdjustment.itemId)
+              .toRight(LedgerError.UnknownItem(newAdjustment.itemId))
           _          <- check(item.active, LedgerError.InactiveItem(item.sku))
           _          <- check(item.kind == ItemKind.Inventory, LedgerError.NotAnInventoryItem(item.sku))
-          _          <- check(request.quantity != 0, LedgerError.ZeroTotal)
+          _          <- check(newAdjustment.quantity != 0, LedgerError.ZeroTotal)
           adjustment <-
-            adjust(item, AdjustmentId.assume(UUID.randomUUID()), request, posting.chart, by, now)
+            adjust(
+              item,
+              AdjustmentId.assume(UUID.randomUUID()),
+              newAdjustment,
+              posting.chart,
+              by,
+              now
+            )
         } yield adjustment
       }
     }
 
   private def adjust(
       item: Item,
-      id: AdjustmentId,
-      request: NewAdjustment,
+      adjustmentId: AdjustmentId,
+      newAdjustment: NewAdjustment,
       chart: Map[AccountId, Account],
       by: Subject,
       now: Instant
@@ -610,56 +659,56 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     val stock = ItemRepository.lockStock(List(item.id))(item.id)
     for {
       value <-
-        if (request.quantity > 0)
-          request.valueMinor
+        if (newAdjustment.quantity > 0)
+          newAdjustment.valueMinor
             .map(v => v.value: Long)
-            .orElse(item.costPriceMinor.map(c => Trade.lineAmount(request.quantity, c.value)))
+            .orElse(item.costPriceMinor.map(c => Trade.lineAmount(newAdjustment.quantity, c.value)))
             .toRight(LedgerError.LinePriceRequired(1))
-        else if (stock.quantity < -request.quantity)
-          Left(LedgerError.InsufficientStock(item.sku, stock.quantity, -request.quantity))
-        else Right(-stock.costOf(-request.quantity))
-      offsetAccountId = request.accountId.getOrElse(SystemAccounts.InventoryAdjustments.id)
-      lines           = Ledger
-                .line(
-                  item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
-                  Side.Debit,
-                  value,
-                  None
-                )
-                .toList ++
-                Ledger.line(offsetAccountId, Side.Credit, value, None).toList
+        else if (stock.quantity < -newAdjustment.quantity)
+          Left(LedgerError.InsufficientStock(item.sku, stock.quantity, -newAdjustment.quantity))
+        else Right(-stock.costOf(-newAdjustment.quantity))
+      offsetAccountId = newAdjustment.accountId.getOrElse(SystemAccounts.InventoryAdjustments.id)
+      journalLines    = Ledger
+                       .line(
+                         item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
+                         Side.Debit,
+                         value,
+                         None
+                       )
+                       .toList ++
+                       Ledger.line(offsetAccountId, Side.Credit, value, None).toList
       header = posting.header(
-                 request.date,
+                 newAdjustment.date,
                  None,
-                 Some(request.reason),
+                 Some(newAdjustment.reason),
                  base,
                  ExchangeRate.One,
                  JournalSource.InventoryAdjustment,
-                 Some(id.value),
+                 Some(adjustmentId.value),
                  Some(by),
                  now
                )
-      entry <- posting.post(header, lines, chart)
-      _      = ItemRepository.move(
+      journalEntry <- posting.post(header, journalLines, chart)
+      _             = ItemRepository.move(
             InventoryMove(
               item.id,
-              request.date,
-              request.quantity,
+              newAdjustment.date,
+              newAdjustment.quantity,
               value,
               JournalSource.InventoryAdjustment,
-              id.value
+              adjustmentId.value
             ),
-            stock.add(request.quantity, value)
+            stock.add(newAdjustment.quantity, value)
           )
       adjustment = InventoryAdjustment(
-                     id,
+                     adjustmentId,
                      item.id,
-                     request.date,
-                     request.quantity,
+                     newAdjustment.date,
+                     newAdjustment.quantity,
                      value,
                      offsetAccountId,
-                     request.reason,
-                     entry.header.id,
+                     newAdjustment.reason,
+                     journalEntry.header.id,
                      Some(by),
                      now
                    )
@@ -672,14 +721,14 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
 
   // ---- reports ----
 
-  def aging(kind: DocumentKind, asOf: LocalDate): UIO[TradeReports.Aging] =
+  def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[TradeReports.Aging] =
     database.runInTransaction(
       TradeReports.aging(
-        kind,
+        documentKind,
         asOf,
         base,
-        ContactRepository.list(Some(kind.contactKind)),
-        DocumentRepository.openItems(kind, asOf)
+        ContactRepository.list(Some(documentKind.contactKind)),
+        DocumentRepository.openItems(documentKind, asOf)
       )
     )
 

@@ -116,10 +116,10 @@ object UsageLimitMiddleware {
   val layer: URLayer[UsageRepository & UsageConfig, UsageLimitMiddleware] =
     ZLayer.fromZIO(
       for {
-        usage  <- ZIO.service[UsageRepository]
-        config <- ZIO.service[UsageConfig]
-        active <- Ref.make(Map.empty[Subject, Int])
-      } yield new UsageLimitMiddleware(active, usage, config)
+        usageRepository <- ZIO.service[UsageRepository]
+        usageConfig     <- ZIO.service[UsageConfig]
+        active          <- Ref.make(Map.empty[Subject, Int])
+      } yield new UsageLimitMiddleware(active, usageRepository, usageConfig)
     )
 
 }

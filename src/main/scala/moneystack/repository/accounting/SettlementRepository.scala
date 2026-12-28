@@ -28,15 +28,15 @@ object SettlementRepository {
     )
   }
 
-  def find(id: SettlementId)(using DbCon): Option[SettlementDetails] =
-    sql"SELECT $Cols FROM accounting.settlements WHERE id = $id"
+  def find(settlementId: SettlementId)(using DbCon): Option[SettlementDetails] =
+    sql"SELECT $Cols FROM accounting.settlements WHERE id = $settlementId"
       .query[Settlement]
       .run()
       .headOption
       .map(withAllocations)
 
-  def findForUpdate(id: SettlementId)(using DbTx): Option[SettlementDetails] =
-    sql"SELECT $Cols FROM accounting.settlements WHERE id = $id FOR NO KEY UPDATE"
+  def findForUpdate(settlementId: SettlementId)(using DbTx): Option[SettlementDetails] =
+    sql"SELECT $Cols FROM accounting.settlements WHERE id = $settlementId FOR NO KEY UPDATE"
       .query[Settlement]
       .run()
       .headOption
@@ -51,15 +51,15 @@ object SettlementRepository {
         .toList
     )
 
-  def list(kind: DocumentKind, from: LocalDate, to: LocalDate, limit: Int)(using
+  def list(documentKind: DocumentKind, from: LocalDate, to: LocalDate, limit: Int)(using
       DbCon
   ): List[Settlement] =
-    sql"""SELECT $Cols FROM accounting.settlements WHERE kind = $kind AND settle_date BETWEEN $from AND $to
+    sql"""SELECT $Cols FROM accounting.settlements WHERE kind = $documentKind AND settle_date BETWEEN $from AND $to
           ORDER BY settle_date DESC, number DESC LIMIT $limit""".query[Settlement].run().toList
 
-  def markVoided(id: SettlementId, on: LocalDate)(using DbTx): Unit =
+  def markVoided(settlementId: SettlementId, on: LocalDate)(using DbTx): Unit =
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.settlements SET voided_on = $on WHERE id = $id".update.run()
+      sql"UPDATE accounting.settlements SET voided_on = $on WHERE id = $settlementId".update.run()
     )
 
 }

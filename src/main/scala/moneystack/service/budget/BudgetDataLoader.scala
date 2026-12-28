@@ -39,8 +39,8 @@ final class BudgetDataLoader(
     walletsOf(user).flatMap(wallets =>
       catalog
         .categoriesOf(wallets.map(_.ownerId).appended(user).distinct)
-        .zipWithPar(catalog.rates(currencies ++ wallets.map(_.currency)))((cats, rates) =>
-          BudgetSnapshot(wallets, cats, FxTable(rates))
+        .zipWithPar(catalog.rates(currencies ++ wallets.map(_.currency)))((cats, fxQuotes) =>
+          BudgetSnapshot(wallets, cats, FxTable(fxQuotes))
         )
     )
 
@@ -93,8 +93,10 @@ final class BudgetDataLoader(
   ): IO[BudgetError, List[(Option[TransactionId], Entry)]] =
     reports
       .sums(chosen(snap, only), period, currency, by)
-      .flatMap(found =>
-        ZIO.fromEither(found.traverse(s => s.in(currency, snap.fx).map(s.transaction -> _)))
+      .flatMap(foundEntrySums =>
+        ZIO.fromEither(
+          foundEntrySums.traverse(s => s.in(currency, snap.fx).map(s.transaction -> _))
+        )
       )
 
   private def chosen(snap: BudgetSnapshot, only: Option[List[WalletId]]): List[WalletId] =
@@ -130,9 +132,9 @@ final class BudgetDataLoader(
   ): IO[BudgetError, Option[TransactionId]] =
     reports
       .largest(chosen(snap, None), period, currency)
-      .flatMap(found =>
+      .flatMap(foundLargestExpenses =>
         ZIO.fromEither(
-          found
+          foundLargestExpenses
             .traverse(e =>
               Reports.convert(snap.fx, e.amountMinor, e.currency, currency, e.date).map(e.id -> _)
             )
@@ -149,8 +151,8 @@ final class BudgetDataLoader(
   /**
     * These transactions, newest first.
     */
-  def newest(ids: List[TransactionId]): UIO[List[Transaction]] =
-    transactions.byIds(ids.distinct).map(_.sortBy(t => (t.date, t.createdAt)).reverse)
+  def newest(transactionIds: List[TransactionId]): UIO[List[Transaction]] =
+    transactions.byIds(transactionIds.distinct).map(_.sortBy(t => (t.date, t.createdAt)).reverse)
 
   /**
     * The days `user` recorded anything in a wallet they can see.

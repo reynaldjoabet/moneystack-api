@@ -28,9 +28,9 @@ final case class ImportRow(
   /**
     * Stable per account, so re-importing the same file adds nothing.
     */
-  def key(accountId: InvestmentAccountId): String = {
+  def key(investmentAccountId: InvestmentAccountId): String = {
     val raw = List(
-      accountId.value.toString,
+      investmentAccountId.value.toString,
       date.toString,
       kind.key,
       symbol.fold("")(identity),
@@ -89,10 +89,10 @@ object CsvImport {
                     .map(_ => s"line $line: invalid date $d")
                 )
                 .flatMap(d => InputLimits.date(d).left.map(problem => s"line $line: $problem"))
-      kind <- cellOf
-                .get("type")
-                .toRight(s"line $line: type is required")
-                .flatMap(t => ActivityType.parse(t).left.map(e => s"line $line: $e"))
+      activityType <- cellOf
+                        .get("type")
+                        .toRight(s"line $line: type is required")
+                        .flatMap(t => ActivityType.parse(t).left.map(e => s"line $line: $e"))
       currency <-
         cellOf
           .get("currency")
@@ -112,7 +112,7 @@ object CsvImport {
     } yield ImportRow(
       line,
       date,
-      kind,
+      activityType,
       symbol,
       qty,
       price,

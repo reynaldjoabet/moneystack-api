@@ -17,8 +17,8 @@ object ContactRepository {
       .run()
       .head
 
-  def list(kind: Option[ContactKind])(using DbCon): List[Contact] =
-    kind
+  def list(contactKind: Option[ContactKind])(using DbCon): List[Contact] =
+    contactKind
       .fold(sql"SELECT $Cols FROM accounting.contacts ORDER BY name")(k =>
         sql"SELECT $Cols FROM accounting.contacts WHERE kind = $k ORDER BY name"
       )
@@ -26,11 +26,11 @@ object ContactRepository {
       .run()
       .toList
 
-  def find(id: ContactId)(using DbCon): Option[Contact] =
-    sql"SELECT $Cols FROM accounting.contacts WHERE id = $id".query[Contact].run().headOption
+  def find(contactId: ContactId)(using DbCon): Option[Contact] =
+    sql"SELECT $Cols FROM accounting.contacts WHERE id = $contactId".query[Contact].run().headOption
 
-  def setActive(id: ContactId, active: Boolean)(using DbCon): Option[Contact] =
-    sql"UPDATE accounting.contacts SET active = $active WHERE id = $id RETURNING $Cols"
+  def setActive(contactId: ContactId, active: Boolean)(using DbCon): Option[Contact] =
+    sql"UPDATE accounting.contacts SET active = $active WHERE id = $contactId RETURNING $Cols"
       .returning[Contact]
       .run()
       .headOption

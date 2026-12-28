@@ -21,14 +21,14 @@ object AmountLimits {
     * `None` without a rate between the two currencies.
     */
   def apply(
-      fx: FxTable,
-      from: CurrencyCode,
-      to: CurrencyCode,
+      fxTable: FxTable,
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
       period: Period,
       min: Option[Long],
       max: Option[Long]
   ): Option[AmountLimits] = {
-    val steps = fx.steps(from, to, period.from, period.to)
+    val steps = fxTable.steps(fromCurrency, toCurrency, period.from, period.to)
     Option.when(steps.nonEmpty)(
       AmountLimits(
         steps.map(_._1),

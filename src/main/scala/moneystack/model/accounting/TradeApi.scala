@@ -72,17 +72,17 @@ object TradeApi {
       status: DocumentStatus
   )
 
-  def controlAccount(kind: DocumentKind): AccountId = kind match {
+  def controlAccount(documentKind: DocumentKind): AccountId = documentKind match {
     case DocumentKind.Invoice => SystemAccounts.Receivables.id
     case DocumentKind.Bill    => SystemAccounts.Payables.id
   }
 
-  def taxAccount(kind: DocumentKind): AccountId = kind match {
+  def taxAccount(documentKind: DocumentKind): AccountId = documentKind match {
     case DocumentKind.Invoice => SystemAccounts.TaxPayable.id
     case DocumentKind.Bill    => SystemAccounts.InputTax.id
   }
 
-  def settlementSeries(kind: DocumentKind): String = kind match {
+  def settlementSeries(documentKind: DocumentKind): String = documentKind match {
     case DocumentKind.Invoice => "receipt"
     case DocumentKind.Bill    => "bill_payment"
   }
@@ -91,12 +91,12 @@ object TradeApi {
     * Resolves submitted lines against the catalogue: accounts, prices, tax and amounts.
     */
   def resolveLines(
-      kind: DocumentKind,
-      lines: List[NewLine],
+      documentKind: DocumentKind,
+      newLines: List[NewLine],
       items: Map[ItemId, Item],
       rates: Map[TaxRateId, TaxRate]
   ): Either[LedgerError, List[DocumentLine]] =
-    lines.zipWithIndex.traverse { case (l, i) =>
+    newLines.zipWithIndex.traverse { case (l, i) =>
       val no = i + 1
       for {
         item <- l.itemId.traverse(id =>
@@ -108,13 +108,13 @@ object TradeApi {
         accountId <- item match {
                        case Some(item) if item.kind == ItemKind.Inventory =>
                          Right(
-                           if (kind == DocumentKind.Invoice) item.incomeAccountId
+                           if (documentKind == DocumentKind.Invoice) item.incomeAccountId
                            else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
                          )
                        case Some(item) =>
                          Right(
                            l.accountId.getOrElse(
-                             if (kind == DocumentKind.Invoice) item.incomeAccountId
+                             if (documentKind == DocumentKind.Invoice) item.incomeAccountId
                              else item.expenseAccountId
                            )
                          )
@@ -124,20 +124,21 @@ object TradeApi {
         price <- l.unitPriceMinor
                    .orElse(
                      item.flatMap(it =>
-                       if (kind == DocumentKind.Invoice) it.sellPriceMinor else it.costPriceMinor
+                       if (documentKind == DocumentKind.Invoice) it.sellPriceMinor
+                       else it.costPriceMinor
                      )
                    )
                    .toRight(LedgerError.LinePriceRequired(no))
-        rate <- l.taxRateId.traverse(id =>
-                  rates
-                    .get(id)
-                    .toRight(LedgerError.UnknownTaxRate(id))
-                    .flatMap(r => Either.cond(r.active, r, LedgerError.InactiveTaxRate(r.code)))
-                )
+        taxRate <- l.taxRateId.traverse(id =>
+                     rates
+                       .get(id)
+                       .toRight(LedgerError.UnknownTaxRate(id))
+                       .flatMap(r => Either.cond(r.active, r, LedgerError.InactiveTaxRate(r.code)))
+                   )
         amount = Trade.lineAmount(l.quantity.value, price.value)
         _     <- Either.cond(amount <= Ledger.MaxMinor, (), LedgerError.AmountTooLarge)
       } yield {
-        val tax = Trade.lineTax(amount, rate.map(_.rateBps))
+        val tax = Trade.lineTax(amount, taxRate.map(_.rateBps))
         DocumentLine(
           no,
           l.itemId,
@@ -146,7 +147,7 @@ object TradeApi {
           price,
           accountId,
           l.taxRateId,
-          rate.map(_.rateBps),
+          taxRate.map(_.rateBps),
           AmountMinor.assume(amount),
           AmountMinor.assume(tax)
         )
@@ -155,14 +156,15 @@ object TradeApi {
 
   def contactFor(
       contact: Option[Contact],
-      id: ContactId,
-      kind: ContactKind
+      contactId: ContactId,
+      contactKind: ContactKind
   ): Either[LedgerError, Contact] =
     contact match {
-      case None                      => Left(LedgerError.UnknownContact(id))
-      case Some(x) if x.kind != kind => Left(LedgerError.ContactKindMismatch(id, kind.key))
-      case Some(x) if !x.active      => Left(LedgerError.InactiveContact(id))
-      case Some(x)                   => Right(x)
+      case None                             => Left(LedgerError.UnknownContact(contactId))
+      case Some(x) if x.kind != contactKind =>
+        Left(LedgerError.ContactKindMismatch(contactId, contactKind.key))
+      case Some(x) if !x.active => Left(LedgerError.InactiveContact(contactId))
+      case Some(x)              => Right(x)
     }
 
 }

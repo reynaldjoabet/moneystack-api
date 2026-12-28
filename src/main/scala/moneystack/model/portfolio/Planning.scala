@@ -377,9 +377,9 @@ object Fire {
     var balance = fireInput.currentPortfolio.toDouble
     var lasted  = true
     (0 until years).foreach { i =>
-      val year = Step(fireInput, retireAt, i, balance, nextReturn())
-      balance = year.end
-      lasted = lasted && year.lasted
+      val step = Step(fireInput, retireAt, i, balance, nextReturn())
+      balance = step.end
+      lasted = lasted && step.lasted
       ends(i) = money(balance).toDouble
     }
     Ends(ends, lasted)
@@ -392,18 +392,18 @@ object Fire {
   ): List[FireYear] =
     returns.zipWithIndex
       .foldLeft((Vector.empty[FireYear], fireInput.currentPortfolio.toDouble)) {
-        case ((acc, bal), (r, i)) =>
-          val year = Step(fireInput, retireAt, i, bal, r)
+        case ((fireYears, bal), (r, i)) =>
+          val step = Step(fireInput, retireAt, i, bal, r)
           (
-            acc :+ FireYear(
+            fireYears :+ FireYear(
               fireInput.currentAge + i,
               money(bal),
-              money(year.contrib),
-              money(year.growth),
-              money(year.withdrawal),
-              money(year.end)
+              money(step.contrib),
+              money(step.growth),
+              money(step.withdrawal),
+              money(step.end)
             ),
-            year.end
+            step.end
           )
       }
       ._1
@@ -491,14 +491,14 @@ object Amortization {
     def loop(
         month: Int,
         balance: BigDecimal,
-        rows: Vector[AmortizationRow]
+        amortizationRows: Vector[AmortizationRow]
     ): List[AmortizationRow] =
-      if (balance <= 0 || month > maxPayments) rows.toList
+      if (balance <= 0 || month > maxPayments) amortizationRows.toList
       else {
-        val interest  = money(balance * r)
-        val principal = principalFor(interest).min(balance).max(0)
-        val next      = money(balance - principal)
-        val row       = AmortizationRow(
+        val interest        = money(balance * r)
+        val principal       = principalFor(interest).min(balance).max(0)
+        val next            = money(balance - principal)
+        val amortizationRow = AmortizationRow(
           month,
           anchor.plusMonths(month.toLong),
           money(interest + principal),
@@ -506,7 +506,8 @@ object Amortization {
           money(principal),
           next
         )
-        if (principal == 0) (rows :+ row).toList else loop(month + 1, next, rows :+ row)
+        if (principal == 0) (amortizationRows :+ amortizationRow).toList
+        else loop(month + 1, next, amortizationRows :+ amortizationRow)
       }
     loop(1, money(balance), Vector.empty)
   }
@@ -551,9 +552,10 @@ object Amortization {
   ): BigDecimal =
     if (date.isBefore(loan.startDate)) BigDecimal(0)
     else {
-      val (known, later)    = statements.partition(!_.date.isAfter(date))
-      val latest            = known.maxByOption(_.date)
-      val next              = later.map(_.date).minOption
+      val (knownLiabilityStatements, laterLiabilityStatements) =
+        statements.partition(!_.date.isAfter(date))
+      val latest            = knownLiabilityStatements.maxByOption(_.date)
+      val next              = laterLiabilityStatements.map(_.date).minOption
       val (anchor, balance) =
         latest.fold((loan.startDate, loan.principal))(s => (s.date, s.balance))
       // A statement is the balance as its day ends, so it includes that day's payments.
@@ -627,7 +629,7 @@ object Depreciation {
       purchasePrice: BigDecimal,
       purchased: LocalDate,
       cls: VehicleClass,
-      pace: DepreciationPace,
+      depreciationPace: DepreciationPace,
       on: LocalDate
   ): BigDecimal =
     if (!on.isAfter(purchased)) purchasePrice
@@ -636,7 +638,10 @@ object Depreciation {
       val fullYears       = (days / 365.25).toInt
       val partial         = days / 365.25 - fullYears
       def rate(year: Int) =
-        cls.curve.lift(year).getOrElse(TailRatePct).toDouble / 100 * pace.multiplier.toDouble
+        cls.curve
+          .lift(year)
+          .getOrElse(TailRatePct)
+          .toDouble / 100 * depreciationPace.multiplier.toDouble
       val afterFull =
         (0 until fullYears).foldLeft(purchasePrice.toDouble)((v, y) => v * (1 - rate(y)).max(0))
       BigDecimal(afterFull * (1 - rate(fullYears) * partial).max(0))

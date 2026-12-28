@@ -47,10 +47,10 @@ object Performance {
     * Daily time-weighted returns; the first day has no prior value and returns nothing.
     */
   def dailyReturns(series: List[DailyValue]): List[(LocalDate, BigDecimal)] =
-    series.zip(series.drop(1)).map { case (prev, cur) =>
+    series.zip(series.drop(1)).map { case (previousDailyValue, cur) =>
       val r =
-        if (prev.total < MinBase) BigDecimal(0)
-        else (cur.total - cur.flow - prev.total) / prev.total
+        if (previousDailyValue.total < MinBase) BigDecimal(0)
+        else (cur.total - cur.flow - previousDailyValue.total) / previousDailyValue.total
       cur.date -> r
     }
 
@@ -64,21 +64,21 @@ object Performance {
 
   def measure(series: List[DailyValue]): Option[Returns] =
     for {
-      first <- series.headOption
-      last  <- series.lastOption
+      firstDailyValue <- series.headOption
+      lastDailyValue  <- series.lastOption
     } yield {
       val daily = dailyReturns(series).map(_._2)
       val index = daily.scanLeft(BigDecimal(1))((acc, r) => acc * (1 + r))
       val twr   = index.last - 1
-      val days  = ChronoUnit.DAYS.between(first.date, last.date)
+      val days  = ChronoUnit.DAYS.between(firstDailyValue.date, lastDailyValue.date)
       val flows = series.drop(1).map(_.flow).sum
       Returns(
-        from = first.date,
-        to = last.date,
-        startValue = first.total,
-        endValue = last.total,
+        from = firstDailyValue.date,
+        to = lastDailyValue.date,
+        startValue = firstDailyValue.total,
+        endValue = lastDailyValue.total,
         netFlows = flows,
-        gain = last.total - first.total - flows,
+        gain = lastDailyValue.total - firstDailyValue.total - flows,
         twr = scale(twr),
         twrAnnualized = annualize(twr, days).map(scale),
         mwr = xirr(cashFlows(series)).map(scale),
@@ -108,10 +108,12 @@ object Performance {
     */
   def cashFlows(series: List[DailyValue]): List[(LocalDate, BigDecimal)] =
     series match {
-      case Nil           => Nil
-      case first :: rest =>
-        val opening = if (first.total != 0) List(first.date -> -first.total) else Nil
-        opening ++ rest.filter(_.flow != 0).map(d => d.date -> -d.flow) ++ List(
+      case Nil                                => Nil
+      case firstDailyValue :: restDailyValues =>
+        val opening =
+          if (firstDailyValue.total != 0) List(firstDailyValue.date -> -firstDailyValue.total)
+          else Nil
+        opening ++ restDailyValues.filter(_.flow != 0).map(d => d.date -> -d.flow) ++ List(
           series.last.date -> series.last.total
         )
     }

@@ -19,8 +19,8 @@ final class PlanRepository(database: CommonDatabase) {
 
   def createBudget(budget: Budget): UIO[Budget] =
     database.runInTransaction {
-      val row = BudgetRow.of(budget)
-      val _   = sql"INSERT INTO budget.budgets ($BudgetCols) VALUES ($row)".update.run()
+      val budgetRow = BudgetRow.of(budget)
+      val _         = sql"INSERT INTO budget.budgets ($BudgetCols) VALUES ($budgetRow)".update.run()
       budget.categoryLimits.foreach(l =>
         sql"INSERT INTO budget.category_limits (budget_id, category_id, amount_minor) VALUES (${budget.id}, $l)".update
           .run()
@@ -30,7 +30,7 @@ final class PlanRepository(database: CommonDatabase) {
 
   def budgets(owner: Subject): UIO[List[Budget]] =
     database.runInTransaction {
-      val rows =
+      val budgetRows =
         sql"SELECT $BudgetCols FROM budget.budgets WHERE owner_id = $owner ORDER BY pinned DESC, name"
           .query[BudgetRow]
           .run()
@@ -40,12 +40,12 @@ final class PlanRepository(database: CommonDatabase) {
           .query[(BudgetId, CategoryLimit)]
           .run()
       val byBudget = limits.groupMap(_._1)(_._2)
-      rows.toList.map(r => r.toBudget(byBudget.get(r.id).fold(Nil)(_.toList)))
+      budgetRows.toList.map(r => r.toBudget(byBudget.get(r.id).fold(Nil)(_.toList)))
     }
 
-  def deleteBudget(owner: Subject, id: BudgetId): UIO[Boolean] =
+  def deleteBudget(owner: Subject, budgetId: BudgetId): UIO[Boolean] =
     database.run(
-      sql"DELETE FROM budget.budgets WHERE id = $id AND owner_id = $owner".update.run() > 0
+      sql"DELETE FROM budget.budgets WHERE id = $budgetId AND owner_id = $owner".update.run() > 0
     )
 
   /**
@@ -106,9 +106,13 @@ final class PlanRepository(database: CommonDatabase) {
         .toList
     )
 
-  def setScheduleActive(owner: Subject, id: ScheduleId, active: Boolean): UIO[Option[Schedule]] =
+  def setScheduleActive(
+      owner: Subject,
+      scheduleId: ScheduleId,
+      active: Boolean
+  ): UIO[Option[Schedule]] =
     database.run(
-      sql"UPDATE budget.schedules SET active = $active WHERE id = $id AND owner_id = $owner RETURNING $ScheduleCols"
+      sql"UPDATE budget.schedules SET active = $active WHERE id = $scheduleId AND owner_id = $owner RETURNING $ScheduleCols"
         .returning[Schedule]
         .run()
         .headOption
@@ -120,12 +124,12 @@ final class PlanRepository(database: CommonDatabase) {
     */
   def moveNext(
       owner: Subject,
-      id: ScheduleId,
+      scheduleId: ScheduleId,
       index: Int,
       to: Option[LocalDate]
   ): UIO[Option[Schedule]] =
     database.run(
-      sql"""UPDATE budget.schedules SET moved_to = $to WHERE id = $id AND owner_id = $owner AND next_index = $index
+      sql"""UPDATE budget.schedules SET moved_to = $to WHERE id = $scheduleId AND owner_id = $owner AND next_index = $index
             RETURNING $ScheduleCols""".returning[Schedule].run().headOption
     )
 
@@ -147,11 +151,11 @@ final class PlanRepository(database: CommonDatabase) {
 
   def setObjectiveArchived(
       owner: Subject,
-      id: ObjectiveId,
+      objectiveId: ObjectiveId,
       archived: Boolean
   ): UIO[Option[Objective]] =
     database.run(
-      sql"UPDATE budget.objectives SET archived = $archived WHERE id = $id AND owner_id = $owner RETURNING $ObjectiveCols"
+      sql"UPDATE budget.objectives SET archived = $archived WHERE id = $objectiveId AND owner_id = $owner RETURNING $ObjectiveCols"
         .returning[Objective]
         .run()
         .headOption
@@ -173,9 +177,9 @@ final class PlanRepository(database: CommonDatabase) {
         .toList
     )
 
-  def deleteRule(owner: Subject, id: RuleId): UIO[Boolean] =
+  def deleteRule(owner: Subject, ruleId: RuleId): UIO[Boolean] =
     database.run(
-      sql"DELETE FROM budget.rules WHERE id = $id AND owner_id = $owner".update.run() > 0
+      sql"DELETE FROM budget.rules WHERE id = $ruleId AND owner_id = $owner".update.run() > 0
     )
 
   /**
@@ -186,8 +190,8 @@ final class PlanRepository(database: CommonDatabase) {
     // In id order, so two runs at once lock the rows in the same order and can't deadlock.
     ZIO
       .unless(positive.isEmpty)(
-        database.runInTransaction(positive.toList.sortBy(_._1.value).foreach { (id, count) =>
-          sql"UPDATE budget.rules SET match_count = match_count + $count WHERE id = $id".update
+        database.runInTransaction(positive.toList.sortBy(_._1.value).foreach { (ruleId, count) =>
+          sql"UPDATE budget.rules SET match_count = match_count + $count WHERE id = $ruleId".update
             .run()
         })
       )
@@ -225,8 +229,8 @@ object PlanRepository {
     * Moves a schedule on to occurrence `next` inside the caller's transaction, if it is still at
     * `expected`: of two requests recording the same occurrence, only one moves it.
     */
-  def advance(id: ScheduleId, expected: Int, next: Int)(using DbTx): Boolean =
-    sql"UPDATE budget.schedules SET next_index = $next, moved_to = NULL WHERE id = $id AND next_index = $expected".update
+  def advance(scheduleId: ScheduleId, expected: Int, next: Int)(using DbTx): Boolean =
+    sql"UPDATE budget.schedules SET next_index = $next, moved_to = NULL WHERE id = $scheduleId AND next_index = $expected".update
       .run() > 0
 
   val layer: URLayer[CommonDatabase, PlanRepository] = ZLayer.derive[PlanRepository]

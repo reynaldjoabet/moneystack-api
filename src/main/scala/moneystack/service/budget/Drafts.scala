@@ -44,25 +44,30 @@ object Drafts {
       BudgetError.Invalid(s"at most ${Tag.MaxPerItem} tags at once")
     )
 
-  private def check(ok: Boolean, err: => BudgetError): Either[BudgetError, Unit] =
-    Either.cond(ok, (), err)
+  private def check(ok: Boolean, budgetError: => BudgetError): Either[BudgetError, Unit] =
+    Either.cond(ok, (), budgetError)
 
   private def kindOf(txKind: TxKind): CategoryKind =
     if (txKind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense
 
   /**
-    * The purchases `request` gives money back for.
+    * The purchases `newTransaction` gives money back for.
     */
-  def refunded(request: NewTransaction): List[TransactionId] =
-    (request.refundOf.toList ++ request.splits.getOrElse(Nil).flatMap(_.refundOf)).distinct
+  def refunded(newTransaction: NewTransaction): List[TransactionId] =
+    (newTransaction.refundOf.toList ++ newTransaction.splits
+      .getOrElse(Nil)
+      .flatMap(_.refundOf)).distinct
 
   /**
-    * An archived category takes nothing new, but a transaction that has it (`before`) keeps it when
-    * edited.
+    * An archived category takes nothing new, but a transaction that has it (`previousCategoryIds`)
+    * keeps it when edited.
     */
-  def usable(category: Category, before: Set[CategoryId] = Set.empty): Either[BudgetError, Unit] =
+  def usable(
+      category: Category,
+      previousCategoryIds: Set[CategoryId] = Set.empty
+  ): Either[BudgetError, Unit] =
     check(
-      !category.archived || before(category.id),
+      !category.archived || previousCategoryIds(category.id),
       BudgetError.Invalid(s"category ${category.name} is archived")
     )
 
@@ -72,34 +77,36 @@ object Drafts {
     */
   def transaction(
       owner: Subject,
-      id: TransactionId,
-      request: NewTransaction,
+      transactionId: TransactionId,
+      newTransaction: NewTransaction,
       has: Owned,
       now: Instant,
       old: Option[Transaction]
   ): Either[BudgetError, Transaction] = {
-    val splits  = request.splits.getOrElse(Nil)
-    val catKind = kindOf(request.kind)
+    val splits  = newTransaction.splits.getOrElse(Nil)
+    val catKind = kindOf(newTransaction.kind)
     val before  = old.toList.flatMap(t => t.categoryId.toList ++ t.splits.map(_.categoryId)).toSet
 
-    def category(cid: CategoryId, kind: CategoryKind) =
+    def category(cid: CategoryId, categoryKind: CategoryKind) =
       for {
-        found <- has.categories.find(_.id == cid).toRight(BudgetError.CategoryNotFound(cid))
-        _     <- check(
-               request.kind != TxKind.Transfer && found.kind == kind,
-               BudgetError.Invalid(s"category ${found.name} is for ${found.kind.key}")
+        foundCategory <- has.categories.find(_.id == cid).toRight(BudgetError.CategoryNotFound(cid))
+        _             <- check(
+               newTransaction.kind != TxKind.Transfer && foundCategory.kind == categoryKind,
+               BudgetError.Invalid(
+                 s"category ${foundCategory.name} is for ${foundCategory.kind.key}"
+               )
              )
-        _ <- usable(found, before)
+        _ <- usable(foundCategory, before)
       } yield ()
 
     for {
       wallet <- has.wallets
-                  .find(_.id == request.walletId)
-                  .toRight(BudgetError.WalletNotFound(request.walletId))
-      _ <- check(request.amountMinor > 0, BudgetError.Invalid("amount must be positive"))
+                  .find(_.id == newTransaction.walletId)
+                  .toRight(BudgetError.WalletNotFound(newTransaction.walletId))
+      _ <- check(newTransaction.amountMinor > 0, BudgetError.Invalid("amount must be positive"))
       _ <- check(splits.sizeIs <= MaxSplits, BudgetError.Invalid(s"at most $MaxSplits splits"))
-      _ <- (request.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(fewTags)
-      _ <- request.categoryId.traverse_(category(_, catKind))
+      _ <- (newTransaction.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(fewTags)
+      _ <- newTransaction.categoryId.traverse_(category(_, catKind))
       // The refund of a purchase takes money off the purchase's kind of category.
       _ <- splits.traverse_(s =>
              category(s.categoryId, if (s.refundOf.isDefined) CategoryKind.Expense else catKind)
@@ -107,50 +114,53 @@ object Drafts {
       _ <- check(
              splits.isEmpty || (splits.forall(_.amountMinor > 0) && splits
                .map(_.amountMinor)
-               .sum == request.amountMinor && request.categoryId.isEmpty),
+               .sum == newTransaction.amountMinor && newTransaction.categoryId.isEmpty),
              BudgetError.Invalid(
                "splits must be positive, add up to the amount, and replace the category"
              )
            )
       _ <-
-        request.payeeId.traverse_(p =>
+        newTransaction.payeeId.traverse_(p =>
           check(has.payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
         )
-      _ <- (request.tags.getOrElse(Nil) ++ splits.flatMap(_.tags)).traverse_(t =>
+      _ <- (newTransaction.tags.getOrElse(Nil) ++ splits.flatMap(_.tags)).traverse_(t =>
              check(has.tags.exists(_.id == t), BudgetError.TagNotFound(t))
            )
-      _ <- request.objectiveId.traverse_(o =>
+      _ <- newTransaction.objectiveId.traverse_(o =>
              check(has.objectives.exists(_.id == o), BudgetError.ObjectiveNotFound(o))
            )
       // An edit may keep one that was deleted since. Without the check, the owner of a shared wallet could take spending
       // out of the budgets of the people who can see it
       kept = old.toList.flatMap(_.excludedBudgets).toSet
-      _   <- request.excludedBudgets
+      _   <- newTransaction.excludedBudgets
              .getOrElse(Nil)
              .traverse_(g => check(has.budgets(g) || kept(g), BudgetError.BudgetNotFound(g)))
-      _ <- destination(request, wallet, has.wallets)
+      _ <- destination(newTransaction, wallet, has.wallets)
       _ <- check(
-             request.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),
+             newTransaction.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),
              BudgetError.Invalid("refundOf goes on the transaction or on its splits, not both")
            )
-      _ <- refunded(request).traverse_(r =>
-             check(request.kind == TxKind.Income, BudgetError.Invalid("a refund is income")) *>
-               check(
-                 has.purchases.exists(t =>
-                   t.id == r && has.wallets.exists(_.id == t.walletId) && t.kind == TxKind.Expense
-                 ),
-                 BudgetError.Invalid("refundOf must be one of your expenses")
-               )
-           )
+      _ <-
+        refunded(newTransaction).traverse_(r =>
+          check(newTransaction.kind == TxKind.Income, BudgetError.Invalid("a refund is income")) *>
+            check(
+              has.purchases.exists(t =>
+                t.id == r && has.wallets.exists(_.id == t.walletId) && t.kind == TxKind.Expense
+              ),
+              BudgetError.Invalid("refundOf must be one of your expenses")
+            )
+        )
     } yield {
-      val payeeId = request.payeeId.orElse(
-        Option.when(request.kind != TxKind.Transfer)(has.payeeOf(request.title).map(_.id)).flatten
+      val payeeId = newTransaction.payeeId.orElse(
+        Option
+          .when(newTransaction.kind != TxKind.Transfer)(has.payeeOf(newTransaction.title).map(_.id))
+          .flatten
       )
-      val (categoryId, source) = request.categoryId
+      val (categoryId, categorySource) = newTransaction.categoryId
         .map(_ -> CategorySource.Manual)
         .orElse(
           Option
-            .when(request.kind != TxKind.Transfer && splits.isEmpty)(
+            .when(newTransaction.kind != TxKind.Transfer && splits.isEmpty)(
               payeeId
                 .flatMap(p => has.payees.find(_.id == p))
                 .flatMap(defaultCategory(_, catKind, has.categories))
@@ -161,79 +171,86 @@ object Drafts {
         .fold[(Option[CategoryId], CategorySource)]((None, CategorySource.Unset))((c, s) =>
           (Some(c), s)
         )
-      val draft = Transaction(
-        id,
+      val transaction = Transaction(
+        transactionId,
         owner,
-        request.walletId,
-        request.kind,
-        request.amountMinor,
-        request.date,
-        request.title,
-        request.note,
+        newTransaction.walletId,
+        newTransaction.kind,
+        newTransaction.amountMinor,
+        newTransaction.date,
+        newTransaction.title,
+        newTransaction.note,
         categoryId,
-        source,
+        categorySource,
         payeeId,
-        request.tags.getOrElse(Nil).distinct,
+        newTransaction.tags.getOrElse(Nil).distinct,
         splits.map(s => s.copy(tags = s.tags.distinct)),
-        request.toWalletId,
-        request.toAmountMinor.orElse(
-          Option.when(request.kind == TxKind.Transfer)(request.amountMinor)
+        newTransaction.toWalletId,
+        newTransaction.toAmountMinor.orElse(
+          Option.when(newTransaction.kind == TxKind.Transfer)(newTransaction.amountMinor)
         ),
-        request.refundOf,
-        request.objectiveId,
+        newTransaction.refundOf,
+        newTransaction.objectiveId,
         old.flatMap(_.scheduleId),
         old.flatMap(_.dueDate),
-        request.excludedBudgets.getOrElse(Nil).distinct,
+        newTransaction.excludedBudgets.getOrElse(Nil).distinct,
         old.flatMap(_.importKey),
         owner,
         old.fold(now)(_.createdAt),
         // The other side's key stays only while the money still goes to that wallet.
-        toImportKey = old.filter(_.toWalletId == request.toWalletId).flatMap(_.toImportKey)
+        toImportKey = old.filter(_.toWalletId == newTransaction.toWalletId).flatMap(_.toImportKey)
       )
-      val ruled = Rules.run(has.usableRules, draft)._1
+      val ruled = Rules.run(has.usableRules, transaction)._1
       // As with categories, what the author chose beats a rule. Left out, an edit keeps an earlier exclusion.
       val counted = ruled.copy(excludeFromStats =
-        request.excludeFromStats.getOrElse(old.exists(_.excludeFromStats) || ruled.excludeFromStats)
+        newTransaction.excludeFromStats.getOrElse(
+          old.exists(_.excludeFromStats) || ruled.excludeFromStats
+        )
       )
       // An edit says which tags stay, so only a new transaction that names none gets the defaults.
-      if (old.isEmpty && request.tags.isEmpty) withDefaultTags(counted, has.categories) else counted
+      if (old.isEmpty && newTransaction.tags.isEmpty) withDefaultTags(counted, has.categories)
+      else counted
     }
   }
 
   private def destination(
-      request: NewTransaction,
+      newTransaction: NewTransaction,
       wallet: Wallet,
       wallets: List[Wallet]
   ): Either[BudgetError, Unit] =
-    request.kind match {
+    newTransaction.kind match {
       case TxKind.Transfer =>
         for {
-          toId <- request.toWalletId.toRight(BudgetError.Invalid("a transfer needs toWalletId"))
-          to   <- wallets.find(_.id == toId).toRight(BudgetError.WalletNotFound(toId))
-          _    <-
-            check(to.id != wallet.id, BudgetError.Invalid("a transfer needs two different wallets"))
+          toId <-
+            newTransaction.toWalletId.toRight(BudgetError.Invalid("a transfer needs toWalletId"))
+          toWallet <- wallets.find(_.id == toId).toRight(BudgetError.WalletNotFound(toId))
+          _        <-
+            check(
+              toWallet.id != wallet.id,
+              BudgetError.Invalid("a transfer needs two different wallets")
+            )
           _ <- check(
-                 to.currency == wallet.currency || request.toAmountMinor.exists(_ > 0),
+                 toWallet.currency == wallet.currency || newTransaction.toAmountMinor.exists(_ > 0),
                  BudgetError.Invalid("a transfer between currencies needs toAmountMinor")
                )
         } yield ()
       case TxKind.Income | TxKind.Expense =>
         check(
-          request.toWalletId.isEmpty && request.toAmountMinor.isEmpty,
+          newTransaction.toWalletId.isEmpty && newTransaction.toAmountMinor.isEmpty,
           BudgetError.Invalid("only transfers have a destination wallet")
         )
     }
 
   /**
-    * The payee's default category, if it fits `kind` and isn't archived.
+    * The payee's default category, if it fits `categoryKind` and isn't archived.
     */
   private def defaultCategory(
       payee: Payee,
-      kind: CategoryKind,
+      categoryKind: CategoryKind,
       categories: List[Category]
   ): Option[CategoryId] =
     payee.defaultCategoryId.filter(c =>
-      categories.exists(x => x.id == c && x.kind == kind && !x.archived)
+      categories.exists(x => x.id == c && x.kind == categoryKind && !x.archived)
     )
 
   /**
@@ -241,7 +258,7 @@ object Drafts {
     * own.
     */
   def withDefaultTags(transaction: Transaction, categories: List[Category]): Transaction = {
-    def of(id: CategoryId) = categories.find(_.id == id).fold(Nil)(_.defaultTags)
+    def of(categoryId: CategoryId) = categories.find(_.id == categoryId).fold(Nil)(_.defaultTags)
     transaction.copy(
       tags = Tag.added(transaction.tags, transaction.categoryId.toList.flatMap(of)),
       splits =
@@ -266,29 +283,29 @@ object Drafts {
 
   private def fromRow(
       owner: Subject,
-      id: TransactionId,
+      transactionId: TransactionId,
       wallet: Wallet,
-      row: CsvRow,
+      csvRow: CsvRow,
       has: Owned,
       now: Instant
   ): Transaction = {
-    val kind  = kindOf(row.kind)
-    val named = row.category
-      .flatMap(n => has.categories.find(c => c.name.equalsIgnoreCase(n) && c.kind == kind))
+    val categoryKind = kindOf(csvRow.kind)
+    val named        = csvRow.category
+      .flatMap(n => has.categories.find(c => c.name.equalsIgnoreCase(n) && c.kind == categoryKind))
       .map(_.id)
-    val payee = row.payee
+    val payee = csvRow.payee
       .flatMap(n => has.payees.find(p => p.name.equalsIgnoreCase(n)))
-      .orElse(has.payeeOf(row.title))
-    val fromPayee = payee.flatMap(defaultCategory(_, kind, has.categories))
+      .orElse(has.payeeOf(csvRow.title))
+    val fromPayee = payee.flatMap(defaultCategory(_, categoryKind, has.categories))
     Transaction(
-      id,
+      transactionId,
       owner,
       wallet.id,
-      row.kind,
-      row.amountMinor,
-      row.date,
-      row.title,
-      row.note,
+      csvRow.kind,
+      csvRow.amountMinor,
+      csvRow.date,
+      csvRow.title,
+      csvRow.note,
       named.orElse(fromPayee),
       if (named.isDefined) CategorySource.Manual
       else if (fromPayee.isDefined) CategorySource.Payee
@@ -303,7 +320,7 @@ object Drafts {
       None,
       None,
       Nil,
-      Some(row.key(wallet.id)),
+      Some(csvRow.key(wallet.id)),
       owner,
       now,
       needsReview = true
@@ -316,7 +333,7 @@ object Drafts {
     */
   def payment(
       schedule: Schedule,
-      id: TransactionId,
+      transactionId: TransactionId,
       on: Option[LocalDate],
       amountMinor: Option[Long],
       categories: List[Category],
@@ -326,7 +343,7 @@ object Drafts {
     (Periods.nextDue(schedule), Periods.scheduled(schedule, schedule.nextIndex)).mapN {
       (due, scheduled) =>
         val transaction = Transaction(
-          id,
+          transactionId,
           schedule.ownerId,
           schedule.walletId,
           schedule.txKind,

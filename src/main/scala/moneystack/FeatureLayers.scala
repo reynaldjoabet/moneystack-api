@@ -39,14 +39,17 @@ private[moneystack] object FeatureLayers {
   /**
     * Fails when a migration is missing, or when the books are kept in another currency.
     */
-  def layer(money: MoneyConfig, usage: UsageConfig): RLayer[CommonDatabase, FeatureRoutes] =
+  def layer(
+      moneyConfig: MoneyConfig,
+      usageConfig: UsageConfig
+  ): RLayer[CommonDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[CommonDatabase, FeatureRoutes](
-        ZLayer.succeed(money.baseCurrency),
-        ZLayer.succeed(usage),
+        ZLayer.succeed(moneyConfig.baseCurrency),
+        ZLayer.succeed(usageConfig),
         UsageRepository.layer,
         UsageLimitMiddleware.layer,
-        ZLayer(RequestLimitMiddleware.make(usage.maxHeavy)),
+        ZLayer(RequestLimitMiddleware.make(usageConfig.maxHeavy)),
         portfolio,
         budget,
         accounting,
@@ -57,17 +60,18 @@ private[moneystack] object FeatureLayers {
     * `/me`, and the features when there is a database.
     */
   def api(
-      money: MoneyConfig,
-      usage: UsageConfig,
+      moneyConfig: MoneyConfig,
+      usageConfig: UsageConfig,
       database: Option[CommonDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
-      layer(money, usage).build.provideSomeEnvironment[Scope](_.add(found)).map { built =>
-        val features = built.get[FeatureRoutes]
-        ApiDefinition(
-          ProfileRoutes.api.scopes ++ FeatureRoutes.Scopes,
-          auth => ProfileRoutes.api.routes(auth) ++ features.protectedBy(auth)
-        )
+      layer(moneyConfig, usageConfig).build.provideSomeEnvironment[Scope](_.add(found)).map {
+        built =>
+          val features = built.get[FeatureRoutes]
+          ApiDefinition(
+            ProfileRoutes.api.scopes ++ FeatureRoutes.Scopes,
+            auth => ProfileRoutes.api.routes(auth) ++ features.protectedBy(auth)
+          )
       }
     case None =>
       ZIO

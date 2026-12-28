@@ -27,16 +27,22 @@ object PortfolioApi {
     * `quotes` may hold those of other assets; the two latest of each are enough.
     */
   def watched(asset: Asset, addedAt: Instant, quotes: List[Quote]): WatchedAsset = {
-    val mine   = quotes.filter(_.assetId == asset.id).sortBy(_.date).reverse
-    val change = mine match {
-      case last :: before :: _ if before.close > 0 =>
+    val ownQuotes = quotes.filter(_.assetId == asset.id).sortBy(_.date).reverse
+    val change    = ownQuotes match {
+      case lastQuote :: previousQuote :: _ if previousQuote.close > 0 =>
         Some(
-          ((last.close - before.close) / before.close * 100)
+          ((lastQuote.close - previousQuote.close) / previousQuote.close * 100)
             .setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
         )
       case _ => None
     }
-    WatchedAsset(asset, addedAt, mine.headOption.map(_.close), mine.headOption.map(_.date), change)
+    WatchedAsset(
+      asset,
+      addedAt,
+      ownQuotes.headOption.map(_.close),
+      ownQuotes.headOption.map(_.date),
+      change
+    )
   }
 
   final case class NewAccount(

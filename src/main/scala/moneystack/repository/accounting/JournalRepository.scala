@@ -37,16 +37,16 @@ object JournalRepository {
     * Posts in the caller's transaction, honouring the period lock and `(source, sourceId)`
     * idempotency.
     */
-  def post(entry: JournalEntry)(using DbTx): Outcome =
+  def post(journalEntry: JournalEntry)(using DbTx): Outcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
     sql"SELECT $LockCols FROM accounting.ledger_lock WHERE id FOR SHARE"
       .query[LockRow]
       .run()
       .headOption
       .flatMap(_.toLock) match {
-      case Some(l) if l.locks(entry.header.date) => Outcome.Locked(l)
-      case _                                     =>
-        val header = entry.header
+      case Some(l) if l.locks(journalEntry.header.date) => Outcome.Locked(l)
+      case _                                            =>
+        val header = journalEntry.header
         // One statement answers both cases: our new id, or the id already posted for this source (PostgreSQL 19).
         sql"""INSERT INTO accounting.journal_entries ($HeaderCols) VALUES ($header)
               ON CONFLICT (source, source_id) DO SELECT
@@ -55,31 +55,31 @@ object JournalRepository {
           .run()
           .head match {
           case (_, true) =>
-            val _ = batchUpdate(entry.lines)(l =>
+            val _ = batchUpdate(journalEntry.lines)(l =>
               sql"INSERT INTO accounting.journal_lines (entry_id, $LineCols) VALUES (${header.id}, $l)".update
             )
-            Outcome.Posted(entry)
+            Outcome.Posted(journalEntry)
           case (existing, false) => Outcome.Duplicate(existing)
         }
     }
 
-  def find(id: JournalEntryId)(using DbCon): Option[JournalEntry] =
-    sql"SELECT $HeaderCols FROM accounting.journal_entries WHERE id = $id"
+  def find(journalEntryId: JournalEntryId)(using DbCon): Option[JournalEntry] =
+    sql"SELECT $HeaderCols FROM accounting.journal_entries WHERE id = $journalEntryId"
       .query[JournalHeader]
       .run()
       .headOption
       .map { h =>
         JournalEntry(
           h,
-          sql"SELECT $LineCols FROM accounting.journal_lines WHERE entry_id = $id ORDER BY line_no"
+          sql"SELECT $LineCols FROM accounting.journal_lines WHERE entry_id = $journalEntryId ORDER BY line_no"
             .query[PostedLine]
             .run()
             .toList
         )
       }
 
-  def bySource(source: JournalSource, sourceId: UUID)(using DbCon): Option[JournalEntryId] =
-    sql"SELECT id FROM accounting.journal_entries WHERE source = $source AND source_id = $sourceId"
+  def bySource(journalSource: JournalSource, sourceId: UUID)(using DbCon): Option[JournalEntryId] =
+    sql"SELECT id FROM accounting.journal_entries WHERE source = $journalSource AND source_id = $sourceId"
       .query[JournalEntryId]
       .run()
       .headOption

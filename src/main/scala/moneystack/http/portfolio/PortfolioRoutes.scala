@@ -98,23 +98,23 @@ final class PortfolioRoutes(
         authed(user =>
           JsonBody
             .read[PortfolioJson.ActiveBody](req)
-            .flatMap(body =>
+            .flatMap(activeBody =>
               portfolio
-                .setAccountActive(user, InvestmentAccountId.assume(id), body.active)
+                .setAccountActive(user, InvestmentAccountId.assume(id), activeBody.active)
                 .map(orNotFound)
             )
         )
     ),
     Method.PUT / "portfolio" / "accounts" / uuid("id") / "balances" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.BalanceBody, BalanceSnapshot](req)((user, body) =>
+        withBody[PortfolioJson.BalanceBody, BalanceSnapshot](req)((user, balanceBody) =>
           portfolio.recordBalance(
             user,
             BalanceSnapshot(
               InvestmentAccountId.assume(id),
-              body.date,
-              body.balance,
-              body.invested.getOrElse(BigDecimal(0))
+              balanceBody.date,
+              balanceBody.balance,
+              balanceBody.invested.getOrElse(BigDecimal(0))
             )
           )
         )
@@ -125,34 +125,34 @@ final class PortfolioRoutes(
     Method.GET / "portfolio" / "assets" -> handler((req: Request) =>
       authed(user =>
         for {
-          after <- QueryReader.optional(req, "after")(Symbol.either)
-          limit <- QueryReader.limit(req)
-          found <- portfolio.assets(user, after, limit)
-        } yield JsonBody.ok(found)
+          after       <- QueryReader.optional(req, "after")(Symbol.either)
+          limit       <- QueryReader.limit(req)
+          foundAssets <- portfolio.assets(user, after, limit)
+        } yield JsonBody.ok(foundAssets)
       )
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
-      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((user, body) =>
-        portfolio.createOwnAsset(user, body)
+      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((user, newAsset) =>
+        portfolio.createOwnAsset(user, newAsset)
       )
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
       (id: UUID, req: Request) =>
-        withBody[List[PortfolioService.ClosePrice], Map[String, Int]](req)((user, quotes) =>
-          portfolio.addOwnQuotes(user, AssetId.assume(id), quotes).map(n => Map("saved" -> n))
+        withBody[List[PortfolioService.ClosePrice], Map[String, Int]](req)((user, closePrices) =>
+          portfolio.addOwnQuotes(user, AssetId.assume(id), closePrices).map(n => Map("saved" -> n))
         )
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "classifications" / string(
       "taxonomy"
     ) -> handler((id: UUID, taxonomyText: String, req: Request) =>
-      taxonomy(taxonomyText).flatMap(tax =>
+      taxonomy(taxonomyText).flatMap(taxonomy =>
         withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)(
-          (user, categories) =>
+          (user, categoryWeights) =>
             portfolio.classifyOwn(
               user,
               AssetId.assume(id),
-              tax,
-              categories.map(c => c.category -> c.weightBps)
+              taxonomy,
+              categoryWeights.map(c => c.category -> c.weightBps)
             )
         )
       )
@@ -174,20 +174,21 @@ final class PortfolioRoutes(
     */
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.POST / "portfolio" / "shared-assets" -> handler((req: Request) =>
-      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((_, body) =>
-        portfolio.createSharedAsset(body)
+      withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((_, newAsset) =>
+        portfolio.createSharedAsset(newAsset)
       )
     ),
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
       handler((id: UUID, taxonomyText: String, req: Request) =>
-        taxonomy(taxonomyText).flatMap(tax =>
-          withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)((_, categories) =>
-            portfolio
-              .classifyShared(
-                AssetId.assume(id),
-                tax,
-                categories.map(c => c.category -> c.weightBps)
-              )
+        taxonomy(taxonomyText).flatMap(taxonomy =>
+          withBody[List[PortfolioJson.CategoryWeight], List[Classification]](req)(
+            (_, categoryWeights) =>
+              portfolio
+                .classifyShared(
+                  AssetId.assume(id),
+                  taxonomy,
+                  categoryWeights.map(c => c.category -> c.weightBps)
+                )
           )
         )
       ),
@@ -197,8 +198,8 @@ final class PortfolioRoutes(
       )
     ),
     Method.PUT / "portfolio" / "fx-rates" -> handler((req: Request) =>
-      withBody[List[FxRate], Map[String, Int]](req)((_, rates) =>
-        portfolio.addFxRates(rates).map(n => Map("saved" -> n))
+      withBody[List[FxRate], Map[String, Int]](req)((_, fxRates) =>
+        portfolio.addFxRates(fxRates).map(n => Map("saved" -> n))
       )
     )
   )
@@ -219,13 +220,13 @@ final class PortfolioRoutes(
 
   private val activityChanges = Routes(
     Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
-      withBody[PortfolioService.NewActivity, Activity](req, Status.Created)((user, body) =>
-        portfolio.addActivity(user, body)
+      withBody[PortfolioService.NewActivity, Activity](req, Status.Created)((user, newActivity) =>
+        portfolio.addActivity(user, newActivity)
       )
     ),
     Method.PUT / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, req: Request) =>
-      withBody[PortfolioService.NewActivity, Activity](req)((user, body) =>
-        portfolio.updateActivity(user, ActivityId.assume(id), body)
+      withBody[PortfolioService.NewActivity, Activity](req)((user, newActivity) =>
+        portfolio.updateActivity(user, ActivityId.assume(id), newActivity)
       )
     ),
     Method.DELETE / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -270,10 +271,14 @@ final class PortfolioRoutes(
   private val targets = Routes(
     Method.PUT / "portfolio" / "targets" / string("taxonomy") -> handler(
       (taxonomyText: String, req: Request) =>
-        taxonomy(taxonomyText).flatMap(tax =>
+        taxonomy(taxonomyText).flatMap(taxonomy =>
           withBody[List[PortfolioJson.CategoryWeight], List[AllocationTarget]](req)(
-            (user, categories) =>
-              portfolio.setTargets(user, tax, categories.map(c => c.category -> c.weightBps))
+            (user, categoryWeights) =>
+              portfolio.setTargets(
+                user,
+                taxonomy,
+                categoryWeights.map(c => c.category -> c.weightBps)
+              )
           )
         )
     )
@@ -281,8 +286,8 @@ final class PortfolioRoutes(
 
   private val limits = Routes(
     Method.POST / "portfolio" / "limits" -> handler((req: Request) =>
-      withBody[PortfolioService.NewLimit, ContributionLimit](req, Status.Created)((user, body) =>
-        portfolio.createLimit(user, body)
+      withBody[PortfolioService.NewLimit, ContributionLimit](req, Status.Created)(
+        (user, newLimit) => portfolio.createLimit(user, newLimit)
       )
     ),
     Method.DELETE / "portfolio" / "limits" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -292,8 +297,8 @@ final class PortfolioRoutes(
 
   private val planningRoutes = Routes(
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>
-      withBody[PlanningService.NewGoal, Goal](req, Status.Created)((user, body) =>
-        planning.createGoal(user, body)
+      withBody[PlanningService.NewGoal, Goal](req, Status.Created)((user, newGoal) =>
+        planning.createGoal(user, newGoal)
       )
     ),
     Method.DELETE / "portfolio" / "goals" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -301,8 +306,8 @@ final class PortfolioRoutes(
     ),
     Method.POST / "portfolio" / "planning" / "save-up" -> handler((req: Request) =>
       authed(_ =>
-        (JsonBody.read[SaveUpInput](req) <*> QueryReader.asOf(req)).map((in, day) =>
-          answer(planning.saveUp(in, day))
+        (JsonBody.read[SaveUpInput](req) <*> QueryReader.asOf(req)).map((saveUpInput, day) =>
+          answer(planning.saveUp(saveUpInput, day))
         )
       )
     ),
@@ -317,8 +322,8 @@ final class PortfolioRoutes(
     Method.GET / "portfolio" / "alt-assets" ->
       handler((_: Request) => authed(user => netWorth.altAssets(user).map(JsonBody.ok(_)))),
     Method.POST / "portfolio" / "alt-assets" -> handler((req: Request) =>
-      withBody[NetWorthService.NewAltAsset, AltAsset](req, Status.Created)((user, body) =>
-        netWorth.createAltAsset(user, body)
+      withBody[NetWorthService.NewAltAsset, AltAsset](req, Status.Created)((user, newAltAsset) =>
+        netWorth.createAltAsset(user, newAltAsset)
       )
     ),
     Method.POST / "portfolio" / "alt-assets" / uuid("id") / "active" -> handler(
@@ -326,21 +331,23 @@ final class PortfolioRoutes(
         authed(user =>
           JsonBody
             .read[PortfolioJson.ActiveBody](req)
-            .flatMap(body =>
-              netWorth.setAltAssetActive(user, AltAssetId.assume(id), body.active).map(orNotFound)
+            .flatMap(activeBody =>
+              netWorth
+                .setAltAssetActive(user, AltAssetId.assume(id), activeBody.active)
+                .map(orNotFound)
             )
         )
     ),
     Method.PUT / "portfolio" / "alt-assets" / uuid("id") / "valuations" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.ValuationBody, AltValuation](req)((user, body) =>
+        withBody[PortfolioJson.ValuationBody, AltValuation](req)((user, valuationBody) =>
           netWorth.addValuation(
             user,
             AltValuation(
               AltAssetId.assume(id),
-              body.date,
-              body.value,
-              body.source.getOrElse(Title("manual"))
+              valuationBody.date,
+              valuationBody.value,
+              valuationBody.source.getOrElse(Title("manual"))
             )
           )
         )
@@ -348,8 +355,8 @@ final class PortfolioRoutes(
     Method.GET / "portfolio" / "liabilities" ->
       handler((_: Request) => authed(user => netWorth.liabilities(user).map(JsonBody.ok(_)))),
     Method.POST / "portfolio" / "liabilities" -> handler((req: Request) =>
-      withBody[NetWorthService.NewLiability, Liability](req, Status.Created)((user, body) =>
-        netWorth.createLiability(user, body)
+      withBody[NetWorthService.NewLiability, Liability](req, Status.Created)((user, newLiability) =>
+        netWorth.createLiability(user, newLiability)
       )
     ),
     Method.POST / "portfolio" / "liabilities" / uuid("id") / "active" -> handler(
@@ -357,16 +364,21 @@ final class PortfolioRoutes(
         authed(user =>
           JsonBody
             .read[PortfolioJson.ActiveBody](req)
-            .flatMap(body =>
-              netWorth.setLiabilityActive(user, LiabilityId.assume(id), body.active).map(orNotFound)
+            .flatMap(activeBody =>
+              netWorth
+                .setLiabilityActive(user, LiabilityId.assume(id), activeBody.active)
+                .map(orNotFound)
             )
         )
     ),
     Method.PUT / "portfolio" / "liabilities" / uuid("id") / "statements" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PortfolioJson.StatementBody, LiabilityStatement](req)((user, body) =>
+        withBody[PortfolioJson.StatementBody, LiabilityStatement](req)((user, statementBody) =>
           netWorth
-            .addStatement(user, LiabilityStatement(LiabilityId.assume(id), body.date, body.balance))
+            .addStatement(
+              user,
+              LiabilityStatement(LiabilityId.assume(id), statementBody.date, statementBody.balance)
+            )
         )
     ),
     Method.GET / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler(
@@ -374,8 +386,9 @@ final class PortfolioRoutes(
     ),
     Method.POST / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler(
       (id: UUID, req: Request) =>
-        withBody[NetWorthService.NewLoanPayment, LoanPayment](req, Status.Created)((user, body) =>
-          netWorth.addPayment(user, LiabilityId.assume(id), body)
+        withBody[NetWorthService.NewLoanPayment, LoanPayment](req, Status.Created)(
+          (user, newLoanPayment) =>
+            netWorth.addPayment(user, LiabilityId.assume(id), newLoanPayment)
         )
     ),
     Method.DELETE / "portfolio" / "liabilities" / uuid("id") / "payments" / uuid("payment") ->
@@ -410,10 +423,10 @@ final class PortfolioRoutes(
       (taxonomyText: String, req: Request) =>
         authed(user =>
           for {
-            tax <- taxonomy(taxonomyText)
-            day <- QueryReader.asOf(req)
-            ccy <- currency(req)
-            out <- portfolio.drift(user, tax, day, ccy).mapBoth(refused, JsonBody.ok(_))
+            taxonomy <- taxonomy(taxonomyText)
+            day      <- QueryReader.asOf(req)
+            ccy      <- currency(req)
+            out      <- portfolio.drift(user, taxonomy, day, ccy).mapBoth(refused, JsonBody.ok(_))
           } yield out
         )
     ),
@@ -421,13 +434,16 @@ final class PortfolioRoutes(
       (taxonomyText: String, req: Request) =>
         authed(user =>
           for {
-            tax  <- taxonomy(taxonomyText)
-            cash <- QueryReader.withDefault(req, "cash", BigDecimal(0))(QueryReader.decimal)
-            mode <- QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
-            day  <- QueryReader.asOf(req)
-            ccy  <- currency(req)
-            out  <-
-              portfolio.rebalance(user, tax, cash, mode, day, ccy).mapBoth(refused, JsonBody.ok(_))
+            taxonomy      <- taxonomy(taxonomyText)
+            cash          <- QueryReader.withDefault(req, "cash", BigDecimal(0))(QueryReader.decimal)
+            rebalanceMode <-
+              QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
+            day <- QueryReader.asOf(req)
+            ccy <- currency(req)
+            out <-
+              portfolio
+                .rebalance(user, taxonomy, cash, rebalanceMode, day, ccy)
+                .mapBoth(refused, JsonBody.ok(_))
           } yield out
         )
     ),
@@ -477,18 +493,18 @@ object PortfolioRoutes {
     * No `case _`: a new error does not compile until it has an answer. None of them hold anything
     * internal.
     */
-  private def failed(error: PortfolioError): ApiError = {
+  private def failed(portfolioError: PortfolioError): ApiError = {
     import PortfolioError.*
-    error match {
+    portfolioError match {
       case AccountNotFound(_) | AssetNotFound(_) | ActivityNotFound(_) | GoalNotFound(_) |
           LimitNotFound(_) | AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) =>
-        ApiError.Missing(error.toString)
+        ApiError.Missing(portfolioError.toString)
       case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) | TooManyAssets =>
-        ApiError.Conflict(error.toString)
+        ApiError.Conflict(portfolioError.toString)
       case ImportFailed(errors) => ApiError.Invalid(errors.mkString("; "))
       case InvalidActivity(_) | CurrencyMismatch(_, _) | MissingFxRate(_, _) | WrongTracking(_, _) |
           InvalidPeriod(_, _) | InvalidTargets(_) | InvalidInput(_) =>
-        ApiError.Invalid(error.toString)
+        ApiError.Invalid(portfolioError.toString)
     }
   }
 

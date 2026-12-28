@@ -232,7 +232,7 @@ object BudgetColumnCodecs {
       createdAt: Instant
   ) derives DbCodec {
 
-    def toBudget(limits: List[CategoryLimit]): Budget =
+    def toBudget(categoryLimits: List[CategoryLimit]): Budget =
       Budget(
         id,
         ownerId,
@@ -248,7 +248,7 @@ object BudgetColumnCodecs {
         excludedCategoryIds,
         income,
         rollover,
-        limits,
+        categoryLimits,
         pinned,
         archived,
         createdAt

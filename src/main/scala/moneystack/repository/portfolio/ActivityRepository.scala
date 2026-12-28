@@ -15,35 +15,36 @@ import com.augustnagro.magnum.*
 final class ActivityRepository(database: CommonDatabase) {
 
   /**
-    * Changes the activities of `accountId` with `write`, if `check` allows it for those that are
-    * there now. Of two changes at the same moment, the second one waits and then sees the first:
-    * otherwise two sales could each find enough shares for itself, and not for both. When `write`
-    * refuses, nothing of it stays.
+    * Changes the activities of `investmentAccountId` with `write`, if `check` allows it for those
+    * that are there now. Of two changes at the same moment, the second one waits and then sees the
+    * first: otherwise two sales could each find enough shares for itself, and not for both. When
+    * `write` refuses, nothing of it stays.
     */
-  def change[A](accountId: InvestmentAccountId)(
+  def change[A](investmentAccountId: InvestmentAccountId)(
       check: List[Activity] => DbTx ?=> Either[PortfolioError, Unit]
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     database.runOrRollback {
-      val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $accountId FOR NO KEY UPDATE"
-        .query[InvestmentAccountId]
-        .run()
-      check(ActivityRepository.of(List(accountId))).flatMap(_ => write)
+      val _ =
+        sql"SELECT id FROM portfolio.accounts WHERE id = $investmentAccountId FOR NO KEY UPDATE"
+          .query[InvestmentAccountId]
+          .run()
+      check(ActivityRepository.of(List(investmentAccountId))).flatMap(_ => write)
     }
 
   /**
     * The newest `limit` of those dated `from` to `to`, newest first.
     */
   def between(
-      ids: List[InvestmentAccountId],
+      investmentAccountIds: List[InvestmentAccountId],
       from: LocalDate,
       to: LocalDate,
       limit: Int
   ): UIO[List[Activity]] =
-    if (ids.isEmpty) ZIO.succeed(Nil)
+    if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT ${ActivityRepository.Cols} FROM portfolio.activities
-              WHERE account_id = ANY($ids) AND activity_date BETWEEN $from AND $to
+              WHERE account_id = ANY($investmentAccountIds) AND activity_date BETWEEN $from AND $to
               ORDER BY activity_date DESC, created_at DESC, id DESC LIMIT $limit"""
           .query[Activity]
           .run()
@@ -53,20 +54,20 @@ final class ActivityRepository(database: CommonDatabase) {
   /**
     * The activity, if it is in one of `accountIds`.
     */
-  def find(id: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
+  def find(activityId: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
     if (accountIds.isEmpty) ZIO.none
     else
       database.run(
-        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $id AND account_id = ANY($accountIds)"
+        sql"SELECT ${ActivityRepository.Cols} FROM portfolio.activities WHERE id = $activityId AND account_id = ANY($accountIds)"
           .query[Activity]
           .run()
           .headOption
       )
 
-  def forAccounts(ids: List[InvestmentAccountId]): UIO[List[Activity]] =
-    if (ids.isEmpty) ZIO.succeed(Nil)
+  def forAccounts(investmentAccountIds: List[InvestmentAccountId]): UIO[List[Activity]] =
+    if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.run(ActivityRepository.of(ids))
+      database.run(ActivityRepository.of(investmentAccountIds))
 
 }
 
@@ -115,8 +116,10 @@ object ActivityRepository {
       .run()
       .headOption
 
-  def delete(id: ActivityId, accountId: InvestmentAccountId)(using DbTx): Boolean =
-    sql"DELETE FROM portfolio.activities WHERE id = $id AND account_id = $accountId".update
+  def delete(activityId: ActivityId, investmentAccountId: InvestmentAccountId)(using
+      DbTx
+  ): Boolean =
+    sql"DELETE FROM portfolio.activities WHERE id = $activityId AND account_id = $investmentAccountId".update
       .run() > 0
 
   val layer: URLayer[CommonDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]

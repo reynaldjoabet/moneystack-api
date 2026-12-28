@@ -37,8 +37,8 @@ object OfficeRepository {
           ON CONFLICT (id) DO UPDATE SET contact_id = EXCLUDED.contact_id, payload = EXCLUDED.payload, updated_at = EXCLUDED.updated_at
           RETURNING $DraftCols""".returning[Draft].run().head
 
-  def drafts(kind: DocumentKind)(using DbCon): List[Draft] =
-    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE kind = $kind ORDER BY updated_at DESC"
+  def drafts(documentKind: DocumentKind)(using DbCon): List[Draft] =
+    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE kind = $documentKind ORDER BY updated_at DESC"
       .query[Draft]
       .run()
       .toList
@@ -46,21 +46,21 @@ object OfficeRepository {
   /**
     * Locked, so that a draft being issued can't be saved again at the same moment.
     */
-  def findDraftForUpdate(id: DraftId)(using DbTx): Option[Draft] =
-    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE id = $id FOR NO KEY UPDATE"
+  def findDraftForUpdate(draftId: DraftId)(using DbTx): Option[Draft] =
+    sql"SELECT $DraftCols FROM accounting.document_drafts WHERE id = $draftId FOR NO KEY UPDATE"
       .query[Draft]
       .run()
       .headOption
 
-  def deleteDraft(id: DraftId)(using DbCon): Boolean =
-    sql"DELETE FROM accounting.document_drafts WHERE id = $id".update.run() > 0
+  def deleteDraft(draftId: DraftId)(using DbCon): Boolean =
+    sql"DELETE FROM accounting.document_drafts WHERE id = $draftId".update.run() > 0
 
   /**
     * Deletes the draft and answers it, in one statement: of two requests issuing it, only one gets
     * it.
     */
-  def takeDraft(id: DraftId)(using DbTx): Option[Draft] =
-    sql"DELETE FROM accounting.document_drafts WHERE id = $id RETURNING $DraftCols"
+  def takeDraft(draftId: DraftId)(using DbTx): Option[Draft] =
+    sql"DELETE FROM accounting.document_drafts WHERE id = $draftId RETURNING $DraftCols"
       .returning[Draft]
       .run()
       .headOption
@@ -93,8 +93,10 @@ object OfficeRepository {
       .run()
       .toList
 
-  def setRecurringActive(id: RecurringId, active: Boolean)(using DbCon): Option[Recurring] =
-    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $id RETURNING $RecurringCols"
+  def setRecurringActive(recurringId: RecurringId, active: Boolean)(using
+      DbCon
+  ): Option[Recurring] =
+    sql"UPDATE accounting.recurring_documents SET active = $active WHERE id = $recurringId RETURNING $RecurringCols"
       .returning[Recurring]
       .run()
       .headOption
@@ -103,8 +105,8 @@ object OfficeRepository {
     * Locks an active template and answers the occurrence it issues next. Runs that overlap wait
     * here, and the later one then sees the index the earlier one moved on to.
     */
-  def nextIndexForUpdate(id: RecurringId)(using DbTx): Option[Int] =
-    sql"SELECT next_index FROM accounting.recurring_documents WHERE id = $id AND active FOR NO KEY UPDATE"
+  def nextIndexForUpdate(recurringId: RecurringId)(using DbTx): Option[Int] =
+    sql"SELECT next_index FROM accounting.recurring_documents WHERE id = $recurringId AND active FOR NO KEY UPDATE"
       .query[Int]
       .run()
       .headOption
@@ -113,13 +115,13 @@ object OfficeRepository {
     * Records that occurrence `n` was issued as `document` and moves the template on; the template
     * must be locked.
     */
-  def recordRun(id: RecurringId, n: Int, documentId: DocumentId)(using DbTx): Unit = {
+  def recordRun(recurringId: RecurringId, n: Int, documentId: DocumentId)(using DbTx): Unit = {
     val next = n + 1
     val _    =
-      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($id, $n, $documentId)".update
+      sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($recurringId, $n, $documentId)".update
         .run()
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $id AND next_index = $n".update
+      sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $recurringId AND next_index = $n".update
         .run()
     )
   }
@@ -138,8 +140,8 @@ object OfficeRepository {
       .run()
       .headOption
 
-  def reconciliation(id: ReconciliationId)(using DbCon): Option[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $id"
+  def reconciliation(reconciliationId: ReconciliationId)(using DbCon): Option[Reconciliation] =
+    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $reconciliationId"
       .query[Reconciliation]
       .run()
       .headOption
@@ -147,8 +149,10 @@ object OfficeRepository {
   /**
     * Locked, so that no line is ticked off or back on while somebody closes it.
     */
-  def reconciliationForUpdate(id: ReconciliationId)(using DbTx): Option[Reconciliation] =
-    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $id FOR NO KEY UPDATE"
+  def reconciliationForUpdate(
+      reconciliationId: ReconciliationId
+  )(using DbTx): Option[Reconciliation] =
+    sql"SELECT $ReconCols FROM accounting.reconciliations WHERE id = $reconciliationId FOR NO KEY UPDATE"
       .query[Reconciliation]
       .run()
       .headOption
@@ -180,26 +184,30 @@ object OfficeRepository {
   /**
     * Ticks the lines off, or back on, in one batch.
     */
-  def setCleared(id: ReconciliationId, lines: List[(JournalEntryId, Int)], cleared: Boolean)(using
+  def setCleared(
+      reconciliationId: ReconciliationId,
+      lines: List[(JournalEntryId, Int)],
+      cleared: Boolean
+  )(using
       DbTx
   ): Unit = {
     val _ =
       if (cleared)
         batchUpdate(lines)((e, n) =>
-          sql"""INSERT INTO accounting.reconciled_lines (reconciliation_id, entry_id, line_no) VALUES ($id, $e, $n)
+          sql"""INSERT INTO accounting.reconciled_lines (reconciliation_id, entry_id, line_no) VALUES ($reconciliationId, $e, $n)
                 ON CONFLICT (entry_id, line_no) DO NOTHING""".update
         )
       else
         batchUpdate(lines)((e, n) =>
-          sql"DELETE FROM accounting.reconciled_lines WHERE reconciliation_id = $id AND entry_id = $e AND line_no = $n".update
+          sql"DELETE FROM accounting.reconciled_lines WHERE reconciliation_id = $reconciliationId AND entry_id = $e AND line_no = $n".update
         )
   }
 
   /**
     * Closes an open reconciliation; `false` when it isn't open any more.
     */
-  def close(id: ReconciliationId, at: Instant)(using DbCon): Boolean =
-    sql"UPDATE accounting.reconciliations SET status = 'closed', closed_at = $at WHERE id = $id AND status = 'open'".update
+  def close(reconciliationId: ReconciliationId, at: Instant)(using DbCon): Boolean =
+    sql"UPDATE accounting.reconciliations SET status = 'closed', closed_at = $at WHERE id = $reconciliationId AND status = 'open'".update
       .run() > 0
 
 }

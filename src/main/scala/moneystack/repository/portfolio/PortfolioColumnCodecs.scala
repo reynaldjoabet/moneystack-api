@@ -115,16 +115,16 @@ object PortfolioColumnCodecs {
 
   object LimitRow {
 
-    def of(limit: ContributionLimit): LimitRow =
+    def of(contributionLimit: ContributionLimit): LimitRow =
       LimitRow(
-        limit.id,
-        limit.ownerId,
-        limit.name,
-        limit.year,
-        limit.limitAmount,
-        limit.currency,
-        limit.startDate,
-        limit.endDate
+        contributionLimit.id,
+        contributionLimit.ownerId,
+        contributionLimit.name,
+        contributionLimit.year,
+        contributionLimit.limitAmount,
+        contributionLimit.currency,
+        contributionLimit.startDate,
+        contributionLimit.endDate
       )
 
   }

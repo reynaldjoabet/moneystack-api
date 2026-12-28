@@ -18,9 +18,9 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
     "id, owner_id, name, kind, tracking, currency, account_group, active, created_at"
   )
 
-  def create(account: InvestmentAccount): UIO[InvestmentAccount] =
+  def create(investmentAccount: InvestmentAccount): UIO[InvestmentAccount] =
     database.run(
-      sql"INSERT INTO portfolio.accounts ($Cols) VALUES ($account) RETURNING $Cols"
+      sql"INSERT INTO portfolio.accounts ($Cols) VALUES ($investmentAccount) RETURNING $Cols"
         .returning[InvestmentAccount]
         .run()
         .head
@@ -36,31 +36,31 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
 
   def setActive(
       owner: Subject,
-      id: InvestmentAccountId,
+      investmentAccountId: InvestmentAccountId,
       active: Boolean
   ): UIO[Option[InvestmentAccount]] =
     database.run(
-      sql"UPDATE portfolio.accounts SET active = $active WHERE id = $id AND owner_id = $owner RETURNING $Cols"
+      sql"UPDATE portfolio.accounts SET active = $active WHERE id = $investmentAccountId AND owner_id = $owner RETURNING $Cols"
         .returning[InvestmentAccount]
         .run()
         .headOption
     )
 
-  def upsertSnapshot(snapshot: BalanceSnapshot): UIO[Unit] =
+  def upsertSnapshot(balanceSnapshot: BalanceSnapshot): UIO[Unit] =
     database
       .run(
-        sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($snapshot)
+        sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($balanceSnapshot)
             ON CONFLICT (account_id, snapshot_date) DO UPDATE SET balance = EXCLUDED.balance, invested = EXCLUDED.invested""".update
           .run()
       )
       .unit
 
-  def snapshots(ids: List[InvestmentAccountId]): UIO[List[BalanceSnapshot]] =
-    if (ids.isEmpty) ZIO.succeed(Nil)
+  def snapshots(investmentAccountIds: List[InvestmentAccountId]): UIO[List[BalanceSnapshot]] =
+    if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT account_id, snapshot_date, balance, invested FROM portfolio.balance_snapshots
-              WHERE account_id = ANY($ids) ORDER BY snapshot_date"""
+              WHERE account_id = ANY($investmentAccountIds) ORDER BY snapshot_date"""
           .query[BalanceSnapshot]
           .run()
           .toList

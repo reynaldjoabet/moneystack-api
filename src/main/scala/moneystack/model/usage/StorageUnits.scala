@@ -13,10 +13,13 @@ object StorageUnits extends RefinedType[Long, GreaterEqual[0L]] {
 
   given CanEqual[StorageUnits, StorageUnits] = CanEqual.derived
 
-  extension (stored: StorageUnits) {
+  extension (storageUnits: StorageUnits) {
 
-    def reaches(limit: StorageUnits): Boolean = stored.value >= limit.value
-    def fitsIn(limit: StorageUnits): Boolean  = stored.value <= limit.value
+    def reaches(allowedStorageUnits: StorageUnits): Boolean =
+      storageUnits.value >= allowedStorageUnits.value
+
+    def fitsIn(allowedStorageUnits: StorageUnits): Boolean =
+      storageUnits.value <= allowedStorageUnits.value
 
   }
 

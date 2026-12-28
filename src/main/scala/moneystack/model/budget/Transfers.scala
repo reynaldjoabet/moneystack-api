@@ -91,25 +91,25 @@ object Transfers {
     )
 
   /**
-    * `transaction` as a transfer between its wallet and `other`: to `other` if it was an expense,
-    * from it if it was income.
+    * `transaction` as a transfer between its wallet and `otherWallet`: to `otherWallet` if it was
+    * an expense, from it if it was income.
     */
   def withWallet(
       transaction: Transaction,
-      other: Wallet,
+      otherWallet: Wallet,
       wallets: Map[WalletId, Wallet],
       refunded: Set[TransactionId]
   ): Either[NotATransfer, Transaction] =
-    wallets.get(transaction.walletId).toRight(NotATransfer.NotFound).flatMap { own =>
+    wallets.get(transaction.walletId).toRight(NotATransfer.NotFound).flatMap { ownWallet =>
       blocked(transaction, refunded) match {
-        case Some(reason)                              => Left(reason)
-        case None if own.id == other.id                => Left(NotATransfer.SameWallet)
-        case None if own.currency != other.currency    => Left(NotATransfer.OtherCurrency)
-        case None if transaction.kind == TxKind.Income =>
+        case Some(reason)                                       => Left(reason)
+        case None if ownWallet.id == otherWallet.id             => Left(NotATransfer.SameWallet)
+        case None if ownWallet.currency != otherWallet.currency => Left(NotATransfer.OtherCurrency)
+        case None if transaction.kind == TxKind.Income          =>
           Right(
             uncategorised(transaction).copy(
-              walletId = other.id,
-              toWalletId = Some(own.id),
+              walletId = otherWallet.id,
+              toWalletId = Some(ownWallet.id),
               toAmountMinor = Some(transaction.amountMinor),
               // The key belongs to the wallet it was imported into, which is now the receiving one.
               importKey = None,
@@ -119,7 +119,10 @@ object Transfers {
         case None =>
           Right(
             uncategorised(transaction)
-              .copy(toWalletId = Some(other.id), toAmountMinor = Some(transaction.amountMinor))
+              .copy(
+                toWalletId = Some(otherWallet.id),
+                toAmountMinor = Some(transaction.amountMinor)
+              )
           )
       }
     }
@@ -161,19 +164,25 @@ object Transfers {
       expense: Transaction,
       income: Transaction,
       wallets: Map[WalletId, Wallet],
-      fx: FxTable
+      fxTable: FxTable
   ): Option[Int] = {
     val days = ChronoUnit.DAYS.between(expense.date, income.date).abs
     for {
-      from <- wallets.get(expense.walletId)
-      to   <- wallets.get(income.walletId)
-      if from.id != to.id && days <= MaxDaysApart
+      fromWallet <- wallets.get(expense.walletId)
+      toWallet   <- wallets.get(income.walletId)
+      if fromWallet.id != toWallet.id && days <= MaxDaysApart
       lost <-
-        if (from.currency == to.currency)
+        if (fromWallet.currency == toWallet.currency)
           Option.when(expense.amountMinor == income.amountMinor)(BigDecimal(0))
         else
           Reports
-            .convert(fx, expense.amountMinor, from.currency, to.currency, expense.date)
+            .convert(
+              fxTable,
+              expense.amountMinor,
+              fromWallet.currency,
+              toWallet.currency,
+              expense.date
+            )
             .toOption
             .filter(_ > 0)
             .map(sent => BigDecimal((income.amountMinor - sent).abs) * 100 / sent)
@@ -189,16 +198,16 @@ object Transfers {
   def suggest(
       transactions: List[Transaction],
       wallets: Map[WalletId, Wallet],
-      fx: FxTable,
+      fxTable: FxTable,
       refunded: Set[TransactionId],
       rejected: Set[(TransactionId, TransactionId)],
       minScore: Int
   ): List[TransferMatch] = {
-    val open                                       = transactions.filter(blocked(_, refunded).isEmpty)
+    val openTransactions                           = transactions.filter(blocked(_, refunded).isEmpty)
     val incomes: Map[LocalDate, List[Transaction]] =
-      open.filter(_.kind == TxKind.Income).groupBy(_.date)
+      openTransactions.filter(_.kind == TxKind.Income).groupBy(_.date)
     val compared = for {
-      expense <- open.filter(_.kind == TxKind.Expense).sortBy(_.date).reverseIterator
+      expense <- openTransactions.filter(_.kind == TxKind.Expense).sortBy(_.date).reverseIterator
       days    <- (-MaxDaysApart to MaxDaysApart).iterator
       income  <- incomes.getOrElse(expense.date.plusDays(days.toLong), Nil).iterator
     } yield (expense, income)
@@ -206,7 +215,7 @@ object Transfers {
       .take(MaxCompared)
       .filterNot((expense, income) => rejected((expense.id, income.id)))
       .flatMap((expense, income) =>
-        score(expense, income, wallets, fx)
+        score(expense, income, wallets, fxTable)
           .filter(_ >= minScore)
           .map(TransferMatch(expense, income, _))
       )
@@ -215,9 +224,11 @@ object Transfers {
     // The id breaks ties, so that the same data always gives the same pairs.
     pairs
       .sortBy(m => (-m.score, m.expense.date, m.expense.id.value, m.income.id.value))
-      .foldLeft((List.empty[TransferMatch], Set.empty[TransactionId])) { case ((kept, used), m) =>
-        if (used(m.expense.id) || used(m.income.id)) (kept, used)
-        else (m :: kept, used + m.expense.id + m.income.id)
+      .foldLeft((List.empty[TransferMatch], Set.empty[TransactionId])) {
+        case ((keptTransferMatches, usedTransactionIds), m) =>
+          if (usedTransactionIds(m.expense.id) || usedTransactionIds(m.income.id))
+            (keptTransferMatches, usedTransactionIds)
+          else (m :: keptTransferMatches, usedTransactionIds + m.expense.id + m.income.id)
       }
       ._1
       .reverse

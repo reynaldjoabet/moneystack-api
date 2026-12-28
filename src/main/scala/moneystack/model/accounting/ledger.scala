@@ -290,67 +290,68 @@ object Ledger {
     * its own currency; base-currency accounts take any currency at the entry's rate.
     */
   def validate(
-      lines: List[JournalLine],
+      journalLines: List[JournalLine],
       entryCurrency: CurrencyCode,
       baseCurrency: CurrencyCode,
       accounts: Map[AccountId, Account],
       allowInactive: Boolean = false
   ): Either[LedgerError, Unit] = {
-    val debit  = total(lines, Side.Debit)
-    val credit = total(lines, Side.Credit)
+    val debit  = total(journalLines, Side.Debit)
+    val credit = total(journalLines, Side.Credit)
 
-    def check(line: JournalLine): Option[LedgerError] = accounts.get(line.accountId) match {
-      case None                                                                 => Some(LedgerError.UnknownAccount(line.accountId))
-      case Some(a) if !a.active && !allowInactive                               => Some(LedgerError.InactiveAccount(a.code))
-      case Some(a) if a.currency != baseCurrency && a.currency != entryCurrency =>
-        Some(LedgerError.CurrencyMismatch(a.code, a.currency, entryCurrency))
-      case Some(_) => None
-    }
+    def check(journalLine: JournalLine): Option[LedgerError] =
+      accounts.get(journalLine.accountId) match {
+        case None                                                                 => Some(LedgerError.UnknownAccount(journalLine.accountId))
+        case Some(a) if !a.active && !allowInactive                               => Some(LedgerError.InactiveAccount(a.code))
+        case Some(a) if a.currency != baseCurrency && a.currency != entryCurrency =>
+          Some(LedgerError.CurrencyMismatch(a.code, a.currency, entryCurrency))
+        case Some(_) => None
+      }
 
-    if (lines.sizeIs < 2) Left(LedgerError.TooFewLines)
-    else if (lines.exists(minor(_) > MaxMinor)) Left(LedgerError.AmountTooLarge)
+    if (journalLines.sizeIs < 2) Left(LedgerError.TooFewLines)
+    else if (journalLines.exists(minor(_) > MaxMinor)) Left(LedgerError.AmountTooLarge)
     else if (debit != credit) Left(LedgerError.Unbalanced(debit, credit))
-    else lines.iterator.map(check).collectFirst { case Some(err) => err }.toLeft(())
+    else journalLines.iterator.map(check).collectFirst { case Some(err) => err }.toLeft(())
   }
 
   /**
-    * Validates `lines` and values them at the header's rate.
+    * Validates `journalLines` and values them at the header's rate.
     */
   def entry(
       header: JournalHeader,
-      lines: List[JournalLine],
+      journalLines: List[JournalLine],
       baseCurrency: CurrencyCode,
       accounts: Map[AccountId, Account],
       allowInactive: Boolean = false
   ): Either[LedgerError, JournalEntry] =
-    validate(lines, header.currency, baseCurrency, accounts, allowInactive)
-      .map(_ => JournalEntry(header, toBase(lines, header.exchangeRate)))
+    validate(journalLines, header.currency, baseCurrency, accounts, allowInactive)
+      .map(_ => JournalEntry(header, toBase(journalLines, header.exchangeRate)))
       .filterOrElse(
         _.lines.forall(_.baseAmountMinor.value <= MaxMinor),
         LedgerError.AmountTooLarge
       )
 
   /**
-    * `round(minor * rate)`, half-even.
+    * `round(minor * exchangeRate)`, half-even.
     */
-  def convert(minor: Long, rate: ExchangeRate): Long =
-    (BigDecimal(minor) * rate.value).setScale(0, RoundingMode.HALF_EVEN).toLongExact
+  def convert(minor: Long, exchangeRate: ExchangeRate): Long =
+    (BigDecimal(minor) * exchangeRate.value).setScale(0, RoundingMode.HALF_EVEN).toLongExact
 
   /**
     * Converts each line to base currency. Lines are rounded half-even, then the rounding drift on
     * each side is absorbed by that side's largest line, so both sides total
-    * `round(entryTotal * rate)` and the entry stays balanced in base currency. Deterministic, so a
-    * reversal of the same lines at the same rate cancels exactly.
+    * `round(entryTotal * exchangeRate)` and the entry stays balanced in base currency.
+    * Deterministic, so a reversal of the same lines at the same rate cancels exactly.
     */
-  def toBase(lines: List[JournalLine], rate: ExchangeRate): List[PostedLine] = {
-    val indexed = lines.zipWithIndex
+  def toBase(journalLines: List[JournalLine], exchangeRate: ExchangeRate): List[PostedLine] = {
+    val indexed = journalLines.zipWithIndex
 
     val base: Map[Int, Long] = Side.values.toList.flatMap { side =>
       val ofSide = indexed.filter(_._1.side == side)
       if (ofSide.isEmpty) Nil
       else {
-        val rounded = ofSide.map { case (l, i) => i -> convert(minor(l), rate) }
-        val drift   = convert(ofSide.map(p => minor(p._1)).sum, rate) - rounded.map(_._2).sum
+        val rounded = ofSide.map { case (l, i) => i -> convert(minor(l), exchangeRate) }
+        val drift   = convert(ofSide.map(p => minor(p._1)).sum, exchangeRate) - rounded.map(_._2).sum
         val largest = ofSide.maxBy(p => minor(p._1))._2
         rounded.map { case (i, b) => i -> (if (i == largest) b + drift else b) }
       }
@@ -369,10 +370,12 @@ object Ledger {
   }
 
   /**
-    * The lines that cancel `entry` when posted at its original rate.
+    * The lines that cancel `journalEntry` when posted at its original rate.
     */
-  def reversalOf(entry: JournalEntry): List[JournalLine] =
-    entry.lines.map(l => JournalLine(l.accountId, l.side.opposite, l.amountMinor, l.contactId))
+  def reversalOf(journalEntry: JournalEntry): List[JournalLine] =
+    journalEntry.lines.map(l =>
+      JournalLine(l.accountId, l.side.opposite, l.amountMinor, l.contactId)
+    )
 
   /**
     * Balance in the account's normal direction (positive = the usual state).
@@ -397,9 +400,9 @@ object Ledger {
     else if (amount > 0L) Some(JournalLine(accountId, side, PriceMinor.assume(amount), contactId))
     else Some(JournalLine(accountId, side.opposite, PriceMinor.assume(-amount), contactId))
 
-  private def total(lines: List[JournalLine], side: Side): Long =
-    lines.filter(_.side == side).map(minor).sum
+  private def total(journalLines: List[JournalLine], side: Side): Long =
+    journalLines.filter(_.side == side).map(minor).sum
 
-  private def minor(line: JournalLine): Long = line.amountMinor.value
+  private def minor(journalLine: JournalLine): Long = journalLine.amountMinor.value
 
 }

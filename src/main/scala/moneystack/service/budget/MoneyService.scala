@@ -44,7 +44,7 @@ final class MoneyService(
         o.map(WalletView(_, false)) ++ s.map(WalletView(_, true))
       )
 
-  def createWallet(owner: Subject, request: NewWallet): UIO[Wallet] =
+  def createWallet(owner: Subject, newWallet: NewWallet): UIO[Wallet] =
     for {
       id     <- uuid
       now    <- Clock.instant
@@ -52,10 +52,10 @@ final class MoneyService(
                   Wallet(
                     WalletId.assume(id),
                     owner,
-                    request.name,
-                    request.kind,
-                    request.currency,
-                    request.openingBalanceMinor.getOrElse(0L),
+                    newWallet.name,
+                    newWallet.kind,
+                    newWallet.currency,
+                    newWallet.openingBalanceMinor.getOrElse(0L),
                     archived = false,
                     now
                   )
@@ -67,13 +67,13 @@ final class MoneyService(
       owner: Subject,
       wanted: List[(String, CategoryKind)]
   ): UIO[List[Category]] =
-    ZIO.foreach(wanted)((name, kind) =>
+    ZIO.foreach(wanted)((name, categoryKind) =>
       uuid.map(id =>
         Category(
           CategoryId.assume(id),
           owner,
           Title.assume(name.take(200)),
-          kind,
+          categoryKind,
           None,
           None,
           archived = false
@@ -84,25 +84,31 @@ final class MoneyService(
   private def seedCategories(owner: Subject): UIO[Unit] =
     newCategories(owner, DefaultCategories).flatMap(catalog.ensureCategories)
 
-  def setWalletArchived(owner: Subject, id: WalletId, archived: Boolean): UIO[Option[Wallet]] =
-    walletRepo.setArchived(owner, id, archived)
+  def setWalletArchived(
+      owner: Subject,
+      walletId: WalletId,
+      archived: Boolean
+  ): UIO[Option[Wallet]] =
+    walletRepo.setArchived(owner, walletId, archived)
 
-  private def ownedWallet(owner: Subject, id: WalletId): IO[BudgetError, Wallet] =
+  private def ownedWallet(owner: Subject, walletId: WalletId): IO[BudgetError, Wallet] =
     walletRepo
       .owned(owner)
-      .flatMap(wallets => found(wallets.find(_.id == id), BudgetError.WalletNotFound(id)))
+      .flatMap(wallets =>
+        found(wallets.find(_.id == walletId), BudgetError.WalletNotFound(walletId))
+      )
 
   /**
     * Offers the wallet to `member`, who sees it after [[acceptInvitation]]. Without that step,
     * anybody could put amounts into the reports of others.
     */
-  def shareWallet(owner: Subject, id: WalletId, member: Subject): IO[BudgetError, Unit] =
+  def shareWallet(owner: Subject, walletId: WalletId, member: Subject): IO[BudgetError, Unit] =
     for {
-      _   <- ownedWallet(owner, id)
+      _   <- ownedWallet(owner, walletId)
       _   <- check(member != owner, BudgetError.Invalid("a wallet can't be shared with its owner"))
       now <- Clock.instant
       _   <- walletRepo
-             .invite(owner, WalletShare(id, member, now))
+             .invite(owner, WalletShare(walletId, member, now))
              .flatMap(check(_, BudgetError.TooManyInvitations))
     } yield ()
 
@@ -111,52 +117,55 @@ final class MoneyService(
     */
   def invitations(user: Subject): UIO[List[WalletInvitation]] = walletRepo.invitations(user)
 
-  def acceptInvitation(user: Subject, id: WalletId): IO[BudgetError, Unit] =
+  def acceptInvitation(user: Subject, walletId: WalletId): IO[BudgetError, Unit] =
     Clock.instant
-      .flatMap(now => walletRepo.accept(WalletShare(id, user, now)))
+      .flatMap(now => walletRepo.accept(WalletShare(walletId, user, now)))
       .flatMap(ZIO.fromEither(_))
 
   /**
     * The owner takes the wallet or the invitation back from `member`, or `member` leaves or
     * declines.
     */
-  def unshareWallet(user: Subject, id: WalletId, member: Subject): IO[BudgetError, Unit] =
+  def unshareWallet(user: Subject, walletId: WalletId, member: Subject): IO[BudgetError, Unit] =
     if (user == member)
-      walletRepo.unshare(id, user).flatMap(left => check(left, BudgetError.WalletNotFound(id)))
-    else ownedWallet(user, id) *> walletRepo.unshare(id, member).unit
+      walletRepo
+        .unshare(walletId, user)
+        .flatMap(left => check(left, BudgetError.WalletNotFound(walletId)))
+    else ownedWallet(user, walletId) *> walletRepo.unshare(walletId, member).unit
 
   // ---- catalogue ----
 
   def categories(owner: Subject): UIO[List[Category]] = catalog.categories(owner)
 
-  def createCategory(owner: Subject, request: NewCategory): IO[BudgetError, Category] =
+  def createCategory(owner: Subject, newCategory: NewCategory): IO[BudgetError, Category] =
     catalog.categories(owner).flatMap { categories =>
       for {
         _ <- check(
                !categories.exists(category =>
-                 category.kind == request.kind && category.name == request.name
+                 category.kind == newCategory.kind && category.name == newCategory.name
                ),
-               BudgetError.Invalid(s"a ${request.kind.key} category named ${request.name} exists")
+               BudgetError
+                 .Invalid(s"a ${newCategory.kind.key} category named ${newCategory.name} exists")
              )
-        _ <- ZIO.foreachDiscard(request.parentId) { pid =>
+        _ <- ZIO.foreachDiscard(newCategory.parentId) { pid =>
                found(categories.find(_.id == pid), BudgetError.CategoryNotFound(pid)).flatMap(p =>
                  check(
-                   p.kind == request.kind && p.parentId.isEmpty,
+                   p.kind == newCategory.kind && p.parentId.isEmpty,
                    BudgetError.Invalid("a parent must be a top-level category of the same kind")
                  )
                )
              }
-        _ <- ZIO.foreachDiscard(request.parentId.flatMap(pid => categories.find(_.id == pid)))(p =>
-               ZIO.fromEither(Drafts.usable(p))
+        _ <- ZIO.foreachDiscard(newCategory.parentId.flatMap(pid => categories.find(_.id == pid)))(
+               p => ZIO.fromEither(Drafts.usable(p))
              )
         ownTags <- catalog.tags(owner)
-        tagIds   = request.defaultTags.getOrElse(Nil).distinct
+        tagIds   = newCategory.defaultTags.getOrElse(Nil).distinct
         _       <- fewTags(tagIds)
         _       <- ZIO.foreachDiscard(tagIds)(t =>
                check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
              )
         _ <- check(
-               request.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")),
+               newCategory.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")),
                BudgetError.Invalid("colour must look like #1E88E5")
              )
         id       <- uuid
@@ -164,10 +173,10 @@ final class MoneyService(
                       Category(
                         CategoryId.assume(id),
                         owner,
-                        request.name,
-                        request.kind,
-                        request.parentId,
-                        request.colour,
+                        newCategory.name,
+                        newCategory.kind,
+                        newCategory.parentId,
+                        newCategory.colour,
                         archived = false,
                         tagIds
                       )
@@ -177,10 +186,10 @@ final class MoneyService(
 
   def setCategoryArchived(
       owner: Subject,
-      id: CategoryId,
+      categoryId: CategoryId,
       archived: Boolean
   ): UIO[Option[Category]] =
-    catalog.setCategoryArchived(owner, id, archived)
+    catalog.setCategoryArchived(owner, categoryId, archived)
 
   /**
     * Sets the tags new transactions in the category start with; `apply` also adds them to those
@@ -188,7 +197,7 @@ final class MoneyService(
     */
   def setDefaultTags(
       owner: Subject,
-      id: CategoryId,
+      categoryId: CategoryId,
       tagIds: List[TagId],
       apply: Boolean
   ): IO[BudgetError, DefaultTags] =
@@ -200,8 +209,8 @@ final class MoneyService(
           check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
         )
       out <- catalog
-               .setDefaultTags(owner, id, tagIds.distinct, apply)
-               .someOrFail(BudgetError.CategoryNotFound(id))
+               .setDefaultTags(owner, categoryId, tagIds.distinct, apply)
+               .someOrFail(BudgetError.CategoryNotFound(categoryId))
     } yield DefaultTags(out._1, out._2)
 
   private def fewTags(tagIds: List[TagId]): IO[BudgetError, Unit] = check(
@@ -211,19 +220,19 @@ final class MoneyService(
 
   def payees(owner: Subject): UIO[List[Payee]] = catalog.payees(owner)
 
-  def createPayee(owner: Subject, request: NewPayee): IO[BudgetError, Payee] =
+  def createPayee(owner: Subject, newPayee: NewPayee): IO[BudgetError, Payee] =
     catalog.payees(owner).zip(catalog.categories(owner)).flatMap { (payees, categories) =>
       for {
         _ <- check(
-               !payees.exists(_.name == request.name),
-               BudgetError.Invalid(s"payee ${request.name} exists")
+               !payees.exists(_.name == newPayee.name),
+               BudgetError.Invalid(s"payee ${newPayee.name} exists")
              )
-        _ <- ZIO.foreachDiscard(request.defaultCategoryId)(id =>
+        _ <- ZIO.foreachDiscard(newPayee.defaultCategoryId)(id =>
                found(categories.find(_.id == id), BudgetError.CategoryNotFound(id))
                  .flatMap(c => ZIO.fromEither(Drafts.usable(c)))
              )
         _ <- check(
-               request.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
+               newPayee.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
                BudgetError.Invalid("aliases must be 1-200 characters")
              )
         id    <- uuid
@@ -231,9 +240,9 @@ final class MoneyService(
                    Payee(
                      PayeeId.assume(id),
                      owner,
-                     request.name,
-                     request.aliases.getOrElse(Nil).distinct,
-                     request.defaultCategoryId
+                     newPayee.name,
+                     newPayee.aliases.getOrElse(Nil).distinct,
+                     newPayee.defaultCategoryId
                    )
                  )
       } yield payee
@@ -256,18 +265,18 @@ final class MoneyService(
     * The most of income the tag's spending should take, as a percentage with up to 2 decimals;
     * `None` clears it.
     */
-  def setTagTarget(owner: Subject, id: TagId, pct: Option[BigDecimal]): IO[BudgetError, Tag] =
+  def setTagTarget(owner: Subject, tagId: TagId, pct: Option[BigDecimal]): IO[BudgetError, Tag] =
     check(
       !pct.exists(p => p <= 0 || p > 100 || p.scale > 2),
       BudgetError.Invalid("a target is a percentage above 0, at most 100, with up to 2 decimals")
-    ) *> catalog.setTagTarget(owner, id, pct).someOrFail(BudgetError.TagNotFound(id))
+    ) *> catalog.setTagTarget(owner, tagId, pct).someOrFail(BudgetError.TagNotFound(tagId))
 
-  def addRates(quotes: List[FxQuote]): IO[BudgetError, Int] =
+  def addRates(fxQuotes: List[FxQuote]): IO[BudgetError, Int] =
     check(
-      !quotes.exists(r => r.from == r.to || r.rate <= 0),
+      !fxQuotes.exists(r => r.from == r.to || r.rate <= 0),
       BudgetError.Invalid("rates need two currencies and a positive rate")
     ) *>
-      catalog.upsertRates(quotes).as(quotes.size)
+      catalog.upsertRates(fxQuotes).as(fxQuotes.size)
 
   // ---- transactions ----
 
@@ -278,65 +287,81 @@ final class MoneyService(
     */
   def transactions(user: Subject, filter: Filter): IO[BudgetError, List[Transaction]] =
     for {
-      wallets <- accessible(user)
-      visible  = wallets.map(_.id)
-      period   = Period(filter.from, filter.to)
-      asked    = TransactionQuery(
-                user,
-                filter.wallet.fold(visible)(w => visible.filter(_ == w)),
-                visible,
-                period,
-                filter.category,
-                filter.search.flatMap(TransactionSearch.parse),
-                filter.tags,
-                filter.excludedTags,
-                filter.minAmountMinor,
-                filter.maxAmountMinor,
-                Nil,
-                filter.limit
-              )
+      wallets         <- accessible(user)
+      visible          = wallets.map(_.id)
+      period           = Period(filter.from, filter.to)
+      transactionQuery = TransactionQuery(
+                           user,
+                           filter.wallet.fold(visible)(w => visible.filter(_ == w)),
+                           visible,
+                           period,
+                           filter.category,
+                           filter.search.flatMap(TransactionSearch.parse),
+                           filter.tags,
+                           filter.excludedTags,
+                           filter.minAmountMinor,
+                           filter.maxAmountMinor,
+                           Nil,
+                           filter.limit
+                         )
       // Only limits in another currency than the wallet's need rates
-      target = filter.currency.filter(_ =>
-                 filter.minAmountMinor.isDefined || filter.maxAmountMinor.isDefined
-               )
+      targetCurrency = filter.currency.filter(_ =>
+                         filter.minAmountMinor.isDefined || filter.maxAmountMinor.isDefined
+                       )
       foreign =
-        target.fold(Nil)(to => wallets.filter(_.currency != to).groupMap(_.currency)(_.id).toList)
-      rates    <- catalog.rates(target.toList ++ foreign.map(_._1))
-      fx        = FxTable(rates)
-      converted = target.toList.flatMap(to =>
+        targetCurrency.fold(Nil)(to =>
+          wallets.filter(_.currency != to).groupMap(_.currency)(_.id).toList
+        )
+      fxQuotes <- catalog.rates(targetCurrency.toList ++ foreign.map(_._1))
+      fxTable   = FxTable(fxQuotes)
+      converted = targetCurrency.toList.flatMap(toCurrency =>
                     foreign.map((from, ids) =>
-                      (from, ids, AmountLimits(fx, from, to, period, asked.min, asked.max))
+                      (
+                        from,
+                        ids,
+                        AmountLimits(
+                          fxTable,
+                          from,
+                          toCurrency,
+                          period,
+                          transactionQuery.min,
+                          transactionQuery.max
+                        )
+                      )
                     )
                   )
       // Without a rate it is not known whether these belong in the answer
       _ <- ZIO.foreachDiscard(converted) {
              case (from, ids, None) =>
                txRepo
-                 .exists(asked, ids)
+                 .exists(transactionQuery, ids)
                  .flatMap(some =>
-                   check(!some, BudgetError.MissingFxRate(from, target.getOrElse(from)))
+                   check(!some, BudgetError.MissingFxRate(from, targetCurrency.getOrElse(from)))
                  )
              case _ => ZIO.unit
            }
-      found <- txRepo.page(
-                 asked.copy(converted = converted.flatMap((_, ids, limits) => limits.map(ids -> _)))
-               )
-    } yield found.map(_.seenBy(user, visible.toSet))
+      foundTransactions <- txRepo.page(
+                             transactionQuery.copy(converted =
+                               converted.flatMap((_, ids, limits) => limits.map(ids -> _))
+                             )
+                           )
+    } yield foundTransactions.map(_.seenBy(user, visible.toSet))
 
   /**
     * What the owner has, to check a new transaction against.
     */
-  private def ownedBy(owner: Subject, request: Option[NewTransaction]): UIO[Drafts.Owned] =
+  private def ownedBy(owner: Subject, newTransaction: Option[NewTransaction]): UIO[Drafts.Owned] =
     for {
-      wallets    <- walletRepo.owned(owner)
-      categories <- catalog.categories(owner)
-      payees     <- catalog.payees(owner)
-      tags       <- catalog.tags(owner)
-      objectives <- plans.objectives(owner)
-      rules      <- plans.rules(owner)
-      refunded   <- txRepo.byIds(request.fold(Nil)(Drafts.refunded))
+      wallets              <- walletRepo.owned(owner)
+      categories           <- catalog.categories(owner)
+      payees               <- catalog.payees(owner)
+      tags                 <- catalog.tags(owner)
+      objectives           <- plans.objectives(owner)
+      rules                <- plans.rules(owner)
+      refundedTransactions <- txRepo.byIds(newTransaction.fold(Nil)(Drafts.refunded))
       // Only for a request that names some
-      budgets <- if (request.exists(_.excludedBudgets.exists(_.nonEmpty))) plans.budgets(owner)
+      budgets <- if (newTransaction.exists(_.excludedBudgets.exists(_.nonEmpty)))
+                   plans.budgets(owner)
                  else ZIO.succeed(Nil)
     } yield Drafts.Owned(
       wallets,
@@ -345,28 +370,33 @@ final class MoneyService(
       tags,
       objectives,
       rules,
-      refunded,
+      refundedTransactions,
       budgets.map(_.id).toSet
     )
 
-  def addTransaction(owner: Subject, request: NewTransaction): IO[BudgetError, Transaction] =
+  def addTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
     for {
       id          <- uuid
       now         <- Clock.instant
-      has         <- ownedBy(owner, Some(request))
+      has         <- ownedBy(owner, Some(newTransaction))
       transaction <-
-        ZIO.fromEither(Drafts.transaction(owner, TransactionId.assume(id), request, has, now, None))
-      out <- txRepo.insert(transaction)
-    } yield out
+        ZIO.fromEither(
+          Drafts.transaction(owner, TransactionId.assume(id), newTransaction, has, now, None)
+        )
+      savedTransaction <- txRepo.insert(transaction)
+    } yield savedTransaction
 
-  private def findOwned(owner: Subject, id: TransactionId): IO[BudgetError, Transaction] =
+  private def findOwned(
+      owner: Subject,
+      transactionId: TransactionId
+  ): IO[BudgetError, Transaction] =
     walletRepo
       .owned(owner)
-      .zip(txRepo.find(id))
+      .zip(txRepo.find(transactionId))
       .flatMap((wallets, t) =>
         found(
           t.filter(t => t.ownerId == owner && wallets.exists(_.id == t.walletId)),
-          BudgetError.TransactionNotFound(id)
+          BudgetError.TransactionNotFound(transactionId)
         )
       )
 
@@ -375,38 +405,41 @@ final class MoneyService(
     */
   def updateTransaction(
       owner: Subject,
-      id: TransactionId,
-      request: NewTransaction
+      transactionId: TransactionId,
+      newTransaction: NewTransaction
   ): IO[BudgetError, Transaction] =
     for {
-      old         <- findOwned(owner, id)
+      old         <- findOwned(owner, transactionId)
       now         <- Clock.instant
-      has         <- ownedBy(owner, Some(request))
-      transaction <- ZIO.fromEither(Drafts.transaction(owner, id, request, has, now, Some(old)))
-      out         <- txRepo.replace(transaction).someOrFail(BudgetError.TransactionNotFound(id))
-    } yield out
+      has         <- ownedBy(owner, Some(newTransaction))
+      transaction <- ZIO.fromEither(
+                       Drafts.transaction(owner, transactionId, newTransaction, has, now, Some(old))
+                     )
+      savedTransaction <-
+        txRepo.replace(transaction).someOrFail(BudgetError.TransactionNotFound(transactionId))
+    } yield savedTransaction
 
   /**
-    * Excludes `ids` from reports and budgets, or brings them back; only those in `owner`'s wallets.
-    * Answers how many.
+    * Excludes `transactionIds` from reports and budgets, or brings them back; only those in
+    * `owner`'s wallets. Answers how many.
     */
   def setExcludeFromStats(
       owner: Subject,
-      ids: List[TransactionId],
+      transactionIds: List[TransactionId],
       excluded: Boolean
   ): IO[BudgetError, Int] =
     for {
-      _       <- bulk(ids)
+      _       <- bulk(transactionIds)
       wallets <- walletRepo.owned(owner)
-      changed <- txRepo.setExcludeFromStats(ids.distinct, wallets.map(_.id), excluded)
+      changed <- txRepo.setExcludeFromStats(transactionIds.distinct, wallets.map(_.id), excluded)
     } yield changed
 
   // ---- review ----
 
-  private def bulk(ids: List[TransactionId]): IO[BudgetError, Unit] =
-    check(ids.nonEmpty, BudgetError.Invalid("ids must not be empty")) *>
+  private def bulk(transactionIds: List[TransactionId]): IO[BudgetError, Unit] =
+    check(transactionIds.nonEmpty, BudgetError.Invalid("ids must not be empty")) *>
       check(
-        ids.distinct.size <= MaxBulk,
+        transactionIds.distinct.size <= MaxBulk,
         BudgetError.Invalid(s"at most $MaxBulk transactions at once")
       )
 
@@ -416,24 +449,24 @@ final class MoneyService(
     */
   def review(owner: Subject, limit: Int): UIO[Review] =
     for {
-      wallets <- walletRepo.owned(owner)
-      waiting <- txRepo.waitingCount(wallets.map(_.id))
-      items   <- txRepo.waiting(wallets.map(_.id), limit)
-      near    <- if (items.isEmpty) ZIO.succeed(Nil)
+      wallets      <- walletRepo.owned(owner)
+      waiting      <- txRepo.waitingCount(wallets.map(_.id))
+      transactions <- txRepo.waiting(wallets.map(_.id), limit)
+      near         <- if (transactions.isEmpty) ZIO.succeed(Nil)
               else
                 suggestions(
                   owner,
                   wallets,
                   Period(
-                    items.map(_.date).min.minusDays(Transfers.MaxDaysApart.toLong),
-                    items.map(_.date).max.plusDays(Transfers.MaxDaysApart.toLong)
+                    transactions.map(_.date).min.minusDays(Transfers.MaxDaysApart.toLong),
+                    transactions.map(_.date).max.plusDays(Transfers.MaxDaysApart.toLong)
                   ),
                   0
                 )
       byTx = near.flatMap(m => List(m.expense.id -> m, m.income.id -> m)).toMap
     } yield Review(
       waiting,
-      items.map(t =>
+      transactions.map(t =>
         ReviewItem(
           t,
           t.kind != TxKind.Transfer && t.categoryId.isEmpty && t.splits.isEmpty,
@@ -443,12 +476,12 @@ final class MoneyService(
     )
 
   /**
-    * Answers how many of `ids` were waiting.
+    * Answers how many of `transactionIds` were waiting.
     */
-  def markReviewed(owner: Subject, ids: List[TransactionId]): IO[BudgetError, Int] =
-    bulk(ids) *> walletRepo
+  def markReviewed(owner: Subject, transactionIds: List[TransactionId]): IO[BudgetError, Int] =
+    bulk(transactionIds) *> walletRepo
       .owned(owner)
-      .flatMap(wallets => txRepo.markReviewed(ids.distinct, wallets.map(_.id)))
+      .flatMap(wallets => txRepo.markReviewed(transactionIds.distinct, wallets.map(_.id)))
 
   // ---- transfers ----
 
@@ -462,11 +495,11 @@ final class MoneyService(
       transactions <- txRepo.between(wallets.map(_.id), period.from, period.to)
       refunded     <- txRepo.refundedAmong(transactions.map(_.id))
       rejected     <- txRepo.rejected(owner, MaxRejectedKept)
-      rates        <- catalog.rates(wallets.map(_.currency))
+      fxQuotes     <- catalog.rates(wallets.map(_.currency))
     } yield Transfers.suggest(
       transactions.filter(_.ownerId == owner),
       wallets.map(w => w.id -> w).toMap,
-      FxTable(rates),
+      FxTable(fxQuotes),
       refunded,
       rejected.map((e, i, _) => (e, i)).toSet,
       minScore
@@ -486,30 +519,37 @@ final class MoneyService(
       .flatMap(wallets => suggestions(owner, wallets, period, minScore))
       .map(_.take(limit))
 
-  private def pairs(asked: List[TransferPair]): IO[BudgetError, List[TransferPair]] =
-    check(asked.nonEmpty, BudgetError.Invalid("pairs must not be empty")) *>
+  private def pairs(transferPairs: List[TransferPair]): IO[BudgetError, List[TransferPair]] =
+    check(transferPairs.nonEmpty, BudgetError.Invalid("pairs must not be empty")) *>
       check(
-        asked.distinct.size <= MaxPairs,
+        transferPairs.distinct.size <= MaxPairs,
         BudgetError.Invalid(s"at most $MaxPairs pairs at once")
       )
-        .as(asked.distinct)
+        .as(transferPairs.distinct)
 
   /**
-    * `owner`'s own transactions among `ids`, by id.
+    * `owner`'s own transactions among `transactionIds`, by id.
     */
-  private def mine(owner: Subject, ids: List[TransactionId]): UIO[Map[TransactionId, Transaction]] =
-    walletRepo.owned(owner).zipWith(txRepo.byIds(ids.distinct)) { (wallets, transactions) =>
-      val own = wallets.map(_.id).toSet
-      transactions.filter(t => t.ownerId == owner && own(t.walletId)).map(t => t.id -> t).toMap
+  private def mine(
+      owner: Subject,
+      transactionIds: List[TransactionId]
+  ): UIO[Map[TransactionId, Transaction]] =
+    walletRepo.owned(owner).zipWith(txRepo.byIds(transactionIds.distinct)) {
+      (wallets, transactions) =>
+        val own = wallets.map(_.id).toSet
+        transactions.filter(t => t.ownerId == owner && own(t.walletId)).map(t => t.id -> t).toMap
     }
 
   /**
     * Makes each pair one transfer: the expense becomes it and the income goes. Pairs that can't be
     * one are skipped.
     */
-  def linkTransfers(owner: Subject, asked: List[TransferPair]): IO[BudgetError, LinkedTransfers] =
+  def linkTransfers(
+      owner: Subject,
+      transferPairs: List[TransferPair]
+  ): IO[BudgetError, LinkedTransfers] =
     for {
-      wanted   <- pairs(asked)
+      wanted   <- pairs(transferPairs)
       found    <- mine(owner, wanted.flatMap(pair => List(pair.expenseId, pair.incomeId)))
       refunded <- txRepo.refundedAmong(found.keys.toList)
       done     <- ZIO.foreach(wanted) { pair =>
@@ -526,9 +566,9 @@ final class MoneyService(
   /**
     * Says these pairs are not transfers, so they aren't suggested again; answers how many were new.
     */
-  def rejectTransfers(owner: Subject, asked: List[TransferPair]): IO[BudgetError, Int] =
+  def rejectTransfers(owner: Subject, transferPairs: List[TransferPair]): IO[BudgetError, Int] =
     for {
-      wanted   <- pairs(asked)
+      wanted   <- pairs(transferPairs)
       own      <- mine(owner, wanted.flatMap(pair => List(pair.expenseId, pair.incomeId)))
       now      <- Clock.instant
       rejected <- txRepo.reject(
@@ -557,38 +597,43 @@ final class MoneyService(
       .flatMap(gone => check(gone, BudgetError.TransactionNotFound(pair.expenseId)))
 
   /**
-    * Makes `ids` transfers to `walletId` (expenses) or from it (income); with `dryRun` it only
-    * counts.
+    * Makes `transactionIds` transfers to `walletId` (expenses) or from it (income); with `dryRun`
+    * it only counts.
     */
   def toTransfers(
       owner: Subject,
-      ids: List[TransactionId],
+      transactionIds: List[TransactionId],
       walletId: WalletId,
       dryRun: Boolean
   ): IO[BudgetError, BulkTransfer] =
     for {
-      _                 <- bulk(ids)
-      other             <- ownedWallet(owner, walletId)
-      wallets           <- walletRepo.owned(owner)
-      own               <- mine(owner, ids)
-      refunded          <- txRepo.refundedAmong(ids.distinct)
-      byId               = wallets.map(w => w.id -> w).toMap
-      (reasons, changed) = ids.distinct.partitionMap(id =>
-                             own
-                               .get(id)
-                               .toRight(NotATransfer.NotFound)
-                               .flatMap(Transfers.withWallet(_, other, byId, refunded))
-                           )
-      _ <- txRepo.replaceAll(changed).unless(dryRun)
-    } yield BulkTransfer(changed.size, reasons.groupMapReduce(_.key)(_ => 1)(_ + _), !dryRun)
+      _                             <- bulk(transactionIds)
+      otherWallet                   <- ownedWallet(owner, walletId)
+      wallets                       <- walletRepo.owned(owner)
+      own                           <- mine(owner, transactionIds)
+      refunded                      <- txRepo.refundedAmong(transactionIds.distinct)
+      byId                           = wallets.map(w => w.id -> w).toMap
+      (reasons, changedTransactions) =
+        transactionIds.distinct.partitionMap(transactionId =>
+          own
+            .get(transactionId)
+            .toRight(NotATransfer.NotFound)
+            .flatMap(Transfers.withWallet(_, otherWallet, byId, refunded))
+        )
+      _ <- txRepo.replaceAll(changedTransactions).unless(dryRun)
+    } yield BulkTransfer(
+      changedTransactions.size,
+      reasons.groupMapReduce(_.key)(_ => 1)(_ + _),
+      !dryRun
+    )
 
   /**
     * Moves the transaction to the trash, where it stays restorable for
     * [[TrashedTransaction.KeepDays]] days.
     */
-  def deleteTransaction(owner: Subject, id: TransactionId): IO[BudgetError, Unit] =
+  def deleteTransaction(owner: Subject, transactionId: TransactionId): IO[BudgetError, Unit] =
     for {
-      old <- findOwned(owner, id)
+      old <- findOwned(owner, transactionId)
       now <- Clock.instant
       _   <- txRepo.trash(old, List(old.walletId), now)
     } yield ()
@@ -609,16 +654,21 @@ final class MoneyService(
   /**
     * Puts a trashed transaction back. A refund whose purchase is gone comes back as plain income.
     */
-  def restoreTransaction(owner: Subject, id: TransactionId): IO[BudgetError, Transaction] =
+  def restoreTransaction(
+      owner: Subject,
+      transactionId: TransactionId
+  ): IO[BudgetError, Transaction] =
     for {
-      item       <- txRepo.trashedOne(owner, id).someOrFail(BudgetError.TransactionNotFound(id))
-      transaction = item.transaction
+      trashedTransaction <- txRepo
+                              .trashedOne(owner, transactionId)
+                              .someOrFail(BudgetError.TransactionNotFound(transactionId))
+      transaction = trashedTransaction.transaction
       // The purchase a refund gave back may be gone for good; the refund then stays plain income.
-      known <- txRepo.byIds(transaction.refunded).map(_.map(_.id).toSet)
-      out   <- txRepo
-               .restore(transaction.keepingRefundsOf(known))
-               .someOrFail(BudgetError.RestoreBlocked(id))
-    } yield out
+      known            <- txRepo.byIds(transaction.refunded).map(_.map(_.id).toSet)
+      savedTransaction <- txRepo
+                            .restore(transaction.keepingRefundsOf(known))
+                            .someOrFail(BudgetError.RestoreBlocked(transactionId))
+    } yield savedTransaction
 
   /**
     * Deletes everything in `owner`'s trash for good; answers how much.
@@ -634,28 +684,28 @@ final class MoneyService(
   /**
     * Deletes the transactions an import added (those still there) and the import; answers how many.
     */
-  def undoImport(owner: Subject, id: ImportId): IO[BudgetError, Int] =
-    importRepo.undo(owner, id).someOrFail(BudgetError.ImportNotFound(id))
+  def undoImport(owner: Subject, importId: ImportId): IO[BudgetError, Int] =
+    importRepo.undo(owner, importId).someOrFail(BudgetError.ImportNotFound(importId))
 
   // ---- rules ----
 
   def rules(owner: Subject): UIO[List[Rule]] = plans.rules(owner)
 
-  def createRule(owner: Subject, request: NewRule): IO[BudgetError, Rule] =
+  def createRule(owner: Subject, newRule: NewRule): IO[BudgetError, Rule] =
     for {
-      _          <- ZIO.fromEither(Rules.validate(request.conditions, request.actions))
+      _          <- ZIO.fromEither(Rules.validate(newRule.conditions, newRule.actions))
       categories <- catalog.categories(owner)
       payees     <- catalog.payees(owner)
       tags       <- catalog.tags(owner)
-      _          <- ZIO.foreachDiscard(request.actions) {
+      _          <- ZIO.foreachDiscard(newRule.actions) {
              case Action.SetCategory(c) =>
                found(categories.find(_.id == c), BudgetError.CategoryNotFound(c)).flatMap(x =>
                  ZIO.fromEither(Drafts.usable(x))
                )
              case Action.SetPayee(p) =>
                check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
-             case Action.AddTags(ids) =>
-               ZIO.foreachDiscard(ids)(t =>
+             case Action.AddTags(tagIds) =>
+               ZIO.foreachDiscard(tagIds)(t =>
                  check(tags.exists(_.id == t), BudgetError.TagNotFound(t))
                )
              case Action.SetNote(_, _) | Action.ExcludeFromStats => ZIO.unit
@@ -667,43 +717,50 @@ final class MoneyService(
                 Rule(
                   RuleId.assume(id),
                   owner,
-                  request.name,
-                  request.position.getOrElse(rules.map(_.position).maxOption.fold(1)(_ + 1)),
+                  newRule.name,
+                  newRule.position.getOrElse(rules.map(_.position).maxOption.fold(1)(_ + 1)),
                   enabled = true,
-                  request.matchAll.getOrElse(true),
-                  request.conditions,
-                  request.actions,
+                  newRule.matchAll.getOrElse(true),
+                  newRule.conditions,
+                  newRule.actions,
                   0L,
                   now
                 )
               )
     } yield rule
 
-  def deleteRule(owner: Subject, id: RuleId): IO[BudgetError, Unit] =
-    plans.deleteRule(owner, id).flatMap(deleted => check(deleted, BudgetError.RuleNotFound(id)))
+  def deleteRule(owner: Subject, ruleId: RuleId): IO[BudgetError, Unit] =
+    plans
+      .deleteRule(owner, ruleId)
+      .flatMap(deleted => check(deleted, BudgetError.RuleNotFound(ruleId)))
 
   /**
     * What a rule would change in existing transactions; with `apply` it also saves the changes.
     */
-  def runRuleOnHistory(owner: Subject, id: RuleId, apply: Boolean): IO[BudgetError, RuleRun] =
+  def runRuleOnHistory(owner: Subject, ruleId: RuleId, apply: Boolean): IO[BudgetError, RuleRun] =
     for {
       categories <- catalog.categories(owner)
       rule       <-
         plans
           .rules(owner)
           .flatMap(rules =>
-            found(Rules.usable(rules, categories).find(_.id == id), BudgetError.RuleNotFound(id))
+            found(
+              Rules.usable(rules, categories).find(_.id == ruleId),
+              BudgetError.RuleNotFound(ruleId)
+            )
           )
-      wallets      <- walletRepo.owned(owner)
-      transactions <- txRepo.forWallets(wallets.map(_.id))
-      holds         = Rules.matcher(rule)
-      matched       = transactions.filter(t => t.ownerId == owner && holds(t))
-      changed       = matched.map(Rules.applyTo(rule, _)).zip(matched).collect {
-                  case (after, before) if after != before => after
-                }
-      _ <- (txRepo.replaceAll(changed) *> plans.recordMatches(Map(rule.id -> changed.size.toLong)))
+      wallets            <- walletRepo.owned(owner)
+      transactions       <- txRepo.forWallets(wallets.map(_.id))
+      holds               = Rules.matcher(rule)
+      matched             = transactions.filter(t => t.ownerId == owner && holds(t))
+      changedTransactions = matched.map(Rules.applyTo(rule, _)).zip(matched).collect {
+                              case (after, before) if after != before => after
+                            }
+      _ <- (txRepo.replaceAll(changedTransactions) *> plans.recordMatches(
+             Map(rule.id -> changedTransactions.size.toLong)
+           ))
              .when(apply)
-    } yield RuleRun(matched.size, changed.size, apply, changed)
+    } yield RuleRun(matched.size, changedTransactions.size, apply, changedTransactions)
 
   // ---- CSV ----
 
@@ -715,13 +772,14 @@ final class MoneyService(
   ): IO[BudgetError, ImportReport] = {
     val parsed = BudgetCsv.parse(csv)
     for {
-      target     <- ownedWallet(owner, walletId)
-      _          <- check(parsed.errors.isEmpty, BudgetError.ImportFailed(parsed.errors))
-      known      <- txRepo.importKeys(target.id)
-      fresh       = parsed.rows.distinctBy(_.key(target.id)).filterNot(r => known(r.key(target.id)))
+      targetWallet <- ownedWallet(owner, walletId)
+      _            <- check(parsed.errors.isEmpty, BudgetError.ImportFailed(parsed.errors))
+      known        <- txRepo.importKeys(targetWallet.id)
+      freshCsvRows  =
+        parsed.rows.distinctBy(_.key(targetWallet.id)).filterNot(r => known(r.key(targetWallet.id)))
       categories <- catalog.categories(owner)
       wanted      =
-        fresh
+        freshCsvRows
           .flatMap(r =>
             r.category.map(
               _ -> (if (r.kind == TxKind.Income) CategoryKind.Income else CategoryKind.Expense)
@@ -734,27 +792,34 @@ final class MoneyService(
       _   <- newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
       has <- ownedBy(owner, None)
       now <- Clock.instant
-      ids <- ZIO.foreach(fresh)(r => uuid.map(TransactionId.assume(_) -> r))
+      ids <- ZIO.foreach(freshCsvRows)(r => uuid.map(TransactionId.assume(_) -> r))
       // In parts, so that a file that takes too long can be given up between them
-      rows <- ZIO
-                .foreach(ids.grouped(ImportedAtOnce).toList)(part =>
-                  ZIO.succeed(Drafts.imported(owner, target, part, has, now))
-                )
-                .map(_.flatten)
-      recorded <-
+      transactions <- ZIO
+                        .foreach(ids.grouped(ImportedAtOnce).toList)(part =>
+                          ZIO.succeed(Drafts.imported(owner, targetWallet, part, has, now))
+                        )
+                        .map(_.flatten)
+      recordedImportRecord <-
         if (dryRun) ZIO.none
         else
           uuid.flatMap(id =>
-            importRepo.record(ImportId.assume(id), owner, target.id, parsed.rows.size, rows, now)
+            importRepo.record(
+              ImportId.assume(id),
+              owner,
+              targetWallet.id,
+              parsed.rows.size,
+              transactions,
+              now
+            )
           )
-      inserted = if (dryRun) rows.size else recorded.fold(0)(_.imported)
+      inserted = if (dryRun) transactions.size else recordedImportRecord.fold(0)(_.imported)
     } yield ImportReport(
       parsed.rows.size,
       inserted,
       parsed.rows.size - inserted,
       missing.map(_._1),
       Nil,
-      recorded.map(_.id)
+      recordedImportRecord.map(_.id)
     )
   }
 

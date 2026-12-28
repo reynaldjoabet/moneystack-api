@@ -37,10 +37,10 @@ final class MarketRepository(database: CommonDatabase) {
 
   /**
     * What `owner` can use, the shared assets and their own: the first `limit` with a symbol after
-    * `after`. One more when the last symbol is that of a shared asset and of their own.
+    * `afterSymbol`. One more when the last symbol is that of a shared asset and of their own.
     */
-  def assets(owner: Subject, after: Option[Symbol], limit: Int): UIO[List[Asset]] = {
-    def later(symbol: SqlLiteral): Frag = after.fold(sql"")(s => sql"AND $symbol > $s")
+  def assets(owner: Subject, afterSymbol: Option[Symbol], limit: Int): UIO[List[Asset]] = {
+    def later(symbol: SqlLiteral): Frag = afterSymbol.fold(sql"")(s => sql"AND $symbol > $s")
     database.run(
       // Each half is in the order of its index, so it reads no more than `limit` rows
       sql"""SELECT id, symbol, name, kind, currency, created_at, shared FROM (
@@ -78,26 +78,26 @@ final class MarketRepository(database: CommonDatabase) {
     }
 
   /**
-    * Those of `ids` that `owner` can use.
+    * Those of `assetIds` that `owner` can use.
     */
-  def assetsById(owner: Subject, ids: List[AssetId]): UIO[List[Asset]] =
-    if (ids.isEmpty) ZIO.succeed(Nil)
-    else database.run(MarketRepository.usable(owner, ids))
+  def assetsById(owner: Subject, assetIds: List[AssetId]): UIO[List[Asset]] =
+    if (assetIds.isEmpty) ZIO.succeed(Nil)
+    else database.run(MarketRepository.usable(owner, assetIds))
 
   /**
-    * Those of `ids` that all users share.
+    * Those of `assetIds` that all users share.
     */
-  def sharedAmong(ids: List[AssetId]): UIO[Set[AssetId]] =
+  def sharedAmong(assetIds: List[AssetId]): UIO[Set[AssetId]] =
     database.run(
-      sql"""SELECT a.id FROM $AssetTables WHERE a.id = ANY($ids) AND o.asset_id IS NULL"""
+      sql"""SELECT a.id FROM $AssetTables WHERE a.id = ANY($assetIds) AND o.asset_id IS NULL"""
         .query[AssetId]
         .run()
         .toSet
     )
 
-  def isOwn(owner: Subject, id: AssetId): UIO[Boolean] =
+  def isOwn(owner: Subject, assetId: AssetId): UIO[Boolean] =
     database.run(
-      sql"SELECT asset_id FROM portfolio.own_assets WHERE asset_id = $id AND owner_id = $owner"
+      sql"SELECT asset_id FROM portfolio.own_assets WHERE asset_id = $assetId AND owner_id = $owner"
         .query[AssetId]
         .run()
         .nonEmpty
@@ -219,9 +219,9 @@ final class MarketRepository(database: CommonDatabase) {
         .run() > 0
     )
 
-  def upsertFx(rates: List[FxRate]): UIO[Unit] =
+  def upsertFx(fxRates: List[FxRate]): UIO[Unit] =
     database.runInTransaction {
-      val _ = batchUpdate(rates.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
+      val _ = batchUpdate(fxRates.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
         sql"""INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
               ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
       )
@@ -266,11 +266,11 @@ object MarketRepository {
   )
 
   /**
-    * Those of `ids` that `owner` can use.
+    * Those of `assetIds` that `owner` can use.
     */
-  def usable(owner: Subject, ids: List[AssetId])(using DbCon): List[Asset] =
+  def usable(owner: Subject, assetIds: List[AssetId])(using DbCon): List[Asset] =
     sql"""SELECT $AssetCols FROM $AssetTables
-          WHERE a.id = ANY($ids) AND (o.asset_id IS NULL OR o.owner_id = $owner)"""
+          WHERE a.id = ANY($assetIds) AND (o.asset_id IS NULL OR o.owner_id = $owner)"""
       .query[Asset]
       .run()
       .toList
@@ -293,8 +293,8 @@ object MarketRepository {
           .query[Int]
           .run()
           .sum
-      val symbols = assets.map(a => a.symbol: String)
-      val taken   =
+      val symbols     = assets.map(a => a.symbol: String)
+      val takenSymbol =
         sql"""SELECT symbol FROM portfolio.assets WHERE symbol = ANY($symbols)
               UNION ALL SELECT symbol FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = ANY($symbols)"""
           .query[Symbol]
@@ -302,7 +302,7 @@ object MarketRepository {
           .headOption
       if (before + assets.size > MaxAssetsPerUser) Left(PortfolioError.TooManyAssets)
       else
-        taken match {
+        takenSymbol match {
           case Some(symbol) => Left(PortfolioError.DuplicateSymbol(symbol))
           case None         =>
             val _ = batchUpdate(assets)(a =>

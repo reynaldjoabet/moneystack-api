@@ -20,8 +20,8 @@ object TaxRateRepository {
   def list(using DbCon): List[TaxRate] =
     sql"SELECT $Cols FROM accounting.tax_rates ORDER BY code".query[TaxRate].run().toList
 
-  def setActive(id: TaxRateId, active: Boolean)(using DbCon): Option[TaxRate] =
-    sql"UPDATE accounting.tax_rates SET active = $active WHERE id = $id RETURNING $Cols"
+  def setActive(taxRateId: TaxRateId, active: Boolean)(using DbCon): Option[TaxRate] =
+    sql"UPDATE accounting.tax_rates SET active = $active WHERE id = $taxRateId RETURNING $Cols"
       .returning[TaxRate]
       .run()
       .headOption

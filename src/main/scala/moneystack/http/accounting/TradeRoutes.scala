@@ -44,8 +44,8 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.POST / "accountant" / "contacts" -> handler((req: Request) =>
-      withBody[CatalogService.NewContact, Contact](req, Status.Created)((_, body) =>
-        catalog.createContact(body)
+      withBody[CatalogService.NewContact, Contact](req, Status.Created)((_, newContact) =>
+        catalog.createContact(newContact)
       )
     ),
     Method.POST / "accountant" / "contacts" / uuid("id") / "active" -> handler(
@@ -53,8 +53,8 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.GET / "accountant" / "tax-rates"  -> handler((_: Request) => run(_ => catalog.taxRates)),
     Method.POST / "accountant" / "tax-rates" -> handler((req: Request) =>
-      withBody[CatalogService.NewTaxRate, TaxRate](req, Status.Created)((_, body) =>
-        catalog.createTaxRate(body)
+      withBody[CatalogService.NewTaxRate, TaxRate](req, Status.Created)((_, newTaxRate) =>
+        catalog.createTaxRate(newTaxRate)
       )
     ),
     Method.POST / "accountant" / "tax-rates" / uuid("id") / "active" -> handler(
@@ -62,8 +62,8 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.GET / "accountant" / "items"  -> handler((_: Request) => run(_ => catalog.items)),
     Method.POST / "accountant" / "items" -> handler((req: Request) =>
-      withBody[CatalogService.NewItem, Item](req, Status.Created)((_, body) =>
-        catalog.createItem(body)
+      withBody[CatalogService.NewItem, Item](req, Status.Created)((_, newItem) =>
+        catalog.createItem(newItem)
       )
     ),
     Method.POST / "accountant" / "items" / uuid("id") / "active" -> handler(
@@ -73,8 +73,8 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       authed(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonBody.ok(_)))
     ),
     Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
-      withBody[TradeService.NewAdjustment, InventoryAdjustment](req, Status.Created)((user, body) =>
-        trade.adjustStock(body, user)
+      withBody[TradeService.NewAdjustment, InventoryAdjustment](req, Status.Created)(
+        (user, newAdjustment) => trade.adjustStock(newAdjustment, user)
       )
     )
   )
@@ -82,34 +82,34 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
   /**
     * `/accountant/invoices` or `/accountant/bills`.
     */
-  private def documents(segment: String, kind: DocumentKind) = Routes(
+  private def documents(segment: String, documentKind: DocumentKind) = Routes(
     Method.GET / "accountant" / segment -> handler((req: Request) =>
       authed(_ =>
         for {
           contact <-
             QueryReader.optional(req, "contact")(QueryReader.uuid("contact id", ContactId.assume))
-          (from, to) <- QueryReader.period(req)
-          limit      <- QueryReader.limit(req)
-          documents  <- trade.documents(kind, from, to, contact, limit)
-        } yield JsonBody.ok(documents)
+          (from, to)        <- QueryReader.period(req)
+          limit             <- QueryReader.limit(req)
+          documentSummaries <- trade.documents(documentKind, from, to, contact, limit)
+        } yield JsonBody.ok(documentSummaries)
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
-      withBody[TradeService.NewDocument, DocumentDetails](req, Status.Created)((user, body) =>
-        trade.createDocument(kind, body, user)
+      withBody[TradeService.NewDocument, DocumentDetails](req, Status.Created)(
+        (user, newDocument) => trade.createDocument(documentKind, newDocument, user)
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
       authed(_ =>
         trade
           .document(DocumentId.assume(id))
-          .map(d => orNotFound(d.filter(_.document.kind == kind)))
+          .map(d => orNotFound(d.filter(_.document.kind == documentKind)))
       )
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, DocumentDetails](req)((user, body) =>
-          trade.voidDocument(DocumentId.assume(id), body.date, user)
+        withBody[AccountingJson.DateBody, DocumentDetails](req)((user, dateBody) =>
+          trade.voidDocument(DocumentId.assume(id), dateBody.date, user)
         )
     )
   )
@@ -117,32 +117,32 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
   /**
     * `/accountant/receipts` or `/accountant/bill-payments`.
     */
-  private def settlements(segment: String, kind: DocumentKind) = Routes(
+  private def settlements(segment: String, documentKind: DocumentKind) = Routes(
     Method.GET / "accountant" / segment -> handler((req: Request) =>
       authed(_ =>
         for {
           (from, to)  <- QueryReader.period(req)
           limit       <- QueryReader.limit(req)
-          settlements <- trade.settlements(kind, from, to, limit)
+          settlements <- trade.settlements(documentKind, from, to, limit)
         } yield JsonBody.ok(settlements)
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
-      withBody[TradeService.NewSettlement, SettlementDetails](req, Status.Created)((user, body) =>
-        trade.settle(kind, body, user)
+      withBody[TradeService.NewSettlement, SettlementDetails](req, Status.Created)(
+        (user, newSettlement) => trade.settle(documentKind, newSettlement, user)
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
       authed(_ =>
         trade
           .settlement(SettlementId.assume(id))
-          .map(s => orNotFound(s.filter(_.settlement.kind == kind)))
+          .map(s => orNotFound(s.filter(_.settlement.kind == documentKind)))
       )
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[AccountingJson.DateBody, SettlementDetails](req)((user, body) =>
-          trade.voidSettlement(SettlementId.assume(id), body.date, user)
+        withBody[AccountingJson.DateBody, SettlementDetails](req)((user, dateBody) =>
+          trade.voidSettlement(SettlementId.assume(id), dateBody.date, user)
         )
     )
   )

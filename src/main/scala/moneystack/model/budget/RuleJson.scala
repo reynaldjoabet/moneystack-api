@@ -53,14 +53,14 @@ object RuleJson {
     fields.field match {
       case "title" | "note" =>
         for {
-          field    <- TextField.parse(fields.field)
-          operator <- needed("operator", fields.operator).flatMap(TextOp.parse)
-        } yield Condition.Text(field, operator, fields.values.getOrElse(Nil))
+          textField <- TextField.parse(fields.field)
+          textOp    <- needed("operator", fields.operator).flatMap(TextOp.parse)
+        } yield Condition.Text(textField, textOp, fields.values.getOrElse(Nil))
       case "payee" =>
         for {
-          in  <- membershipOf(fields.operator)
-          ids <- needed("ids", fields.ids)
-        } yield Condition.Payee(in, ids)
+          in       <- membershipOf(fields.operator)
+          payeeIds <- needed("ids", fields.ids)
+        } yield Condition.Payee(in, payeeIds)
       case "amount" =>
         needed("operator", fields.operator)
           .flatMap(AmountOp.parse)
@@ -76,25 +76,25 @@ object RuleJson {
 
   private def walletCondition(fields: ConditionFields[WalletId]): Either[String, Condition] =
     for {
-      in  <- membershipOf(fields.operator)
-      ids <- needed("ids", fields.ids)
-    } yield Condition.Wallet(in, ids)
+      in        <- membershipOf(fields.operator)
+      walletIds <- needed("ids", fields.ids)
+    } yield Condition.Wallet(in, walletIds)
 
   private val payeeFields  = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
   private val walletFields = DeriveJsonCodec.gen[ConditionFields[WalletId]]
 
   given JsonEncoder[Condition] = {
     val others = payeeFields.encoder.contramap[Condition] {
-      case Condition.Text(field, operator, values) =>
+      case Condition.Text(textField, textOp, values) =>
         ConditionFields(
-          TextField.render(field),
-          Some(TextOp.render(operator)),
+          TextField.render(textField),
+          Some(TextOp.render(textOp)),
           values = Some(values)
         )
-      case Condition.Payee(in, ids) =>
-        ConditionFields("payee", Some(membership(in)), ids = Some(ids))
-      case Condition.Amount(operator, min, max) =>
-        ConditionFields("amount", Some(AmountOp.render(operator)), min = min, max = max)
+      case Condition.Payee(in, payeeIds) =>
+        ConditionFields("payee", Some(membership(in)), ids = Some(payeeIds))
+      case Condition.Amount(amountOp, min, max) =>
+        ConditionFields("amount", Some(AmountOp.render(amountOp)), min = min, max = max)
       case Condition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
       case Condition.DayOfMonth(min, max) =>
         ConditionFields(
@@ -106,8 +106,12 @@ object RuleJson {
       // Written below, because its ids are of another type
       case Condition.Wallet(in, _) => ConditionFields("wallet", Some(membership(in)))
     }
-    val wallet = walletFields.encoder.contramap[Condition.Wallet](condition =>
-      ConditionFields("wallet", Some(membership(condition.in)), ids = Some(condition.ids))
+    val wallet = walletFields.encoder.contramap[Condition.Wallet](walletCondition =>
+      ConditionFields(
+        "wallet",
+        Some(membership(walletCondition.in)),
+        ids = Some(walletCondition.ids)
+      )
     )
     new JsonEncoder[Condition] {
       def unsafeEncode(
@@ -142,11 +146,11 @@ object RuleJson {
   ) derives JsonCodec
 
   given JsonEncoder[Action] = JsonEncoder[ActionFields].contramap {
-    case Action.SetCategory(id)      => ActionFields("set_category", categoryId = Some(id))
-    case Action.AddTags(ids)         => ActionFields("add_tags", tagIds = Some(ids))
-    case Action.SetPayee(id)         => ActionFields("set_payee", payeeId = Some(id))
-    case Action.SetNote(mode, value) =>
-      ActionFields("set_note", mode = Some(mode), value = Some(value))
+    case Action.SetCategory(id)          => ActionFields("set_category", categoryId = Some(id))
+    case Action.AddTags(ids)             => ActionFields("add_tags", tagIds = Some(ids))
+    case Action.SetPayee(id)             => ActionFields("set_payee", payeeId = Some(id))
+    case Action.SetNote(noteMode, value) =>
+      ActionFields("set_note", mode = Some(noteMode), value = Some(value))
     case Action.ExcludeFromStats => ActionFields("exclude_from_stats")
   }
 
@@ -157,9 +161,9 @@ object RuleJson {
       case "set_payee"    => needed("payeeId", fields.payeeId).map(Action.SetPayee(_))
       case "set_note"     =>
         for {
-          mode  <- needed("mode", fields.mode)
-          value <- needed("value", fields.value)
-        } yield Action.SetNote(mode, value)
+          noteMode <- needed("mode", fields.mode)
+          value    <- needed("value", fields.value)
+        } yield Action.SetNote(noteMode, value)
       case "exclude_from_stats" => Right(Action.ExcludeFromStats)
       case other                => Left(s"unknown action type: $other")
     }

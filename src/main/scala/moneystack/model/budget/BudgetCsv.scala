@@ -146,9 +146,9 @@ object BudgetCsv {
                .get("amount")
                .toRight(s"line $line: amount is required")
                .flatMap(a => amount(a).toRight(s"line $line: amount is not a number: $a"))
-      minor = (raw.abs * 100).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toLong
-      _    <- Either.cond(minor != 0, (), s"line $line: amount must not be zero")
-      kind <-
+      minor   = (raw.abs * 100).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toLong
+      _      <- Either.cond(minor != 0, (), s"line $line: amount must not be zero")
+      txKind <-
         cellOf
           .get("type")
           .fold[Either[String, TxKind]](Right(if (raw < 0) TxKind.Expense else TxKind.Income))(t =>
@@ -165,7 +165,7 @@ object BudgetCsv {
     } yield CsvRow(
       line,
       date,
-      kind,
+      txKind,
       minor,
       title,
       cellOf.get("category"),

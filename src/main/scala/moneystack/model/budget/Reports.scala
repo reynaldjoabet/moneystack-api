@@ -208,15 +208,16 @@ object Reports {
     * Converts minor units between currencies on a date.
     */
   def convert(
-      fx: FxTable,
+      fxTable: FxTable,
       amountMinor: Long,
-      from: CurrencyCode,
-      to: CurrencyCode,
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
       date: LocalDate
   ): Either[BudgetError, Long] =
-    fx.convertOpt(BigDecimal(amountMinor), from, to, date)
+    fxTable
+      .convertOpt(BigDecimal(amountMinor), fromCurrency, toCurrency, date)
       .map(minor)
-      .toRight(BudgetError.MissingFxRate(from, to))
+      .toRight(BudgetError.MissingFxRate(fromCurrency, toCurrency))
 
   private def within(entries: List[Entry], period: Period) =
     entries.filter(e => period.contains(e.date))
@@ -231,9 +232,9 @@ object Reports {
       currency: CurrencyCode,
       transactions: Int
   ): Summary = {
-    val in      = within(entries, period)
-    val income  = in.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
-    val expense = in.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
+    val periodEntries = within(entries, period)
+    val income        = periodEntries.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
+    val expense       = periodEntries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
     Summary(
       period.from,
       period.to,
@@ -253,20 +254,22 @@ object Reports {
   def byCategory(
       entries: List[Entry],
       period: Period,
-      kind: CategoryKind,
+      categoryKind: CategoryKind,
       categories: List[Category]
   ): List[CategoryTotal] = {
-    val categoriesById               = categories.map(c => c.id -> c).toMap
-    val in                           = within(entries, period).filter(_.kind == kind)
-    val total                        = BigDecimal(in.map(_.amountMinor).sum)
-    def name(id: Option[CategoryId]) = id.flatMap(categoriesById.get).fold("Uncategorized")(_.name)
-    def top(id: Option[CategoryId])  =
-      id.flatMap(categoriesById.get).fold(id)(c => c.parentId.orElse(Some(c.id)))
-    in.groupBy(e => top(e.categoryId))
+    val categoriesById                       = categories.map(c => c.id -> c).toMap
+    val periodEntries                        = within(entries, period).filter(_.kind == categoryKind)
+    val total                                = BigDecimal(periodEntries.map(_.amountMinor).sum)
+    def name(categoryId: Option[CategoryId]) =
+      categoryId.flatMap(categoriesById.get).fold("Uncategorized")(_.name)
+    def top(categoryId: Option[CategoryId]) =
+      categoryId.flatMap(categoriesById.get).fold(categoryId)(c => c.parentId.orElse(Some(c.id)))
+    periodEntries
+      .groupBy(e => top(e.categoryId))
       .toList
-      .map { case (parent, rows) =>
-        val subcategories = rows
-          .filter(r => r.categoryId != parent)
+      .map { case (parentCategoryId, entries) =>
+        val subcategories = entries
+          .filter(r => r.categoryId != parentCategoryId)
           .groupBy(_.categoryId)
           .toList
           .map { case (sub, subRows) =>
@@ -274,8 +277,14 @@ object Reports {
             CategoryTotal(sub, name(sub), amount, pct(BigDecimal(amount), total), Nil)
           }
           .sortBy(-_.amountMinor)
-        val amount = rows.map(_.amountMinor).sum
-        CategoryTotal(parent, name(parent), amount, pct(BigDecimal(amount), total), subcategories)
+        val amount = entries.map(_.amountMinor).sum
+        CategoryTotal(
+          parentCategoryId,
+          name(parentCategoryId),
+          amount,
+          pct(BigDecimal(amount), total),
+          subcategories
+        )
       }
       .sortBy(-_.amountMinor)
   }
@@ -301,9 +310,9 @@ object Reports {
         .toList
     val grouped = within(entries, period).groupBy(e => bucketStart(e.date, bucket))
     starts.map { s =>
-      val rows    = grouped.getOrElse(s, Nil)
-      val income  = rows.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
-      val expense = rows.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
+      val entries = grouped.getOrElse(s, Nil)
+      val income  = entries.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
+      val expense = entries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum
       TrendPoint(s, income, expense, income - expense)
     }
   }
@@ -329,12 +338,12 @@ object Reports {
       .map(c => c.categoryId -> c)
       .toMap
     (now.keySet ++ before.keySet).toList
-      .map { id =>
-        val current = now.get(id).fold(0L)(_.amountMinor)
-        val earlier = before.get(id).fold(0L)(_.amountMinor)
+      .map { categoryId =>
+        val current = now.get(categoryId).fold(0L)(_.amountMinor)
+        val earlier = before.get(categoryId).fold(0L)(_.amountMinor)
         CategoryChange(
-          id,
-          now.get(id).orElse(before.get(id)).fold("Uncategorized")(_.name),
+          categoryId,
+          now.get(categoryId).orElse(before.get(categoryId)).fold("Uncategorized")(_.name),
           current,
           earlier,
           current - earlier,
@@ -349,13 +358,17 @@ object Reports {
     * savings.
     */
   def cashflow(entries: List[Entry], period: Period, categories: List[Category]): List[FlowLink] = {
-    val income  = byCategory(entries, period, CategoryKind.Income, categories)
-    val expense = byCategory(entries, period, CategoryKind.Expense, categories)
-    val in      = income.map(_.amountMinor).sum
-    val out     = expense.map(_.amountMinor).sum
-    income.filter(_.amountMinor > 0).map(c => FlowLink(c.name, "Income", c.amountMinor)) ++
+    val incomeCategoryTotals  = byCategory(entries, period, CategoryKind.Income, categories)
+    val expenseCategoryTotals = byCategory(entries, period, CategoryKind.Expense, categories)
+    val in                    = incomeCategoryTotals.map(_.amountMinor).sum
+    val out                   = expenseCategoryTotals.map(_.amountMinor).sum
+    incomeCategoryTotals
+      .filter(_.amountMinor > 0)
+      .map(c => FlowLink(c.name, "Income", c.amountMinor)) ++
       Option.when(out > in)(FlowLink("Deficit", "Income", out - in)).toList ++
-      expense.filter(_.amountMinor > 0).map(c => FlowLink("Income", c.name, c.amountMinor)) ++
+      expenseCategoryTotals
+        .filter(_.amountMinor > 0)
+        .map(c => FlowLink("Income", c.name, c.amountMinor)) ++
       Option.when(in > out)(FlowLink("Income", "Savings", in - out)).toList
   }
 
@@ -375,14 +388,14 @@ object Reports {
       wallets: List[Wallet],
       transactions: List[Transaction],
       asOf: LocalDate,
-      fx: FxTable,
+      fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[WalletBalance]] =
     balances(
       wallets,
       transactions.filter(!_.date.isAfter(asOf)).flatMap(effects).groupMapReduce(_._1)(_._2)(_ + _),
       asOf,
-      fx,
+      fxTable,
       currency
     )
 
@@ -393,14 +406,14 @@ object Reports {
       wallets: List[Wallet],
       moved: Map[WalletId, Long],
       asOf: LocalDate,
-      fx: FxTable,
+      fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[WalletBalance]] =
     wallets
       .foldLeft[Either[BudgetError, List[WalletBalance]]](Right(Nil)) { (acc, w) =>
         val native = w.openingBalanceMinor + moved.getOrElse(w.id, 0L)
         acc.flatMap(l =>
-          convert(fx, native, w.currency, currency, asOf)
+          convert(fxTable, native, w.currency, currency, asOf)
             .map(b => WalletBalance(w.id, w.name, w.kind, w.currency, native, b) :: l)
         )
       }
@@ -452,8 +465,8 @@ object Reports {
   /**
     * A category filter covers its subcategories too.
     */
-  private def expand(ids: List[CategoryId], categories: List[Category]): Set[CategoryId] =
-    ids.toSet ++ categories.filter(c => c.parentId.exists(ids.contains)).map(_.id)
+  private def expand(categoryIds: List[CategoryId], categories: List[Category]): Set[CategoryId] =
+    categoryIds.toSet ++ categories.filter(c => c.parentId.exists(categoryIds.contains)).map(_.id)
 
   /**
     * Whether `budget` counts `entry` on whatever day it falls; `included`/`excluded` are its
@@ -516,8 +529,13 @@ object Reports {
       .map(b => (b, expand(b.categoryIds, categories), expand(b.excludedCategoryIds, categories)))
     within(entries, period).filter(e =>
       e.kind == CategoryKind.Expense &&
-        !spending.exists { case (b, in, out) =>
-          Periods.periodOf(b, e.date).isDefined && covers(b, e, in, out)
+        !spending.exists { case (b, includedCategoryIds, excludedCategoryIds) =>
+          Periods.periodOf(b, e.date).isDefined && covers(
+            b,
+            e,
+            includedCategoryIds,
+            excludedCategoryIds
+          )
         }
     )
   }
@@ -545,8 +563,8 @@ object Reports {
         else
           Periods
             .previous(budget, p)
-            .fold(0L)(prev =>
-              (budget.amountMinor - counted(budget, entries, prev, categories)
+            .fold(0L)(previousPeriod =>
+              (budget.amountMinor - counted(budget, entries, previousPeriod, categories)
                 .map(_.amountMinor)
                 .sum).max(0L)
             )
@@ -609,9 +627,10 @@ object Reports {
     val left            = remaining.max(0L)
     val (owed, checked) =
       planned.sortBy(x => (x.due, x.title: String)).foldLeft((0L, List.empty[ScheduledBill])) {
-        case ((sum, acc), x) =>
-          if (x.paid) (sum, x.copy(covered = true) :: acc)
-          else (sum + x.amountMinor, x.copy(covered = sum + x.amountMinor <= left) :: acc)
+        case ((sum, scheduledBills), x) =>
+          if (x.paid) (sum, x.copy(covered = true) :: scheduledBills)
+          else
+            (sum + x.amountMinor, x.copy(covered = sum + x.amountMinor <= left) :: scheduledBills)
       }
     (checked.reverse, (owed - left).max(0L))
   }
@@ -651,13 +670,13 @@ object Reports {
         .take(PaceHistory)
         .toList
       val shares = earlier.flatMap { q =>
-        val in    = counted(budget, entries, q, categories)
-        val total = in.map(_.amountMinor).sum
+        val countedEntries = counted(budget, entries, q, categories)
+        val total          = countedEntries.map(_.amountMinor).sum
         Option.when(total > 0) {
           // The same share of q's days; the small epsilon keeps rounding from counting a whole extra day.
           val throughDay =
             (share * q.days - BigDecimal("1e-9")).setScale(0, RoundingMode.CEILING).toLong
-          val byThen = in
+          val byThen = countedEntries
             .filter(e => ChronoUnit.DAYS.between(q.from, e.date) < throughDay)
             .map(_.amountMinor)
             .sum
@@ -702,18 +721,18 @@ object Reports {
       period: Period,
       categories: List[Category],
       wallets: Map[WalletId, Wallet],
-      fx: FxTable
+      fxTable: FxTable
   ): Either[BudgetError, List[ScheduledBill]] = {
-    val kind     = if (budget.income) TxKind.Income else TxKind.Expense
-    val included = expand(budget.categoryIds, categories)
-    val excluded = expand(budget.excludedCategoryIds, categories)
-    val mine     = schedules.filter { s =>
-      s.txKind == kind &&
+    val txKind       = if (budget.income) TxKind.Income else TxKind.Expense
+    val included     = expand(budget.categoryIds, categories)
+    val excluded     = expand(budget.excludedCategoryIds, categories)
+    val ownSchedules = schedules.filter { s =>
+      s.txKind == txKind &&
       (budget.walletIds.isEmpty || budget.walletIds.contains(s.walletId)) &&
       (budget.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
       !s.categoryId.exists(excluded.contains)
     }
-    mine
+    ownSchedules
       .flatTraverse { s =>
         val ccy = wallets.get(s.walletId).fold(budget.currency)(_.currency)
         Iterator
@@ -727,7 +746,7 @@ object Reports {
           }
           .toList
           .traverse(d =>
-            convert(fx, s.amountMinor, ccy, budget.currency, d)
+            convert(fxTable, s.amountMinor, ccy, budget.currency, d)
               .map(a => ScheduledBill(s.id, s.title, d, a, paid((s.id, d)), covered = false))
           )
       }
@@ -739,11 +758,12 @@ object Reports {
     * refund lowers its tag's total; a transaction tagged with several of `tags` counts under each.
     */
   def byTag(entries: List[Entry], period: Period, tags: List[Tag]): List[TagTotal] = {
-    val in       = within(entries, period)
-    val income   = in.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
-    val spending = in.filter(_.kind == CategoryKind.Expense)
-    val totals   = tags.map(t => t -> spending.filter(_.tags.contains(t.id)).map(_.amountMinor).sum)
-    val all      = totals.map(_._2).sum
+    val periodEntries   = within(entries, period)
+    val income          = periodEntries.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
+    val spendingEntries = periodEntries.filter(_.kind == CategoryKind.Expense)
+    val totals          =
+      tags.map(t => t -> spendingEntries.filter(_.tags.contains(t.id)).map(_.amountMinor).sum)
+    val all = totals.map(_._2).sum
     totals
       .map { case (t, amt) =>
         val ofIncome = Option.when(income > 0)(pct(BigDecimal(amt), BigDecimal(income)))
@@ -805,23 +825,26 @@ object Reports {
     * `transactions` how many there are.
     */
   def objective(
-      goal: Objective,
+      objective: Objective,
       linked: List[(TxKind, Long)],
       transactions: Int
   ): ObjectiveProgress = {
     val incoming                    = linked.collect { case (TxKind.Income, a) => a }.sum
     val outgoing                    = linked.collect { case (TxKind.Expense | TxKind.Transfer, a) => a }.sum
-    val (principal, repaid, amount) = goal.kind match {
+    val (principal, repaid, amount) = objective.kind match {
       case ObjectiveKind.Goal     => (outgoing, incoming, outgoing - incoming)
       case ObjectiveKind.Lent     => (outgoing, incoming, outgoing - incoming)
       case ObjectiveKind.Borrowed => (incoming, outgoing, incoming - outgoing)
     }
-    val (remaining, done) = goal.kind match {
+    val (remaining, done) = objective.kind match {
       case ObjectiveKind.Goal =>
-        ((goal.targetMinor - amount).max(0L), pct(BigDecimal(amount), BigDecimal(goal.targetMinor)))
+        (
+          (objective.targetMinor - amount).max(0L),
+          pct(BigDecimal(amount), BigDecimal(objective.targetMinor))
+        )
       case _ => (amount.max(0L), pct(BigDecimal(repaid), BigDecimal(principal)))
     }
-    ObjectiveProgress(goal, principal, repaid, amount, remaining, done.min(100), transactions)
+    ObjectiveProgress(objective, principal, repaid, amount, remaining, done.min(100), transactions)
   }
 
 }

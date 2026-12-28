@@ -12,15 +12,17 @@ import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 type FxRate = FxQuote
 val FxRate = FxQuote
 
-extension (fx: FxTable) {
+extension (fxTable: FxTable) {
 
   def convert(
       amount: BigDecimal,
-      from: CurrencyCode,
-      to: CurrencyCode,
+      fromCurrency: CurrencyCode,
+      toCurrency: CurrencyCode,
       date: LocalDate
   ): Either[PortfolioError, BigDecimal] =
-    fx.convertOpt(amount, from, to, date).toRight(PortfolioError.MissingFxRate(from, to))
+    fxTable
+      .convertOpt(amount, fromCurrency, toCurrency, date)
+      .toRight(PortfolioError.MissingFxRate(fromCurrency, toCurrency))
 
 }
 

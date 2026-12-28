@@ -33,24 +33,27 @@ object DocumentRepository {
       .run()
       .head
 
-  def insert(document: Document, lines: List[DocumentLine])(using DbTx): Unit = {
+  def insert(document: Document, documentLines: List[DocumentLine])(using DbTx): Unit = {
     val _ = sql"INSERT INTO accounting.documents ($Cols) VALUES ($document)".update.run()
-    val _ = batchUpdate(lines)(l =>
+    val _ = batchUpdate(documentLines)(l =>
       sql"INSERT INTO accounting.document_lines (document_id, $LineCols) VALUES (${document.id}, $l)".update
     )
   }
 
-  def find(id: DocumentId)(using DbCon): Option[Document] =
-    sql"SELECT $Cols FROM accounting.documents WHERE id = $id".query[Document].run().headOption
-
-  def findForUpdate(id: DocumentId)(using DbTx): Option[Document] =
-    sql"SELECT $Cols FROM accounting.documents WHERE id = $id FOR NO KEY UPDATE"
+  def find(documentId: DocumentId)(using DbCon): Option[Document] =
+    sql"SELECT $Cols FROM accounting.documents WHERE id = $documentId"
       .query[Document]
       .run()
       .headOption
 
-  def lines(id: DocumentId)(using DbCon): List[DocumentLine] =
-    sql"SELECT $LineCols FROM accounting.document_lines WHERE document_id = $id ORDER BY line_no"
+  def findForUpdate(documentId: DocumentId)(using DbTx): Option[Document] =
+    sql"SELECT $Cols FROM accounting.documents WHERE id = $documentId FOR NO KEY UPDATE"
+      .query[Document]
+      .run()
+      .headOption
+
+  def lines(documentId: DocumentId)(using DbCon): List[DocumentLine] =
+    sql"SELECT $LineCols FROM accounting.document_lines WHERE document_id = $documentId ORDER BY line_no"
       .query[DocumentLine]
       .run()
       .toList
@@ -58,12 +61,15 @@ object DocumentRepository {
   /**
     * Amount and document-rate base already settled by non-voided settlements.
     */
-  def paid(id: DocumentId)(using DbCon): (Long, Long) =
+  def paid(documentId: DocumentId)(using DbCon): (Long, Long) =
     sql"""SELECT COALESCE(SUM(a.amount_minor), 0)::int8, COALESCE(SUM(a.document_base_minor), 0)::int8
-          FROM $ActiveAllocations WHERE a.document_id = $id""".query[(Long, Long)].run().head
+          FROM $ActiveAllocations WHERE a.document_id = $documentId"""
+      .query[(Long, Long)]
+      .run()
+      .head
 
   def list(
-      kind: DocumentKind,
+      documentKind: DocumentKind,
       from: LocalDate,
       to: LocalDate,
       contactId: Option[ContactId],
@@ -75,20 +81,20 @@ object DocumentRepository {
     sql"""SELECT $Cols,
                  (SELECT COALESCE(SUM(a.amount_minor), 0)::int8 FROM $ActiveAllocations WHERE a.document_id = documents.id)
           FROM accounting.documents
-          WHERE kind = $kind AND issue_date BETWEEN $from AND $to $byContact
+          WHERE kind = $documentKind AND issue_date BETWEEN $from AND $to $byContact
           ORDER BY issue_date DESC, number DESC LIMIT $limit""".query[(Document, Long)].run().toList
   }
 
-  def markVoided(id: DocumentId, on: LocalDate)(using DbTx): Unit =
+  def markVoided(documentId: DocumentId, on: LocalDate)(using DbTx): Unit =
     CommonDatabase.expectOne(
-      sql"UPDATE accounting.documents SET voided_on = $on WHERE id = $id".update.run()
+      sql"UPDATE accounting.documents SET voided_on = $on WHERE id = $documentId".update.run()
     )
 
   /**
     * Documents open on `asOf`: settlements count once dated on or before it and not voided by then;
     * same for documents.
     */
-  def openItems(kind: DocumentKind, asOf: LocalDate)(using DbCon): List[OpenItem] = {
+  def openItems(documentKind: DocumentKind, asOf: LocalDate)(using DbCon): List[OpenItem] = {
     val settledAsOf: Frag =
       sql"""FROM accounting.settlement_allocations a JOIN accounting.settlements s ON s.id = a.settlement_id
             WHERE a.document_id = d.id AND s.settle_date <= $asOf AND (s.voided_on IS NULL OR s.voided_on > $asOf)"""
@@ -97,7 +103,7 @@ object DocumentRepository {
                  d.control_base_minor,
                  COALESCE((SELECT SUM(a.document_base_minor) $settledAsOf), 0)::int8
           FROM accounting.documents d
-          WHERE d.kind = $kind AND d.issue_date <= $asOf AND (d.voided_on IS NULL OR d.voided_on > $asOf)
+          WHERE d.kind = $documentKind AND d.issue_date <= $asOf AND (d.voided_on IS NULL OR d.voided_on > $asOf)
           ORDER BY d.due_date, d.number""".query[OpenItem].run().toList
   }
 

@@ -24,29 +24,32 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
 
   def rules: UIO[List[BankRule]] = database.run(BankingRepository.rules)
 
-  def createRule(request: NewRule): IO[LedgerError, BankRule] =
+  def createRule(newRule: NewRule): IO[LedgerError, BankRule] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          _       <- BankRules.validate(request.conditions)
+          _       <- BankRules.validate(newRule.conditions)
           account <- posting.chart
-                       .get(request.accountId)
-                       .toRight(LedgerError.UnknownAccount(request.accountId))
+                       .get(newRule.accountId)
+                       .toRight(LedgerError.UnknownAccount(newRule.accountId))
           _ <- check(account.active, LedgerError.InactiveAccount(account.code))
-          _ <- request.contactId.fold(unit)(id =>
-                 ContactRepository.find(id).toRight(LedgerError.UnknownContact(id)).map(_ => ())
+          _ <- newRule.contactId.fold(unit)(contactId =>
+                 ContactRepository
+                   .find(contactId)
+                   .toRight(LedgerError.UnknownContact(contactId))
+                   .map(_ => ())
                )
         } yield BankingRepository.createRule(
           BankRule(
             BankRuleId.assume(UUID.randomUUID()),
-            request.name,
-            request.priority.getOrElse(100),
-            request.applyTo,
-            request.conjunction,
-            request.conditions,
-            request.accountId,
-            request.contactId,
-            request.autoCategorize,
+            newRule.name,
+            newRule.priority.getOrElse(100),
+            newRule.applyTo,
+            newRule.conjunction,
+            newRule.conditions,
+            newRule.accountId,
+            newRule.contactId,
+            newRule.autoCategorize,
             active = true,
             now
           )
@@ -54,58 +57,69 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
       }
     }
 
-  def setRuleActive(id: BankRuleId, active: Boolean): UIO[Boolean] =
-    database.run(BankingRepository.setRuleActive(id, active))
+  def setRuleActive(bankRuleId: BankRuleId, active: Boolean): UIO[Boolean] =
+    database.run(BankingRepository.setRuleActive(bankRuleId, active))
 
   /**
     * Imports the rows not seen before (by external id), then runs the rules over the new ones.
     */
   def importTransactions(
       accountId: AccountId,
-      rows: List[NewTransaction],
+      newTransactions: List[NewTransaction],
       by: Subject
   ): IO[LedgerError, ImportResult] =
     for {
-      now   <- Clock.instant
-      fresh <- database.runOrRollback {
-                 for {
-                   moneyAccount <-
-                     posting.chart.get(accountId).toRight(LedgerError.UnknownAccount(accountId))
-                   _ <-
-                     check(
-                       moneyAccount.accountType.isMoney,
-                       LedgerError.WrongAccountType(moneyAccount.code, "cash, bank or credit card")
-                     )
-                   _ <- check(rows.forall(_.amountMinor != 0L), LedgerError.ZeroTotal)
-                 } yield BankingRepository.insertTransactions(
-                   rows.map(r =>
-                     BankTransaction(
-                       BankTransactionId.assume(UUID.randomUUID()),
-                       accountId,
-                       r.date,
-                       r.description,
-                       r.amountMinor,
-                       r.externalId,
-                       BankTxStatus.Uncategorized,
-                       None,
-                       None,
-                       None,
-                       None,
-                       None,
-                       now
-                     )
-                   )
-                 )
-               }
-      applied <- applyRules(fresh, by)
-    } yield applied.copy(imported = fresh.size, duplicates = rows.size - fresh.size)
+      now                   <- Clock.instant
+      freshBankTransactions <- database.runOrRollback {
+                                 for {
+                                   moneyAccount <-
+                                     posting.chart
+                                       .get(accountId)
+                                       .toRight(LedgerError.UnknownAccount(accountId))
+                                   _ <-
+                                     check(
+                                       moneyAccount.accountType.isMoney,
+                                       LedgerError.WrongAccountType(
+                                         moneyAccount.code,
+                                         "cash, bank or credit card"
+                                       )
+                                     )
+                                   _ <- check(
+                                          newTransactions.forall(_.amountMinor != 0L),
+                                          LedgerError.ZeroTotal
+                                        )
+                                 } yield BankingRepository.insertTransactions(
+                                   newTransactions.map(r =>
+                                     BankTransaction(
+                                       BankTransactionId.assume(UUID.randomUUID()),
+                                       accountId,
+                                       r.date,
+                                       r.description,
+                                       r.amountMinor,
+                                       r.externalId,
+                                       BankTxStatus.Uncategorized,
+                                       None,
+                                       None,
+                                       None,
+                                       None,
+                                       None,
+                                       now
+                                     )
+                                   )
+                                 )
+                               }
+      applied <- applyRules(freshBankTransactions, by)
+    } yield applied.copy(
+      imported = freshBankTransactions.size,
+      duplicates = newTransactions.size - freshBankTransactions.size
+    )
 
   def transactions(
       accountId: Option[AccountId],
-      status: Option[BankTxStatus],
+      bankTxStatus: Option[BankTxStatus],
       limit: Int
   ): UIO[List[BankTransaction]] =
-    database.run(BankingRepository.transactions(accountId, status, limit))
+    database.run(BankingRepository.transactions(accountId, bankTxStatus, limit))
 
   def runRules(by: Subject): UIO[ImportResult] =
     database
@@ -116,23 +130,31 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     * Each transaction is categorised in a transaction of its own, so one that can't be posted (a
     * locked period) is reported in `failed` and doesn't undo the others.
     */
-  private def applyRules(transactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
-    database.run(BankingRepository.rules).flatMap { rules =>
-      ZIO.foldLeft(transactions)(ImportResult(0, 0, 0, 0, Nil)) { (acc, tx) =>
-        BankRules.firstMatch(rules, tx) match {
+  private def applyRules(bankTransactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
+    database.run(BankingRepository.rules).flatMap { bankRules =>
+      ZIO.foldLeft(bankTransactions)(ImportResult(0, 0, 0, 0, Nil)) { (importResult, tx) =>
+        BankRules.firstMatch(bankRules, tx) match {
           case None =>
-            database.run(BankingRepository.setRule(tx.id, None)).when(tx.ruleId.isDefined).as(acc)
-          case Some(rule) =>
-            database.run(BankingRepository.setRule(tx.id, Some(rule.id))) *> {
-              if (!rule.autoCategorize) ZIO.succeed(acc.copy(matched = acc.matched + 1))
+            database
+              .run(BankingRepository.setRule(tx.id, None))
+              .when(tx.ruleId.isDefined)
+              .as(importResult)
+          case Some(bankRule) =>
+            database.run(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
+              if (!bankRule.autoCategorize)
+                ZIO.succeed(importResult.copy(matched = importResult.matched + 1))
               else
-                categorize(tx.id, rule.accountId, rule.contactId, by).fold(
-                  err =>
-                    acc.copy(
-                      matched = acc.matched + 1,
-                      failed = acc.failed :+ (tx.id -> err.toString)
+                categorize(tx.id, bankRule.accountId, bankRule.contactId, by).fold(
+                  ledgerError =>
+                    importResult.copy(
+                      matched = importResult.matched + 1,
+                      failed = importResult.failed :+ (tx.id -> ledgerError.toString)
                     ),
-                  _ => acc.copy(matched = acc.matched + 1, categorized = acc.categorized + 1)
+                  _ =>
+                    importResult.copy(
+                      matched = importResult.matched + 1,
+                      categorized = importResult.categorized + 1
+                    )
                 )
             }
         }
@@ -140,7 +162,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     }
 
   def categorize(
-      id: BankTransactionId,
+      bankTransactionId: BankTransactionId,
       accountId: AccountId,
       contactId: Option[ContactId],
       by: Subject
@@ -149,101 +171,108 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
       database.runOrRollback {
         val chart = posting.chart
         for {
-          transaction <- find(id)
-          _           <- check(
-                 transaction.status == BankTxStatus.Uncategorized,
-                 LedgerError.InvalidTransactionState(transaction.status.key, "categorize")
+          bankTransaction <- find(bankTransactionId)
+          _               <- check(
+                 bankTransaction.status == BankTxStatus.Uncategorized,
+                 LedgerError.InvalidTransactionState(bankTransaction.status.key, "categorize")
                )
           bank <- chart
-                    .get(transaction.accountId)
-                    .toRight(LedgerError.UnknownAccount(transaction.accountId))
-          rate  <- posting.rate(bank.currency, None, transaction.date)
-          postId = UUID.randomUUID()
-          header = posting.header(
-                     transaction.date,
-                     transaction.externalId.flatMap(e => JournalRef.option(e.take(64))),
-                     Some(FreeText.assume(transaction.description)),
+                    .get(bankTransaction.accountId)
+                    .toRight(LedgerError.UnknownAccount(bankTransaction.accountId))
+          exchangeRate <- posting.rate(bank.currency, None, bankTransaction.date)
+          postId        = UUID.randomUUID()
+          header        = posting.header(
+                     bankTransaction.date,
+                     bankTransaction.externalId.flatMap(e => JournalRef.option(e.take(64))),
+                     Some(FreeText.assume(bankTransaction.description)),
                      bank.currency,
-                     rate,
+                     exchangeRate,
                      JournalSource.BankTransaction,
                      Some(postId),
                      Some(by),
                      now
                    )
-          amount = PriceMinor.assume(math.abs(transaction.amountMinor))
-          lines  =
-            if (transaction.isDeposit)
+          amount       = PriceMinor.assume(math.abs(bankTransaction.amountMinor))
+          journalLines =
+            if (bankTransaction.isDeposit)
               List(
-                JournalLine(transaction.accountId, Side.Debit, amount, None),
+                JournalLine(bankTransaction.accountId, Side.Debit, amount, None),
                 JournalLine(accountId, Side.Credit, amount, contactId)
               )
             else
               List(
                 JournalLine(accountId, Side.Debit, amount, contactId),
-                JournalLine(transaction.accountId, Side.Credit, amount, None)
+                JournalLine(bankTransaction.accountId, Side.Credit, amount, None)
               )
-          entry  <- posting.post(header, lines, chart)
-          updated = transaction.copy(
-                      status = BankTxStatus.Categorized,
-                      categoryAccountId = Some(accountId),
-                      contactId = contactId,
-                      entryId = Some(entry.header.id),
-                      postingId = Some(postId)
-                    )
-          _ = BankingRepository.update(updated)
-        } yield updated
+          journalEntry          <- posting.post(header, journalLines, chart)
+          updatedBankTransaction = bankTransaction.copy(
+                                     status = BankTxStatus.Categorized,
+                                     categoryAccountId = Some(accountId),
+                                     contactId = contactId,
+                                     entryId = Some(journalEntry.header.id),
+                                     postingId = Some(postId)
+                                   )
+          _ = BankingRepository.update(updatedBankTransaction)
+        } yield updatedBankTransaction
       }
     }
 
-  def uncategorize(id: BankTransactionId, by: Subject): IO[LedgerError, BankTransaction] =
+  def uncategorize(
+      bankTransactionId: BankTransactionId,
+      by: Subject
+  ): IO[LedgerError, BankTransaction] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          transaction <- find(id)
-          entryId     <-
-            transaction.entryId
-              .filter(_ => transaction.status == BankTxStatus.Categorized)
-              .toRight(LedgerError.InvalidTransactionState(transaction.status.key, "uncategorize"))
-          _      <- posting.reverse(entryId, transaction.date, Some(by), posting.chart, now)
-          updated =
-            transaction.copy(
+          bankTransaction <- find(bankTransactionId)
+          entryId         <-
+            bankTransaction.entryId
+              .filter(_ => bankTransaction.status == BankTxStatus.Categorized)
+              .toRight(
+                LedgerError.InvalidTransactionState(bankTransaction.status.key, "uncategorize")
+              )
+          _                     <- posting.reverse(entryId, bankTransaction.date, Some(by), posting.chart, now)
+          updatedBankTransaction =
+            bankTransaction.copy(
               status = BankTxStatus.Uncategorized,
               categoryAccountId = None,
               contactId = None,
               entryId = None,
               postingId = None
             )
-          _ = BankingRepository.update(updated)
-        } yield updated
+          _ = BankingRepository.update(updatedBankTransaction)
+        } yield updatedBankTransaction
       }
     }
 
-  def exclude(id: BankTransactionId): IO[LedgerError, BankTransaction] =
-    transition(id, BankTxStatus.Uncategorized, BankTxStatus.Excluded, "exclude")
+  def exclude(bankTransactionId: BankTransactionId): IO[LedgerError, BankTransaction] =
+    transition(bankTransactionId, BankTxStatus.Uncategorized, BankTxStatus.Excluded, "exclude")
 
-  def restore(id: BankTransactionId): IO[LedgerError, BankTransaction] =
-    transition(id, BankTxStatus.Excluded, BankTxStatus.Uncategorized, "restore")
+  def restore(bankTransactionId: BankTransactionId): IO[LedgerError, BankTransaction] =
+    transition(bankTransactionId, BankTxStatus.Excluded, BankTxStatus.Uncategorized, "restore")
 
   private def transition(
-      id: BankTransactionId,
-      from: BankTxStatus,
-      to: BankTxStatus,
+      bankTransactionId: BankTransactionId,
+      fromBankTxStatus: BankTxStatus,
+      toBankTxStatus: BankTxStatus,
       action: String
   ): IO[LedgerError, BankTransaction] =
     database.runOrRollback {
       for {
-        transaction <- find(id)
-        _           <- check(
-               transaction.status == from,
-               LedgerError.InvalidTransactionState(transaction.status.key, action)
+        bankTransaction <- find(bankTransactionId)
+        _               <- check(
+               bankTransaction.status == fromBankTxStatus,
+               LedgerError.InvalidTransactionState(bankTransaction.status.key, action)
              )
-        updated = transaction.copy(status = to)
-        _       = BankingRepository.update(updated)
-      } yield updated
+        updatedBankTransaction = bankTransaction.copy(status = toBankTxStatus)
+        _                      = BankingRepository.update(updatedBankTransaction)
+      } yield updatedBankTransaction
     }
 
-  private def find(id: BankTransactionId)(using DbTx): R[BankTransaction] =
-    BankingRepository.findForUpdate(id).toRight(LedgerError.BankTransactionNotFound(id))
+  private def find(bankTransactionId: BankTransactionId)(using DbTx): R[BankTransaction] =
+    BankingRepository
+      .findForUpdate(bankTransactionId)
+      .toRight(LedgerError.BankTransactionNotFound(bankTransactionId))
 
 }
 

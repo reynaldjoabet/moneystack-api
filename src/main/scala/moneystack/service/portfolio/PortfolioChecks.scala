@@ -11,11 +11,11 @@ import moneystack.model.portfolio.PortfolioError
   */
 private[service] object PortfolioChecks {
 
-  inline def check(ok: Boolean, error: => PortfolioError): IO[PortfolioError, Unit] =
-    if (ok) ZIO.unit else ZIO.fail(error)
+  inline def check(ok: Boolean, portfolioError: => PortfolioError): IO[PortfolioError, Unit] =
+    if (ok) ZIO.unit else ZIO.fail(portfolioError)
 
-  inline def found[A](value: Option[A], error: => PortfolioError): IO[PortfolioError, A] =
-    ZIO.fromOption(value).orElseFail(error)
+  inline def found[A](value: Option[A], portfolioError: => PortfolioError): IO[PortfolioError, A] =
+    ZIO.fromOption(value).orElseFail(portfolioError)
 
   /**
     * A domain result that is already computed.

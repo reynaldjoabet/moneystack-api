@@ -23,11 +23,11 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
 
   import WorkflowService.*
 
-  private def checkContact(kind: DocumentKind, id: ContactId)(using DbCon): R[Unit] =
-    ContactRepository.find(id) match {
-      case None                                  => Left(LedgerError.UnknownContact(id))
-      case Some(c) if c.kind != kind.contactKind =>
-        Left(LedgerError.ContactKindMismatch(id, kind.contactKind.key))
+  private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using DbCon): R[Unit] =
+    ContactRepository.find(contactId) match {
+      case None                                          => Left(LedgerError.UnknownContact(contactId))
+      case Some(c) if c.kind != documentKind.contactKind =>
+        Left(LedgerError.ContactKindMismatch(contactId, documentKind.contactKind.key))
       case Some(_) => unit
     }
 
@@ -35,66 +35,67 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     Payload.read(draft.payload).map(DraftView(draft, _))
 
   def saveDraft(
-      kind: DocumentKind,
-      id: Option[DraftId],
-      request: TradeApi.NewDocument,
+      documentKind: DocumentKind,
+      draftId: Option[DraftId],
+      newDocument: TradeApi.NewDocument,
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          _        <- checkContact(kind, request.contactId)
-          existing <- id.traverse(i =>
-                        OfficeRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
-                      )
+          _             <- checkContact(documentKind, newDocument.contactId)
+          existingDraft <-
+            draftId.traverse(i =>
+              OfficeRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
+            )
           _ <- check(
-                 existing.forall(_.kind == kind),
+                 existingDraft.forall(_.kind == documentKind),
                  LedgerError.InvalidDraft("a draft can't change between invoice and bill")
                )
-          saved = OfficeRepository.saveDraft(
-                    Draft(
-                      existing.fold(DraftId.assume(UUID.randomUUID()))(_.id),
-                      kind,
-                      request.contactId,
-                      Payload.write(request),
-                      existing.fold(by)(_.createdBy),
-                      existing.fold(now)(_.createdAt),
-                      now
-                    )
-                  )
-        } yield DraftView(saved, request)
+          savedDraft = OfficeRepository.saveDraft(
+                         Draft(
+                           existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
+                           documentKind,
+                           newDocument.contactId,
+                           Payload.write(newDocument),
+                           existingDraft.fold(by)(_.createdBy),
+                           existingDraft.fold(now)(_.createdAt),
+                           now
+                         )
+                       )
+        } yield DraftView(savedDraft, newDocument)
       }
     }
 
   /**
     * Drafts whose stored request can't be read any more are left out.
     */
-  def drafts(kind: DocumentKind): UIO[List[DraftView]] =
-    database.run(OfficeRepository.drafts(kind)).map(_.flatMap(d => view(d).toOption))
+  def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
+    database.run(OfficeRepository.drafts(documentKind)).map(_.flatMap(d => view(d).toOption))
 
-  def deleteDraft(id: DraftId): IO[LedgerError, Unit] =
+  def deleteDraft(draftId: DraftId): IO[LedgerError, Unit] =
     database
-      .run(OfficeRepository.deleteDraft(id))
-      .filterOrFail(identity)(LedgerError.DraftNotFound(id))
+      .run(OfficeRepository.deleteDraft(draftId))
+      .filterOrFail(identity)(LedgerError.DraftNotFound(draftId))
       .unit
 
   /**
     * Issues the draft and deletes it, together.
     */
-  def issueDraft(id: DraftId, by: Subject): IO[LedgerError, DocumentDetails] =
+  def issueDraft(draftId: DraftId, by: Subject): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          draft  <- OfficeRepository.takeDraft(id).toRight(LedgerError.DraftNotFound(id))
-          body   <- Payload.read(draft.payload)
-          issued <- trade.createDocumentIn(draft.kind, body, by, now)
+          draft       <- OfficeRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
+          newDocument <- Payload.read(draft.payload)
+          issued      <- trade.createDocumentIn(draft.kind, newDocument, by, now)
         } yield issued
       }
     }
 
   private def event(
       documentId: DocumentId,
-      kind: DocumentEventKind,
+      documentEventKind: DocumentEventKind,
       note: Option[FreeText],
       by: Subject
   ): IO[LedgerError, DocumentEvent] =
@@ -103,10 +104,10 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
         for {
           document <-
             DocumentRepository.find(documentId).toRight(LedgerError.DocumentNotFound(documentId))
-          _    <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          added = DocumentEvent(documentId, kind, note, Some(by), now)
-          _     = OfficeRepository.addEvent(added)
-        } yield added
+          _                 <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          addedDocumentEvent = DocumentEvent(documentId, documentEventKind, note, Some(by), now)
+          _                  = OfficeRepository.addEvent(addedDocumentEvent)
+        } yield addedDocumentEvent
       }
     }
 
@@ -145,53 +146,55 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       )
 
   def createRecurring(
-      kind: DocumentKind,
-      request: NewRecurring,
+      documentKind: DocumentKind,
+      newRecurring: NewRecurring,
       by: Subject
   ): IO[LedgerError, RecurringView] =
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          _ <- checkContact(kind, request.document.contactId)
+          _ <- checkContact(documentKind, newRecurring.document.contactId)
           _ <- check(
-                 request.interval.forall(i => i >= 1 && i <= 366),
+                 newRecurring.interval.forall(i => i >= 1 && i <= 366),
                  LedgerError.InvalidDraft("interval must be 1-366")
                )
           _ <- check(
-                 request.maxOccurrences.forall(_ > 0),
+                 newRecurring.maxOccurrences.forall(_ > 0),
                  LedgerError.InvalidDraft("max occurrences must be positive")
                )
           _ <- check(
-                 request.endDate.forall(!_.isBefore(request.document.date)),
+                 newRecurring.endDate.forall(!_.isBefore(newRecurring.document.date)),
                  LedgerError.InvalidDraft("the end date is before the first issue")
                )
-          _        <- check(request.document.lines.nonEmpty, LedgerError.NoLines)
+          _        <- check(newRecurring.document.lines.nonEmpty, LedgerError.NoLines)
           recurring = OfficeRepository.createRecurring(
                         Recurring(
                           RecurringId.assume(UUID.randomUUID()),
-                          kind,
-                          request.document.contactId,
-                          Payload.write(request.document),
-                          request.every,
-                          request.interval.getOrElse(1),
-                          request.document.date,
-                          request.endDate,
-                          request.maxOccurrences,
+                          documentKind,
+                          newRecurring.document.contactId,
+                          Payload.write(newRecurring.document),
+                          newRecurring.every,
+                          newRecurring.interval.getOrElse(1),
+                          newRecurring.document.date,
+                          newRecurring.endDate,
+                          newRecurring.maxOccurrences,
                           0,
                           active = true,
                           by,
                           now
                         )
                       )
-        } yield RecurringView(recurring, request.document, recurring.due(0))
+        } yield RecurringView(recurring, newRecurring.document, recurring.due(0))
       }
     }
 
   def recurring: UIO[List[RecurringView]] =
     database.run(OfficeRepository.recurring).map(_.flatMap(recurringView))
 
-  def setRecurringActive(id: RecurringId, active: Boolean): UIO[Option[RecurringView]] =
-    database.run(OfficeRepository.setRecurringActive(id, active)).map(_.flatMap(recurringView))
+  def setRecurringActive(recurringId: RecurringId, active: Boolean): UIO[Option[RecurringView]] =
+    database
+      .run(OfficeRepository.setRecurringActive(recurringId, active))
+      .map(_.flatMap(recurringView))
 
   /**
     * Issues every occurrence due on or before `asOf`, each in a transaction of its own that locks
@@ -200,11 +203,11 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     * first failure, so no occurrence is skipped.
     */
   def runRecurring(asOf: LocalDate, by: Subject): UIO[RunReport] =
-    database.run(OfficeRepository.recurring).flatMap { all =>
-      ZIO.foldLeft(all.filter(_.active))(RunReport(Nil, Nil)) { (report, r) =>
+    database.run(OfficeRepository.recurring).flatMap { allRecurrings =>
+      ZIO.foldLeft(allRecurrings.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
         Payload.read(r.payload) match {
-          case Left(err) =>
-            ZIO.succeed(report.copy(failed = report.failed :+ (r.id -> err.toString)))
+          case Left(ledgerError) =>
+            ZIO.succeed(runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString)))
           case Right(template) =>
             val terms = template.dueDate.map(d => ChronoUnit.DAYS.between(template.date, d))
 
@@ -234,16 +237,19 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                 }
               }
 
-            def loop(report: RunReport): UIO[RunReport] =
+            def loop(runReportSoFar: RunReport): UIO[RunReport] =
               issueNext.foldZIO(
-                err => ZIO.succeed(report.copy(failed = report.failed :+ (r.id -> err.toString))),
+                err =>
+                  ZIO.succeed(
+                    runReportSoFar.copy(failed = runReportSoFar.failed :+ (r.id -> err.toString))
+                  ),
                 {
-                  case None     => ZIO.succeed(report)
-                  case Some(id) => loop(report.copy(issued = report.issued :+ id))
+                  case None     => ZIO.succeed(runReportSoFar)
+                  case Some(id) => loop(runReportSoFar.copy(issued = runReportSoFar.issued :+ id))
                 }
               )
 
-            loop(report)
+            loop(runReport)
         }
       }
     }
