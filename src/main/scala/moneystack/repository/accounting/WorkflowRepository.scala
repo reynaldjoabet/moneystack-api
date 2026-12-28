@@ -161,14 +161,14 @@ object WorkflowRepository {
       .run()
       .headOption
 
-  def reconciliations(accountId: AccountId)(using DbCon): List[Reconciliation] =
-    sql"SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $accountId ORDER BY period_end DESC"
+  def reconciliations(ledgerAccountId: LedgerAccountId)(using DbCon): List[Reconciliation] =
+    sql"SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $ledgerAccountId ORDER BY period_end DESC"
       .query[Reconciliation]
       .run()
       .toList
 
-  def lastClosed(accountId: AccountId)(using DbCon): Option[Reconciliation] =
-    sql"""SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $accountId AND status = 'closed'
+  def lastClosed(ledgerAccountId: LedgerAccountId)(using DbCon): Option[Reconciliation] =
+    sql"""SELECT $ReconciliationColumns FROM accounting.reconciliations WHERE account_id = $ledgerAccountId AND status = 'closed'
           ORDER BY period_end DESC, closed_at DESC LIMIT 1""".query[Reconciliation].run().headOption
 
   /**

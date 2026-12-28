@@ -44,12 +44,12 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
   def spec = suite("accounting ledger, over Postgres")(
     test("bootstrap creates the system chart and is idempotent") {
       for {
-        ledger   <- ledger
-        _        <- ledger.bootstrap
-        accounts <- ledger.accounts
+        ledger         <- ledger
+        _              <- ledger.bootstrap
+        ledgerAccounts <- ledger.accounts
       } yield assertTrue(
-        accounts.map(_.id).toSet == SystemAccounts.all.map(_.id).toSet,
-        accounts.size == SystemAccounts.all.size
+        ledgerAccounts.map(_.id).toSet == SystemAccounts.all.map(_.id).toSet,
+        ledgerAccounts.size == SystemAccounts.all.size
       )
     },
     test("posts, reverses once, and keeps the trial balance balanced") {
@@ -104,7 +104,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("refused: an unbalanced entry and one on an unknown account") {
-      val unknown = AccountId.assume(UUID.randomUUID())
+      val unknown = LedgerAccountId.assume(UUID.randomUUID())
       for {
         ledger     <- ledger
         unbalanced <- ledger
@@ -153,7 +153,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       } yield assertTrue(locked == LedgerError.PeriodLocked(date(4, 15), date(5, 31)))
     },
     test("refused: an account code taken, also by requests at the same moment") {
-      val newAccount = LedgerService.NewAccount(
+      val newLedgerAccount = LedgerService.NewLedgerAccount(
         AccountCode("1990"),
         Title("Petty cash"),
         AccountType.Cash,
@@ -162,7 +162,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       )
       for {
         ledger  <- ledger
-        results <- ZIO.foreachPar(1 to 6)(_ => ledger.createAccount(newAccount).either)
+        results <- ZIO.foreachPar(1 to 6)(_ => ledger.createLedgerAccount(newLedgerAccount).either)
       } yield assertTrue(
         results.count(_.isRight) == 1,
         results

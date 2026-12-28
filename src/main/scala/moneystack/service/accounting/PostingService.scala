@@ -21,7 +21,7 @@ import com.augustnagro.magnum.{DbCon, DbTx}
   */
 final class PostingService(val baseCurrency: CurrencyCode) {
 
-  def chart(using DbCon): Map[AccountId, Account] =
+  def chart(using DbCon): Map[LedgerAccountId, LedgerAccount] =
     LedgerAccountRepository.list.map(a => a.id -> a).toMap
 
   /**
@@ -69,7 +69,7 @@ final class PostingService(val baseCurrency: CurrencyCode) {
   def post(
       header: JournalHeader,
       journalLines: List[JournalLine],
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       allowInactive: Boolean = false
   )(using
       DbTx
@@ -94,7 +94,7 @@ final class PostingService(val baseCurrency: CurrencyCode) {
       entryId: JournalEntryId,
       date: LocalDate,
       by: Option[Subject],
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       now: Instant
   )(using
       DbTx

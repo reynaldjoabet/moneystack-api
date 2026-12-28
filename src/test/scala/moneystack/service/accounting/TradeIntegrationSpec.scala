@@ -140,11 +140,11 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   /**
     * Base-currency balance of the receivable or payable lines tagged with `contact`.
     */
-  private def controlBalance(accountId: AccountId, contact: Contact) =
+  private def controlBalance(ledgerAccountId: LedgerAccountId, contact: Contact) =
     ZIO.serviceWithZIO[CommonDatabase](database =>
       database.connect(
         sql"""SELECT COALESCE(SUM(CASE WHEN side = 'debit' THEN base_amount_minor ELSE -base_amount_minor END), 0)::int8
-              FROM accounting.journal_lines WHERE account_id = $accountId AND contact_id = ${contact.id}"""
+              FROM accounting.journal_lines WHERE account_id = $ledgerAccountId AND contact_id = ${contact.id}"""
           .query[Long]
           .run()
           .head

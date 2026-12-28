@@ -20,7 +20,7 @@ object TradeApi {
       description: Option[FreeText],
       quantity: Quantity,
       unitPriceMinor: Option[PriceMinor],
-      accountId: Option[AccountId],
+      accountId: Option[LedgerAccountId],
       taxRateId: Option[TaxRateId]
   )
 
@@ -45,7 +45,7 @@ object TradeApi {
   final case class NewSettlement(
       contactId: ContactId,
       date: LocalDate,
-      accountId: AccountId,
+      accountId: LedgerAccountId,
       reference: Option[JournalRef],
       memo: Option[FreeText],
       exchangeRate: Option[ExchangeRate],
@@ -62,7 +62,7 @@ object TradeApi {
       date: LocalDate,
       quantity: BigDecimal,
       valueMinor: Option[PriceMinor],
-      accountId: Option[AccountId],
+      accountId: Option[LedgerAccountId],
       reason: FreeText
   )
 
@@ -72,12 +72,12 @@ object TradeApi {
       status: DocumentStatus
   )
 
-  def controlAccount(documentKind: DocumentKind): AccountId = documentKind match {
+  def controlAccount(documentKind: DocumentKind): LedgerAccountId = documentKind match {
     case DocumentKind.Invoice => SystemAccounts.Receivables.id
     case DocumentKind.Bill    => SystemAccounts.Payables.id
   }
 
-  def taxAccount(documentKind: DocumentKind): AccountId = documentKind match {
+  def taxAccount(documentKind: DocumentKind): LedgerAccountId = documentKind match {
     case DocumentKind.Invoice => SystemAccounts.TaxPayable.id
     case DocumentKind.Bill    => SystemAccounts.InputTax.id
   }
@@ -105,22 +105,22 @@ object TradeApi {
                     .toRight(LedgerError.UnknownItem(id))
                     .flatMap(it => Either.cond(it.active, it, LedgerError.InactiveItem(it.sku)))
                 )
-        accountId <- item match {
-                       case Some(item) if item.kind == ItemKind.Inventory =>
-                         Right(
-                           if (documentKind == DocumentKind.Invoice) item.incomeAccountId
-                           else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
-                         )
-                       case Some(item) =>
-                         Right(
-                           l.accountId.getOrElse(
-                             if (documentKind == DocumentKind.Invoice) item.incomeAccountId
-                             else item.expenseAccountId
-                           )
-                         )
-                       case None =>
-                         l.accountId.toRight(LedgerError.LineAccountRequired(no))
-                     }
+        ledgerAccountId <- item match {
+                             case Some(item) if item.kind == ItemKind.Inventory =>
+                               Right(
+                                 if (documentKind == DocumentKind.Invoice) item.incomeAccountId
+                                 else item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id)
+                               )
+                             case Some(item) =>
+                               Right(
+                                 l.accountId.getOrElse(
+                                   if (documentKind == DocumentKind.Invoice) item.incomeAccountId
+                                   else item.expenseAccountId
+                                 )
+                               )
+                             case None =>
+                               l.accountId.toRight(LedgerError.LineAccountRequired(no))
+                           }
         price <- l.unitPriceMinor
                    .orElse(
                      item.flatMap(it =>
@@ -145,7 +145,7 @@ object TradeApi {
           l.description,
           l.quantity,
           price,
-          accountId,
+          ledgerAccountId,
           l.taxRateId,
           taxRate.map(_.rateBps),
           AmountMinor.assume(amount),

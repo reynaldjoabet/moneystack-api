@@ -53,17 +53,19 @@ final class BankingRoutes(banking: BankingService) {
     Method.POST / "accountant" / "banking" / "accounts" / uuid("id") / "transactions" -> handler(
       (id: UUID, req: Request) =>
         withBody[List[BankingService.NewBankTransaction], BankingService.ImportResult](req)(
-          (user, rows) => banking.importTransactions(AccountId.assume(id), rows, user)
+          (user, rows) => banking.importTransactions(LedgerAccountId.assume(id), rows, user)
         )
     ),
     Method.GET / "accountant" / "banking" / "transactions" -> handler((req: Request) =>
       withUser(_ =>
         for {
-          account <-
-            QueryReader.optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
+          ledgerAccountId <-
+            QueryReader.optional(req, "account")(
+              QueryReader.uuid("account id", LedgerAccountId.assume)
+            )
           bankTransactionStatus <- QueryReader.optional(req, "status")(BankTransactionStatus.parse)
           limit                 <- QueryReader.limit(req)
-          bankTransactions      <- banking.transactions(account, bankTransactionStatus, limit)
+          bankTransactions      <- banking.transactions(ledgerAccountId, bankTransactionStatus, limit)
         } yield JsonBody.ok(bankTransactions)
       )
     ),

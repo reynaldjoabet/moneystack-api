@@ -71,22 +71,22 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
         val inventory = newItem.kind == ItemKind.Inventory
         val duplicate = LedgerError.DuplicateCode("item", newItem.sku.value)
 
-        def account(accountId: AccountId, expected: String)(
+        def ledgerAccount(ledgerAccountId: LedgerAccountId, expected: String)(
             accountType: AccountType => Boolean
-        ): LedgerResult[AccountId] =
-          chart.get(accountId) match {
-            case None                                   => Left(LedgerError.UnknownAccount(accountId))
+        ): LedgerResult[LedgerAccountId] =
+          chart.get(ledgerAccountId) match {
+            case None                                   => Left(LedgerError.UnknownAccount(ledgerAccountId))
             case Some(a) if !accountType(a.accountType) =>
               Left(LedgerError.WrongAccountType(a.code, expected))
-            case Some(_) => Right(accountId)
+            case Some(_) => Right(ledgerAccountId)
           }
 
         for {
           incomeAccountId <-
-            account(newItem.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
+            ledgerAccount(newItem.incomeAccountId.getOrElse(SystemAccounts.Sales.id), "income")(
               _.root == RootType.Income
             )
-          expenseAccountId <- account(
+          expenseAccountId <- ledgerAccount(
                                 newItem.expenseAccountId.getOrElse(
                                   if (inventory) SystemAccounts.CostOfGoodsSold.id
                                   else SystemAccounts.GeneralExpenses.id
@@ -97,7 +97,7 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
                               )
           stock <-
             if (inventory)
-              account(
+              ledgerAccount(
                 newItem.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
                 "inventory"
               )(

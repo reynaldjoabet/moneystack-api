@@ -187,8 +187,8 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
       for {
         accountingServices <- books
         bank               <-
-          accountingServices.ledger.createAccount(
-            LedgerService.NewAccount(
+          accountingServices.ledger.createLedgerAccount(
+            LedgerService.NewLedgerAccount(
               AccountCode("1050"),
               Title("Reconciled bank"),
               AccountType.Bank,

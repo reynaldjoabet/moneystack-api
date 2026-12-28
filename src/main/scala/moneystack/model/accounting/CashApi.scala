@@ -16,8 +16,8 @@ object CashApi {
     * defaults to the money account's.
     */
   final case class NewMovement(
-      accountId: AccountId,
-      counterAccountId: AccountId,
+      accountId: LedgerAccountId,
+      counterAccountId: LedgerAccountId,
       amountMinor: PriceMinor,
       date: LocalDate,
       currency: Option[CurrencyCode],
@@ -31,8 +31,8 @@ object CashApi {
     * Posted in the source account's currency; the destination must share it or be in base currency.
     */
   final case class NewTransfer(
-      fromAccountId: AccountId,
-      toAccountId: AccountId,
+      fromAccountId: LedgerAccountId,
+      toAccountId: LedgerAccountId,
       amountMinor: PriceMinor,
       date: LocalDate,
       exchangeRate: Option[ExchangeRate],
@@ -41,7 +41,7 @@ object CashApi {
   )
 
   final case class NewReconciliation(
-      accountId: AccountId,
+      accountId: LedgerAccountId,
       periodStart: LocalDate,
       periodEnd: LocalDate,
       closingMinor: Long

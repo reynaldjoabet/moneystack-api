@@ -26,9 +26,9 @@ object CatalogApi {
       kind: ItemKind,
       sellPriceMinor: Option[PriceMinor],
       costPriceMinor: Option[PriceMinor],
-      incomeAccountId: Option[AccountId],
-      expenseAccountId: Option[AccountId],
-      inventoryAccountId: Option[AccountId]
+      incomeAccountId: Option[LedgerAccountId],
+      expenseAccountId: Option[LedgerAccountId],
+      inventoryAccountId: Option[LedgerAccountId]
   )
 
 }

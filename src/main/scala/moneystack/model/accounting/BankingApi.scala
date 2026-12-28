@@ -14,7 +14,7 @@ object BankingApi {
       applyTo: BankRuleApplyTo,
       conjunction: Conjunction,
       conditions: List[BankRuleCondition],
-      accountId: AccountId,
+      accountId: LedgerAccountId,
       contactId: Option[ContactId],
       autoCategorize: Boolean
   )

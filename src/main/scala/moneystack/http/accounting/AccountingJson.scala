@@ -47,7 +47,7 @@ object AccountingJson {
   given JsonDecoder[Quantity]     = JsonDecoder.scalaBigDecimal.mapOrFail(Quantity.positive)
 
   // ---- ledger ----
-  given JsonEncoder[Account]           = DeriveJsonEncoder.gen[Account]
+  given JsonEncoder[LedgerAccount]     = DeriveJsonEncoder.gen[LedgerAccount]
   given JsonEncoder[PostedJournalLine] = DeriveJsonEncoder.gen[PostedJournalLine]
   given JsonEncoder[JournalHeader]     = DeriveJsonEncoder.gen[JournalHeader]
   private final case class Lines(lines: List[PostedJournalLine]) derives JsonEncoder
@@ -130,15 +130,15 @@ object AccountingJson {
   }
 
   // ---- request bodies ----
-  final case class CreateAccountBody(
+  final case class CreateLedgerAccountBody(
       code: AccountCode,
       name: Title,
       accountType: AccountType,
       currency: Option[CurrencyCode],
-      parentId: Option[AccountId]
+      parentId: Option[LedgerAccountId]
   )
 
-  given JsonDecoder[CreateAccountBody] = DeriveJsonDecoder.gen[CreateAccountBody]
+  given JsonDecoder[CreateLedgerAccountBody] = DeriveJsonDecoder.gen[CreateLedgerAccountBody]
 
   final case class DateBody(date: LocalDate)
   given JsonDecoder[DateBody] = DeriveJsonDecoder.gen[DateBody]
@@ -182,7 +182,7 @@ object AccountingJson {
   given JsonDecoder[BankingApi.NewBankTransaction] =
     DeriveJsonDecoder.gen[BankingApi.NewBankTransaction]
 
-  final case class CategorizeBody(accountId: AccountId, contactId: Option[ContactId])
+  final case class CategorizeBody(accountId: LedgerAccountId, contactId: Option[ContactId])
   given JsonDecoder[CategorizeBody] = DeriveJsonDecoder.gen[CategorizeBody]
 
   // ---- workflow & cash ----

@@ -110,7 +110,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       exchangeRate: ExchangeRate,
       documentLines: List[DocumentLine],
       itemMap: Map[ItemId, Item],
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       by: Subject,
       now: Instant
   )(using DbTx): LedgerResult[DocumentDetails] = {
@@ -176,7 +176,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       documentLines: List[DocumentLine],
       journalEntry: JournalEntry,
       itemMap: Map[ItemId, Item],
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       by: Subject,
       now: Instant
   )(using DbTx): LedgerResult[Unit] = {
@@ -405,13 +405,13 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                  .headOption
                  .map(d => LedgerError.AllocationMismatch(d, "allocated more than once"))
                  .toLeft(())
-          account <-
+          ledgerAccount <-
             chart
               .get(newSettlement.accountId)
               .toRight(LedgerError.UnknownAccount(newSettlement.accountId))
           _ <- check(
-                 account.accountType.isMoney,
-                 LedgerError.WrongAccountType(account.code, "cash, bank or credit card")
+                 ledgerAccount.accountType.isMoney,
+                 LedgerError.WrongAccountType(ledgerAccount.code, "cash, bank or credit card")
                )
           exchangeRate <-
             posting.rate(contact.currency, newSettlement.exchangeRate, newSettlement.date)
@@ -447,7 +447,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       contact: Contact,
       newSettlement: NewSettlement,
       exchangeRate: ExchangeRate,
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       by: Subject,
       now: Instant
   )(using DbTx): LedgerResult[SettlementDetails] =
@@ -650,7 +650,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       item: Item,
       adjustmentId: AdjustmentId,
       newAdjustment: NewAdjustment,
-      chart: Map[AccountId, Account],
+      chart: Map[LedgerAccountId, LedgerAccount],
       by: Subject,
       now: Instant
   )(using

@@ -7,8 +7,8 @@ import io.github.iltotore.iron.constraint.all.*
 
 // ---------- Identifiers ----------
 
-type AccountId = AccountId.T
-object AccountId extends RefinedType[UUID, Pure] {
+type LedgerAccountId = LedgerAccountId.T
+object LedgerAccountId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 

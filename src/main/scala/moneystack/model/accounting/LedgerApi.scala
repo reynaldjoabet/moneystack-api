@@ -13,12 +13,12 @@ import moneystack.model.text.{FreeText, Title}
   */
 object LedgerApi {
 
-  final case class NewAccount(
+  final case class NewLedgerAccount(
       code: AccountCode,
       name: Title,
       accountType: AccountType,
       currency: Option[CurrencyCode],
-      parentId: Option[AccountId]
+      parentId: Option[LedgerAccountId]
   )
 
   /**
@@ -39,7 +39,7 @@ object LedgerApi {
     */
   final case class SystemAccount(code: AccountCode, name: Title, accountType: AccountType) {
 
-    val id: AccountId = AccountId.assume(
+    val id: LedgerAccountId = LedgerAccountId.assume(
       UUID.nameUUIDFromBytes(s"moneystack.ledger.${code.value}".getBytes(UTF_8))
     )
 

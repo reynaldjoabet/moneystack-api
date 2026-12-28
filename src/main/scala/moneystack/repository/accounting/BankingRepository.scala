@@ -65,13 +65,13 @@ object BankingRepository {
     }
 
   def transactions(
-      accountId: Option[AccountId],
+      ledgerAccountId: Option[LedgerAccountId],
       bankTransactionStatus: Option[BankTransactionStatus],
       limit: Int
   )(using
       DbCon
   ): List[BankTransaction] = {
-    val byAccount: Frag = accountId.fold(sql"")(a => sql"AND account_id = $a")
+    val byAccount: Frag = ledgerAccountId.fold(sql"")(a => sql"AND account_id = $a")
     val byStatus: Frag  = bankTransactionStatus.fold(sql"")(s => sql"AND status = $s")
     sql"""SELECT $TransactionColumns FROM accounting.bank_transactions WHERE true $byAccount $byStatus
           ORDER BY tx_date DESC, created_at DESC LIMIT $limit""".query[BankTransaction].run().toList

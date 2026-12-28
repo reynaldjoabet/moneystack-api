@@ -32,7 +32,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       name: Title,
       priority: Int,
       auto: Boolean,
-      accountId: AccountId,
+      ledgerAccountId: LedgerAccountId,
       bankRuleCondition: BankRuleCondition*
   ) =
     NewBankRule(
@@ -41,7 +41,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       BankRuleApplyTo.Both,
       Conjunction.All,
       bankRuleCondition.toList,
-      accountId,
+      ledgerAccountId,
       None,
       auto
     )
@@ -86,7 +86,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
 
   def spec = suite("accounting banking, over Postgres")(
     test("refused: a rule without conditions, and one on an unknown account") {
-      val unknown = AccountId.assume(UUID.randomUUID())
+      val unknown = LedgerAccountId.assume(UUID.randomUUID())
       for {
         accountingServices <- books
         empty              <-

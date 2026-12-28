@@ -20,14 +20,17 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
 
   import CashService.*
 
-  private def account(chart: Map[AccountId, Account], accountId: AccountId): LedgerResult[Account] =
-    chart.get(accountId).toRight(LedgerError.UnknownAccount(accountId))
+  private def ledgerAccount(
+      chart: Map[LedgerAccountId, LedgerAccount],
+      ledgerAccountId: LedgerAccountId
+  ): LedgerResult[LedgerAccount] =
+    chart.get(ledgerAccountId).toRight(LedgerError.UnknownAccount(ledgerAccountId))
 
   private def moneyAccount(
-      chart: Map[AccountId, Account],
-      accountId: AccountId
-  ): LedgerResult[Account] =
-    account(chart, accountId).flatMap(a =>
+      chart: Map[LedgerAccountId, LedgerAccount],
+      ledgerAccountId: LedgerAccountId
+  ): LedgerResult[LedgerAccount] =
+    ledgerAccount(chart, ledgerAccountId).flatMap(a =>
       check(
         a.accountType.isMoney,
         LedgerError.WrongAccountType(a.code, "cash, bank or credit card")
@@ -44,7 +47,7 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
         val chart = posting.chart
         for {
           cashAccount <- moneyAccount(chart, newMovement.accountId)
-          counter     <- account(chart, newMovement.counterAccountId)
+          counter     <- ledgerAccount(chart, newMovement.counterAccountId)
           _           <- check(
                  !counter.accountType.isMoney,
                  LedgerError.WrongAccountType(
@@ -140,13 +143,13 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
     posting.chart
       .get(reconciliation.accountId)
       .toRight(LedgerError.UnknownAccount(reconciliation.accountId))
-      .map { account =>
+      .map { ledgerAccount =>
         val reconciliationLines = WorkflowRepository.accountLines(reconciliation).map { l =>
           val amount =
-            if (account.currency == posting.baseCurrency) l.baseAmountMinor else l.amountMinor
+            if (ledgerAccount.currency == posting.baseCurrency) l.baseAmountMinor else l.amountMinor
           val signed =
-            if (l.side == Side.Debit) Ledger.balance(account.accountType, amount, 0)
-            else Ledger.balance(account.accountType, 0, amount)
+            if (l.side == Side.Debit) Ledger.balance(ledgerAccount.accountType, amount, 0)
+            else Ledger.balance(ledgerAccount.accountType, 0, amount)
           ReconciliationLine(l.entryId, l.lineNo, l.date, l.reference, l.memo, signed, l.cleared)
         }
         val (cleared, diff) = Reconcile.difference(reconciliation, reconciliationLines)
@@ -213,8 +216,8 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
   def reconciliation(reconciliationId: ReconciliationId): IO[LedgerError, ReconciliationView] =
     database.transactOrRollback(find(reconciliationId).flatMap(view))
 
-  def reconciliations(accountId: AccountId): UIO[List[Reconciliation]] =
-    database.connect(WorkflowRepository.reconciliations(accountId))
+  def reconciliations(ledgerAccountId: LedgerAccountId): UIO[List[Reconciliation]] =
+    database.connect(WorkflowRepository.reconciliations(ledgerAccountId))
 
   def setCleared(
       reconciliationId: ReconciliationId,

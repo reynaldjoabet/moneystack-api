@@ -128,7 +128,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     Method.GET / "accountant" / "reconciliations" -> handler((req: Request) =>
       withUser(_ =>
         QueryReader
-          .optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
+          .optional(req, "account")(QueryReader.uuid("account id", LedgerAccountId.assume))
           .flatMap {
             case Some(a) => cash.reconciliations(a).map(JsonBody.ok(_))
             case None    => ZIO.fail(QueryReader.badRequest("account is required"))

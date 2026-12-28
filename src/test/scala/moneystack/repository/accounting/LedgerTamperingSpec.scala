@@ -44,11 +44,11 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
       .collect { case error: SQLException => s"${error.getMessage}" }
       .mkString(" ")
 
-  private def received(accountId: AccountId, amount: Long) =
+  private def received(ledgerAccountId: LedgerAccountId, amount: Long) =
     books.flatMap(
       _.cash.moneyIn(
         CashService.NewMovement(
-          accountId,
+          ledgerAccountId,
           SystemAccounts.Sales.id,
           PriceMinor.assume(amount),
           day,
@@ -63,27 +63,39 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
     )
 
   private def bank = books.flatMap(
-    _.ledger.createAccount(
-      LedgerService.NewAccount(AccountCode("1050"), Title("Bank"), AccountType.Bank, None, None)
+    _.ledger.createLedgerAccount(
+      LedgerService.NewLedgerAccount(
+        AccountCode("1050"),
+        Title("Bank"),
+        AccountType.Bank,
+        None,
+        None
+      )
     )
   )
 
-  private def line(entry: UUID, number: Int, accountId: AccountId, side: String, amount: Long)(using
+  private def line(
+      entry: UUID,
+      number: Int,
+      ledgerAccountId: LedgerAccountId,
+      side: String,
+      amount: Long
+  )(using
       DbTx
   ): Unit = {
     val _ =
       sql"""INSERT INTO accounting.journal_lines (entry_id, line_no, account_id, side, amount_minor, base_amount_minor)
-            VALUES ($entry, $number, $accountId, $side, $amount, $amount)""".update.run()
+            VALUES ($entry, $number, $ledgerAccountId, $side, $amount, $amount)""".update.run()
   }
 
   private val login = suite("the server's login to the database")(
     test("cannot add lines to an entry that was posted") {
       for {
-        account      <- bank
-        journalEntry <- received(account.id, 100L)
-        id            = journalEntry.header.id.value
-        found        <- refusal {
-                   line(id, 3, account.id, "debit", 1000000L)
+        ledgerAccount <- bank
+        journalEntry  <- received(ledgerAccount.id, 100L)
+        id             = journalEntry.header.id.value
+        found         <- refusal {
+                   line(id, 3, ledgerAccount.id, "debit", 1000000L)
                    line(id, 4, SystemAccounts.Sales.id, "credit", 1000000L)
                  }
         afterJournalEntry <- books.flatMap(_.ledger.entry(journalEntry.header.id))
@@ -94,18 +106,18 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
     },
     test("cannot post an entry that does not balance, also not after the check has run") {
       for {
-        account <- bank
-        id       = UUID.randomUUID()
-        found   <-
+        ledgerAccount <- bank
+        id             = UUID.randomUUID()
+        found         <-
           refusal {
             val _ =
               sql"""INSERT INTO accounting.journal_entries (id, entry_date, currency, exchange_rate, source)
                     VALUES ($id, $day, 'USD', 1, 'manual')""".update.run()
-            line(id, 1, account.id, "debit", 5L)
+            line(id, 1, ledgerAccount.id, "debit", 5L)
             line(id, 2, SystemAccounts.Sales.id, "credit", 5L)
             val _ = sql"SET CONSTRAINTS ALL IMMEDIATE".update.run()
             val _ = sql"SET CONSTRAINTS ALL DEFERRED".update.run()
-            line(id, 3, account.id, "debit", 1000000L)
+            line(id, 3, ledgerAccount.id, "debit", 1000000L)
           }
       } yield assertTrue(found.contains("is unbalanced"))
     },
@@ -129,13 +141,13 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private val sameMoment =
     test("a reconciliation does not lose a line while it is closed") {
       for {
-        accounting   <- books
-        account      <- bank
-        journalEntry <- received(account.id, 100L)
-        line          = List(journalEntry.header.id -> 1)
-        database     <- ZIO.service[CommonDatabase]
-        opened       <- accounting.cash.startReconciliation(
-                    CashService.NewReconciliation(account.id, day, day, 100L),
+        accounting    <- books
+        ledgerAccount <- bank
+        journalEntry  <- received(ledgerAccount.id, 100L)
+        line           = List(journalEntry.header.id -> 1)
+        database      <- ZIO.service[CommonDatabase]
+        opened        <- accounting.cash.startReconciliation(
+                    CashService.NewReconciliation(ledgerAccount.id, day, day, 100L),
                     eve
                   )
         reconciliationId = opened.reconciliation.id

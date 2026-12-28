@@ -39,7 +39,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
         database.transact {
           SystemAccounts.all.foreach(s =>
             LedgerAccountRepository.ensure(
-              Account(s.id, s.code, s.name, s.accountType, base, None, active = true, now)
+              LedgerAccount(s.id, s.code, s.name, s.accountType, base, None, active = true, now)
             )
           )
           LedgerAccountRepository.list.find(_.id == SystemAccounts.all.head.id).map(_.currency)
@@ -56,51 +56,54 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
           .unit
       }
 
-  def accounts: UIO[List[Account]] = database.connect(LedgerAccountRepository.list)
+  def accounts: UIO[List[LedgerAccount]] = database.connect(LedgerAccountRepository.list)
 
-  def createAccount(newAccount: NewAccount): IO[LedgerError, Account] =
+  def createLedgerAccount(newLedgerAccount: NewLedgerAccount): IO[LedgerError, LedgerAccount] =
     Clock.instant.flatMap { now =>
       database.transactOrRollback {
-        val existingAccounts = LedgerAccountRepository.list
+        val existingLedgerAccounts = LedgerAccountRepository.list
         for {
           _ <- check(
-                 !existingAccounts.exists(_.code == newAccount.code),
-                 LedgerError.DuplicateAccountCode(newAccount.code)
+                 !existingLedgerAccounts.exists(_.code == newLedgerAccount.code),
+                 LedgerError.DuplicateAccountCode(newLedgerAccount.code)
                )
-          parent <- newAccount.parentId match {
+          parent <- newLedgerAccount.parentId match {
                       case None      => Right(None)
                       case Some(pid) =>
-                        existingAccounts
+                        existingLedgerAccounts
                           .find(_.id == pid)
                           .toRight(LedgerError.UnknownParent(pid))
                           .map(Some(_))
                     }
           _ <- parent
-                 .filter(_.accountType.root != newAccount.accountType.root)
+                 .filter(_.accountType.root != newLedgerAccount.accountType.root)
                  .map(pa =>
-                   LedgerError.ParentTypeMismatch(pa.accountType.root, newAccount.accountType.root)
+                   LedgerError
+                     .ParentTypeMismatch(pa.accountType.root, newLedgerAccount.accountType.root)
                  )
                  .toLeft(())
-          createdAccount <- LedgerAccountRepository
-                              .create(
-                                Account(
-                                  AccountId.assume(UUID.randomUUID()),
-                                  newAccount.code,
-                                  newAccount.name,
-                                  newAccount.accountType,
-                                  newAccount.currency.getOrElse(base),
-                                  newAccount.parentId,
-                                  active = true,
-                                  now
-                                )
-                              )
-                              .toRight(LedgerError.DuplicateAccountCode(newAccount.code)) // created at the same moment by another request
-        } yield createdAccount
+          createdLedgerAccount <- LedgerAccountRepository
+                                    .create(
+                                      LedgerAccount(
+                                        LedgerAccountId.assume(UUID.randomUUID()),
+                                        newLedgerAccount.code,
+                                        newLedgerAccount.name,
+                                        newLedgerAccount.accountType,
+                                        newLedgerAccount.currency.getOrElse(base),
+                                        newLedgerAccount.parentId,
+                                        active = true,
+                                        now
+                                      )
+                                    )
+                                    .toRight(
+                                      LedgerError.DuplicateAccountCode(newLedgerAccount.code)
+                                    ) // created at the same moment by another request
+        } yield createdLedgerAccount
       }
     }
 
-  def setActive(accountId: AccountId, active: Boolean): UIO[Option[Account]] =
-    database.connect(LedgerAccountRepository.setActive(accountId, active))
+  def setActive(ledgerAccountId: LedgerAccountId, active: Boolean): UIO[Option[LedgerAccount]] =
+    database.connect(LedgerAccountRepository.setActive(ledgerAccountId, active))
 
   def post(newJournalEntry: LedgerApi.NewJournalEntry, by: Subject): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
@@ -192,12 +195,14 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
   def generalLedger(
       from: LocalDate,
       to: LocalDate,
-      accountId: Option[AccountId]
+      ledgerAccountId: Option[LedgerAccountId]
   ): IO[LedgerError, FinancialReports.GeneralLedger] =
     ZIO.fromEither(checkPeriod(from, to)) *>
       database.transact {
-        val accounts = LedgerAccountRepository.list
-        val scoped   = accountId.fold(accounts)(accountId => accounts.filter(_.id == accountId))
+        val ledgerAccounts = LedgerAccountRepository.list
+        val scoped         = ledgerAccountId.fold(ledgerAccounts)(ledgerAccountId =>
+          ledgerAccounts.filter(_.id == ledgerAccountId)
+        )
         FinancialReports.generalLedger(
           from,
           to,

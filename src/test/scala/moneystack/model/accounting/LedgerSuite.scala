@@ -12,14 +12,14 @@ class LedgerSuite extends munit.FunSuite {
   private val usd = CurrencyCode.USD
   private val eur = CurrencyCode.EUR
 
-  private def account(
+  private def ledgerAccount(
       code: String,
       accountType: AccountType,
       currency: CurrencyCode = usd,
       active: Boolean = true
-  ): Account =
-    Account(
-      AccountId.assume(UUID.randomUUID()),
+  ): LedgerAccount =
+    LedgerAccount(
+      LedgerAccountId.assume(UUID.randomUUID()),
       AccountCode.assume(code),
       Title.assume(s"acct $code"),
       accountType,
@@ -29,14 +29,14 @@ class LedgerSuite extends munit.FunSuite {
       Instant.EPOCH
     )
 
-  private def line(account: Account, side: Side, minor: Long): JournalLine =
-    JournalLine(account.id, side, PriceMinor.assume(minor), None)
+  private def line(ledgerAccount: LedgerAccount, side: Side, minor: Long): JournalLine =
+    JournalLine(ledgerAccount.id, side, PriceMinor.assume(minor), None)
 
-  private val cash    = account("1000", AccountType.Cash)
-  private val revenue = account("4000", AccountType.Income)
-  private val fees    = account("5000", AccountType.CostOfSales)
-  private val eurBank = account("1020", AccountType.Bank, currency = eur)
-  private val closed  = account("1999", AccountType.Cash, active = false)
+  private val cash    = ledgerAccount("1000", AccountType.Cash)
+  private val revenue = ledgerAccount("4000", AccountType.Income)
+  private val fees    = ledgerAccount("5000", AccountType.CostOfSales)
+  private val eurBank = ledgerAccount("1020", AccountType.Bank, currency = eur)
+  private val closed  = ledgerAccount("1999", AccountType.Cash, active = false)
 
   private val chart = List(cash, revenue, fees, eurBank, closed).map(a => a.id -> a).toMap
 
@@ -74,7 +74,7 @@ class LedgerSuite extends munit.FunSuite {
   }
 
   test("rejects unknown and inactive accounts") {
-    val ghost = account("9999", AccountType.Cash)
+    val ghost = ledgerAccount("9999", AccountType.Cash)
     assertEquals(
       Ledger
         .validate(List(line(ghost, Side.Debit, 5), line(revenue, Side.Credit, 5)), usd, usd, chart),

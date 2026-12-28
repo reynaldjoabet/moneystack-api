@@ -13,9 +13,9 @@ class FinancialReportsSuite extends munit.FunSuite {
   private val jan = LocalDate.of(2026, 1, 1)
   private val dec = LocalDate.of(2026, 12, 31)
 
-  private def account(code: String, accountType: AccountType): Account =
-    Account(
-      AccountId.assume(UUID.randomUUID()),
+  private def ledgerAccount(code: String, accountType: AccountType): LedgerAccount =
+    LedgerAccount(
+      LedgerAccountId.assume(UUID.randomUUID()),
       AccountCode.assume(code),
       Title.assume(s"acct $code"),
       accountType,
@@ -25,18 +25,18 @@ class FinancialReportsSuite extends munit.FunSuite {
       Instant.EPOCH
     )
 
-  private val cash       = account("1000", AccountType.Cash)
-  private val receivable = account("1100", AccountType.AccountsReceivable)
-  private val laptop     = account("1500", AccountType.FixedAsset)
-  private val payable    = account("2000", AccountType.AccountsPayable)
-  private val loan       = account("2500", AccountType.LongTermLiability)
-  private val capital    = account("3000", AccountType.Equity)
-  private val revenue    = account("4000", AccountType.Income)
-  private val interest   = account("4900", AccountType.OtherIncome)
-  private val fees       = account("5000", AccountType.CostOfSales)
-  private val rent       = account("6000", AccountType.Expense)
-  private val fxLoss     = account("7000", AccountType.OtherExpense)
-  private val unused     = account("6999", AccountType.Expense)
+  private val cash       = ledgerAccount("1000", AccountType.Cash)
+  private val receivable = ledgerAccount("1100", AccountType.AccountsReceivable)
+  private val laptop     = ledgerAccount("1500", AccountType.FixedAsset)
+  private val payable    = ledgerAccount("2000", AccountType.AccountsPayable)
+  private val loan       = ledgerAccount("2500", AccountType.LongTermLiability)
+  private val capital    = ledgerAccount("3000", AccountType.Equity)
+  private val revenue    = ledgerAccount("4000", AccountType.Income)
+  private val interest   = ledgerAccount("4900", AccountType.OtherIncome)
+  private val fees       = ledgerAccount("5000", AccountType.CostOfSales)
+  private val rent       = ledgerAccount("6000", AccountType.Expense)
+  private val fxLoss     = ledgerAccount("7000", AccountType.OtherExpense)
+  private val unused     = ledgerAccount("6999", AccountType.Expense)
 
   private val chart =
     List(

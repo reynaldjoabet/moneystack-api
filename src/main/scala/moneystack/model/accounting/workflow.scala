@@ -102,7 +102,7 @@ object ReconciliationStatus {
   */
 final case class Reconciliation(
     id: ReconciliationId,
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     periodStart: LocalDate,
     periodEnd: LocalDate,
     openingMinor: Long,

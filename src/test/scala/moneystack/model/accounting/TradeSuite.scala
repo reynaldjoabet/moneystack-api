@@ -10,16 +10,16 @@ class TradeSuite extends munit.FunSuite {
   private def id[A](f: UUID => A): A = f(UUID.randomUUID())
 
   private val customer    = id(ContactId.assume)
-  private val receivables = id(AccountId.assume)
-  private val tax         = id(AccountId.assume)
-  private val sales       = id(AccountId.assume)
-  private val services    = id(AccountId.assume)
+  private val receivables = id(LedgerAccountId.assume)
+  private val tax         = id(LedgerAccountId.assume)
+  private val sales       = id(LedgerAccountId.assume)
+  private val services    = id(LedgerAccountId.assume)
   private val vat20       = id(TaxRateId.assume)
   private val vat5        = id(TaxRateId.assume)
 
   private def line(
       no: Int,
-      accountId: AccountId,
+      ledgerAccountId: LedgerAccountId,
       amount: Long,
       taxRate: Option[(TaxRateId, Int)]
   ): DocumentLine =
@@ -29,7 +29,7 @@ class TradeSuite extends munit.FunSuite {
       None,
       Quantity.assume(BigDecimal(1)),
       PriceMinor.assume(amount.max(1L)),
-      accountId,
+      ledgerAccountId,
       taxRate.map(_._1),
       taxRate.map(r => Bps.assume(r._2)),
       AmountMinor.assume(amount),
@@ -124,7 +124,7 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("fx difference: receipts gain on a stronger rate, payments lose") {
-    val fx   = id(AccountId.assume)
+    val fx   = id(LedgerAccountId.assume)
     val gain = Trade.fxLines(DocumentKind.Invoice, customer, 25L, receivables, fx)
     assertEquals(
       gain.map(l => (l.accountId, l.side)),

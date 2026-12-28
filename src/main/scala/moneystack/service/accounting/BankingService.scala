@@ -28,11 +28,11 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     Clock.instant.flatMap { now =>
       database.transactOrRollback {
         for {
-          _       <- BankRules.validate(newBankRule.conditions)
-          account <- posting.chart
-                       .get(newBankRule.accountId)
-                       .toRight(LedgerError.UnknownAccount(newBankRule.accountId))
-          _ <- check(account.active, LedgerError.InactiveAccount(account.code))
+          _             <- BankRules.validate(newBankRule.conditions)
+          ledgerAccount <- posting.chart
+                             .get(newBankRule.accountId)
+                             .toRight(LedgerError.UnknownAccount(newBankRule.accountId))
+          _ <- check(ledgerAccount.active, LedgerError.InactiveAccount(ledgerAccount.code))
           _ <- newBankRule.contactId.fold(unit)(contactId =>
                  ContactRepository
                    .find(contactId)
@@ -64,7 +64,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     * Imports the rows not seen before (by external id), then runs the rules over the new ones.
     */
   def importTransactions(
-      accountId: AccountId,
+      ledgerAccountId: LedgerAccountId,
       newBankTransactions: List[NewBankTransaction],
       by: Subject
   ): IO[LedgerError, ImportResult] =
@@ -74,8 +74,8 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
                                  for {
                                    moneyAccount <-
                                      posting.chart
-                                       .get(accountId)
-                                       .toRight(LedgerError.UnknownAccount(accountId))
+                                       .get(ledgerAccountId)
+                                       .toRight(LedgerError.UnknownAccount(ledgerAccountId))
                                    _ <-
                                      check(
                                        moneyAccount.accountType.isMoney,
@@ -92,7 +92,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
                                    newBankTransactions.map(r =>
                                      BankTransaction(
                                        BankTransactionId.assume(UUID.randomUUID()),
-                                       accountId,
+                                       ledgerAccountId,
                                        r.date,
                                        r.description,
                                        r.amountMinor,
@@ -115,11 +115,11 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     )
 
   def transactions(
-      accountId: Option[AccountId],
+      ledgerAccountId: Option[LedgerAccountId],
       bankTransactionStatus: Option[BankTransactionStatus],
       limit: Int
   ): UIO[List[BankTransaction]] =
-    database.connect(BankingRepository.transactions(accountId, bankTransactionStatus, limit))
+    database.connect(BankingRepository.transactions(ledgerAccountId, bankTransactionStatus, limit))
 
   def runRules(by: Subject): UIO[ImportResult] =
     database
@@ -165,7 +165,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
 
   def categorize(
       bankTransactionId: BankTransactionId,
-      accountId: AccountId,
+      ledgerAccountId: LedgerAccountId,
       contactId: Option[ContactId],
       by: Subject
   ): IO[LedgerError, BankTransaction] =
@@ -199,17 +199,17 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
             if (bankTransaction.isDeposit)
               List(
                 JournalLine(bankTransaction.accountId, Side.Debit, amount, None),
-                JournalLine(accountId, Side.Credit, amount, contactId)
+                JournalLine(ledgerAccountId, Side.Credit, amount, contactId)
               )
             else
               List(
-                JournalLine(accountId, Side.Debit, amount, contactId),
+                JournalLine(ledgerAccountId, Side.Debit, amount, contactId),
                 JournalLine(bankTransaction.accountId, Side.Credit, amount, None)
               )
           journalEntry          <- posting.post(header, journalLines, chart)
           updatedBankTransaction = bankTransaction.copy(
                                      status = BankTransactionStatus.Categorized,
-                                     categoryAccountId = Some(accountId),
+                                     categoryAccountId = Some(ledgerAccountId),
                                      contactId = contactId,
                                      entryId = Some(journalEntry.header.id),
                                      postingId = Some(postId)

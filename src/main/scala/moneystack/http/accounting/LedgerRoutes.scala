@@ -27,16 +27,16 @@ final class LedgerRoutes(ledger: LedgerService) {
       respond(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
-      withBody[AccountingJson.CreateAccountBody, Account](req, Status.Created)(
-        (_, createAccountBody) =>
-          ledger.createAccount(
+      withBody[AccountingJson.CreateLedgerAccountBody, LedgerAccount](req, Status.Created)(
+        (_, createLedgerAccountBody) =>
+          ledger.createLedgerAccount(
             LedgerService
-              .NewAccount(
-                createAccountBody.code,
-                createAccountBody.name,
-                createAccountBody.accountType,
-                createAccountBody.currency,
-                createAccountBody.parentId
+              .NewLedgerAccount(
+                createLedgerAccountBody.code,
+                createLedgerAccountBody.name,
+                createLedgerAccountBody.accountType,
+                createLedgerAccountBody.currency,
+                createLedgerAccountBody.parentId
               )
           )
       )
@@ -46,7 +46,9 @@ final class LedgerRoutes(ledger: LedgerService) {
         withUser(_ =>
           JsonBody
             .read[ActiveBody](req)
-            .flatMap(body => ledger.setActive(AccountId.assume(id), body.active).map(orNotFound))
+            .flatMap(body =>
+              ledger.setActive(LedgerAccountId.assume(id), body.active).map(orNotFound)
+            )
         )
     )
   )
@@ -156,12 +158,14 @@ final class LedgerRoutes(ledger: LedgerService) {
     Method.GET / "accountant" / "reports" / "general-ledger" -> handler((req: Request) =>
       withUser(_ =>
         for {
-          today   <- QueryReader.today
-          from    <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
-          to      <- QueryReader.withDefault(req, "to", today)(QueryReader.date)
-          account <-
-            QueryReader.optional(req, "account")(QueryReader.uuid("account id", AccountId.assume))
-          out <- responseOf(ledger.generalLedger(from, to, account))
+          today           <- QueryReader.today
+          from            <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
+          to              <- QueryReader.withDefault(req, "to", today)(QueryReader.date)
+          ledgerAccountId <-
+            QueryReader.optional(req, "account")(
+              QueryReader.uuid("account id", LedgerAccountId.assume)
+            )
+          out <- responseOf(ledger.generalLedger(from, to, ledgerAccountId))
         } yield out
       )
     )

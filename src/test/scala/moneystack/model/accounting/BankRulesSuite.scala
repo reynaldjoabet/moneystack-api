@@ -7,8 +7,8 @@ import moneystack.model.text.Title
 
 class BankRulesSuite extends munit.FunSuite {
 
-  private val bank    = AccountId.assume(UUID.randomUUID())
-  private val expense = AccountId.assume(UUID.randomUUID())
+  private val bank    = LedgerAccountId.assume(UUID.randomUUID())
+  private val expense = LedgerAccountId.assume(UUID.randomUUID())
 
   private def transaction(description: String, amount: Long): BankTransaction =
     BankTransaction(

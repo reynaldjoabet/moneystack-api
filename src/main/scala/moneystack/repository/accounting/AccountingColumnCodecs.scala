@@ -20,7 +20,8 @@ object AccountingColumnCodecs {
   export com.augustnagro.magnum.pg.PgCodec.given
 
   // ---- identifiers ----
-  given accountId: DbCodec[AccountId] = ColumnCodecs.uuidOf(AccountId.assume, _.value)
+  given ledgerAccountId: DbCodec[LedgerAccountId] =
+    ColumnCodecs.uuidOf(LedgerAccountId.assume, _.value)
 
   given journalEntryId: DbCodec[JournalEntryId] =
     ColumnCodecs.uuidOf(JournalEntryId.assume, _.value)
@@ -105,7 +106,7 @@ object AccountingColumnCodecs {
     ColumnCodecs.enumOf(ReconciliationStatus.parse, ReconciliationStatus.render)
 
   // ---- rows ----
-  given account: DbCodec[Account]                           = DbCodec.derived
+  given ledgerAccount: DbCodec[LedgerAccount]               = DbCodec.derived
   given journalHeader: DbCodec[JournalHeader]               = DbCodec.derived
   given postedJournalLine: DbCodec[PostedJournalLine]       = DbCodec.derived
   given fxRate: DbCodec[FxRate]                             = DbCodec.derived
@@ -162,7 +163,7 @@ object AccountingColumnCodecs {
       priority: Int,
       applyTo: BankRuleApplyTo,
       conjunction: Conjunction,
-      accountId: AccountId,
+      accountId: LedgerAccountId,
       contactId: Option[ContactId],
       autoCategorize: Boolean,
       active: Boolean,

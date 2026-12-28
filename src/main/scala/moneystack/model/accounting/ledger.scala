@@ -86,13 +86,13 @@ object AccountType {
 
 }
 
-final case class Account(
-    id: AccountId,
+final case class LedgerAccount(
+    id: LedgerAccountId,
     code: AccountCode,
     name: Title,
     accountType: AccountType,
     currency: CurrencyCode,
-    parentId: Option[AccountId],
+    parentId: Option[LedgerAccountId],
     active: Boolean,
     createdAt: Instant
 )
@@ -133,7 +133,7 @@ object JournalSource {
   * A line as submitted, in the entry's currency. `contactId` tags the counterparty.
   */
 final case class JournalLine(
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     side: Side,
     amountMinor: PriceMinor,
     contactId: Option[ContactId]
@@ -144,7 +144,7 @@ final case class JournalLine(
   */
 final case class PostedJournalLine(
     lineNo: Int,
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     side: Side,
     amountMinor: PriceMinor,
     baseAmountMinor: AmountMinor,
@@ -197,7 +197,7 @@ final case class LedgerLock(
 /**
   * Per-account debit/credit sums in base currency.
   */
-final case class AccountTotals(accountId: AccountId, debitMinor: Long, creditMinor: Long)
+final case class AccountTotals(accountId: LedgerAccountId, debitMinor: Long, creditMinor: Long)
 
 /**
   * One posted line joined with its entry header, in base currency (general-ledger input).
@@ -207,7 +207,7 @@ final case class GeneralLedgerPosting(
     date: LocalDate,
     reference: Option[JournalRef],
     memo: Option[FreeText],
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     side: Side,
     baseAmountMinor: AmountMinor
 )
@@ -220,13 +220,13 @@ enum LedgerError derives CanEqual {
   case TooFewLines
   case Unbalanced(debitMinor: Long, creditMinor: Long)
   case AmountTooLarge
-  case UnknownAccount(id: AccountId)
+  case UnknownAccount(id: LedgerAccountId)
   case InactiveAccount(code: AccountCode)
   case CurrencyMismatch(code: AccountCode, account: CurrencyCode, entry: CurrencyCode)
   case PeriodLocked(date: LocalDate, lockThrough: LocalDate)
   case MissingExchangeRate(currency: CurrencyCode, date: LocalDate)
   case DuplicateAccountCode(code: AccountCode)
-  case UnknownParent(id: AccountId)
+  case UnknownParent(id: LedgerAccountId)
   case ParentTypeMismatch(parent: RootType, child: RootType)
   case EntryNotFound(id: JournalEntryId)
   case AlreadyReversed(id: JournalEntryId, reversal: JournalEntryId)
@@ -293,14 +293,14 @@ object Ledger {
       journalLines: List[JournalLine],
       entryCurrency: CurrencyCode,
       baseCurrency: CurrencyCode,
-      accounts: Map[AccountId, Account],
+      ledgerAccounts: Map[LedgerAccountId, LedgerAccount],
       allowInactive: Boolean = false
   ): Either[LedgerError, Unit] = {
     val debit  = total(journalLines, Side.Debit)
     val credit = total(journalLines, Side.Credit)
 
     def check(journalLine: JournalLine): Option[LedgerError] =
-      accounts.get(journalLine.accountId) match {
+      ledgerAccounts.get(journalLine.accountId) match {
         case None                                                                 => Some(LedgerError.UnknownAccount(journalLine.accountId))
         case Some(a) if !a.active && !allowInactive                               => Some(LedgerError.InactiveAccount(a.code))
         case Some(a) if a.currency != baseCurrency && a.currency != entryCurrency =>
@@ -321,10 +321,10 @@ object Ledger {
       header: JournalHeader,
       journalLines: List[JournalLine],
       baseCurrency: CurrencyCode,
-      accounts: Map[AccountId, Account],
+      ledgerAccounts: Map[LedgerAccountId, LedgerAccount],
       allowInactive: Boolean = false
   ): Either[LedgerError, JournalEntry] =
-    validate(journalLines, header.currency, baseCurrency, accounts, allowInactive)
+    validate(journalLines, header.currency, baseCurrency, ledgerAccounts, allowInactive)
       .map(_ => JournalEntry(header, toBase(journalLines, header.exchangeRate)))
       .filterOrElse(
         _.lines.forall(_.baseAmountMinor.value <= MaxMinor),
@@ -394,14 +394,15 @@ object Ledger {
     * side.
     */
   def line(
-      accountId: AccountId,
+      ledgerAccountId: LedgerAccountId,
       side: Side,
       amount: Long,
       contactId: Option[ContactId]
   ): Option[JournalLine] =
     if (amount == 0L) None
-    else if (amount > 0L) Some(JournalLine(accountId, side, PriceMinor.assume(amount), contactId))
-    else Some(JournalLine(accountId, side.opposite, PriceMinor.assume(-amount), contactId))
+    else if (amount > 0L)
+      Some(JournalLine(ledgerAccountId, side, PriceMinor.assume(amount), contactId))
+    else Some(JournalLine(ledgerAccountId, side.opposite, PriceMinor.assume(-amount), contactId))
 
   private def total(journalLines: List[JournalLine], side: Side): Long =
     journalLines.filter(_.side == side).map(minor).sum

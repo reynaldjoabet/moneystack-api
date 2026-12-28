@@ -84,9 +84,9 @@ final case class Item(
     kind: ItemKind,
     sellPriceMinor: Option[PriceMinor],
     costPriceMinor: Option[PriceMinor],
-    incomeAccountId: AccountId,
-    expenseAccountId: AccountId,
-    inventoryAccountId: Option[AccountId],
+    incomeAccountId: LedgerAccountId,
+    expenseAccountId: LedgerAccountId,
+    inventoryAccountId: Option[LedgerAccountId],
     active: Boolean,
     createdAt: Instant
 )
@@ -129,7 +129,7 @@ final case class InventoryAdjustment(
     date: LocalDate,
     quantity: BigDecimal,
     valueMinor: Long,
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     reason: FreeText,
     entryId: JournalEntryId,
     createdBy: Option[Subject],
@@ -194,7 +194,7 @@ final case class DocumentLine(
     description: Option[FreeText],
     quantity: Quantity,
     unitPriceMinor: PriceMinor,
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     taxRateId: Option[TaxRateId],
     taxBps: Option[Bps],
     amountMinor: AmountMinor,
@@ -257,7 +257,7 @@ final case class Settlement(
     date: LocalDate,
     currency: CurrencyCode,
     exchangeRate: ExchangeRate,
-    accountId: AccountId,
+    accountId: LedgerAccountId,
     reference: Option[JournalRef],
     memo: Option[FreeText],
     totalMinor: PriceMinor,
@@ -323,8 +323,8 @@ object Trade {
       documentKind: DocumentKind,
       contactId: ContactId,
       documentLines: List[DocumentLine],
-      controlAccountId: AccountId,
-      taxAccountId: AccountId
+      controlAccountId: LedgerAccountId,
+      taxAccountId: LedgerAccountId
   ): List[JournalLine] = {
     val lineSide = documentKind.controlSide.opposite
     val total    = documentLines.map(l => l.amountMinor.plus(l.taxMinor)).total
@@ -379,8 +379,8 @@ object Trade {
       documentKind: DocumentKind,
       contactId: ContactId,
       diff: Long,
-      controlAccountId: AccountId,
-      fxAccountId: AccountId
+      controlAccountId: LedgerAccountId,
+      fxAccountId: LedgerAccountId
   ): List[JournalLine] =
     Ledger.line(controlAccountId, documentKind.controlSide, diff, Some(contactId)).toList ++
       Ledger.line(fxAccountId, documentKind.controlSide.opposite, diff, None).toList
