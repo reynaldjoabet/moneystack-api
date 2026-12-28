@@ -90,7 +90,7 @@ final class AttachmentService(
     ZIO.foreachDiscard(attachmentStorage)(storage =>
       for {
         now   <- Clock.instant
-        found <- attachmentRepository.abandoned(now.minus(LongestUpload), PageSize, now)
+        found <- attachmentRepository.abandoned(now.minus(AbandonedAfter), PageSize, now)
         _     <- ZIO.foreachDiscard(found)(remove(storage, _))
         // The rest comes in the next round
         _ <- (ZIO.logInfo("Files deleted that nobody needs") @@
@@ -127,9 +127,9 @@ object AttachmentService {
   private val MaxPerTransaction = 10
   private val MaxBytesPerUser   = 1024L * 1024 * 1024
 
-  // Much longer than one can take
-  private val LongestUpload = 1.day
-  private val PageSize      = 500
+  // An upload that is not done by then broke off: one takes a minute at most
+  private val AbandonedAfter = 1.day
+  private val PageSize       = 500
 
   /**
     * Also deletes what nobody needs, every hour.

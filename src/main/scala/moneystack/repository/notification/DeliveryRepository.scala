@@ -20,8 +20,8 @@ final class DeliveryRepository(database: CommonDatabase) {
   import DeliveryRepository.*
 
   /**
-    * The next ones for this worker alone, for [[Reserved]]. After that they are due again. Gives up
-    * those that were tried too often or are too old.
+    * The next ones for this worker alone, for [[ReservationTime]]. After that they are due again.
+    * Gives up those that were tried too often or are too old.
     *
     * @param channels
     *   those that this worker can send with
@@ -34,8 +34,8 @@ final class DeliveryRepository(database: CommonDatabase) {
       limit: Int,
       now: Instant
   ): UIO[List[DueDelivery]] = {
-    val names         = channels.map(NotificationChannel.render)
-    val reservedUntil = now.plus(Reserved)
+    val channelNames  = channels.map(NotificationChannel.render)
+    val reservedUntil = now.plus(ReservationTime)
     val oldest        = now.minus(MaxAge)
     database
       .transact {
@@ -50,7 +50,7 @@ final class DeliveryRepository(database: CommonDatabase) {
                 SELECT d.id FROM notification.deliveries d
                 LEFT JOIN notification.push_subscriptions s ON s.id = d.push_subscription_id
                 WHERE d.delivered_at IS NULL AND d.failed_at IS NULL AND d.next_attempt_at <= $now
-                  AND d.channel = ANY($names) AND (s.id IS NULL OR s.vapid_public_key = $vapidPublicKey)
+                  AND d.channel = ANY($channelNames) AND (s.id IS NULL OR s.vapid_public_key = $vapidPublicKey)
                 ORDER BY d.next_attempt_at LIMIT $limit FOR UPDATE OF d SKIP LOCKED
               ), reserved AS (
                 UPDATE notification.deliveries d SET attempts = d.attempts + 1, next_attempt_at = $reservedUntil
@@ -150,7 +150,7 @@ final class DeliveryRepository(database: CommonDatabase) {
     * As [[reserve]].
     */
   def reserveEmailCodes(limit: Int, now: Instant): UIO[List[DueEmailCode]] = {
-    val reservedUntil = now.plus(Reserved)
+    val reservedUntil = now.plus(ReservationTime)
     database.connect(
       sql"""WITH due AS (
               SELECT user_id FROM notification.email_addresses
@@ -208,7 +208,7 @@ object DeliveryRepository {
   /**
     * How long something belongs to one worker. Longer than all of its tries of one round can take.
     */
-  val Reserved: Duration = 2.minutes
+  val ReservationTime: Duration = 2.minutes
 
   val MaxRejections = 10
 

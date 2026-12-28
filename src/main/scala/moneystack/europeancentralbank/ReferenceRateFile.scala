@@ -25,11 +25,11 @@ private[europeancentralbank] object ReferenceRateFile {
     *   the rates, or what is wrong
     */
   def read(xml: Array[Byte]): Either[String, List[FxQuote]] =
-    try rates(factory.createXMLStreamReader(ByteArrayInputStream(xml)), None, Nil)
+    try rates(safeFactory.createXMLStreamReader(ByteArrayInputStream(xml)), None, Nil)
     catch { case _: XMLStreamException => Left("Not XML") }
 
   // A document may name other files to read, or texts that grow without end. This one has neither
-  private def factory: XMLInputFactory = {
+  private def safeFactory: XMLInputFactory = {
     val factory = XMLInputFactory.newDefaultFactory()
     factory.setProperty(XMLInputFactory.SUPPORT_DTD, false)
     factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false)

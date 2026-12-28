@@ -246,20 +246,20 @@ final class PortfolioService(
       assetId: AssetId,
       newPriceSource: NewPriceSource
   ): IO[PortfolioError, PriceSource] =
-    allShared(List(assetId)) *> priceSource(assetId, newPriceSource).tap(priceSources.save)
+    allShared(List(assetId)) *> checkedPriceSource(assetId, newPriceSource).tap(priceSources.save)
 
   def setOwnPriceSource(
       owner: Subject,
       assetId: AssetId,
       newPriceSource: NewPriceSource
   ): IO[PortfolioError, PriceSource] =
-    ownAsset(owner, assetId) *> priceSource(assetId, newPriceSource).tap(source =>
+    ownAsset(owner, assetId) *> checkedPriceSource(assetId, newPriceSource).tap(source =>
       priceSources
         .saveOwn(owner, source, MaxPriceSourcesPerUser)
         .flatMap(check(_, PortfolioError.TooManyPriceSources))
     )
 
-  private def priceSource(
+  private def checkedPriceSource(
       assetId: AssetId,
       newPriceSource: NewPriceSource
   ): IO[PortfolioError, PriceSource] =

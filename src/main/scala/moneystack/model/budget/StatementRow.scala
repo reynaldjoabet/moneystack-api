@@ -23,7 +23,8 @@ object StatementFormat extends KeyedEnum[StatementFormat] { def key(a: Statement
 
 /**
   * A transaction in a file of a bank; `category` and `payee` are names, resolved by the service.
-  * `line` is where it is in the file, or the how manieth it is.
+  * `line` is its line in the file, or its position among the transactions when the format has no
+  * lines.
   */
 final case class StatementRow(
     line: Int,
