@@ -2,7 +2,7 @@ package moneystack.model.portfolio
 
 import java.time.LocalDate
 
-import scala.collection.immutable.TreeMap
+import scala.collection.immutable.{SortedSet, TreeMap}
 
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
@@ -83,6 +83,21 @@ object Valuation {
       ctx: Engine.Context,
       from: LocalDate,
       to: LocalDate
+  ): Either[PortfolioError, List[DailyValue]] =
+    on(
+      scope,
+      ctx,
+      SortedSet.from(Iterator.iterate(from)(_.plusDays(1)).takeWhile(!_.isAfter(to)))
+    )
+
+  /**
+    * The values on `dates` only. Between them, just the days on which something happened are
+    * replayed. A date's `flow` is still that of its own day.
+    */
+  def on(
+      scope: Scope,
+      ctx: Engine.Context,
+      dates: SortedSet[LocalDate]
   ): Either[PortfolioError, List[DailyValue]] = {
     val tracked  = scope.accounts.filter(_.tracking == Tracking.Activities)
     val balanced = scope.accounts.filter(_.tracking == Tracking.Balances)
@@ -92,12 +107,12 @@ object Valuation {
     val snaps = balanced
       .map(a => a.id -> TreeMap.from(scope.snapshots.getOrElse(a.id, Nil).map(s => s.date -> s)))
       .toMap
-    val firstDays = byDay.values.flatMap(_.keys) ++ snaps.values.flatMap(_.keys)
+    val eventful = (byDay.values.flatMap(_.keys) ++ snaps.values.flatMap(_.keys))
+      .filter(day => dates.lastOption.exists(!day.isAfter(_)))
 
-    if (firstDays.isEmpty || firstDays.min.isAfter(to)) Right(Nil)
+    if (eventful.isEmpty) Right(Nil)
     else {
-      val start = Ordering[LocalDate].min(firstDays.min, from)
-      val days  = Iterator.iterate(start)(_.plusDays(1)).takeWhile(!_.isAfter(to)).toList
+      val days = (dates ++ eventful).toList
 
       type State = (Map[InvestmentAccountId, Book], BigDecimal, List[DailyValue])
       val init: State = (tracked.map(a => a.id -> Book.empty(a.id)).toMap, BigDecimal(0), Nil)
@@ -119,7 +134,7 @@ object Valuation {
                            }
                          }
               open     = stepped.values.toList
-              reported = !day.isBefore(from)
+              reported = dates(day)
               // Only a book that changed today has new flows.
               changed   = open.filter(b => b ne books(b.accountId))
               todayFlow = changed
@@ -130,7 +145,7 @@ object Valuation {
               invested <- if (reported) positionsValue(open, ctx, day)
                           else Right((BigDecimal(0), BigDecimal(0)))
               cash <- if (reported) cashValue(open, ctx, day) else Right(BigDecimal(0))
-              // A snapshot before `from` still changes what was contributed.
+              // A snapshot on a day not asked for still changes what was contributed.
               balances <-
                 if (reported || snaps.values.exists(_.contains(day)))
                   balancedValue(balanced, snaps, ctx, day)
@@ -226,7 +241,7 @@ object Valuation {
       .foldLeft[Either[PortfolioError, List[HoldingView]]](Right(Nil)) {
         case (acc, (assetId, held)) =>
           val asset  = ctx.assets(assetId)
-          val merged = Position(
+          val merged = Position.of(
             assetId,
             asset.currency,
             held.flatMap(_._2.lots).toVector,

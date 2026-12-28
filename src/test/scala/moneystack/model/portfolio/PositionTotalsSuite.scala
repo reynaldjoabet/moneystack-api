@@ -1,0 +1,183 @@
+package moneystack.model.portfolio
+
+import java.time.{Instant, LocalDate}
+import java.util.UUID
+
+import scala.collection.immutable.SortedSet
+import scala.util.chaining.scalaUtilChainingOps
+import scala.util.Random
+
+import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.text.Title
+import resourceserver.model.jose.Subject
+
+/**
+  * Random histories (a fixed seed each): the running totals of a position against its lots, and the
+  * values on a few dates against the daily ones.
+  */
+class PositionTotalsSuite extends munit.FunSuite {
+
+  private val usd   = CurrencyCode.USD
+  private val eur   = CurrencyCode.EUR
+  private val start = LocalDate.of(2024, 1, 1)
+  private val last  = start.plusDays(400)
+
+  private def uuid(random: Random) = UUID(random.nextLong(), random.nextLong())
+
+  private def generate(seed: Int): (Scope, Engine.Context) = {
+    val random = Random(seed)
+    val assets = List(usd, usd, eur, eur).zipWithIndex.map((currency, i) =>
+      Asset(
+        AssetId.assume(uuid(random)),
+        Symbol.assume(s"S$i"),
+        Title.assume(s"S$i"),
+        AssetKind.Equity,
+        currency,
+        Instant.EPOCH
+      )
+    )
+    val owner    = Subject.assume(uuid(random).toString)
+    val accounts =
+      List(Tracking.Activities, Tracking.Activities, Tracking.Balances).map(tracking =>
+        InvestmentAccount(
+          InvestmentAccountId.assume(uuid(random)),
+          owner,
+          Title("Account"),
+          AccountKind.Brokerage,
+          tracking,
+          if (tracking == Tracking.Balances) eur else usd,
+          None,
+          true,
+          Instant.EPOCH
+        )
+      )
+    val ids                                                                            = accounts.map(_.id)
+    def number(max: Int, scale: Int)                                                   = BigDecimal(1L + random.nextInt(max), scale)
+    def pick[A](from: List[A])                                                         = from(random.nextInt(from.size))
+    def activity(account: InvestmentAccountId, i: Int, held: Map[AssetId, BigDecimal]) = {
+      val asset = pick(assets)
+      val owned = held.getOrElse(asset.id, BigDecimal(0))
+      // Everything held now and then, so that positions close and open again
+      def part =
+        if (random.nextInt(4) == 0) owned
+        else
+          (owned * random.nextInt(100) / 100)
+            .setScale(4, BigDecimal.RoundingMode.DOWN)
+            .max(BigDecimal(1, 4))
+      val kind = random.nextInt(20) match {
+        case n if n < 8                => ActivityType.Buy
+        case n if n < 13 && owned >= 1 => ActivityType.Sell
+        case 13 if owned >= 1          => ActivityType.TransferOut
+        case 14 if owned >= 1          => ActivityType.Adjustment
+        case 15                        => ActivityType.TransferIn
+        case 16                        => ActivityType.Split
+        case 17                        => ActivityType.Dividend
+        case 18                        => ActivityType.Withdrawal
+        case _                         => ActivityType.Deposit
+      }
+      val (quantity, after) = kind match {
+        case ActivityType.Buy | ActivityType.TransferIn =>
+          val bought = number(500000, 4)
+          (Some(bought), owned + bought)
+        case ActivityType.Sell | ActivityType.TransferOut =>
+          val sold = part
+          (Some(sold), owned - sold)
+        case ActivityType.Adjustment =>
+          val lost = part
+          (Some(-lost), owned - lost)
+        case _ => (None, owned)
+      }
+      val ratio  = pick(List("2", "3", "0.5", "1.5")).pipe(BigDecimal(_))
+      val amount = kind match {
+        case ActivityType.Split => Some(ratio)
+        case _                  => Some(number(100000, 2))
+      }
+      val found = Activity(
+        ActivityId.assume(uuid(random)),
+        account,
+        Some(asset.id).filter(_ => kind != ActivityType.Deposit && kind != ActivityType.Withdrawal),
+        kind,
+        start.plusDays(i.toLong * 380 / 300),
+        quantity,
+        Some(number(20000, 2)),
+        amount,
+        number(500, 2),
+        asset.currency,
+        random.nextBoolean(),
+        Option.when(random.nextBoolean())(pick(ids)),
+        None,
+        None,
+        Instant.EPOCH.plusSeconds(i.toLong)
+      )
+      val now = if (kind == ActivityType.Split) owned * ratio else after
+      (found, held.updated(asset.id, now))
+    }
+    val activities = ids
+      .take(2)
+      .map { id =>
+        id -> (0 until 300)
+          .foldLeft((Vector.empty[Activity], Map.empty[AssetId, BigDecimal])) {
+            case ((all, held), i) =>
+              val (next, now) = activity(id, i, held)
+              (all :+ next, now)
+          }
+          ._1
+          .toList
+      }
+      .toMap
+    val snapshots = Map(
+      ids.last -> List(3, 90, 200, 390).map(day =>
+        BalanceSnapshot(ids.last, start.plusDays(day.toLong), number(900000, 2), number(900000, 2))
+      )
+    )
+    // The last asset has no price, so that its last trade counts
+    val quotes = assets.init.flatMap(asset =>
+      (20 to 400 by 7).map(day => Quote(asset.id, start.plusDays(day.toLong), number(20000, 2)))
+    )
+    val rates =
+      (0 to 400 by 11).toList.map(day =>
+        FxRate(eur, usd, start.plusDays(day.toLong), number(20000, 4))
+      )
+    (
+      Scope(accounts, activities, snapshots),
+      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(rates), usd)
+    )
+  }
+
+  private def close(actual: BigDecimal, expected: BigDecimal, what: String) =
+    assert((actual - expected).abs < BigDecimal("1e-20"), s"$what: $actual instead of $expected")
+
+  test("a position's totals are those of its lots after every activity") {
+    (1 to 20).foreach { seed =>
+      val (scope, ctx) = generate(seed)
+      scope.activities.foreach { (account, activities) =>
+        val books = Engine
+          .ordered(activities)
+          .scanLeft(Book.empty(account))((book, activity) =>
+            Engine.step(book, activity, ctx).fold(error => fail(s"seed $seed: $error"), identity)
+          )
+        books.flatMap(_.positions.values).foreach { position =>
+          close(position.quantity, position.lots.map(_.quantity).sum, s"quantity, seed $seed")
+          close(position.cost, position.lots.map(_.cost).sum, s"cost, seed $seed")
+          close(position.costBase, position.lots.map(_.costBase).sum, s"base cost, seed $seed")
+          assert(position.lots.forall(_.quantity > 0), s"an empty lot stayed, seed $seed")
+        }
+        assert(books.exists(_.positions.values.exists(_.lots.isEmpty)), "no position ever closed")
+      }
+    }
+  }
+
+  test("the values on a few dates are those of the daily series") {
+    (1 to 20).foreach { seed =>
+      val (scope, ctx) = generate(seed)
+      val daily        = Valuation.series(scope, ctx, start, last).toOption.get
+      val dates        = SortedSet.from((0L to 400L by 30L).map(start.plusDays))
+      assertEquals(
+        Valuation.on(scope, ctx, dates),
+        Right(daily.filter(value => dates(value.date))),
+        s"seed $seed"
+      )
+    }
+  }
+
+}

@@ -177,4 +177,22 @@ class EngineSuite extends munit.FunSuite {
     )
   }
 
+  test("an open position is split at most a hundred times, and a new one starts again") {
+    val bought = act(ActivityType.Buy, 1, Some(aapl), qty = "10", price = "1")
+    val split  = act(ActivityType.Split, 2, Some(aapl), amount = "1")
+    val sold   = act(ActivityType.Sell, 3, Some(aapl), qty = "10", price = "1")
+    val again  = act(ActivityType.Buy, 4, Some(aapl), qty = "10", price = "1")
+    val later  = act(ActivityType.Split, 5, Some(aapl), amount = "1")
+
+    def replayed(activities: List[Activity]) =
+      Engine.replay(acct, activities, ctx())
+
+    assert(replayed(bought :: List.fill(100)(split)).isRight)
+    assertEquals(
+      replayed(bought :: List.fill(101)(split)),
+      Left(PortfolioError.InvalidActivity("split: at most 100 splits of an open position"))
+    )
+    assert(replayed((bought :: List.fill(100)(split)) ++ List(sold, again, later)).isRight)
+  }
+
 }

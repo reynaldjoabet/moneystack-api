@@ -2,6 +2,8 @@ package moneystack.model.portfolio
 
 import java.time.LocalDate
 
+import scala.annotation.tailrec
+
 import moneystack.model.money.{CurrencyCode, FxTable}
 
 /**
@@ -15,18 +17,112 @@ final case class Lot(
     costBase: BigDecimal
 )
 
-final case class Position(
+/**
+  * The open lots of one asset, oldest first, with their totals. The totals are kept up to date by
+  * each change and not summed again: a daily history asks for them after every activity, and an
+  * account can have tens of thousands of lots. Hence the private constructor.
+  */
+final case class Position private (
     assetId: AssetId,
     currency: CurrencyCode,
     lots: Vector[Lot],
-    lastTradePrice: Option[BigDecimal]
+    lastTradePrice: Option[BigDecimal],
+    quantity: BigDecimal,
+    cost: BigDecimal,
+    costBase: BigDecimal,
+    splits: Int
 ) {
 
-  // Summed once: a position is immutable, and a daily series asks for these on every day it stays open.
-  lazy val quantity: BigDecimal       = lots.map(_.quantity).sum
-  lazy val cost: BigDecimal           = lots.map(_.cost).sum
-  lazy val costBase: BigDecimal       = lots.map(_.costBase).sum
   def averageCost: Option[BigDecimal] = Option.when(quantity > 0)(cost / quantity)
+
+  def traded(price: BigDecimal): Position = copy(lastTradePrice = Some(price))
+
+  def add(lot: Lot): Position =
+    copy(
+      lots = lots :+ lot,
+      quantity = quantity + lot.quantity,
+      cost = cost + lot.cost,
+      costBase = costBase + lot.costBase
+    )
+
+  def split(ratio: BigDecimal): Position =
+    Position
+      .of(
+        assetId,
+        currency,
+        lots.map(lot => lot.copy(quantity = lot.quantity * ratio)),
+        lastTradePrice.map(_ / ratio)
+      )
+      .copy(splits = splits + 1)
+
+  /**
+    * Removes `wanted` from the oldest lots, and returns what is left and the slices taken. Looks
+    * only at the lots it uses. The caller checks that there is enough.
+    */
+  def take(wanted: BigDecimal): (Position, Vector[Lot]) = {
+    @tailrec
+    def loop(rest: Vector[Lot], taken: Vector[Lot], need: BigDecimal): (Vector[Lot], Vector[Lot]) =
+      rest match {
+        case lot +: later if need > 0 =>
+          if (lot.quantity <= need) loop(later, taken :+ lot, need - lot.quantity)
+          else {
+            val share = need / lot.quantity
+            val used  =
+              lot.copy(quantity = need, cost = lot.cost * share, costBase = lot.costBase * share)
+            val kept = lot.copy(
+              quantity = lot.quantity - need,
+              cost = lot.cost - used.cost,
+              costBase = lot.costBase - used.costBase
+            )
+            (kept +: later, taken :+ used)
+          }
+        case _ => (rest, taken)
+      }
+
+    val (left, taken) = loop(lots, Vector.empty, wanted)
+    val remaining     =
+      // Nothing is left of the totals either, not even a rounding difference
+      if (left.isEmpty) Position.empty(assetId, currency).copy(lastTradePrice = lastTradePrice)
+      else
+        copy(
+          lots = left,
+          quantity = quantity - taken.map(_.quantity).sum,
+          cost = cost - taken.map(_.cost).sum,
+          costBase = costBase - taken.map(_.costBase).sum
+        )
+    (remaining, taken)
+  }
+
+}
+
+object Position {
+
+  /**
+    * Most splits of a position while it stays open. Each one changes every lot, so without a limit
+    * thousands of splits of thousands of lots took 20 seconds of every report. Not a measured
+    * limit: no real asset comes near it.
+    */
+  inline val MaxSplits = 100
+
+  def empty(assetId: AssetId, currency: CurrencyCode): Position =
+    of(assetId, currency, Vector.empty, None)
+
+  def of(
+      assetId: AssetId,
+      currency: CurrencyCode,
+      lots: Vector[Lot],
+      lastTradePrice: Option[BigDecimal]
+  ): Position =
+    Position(
+      assetId,
+      currency,
+      lots,
+      lastTradePrice,
+      lots.map(_.quantity).sum,
+      lots.map(_.cost).sum,
+      lots.map(_.costBase).sum,
+      splits = 0
+    )
 
 }
 
@@ -203,10 +299,7 @@ object Engine {
           } yield book.copy(
             positions = book.positions.updated(
               pos.assetId,
-              pos.copy(
-                lots = pos.lots :+ Lot(a.id, a.date, qty, cost, costBase),
-                lastTradePrice = Some(price)
-              )
+              pos.add(Lot(a.id, a.date, qty, cost, costBase)).traded(price)
             ),
             cash = cash(-cost)
           )
@@ -219,7 +312,7 @@ object Engine {
             proceedsBase <- toBase(proceeds)
             disposals     = allocateProceeds(book.accountId, a, slices, proceeds, proceedsBase)
           } yield book.copy(
-            positions = book.positions.updated(pos.assetId, pos.copy(lastTradePrice = Some(price))),
+            positions = book.positions.updated(pos.assetId, pos.traded(price)),
             cash = cash(proceeds),
             disposals = book.disposals ++ disposals
           )
@@ -260,7 +353,7 @@ object Engine {
           } yield book.copy(
             positions = book.positions.updated(
               pos.assetId,
-              pos.copy(lots = pos.lots :+ Lot(a.id, a.date, qty, cost, costBase))
+              pos.add(Lot(a.id, a.date, qty, cost, costBase))
             ),
             cash = cash(-a.fee),
             flows = fs
@@ -297,15 +390,11 @@ object Engine {
 
         case ActivityType.Split =>
           val pos = position(book, a)
-          Right(
-            book.copy(positions =
-              book.positions.updated(
-                pos.assetId,
-                pos.copy(
-                  lots = pos.lots.map(l => l.copy(quantity = l.quantity * amount)),
-                  lastTradePrice = pos.lastTradePrice.map(_ / amount)
-                )
-              )
+          Either.cond(
+            pos.splits < Position.MaxSplits,
+            book.copy(positions = book.positions.updated(pos.assetId, pos.split(amount))),
+            PortfolioError.InvalidActivity(
+              s"${a.kind.key}: at most ${Position.MaxSplits} splits of an open position"
             )
           )
 
@@ -317,7 +406,7 @@ object Engine {
               book.copy(
                 positions = book.positions.updated(
                   pos.assetId,
-                  pos.copy(lots = pos.lots :+ Lot(a.id, a.date, qty, cost, costBase))
+                  pos.add(Lot(a.id, a.date, qty, cost, costBase))
                 ),
                 cash = cash(-a.fee)
               )
@@ -341,7 +430,7 @@ object Engine {
 
   private def position(book: Book, a: Activity): Position = {
     val id = a.assetId.get
-    book.positions.getOrElse(id, Position(id, a.currency, Vector.empty, None))
+    book.positions.getOrElse(id, Position.empty(id, a.currency))
   }
 
   /**
@@ -359,27 +448,7 @@ object Engine {
         PortfolioError
           .InsufficientQuantity(ctx.assets(pos.assetId).symbol, pos.quantity, qty, a.date)
       )
-    else {
-      val (left, taken, _) = pos.lots.foldLeft((Vector.empty[Lot], Vector.empty[Lot], qty)) {
-        case ((keep, out, need), lot) =>
-          if (need <= 0) (keep :+ lot, out, need)
-          else if (lot.quantity <= need) (keep, out :+ lot, need - lot.quantity)
-          else {
-            val share = need / lot.quantity
-            val used  =
-              Lot(lot.activityId, lot.acquiredOn, need, lot.cost * share, lot.costBase * share)
-            val rest = Lot(
-              lot.activityId,
-              lot.acquiredOn,
-              lot.quantity - need,
-              lot.cost - used.cost,
-              lot.costBase - used.costBase
-            )
-            (keep :+ rest, out :+ used, BigDecimal(0))
-          }
-      }
-      Right((pos.copy(lots = left), taken))
-    }
+    else Right(pos.take(qty))
   }
 
   /**
