@@ -720,6 +720,8 @@ Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yam
 - The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
   goes in parts: Monobank answers one request a minute, and one account for a month at a time.
+- An account that can't be loaded, such as a closed one, is left out until the next round, and the others go on. The
+  connection shows the problem until that account works again or is no longer linked.
 - The providers were not tried with real accounts. The tests use answers in the form that their documentation shows.
 
 ### What is encrypted

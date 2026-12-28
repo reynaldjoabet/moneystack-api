@@ -199,7 +199,7 @@ object BankClientSpec extends ZIOSpecDefault {
         until = start.plus(44.days)
       } yield assertTrue(
         found.got.map(_.query) == List(
-          s"version=2&start-date=${start.getEpochSecond}&end-date=${until.getEpochSecond + 1}&account=A1&account=A2&account=A3"
+          s"version=2&start-date=${start.getEpochSecond}&end-date=${until.getEpochSecond + 1}&account=A1&account=A2"
         ),
         // "A 1" is not what we asked for
         statements.accountStatements.map(statement =>
@@ -261,6 +261,31 @@ object BankClientSpec extends ZIOSpecDefault {
         ),
         statements.bankLoginNeeded,
         statements.detail.contains("Log in again")
+      )
+    },
+    test("a bank that has waited for a login for long doesn't stop the accounts of the others") {
+      val longAgo = now.minus(100.days)
+      for {
+        found <- fixture()(_ =>
+                   Answer(
+                     200,
+                     """{"errlist":[{"code":"con.auth","msg":"Log in","conn_id":"C2"}],"accounts":[
+            {"id":"A1","name":"S","conn_id":"C1","currency":"USD","balance":"1"},
+            {"id":"A2","name":"S","conn_id":"C2","currency":"USD","balance":"1"}]}"""
+                   )
+                 )
+        access     <- tokens(found.address.replace("https://", "https://user:pass@"))
+        client      = SimpleFinClient(found.httpClient)
+        old         = wanted(ProviderAccountId("A2"), longAgo)
+        recent      = wanted(ProviderAccountId("A1"))
+        statements <- client.transactions(access, old ++ recent, now)
+        rest       <- client.transactions(access, recent, now)
+      } yield assertTrue(
+        // Only the old one was asked for, so the other one didn't fail
+        statements.accountStatements.isEmpty,
+        statements.failedAccountIds == List(ProviderAccountId("A2")),
+        rest.accountStatements.map(_.id) == List(ProviderAccountId("A1")),
+        rest.failedAccountIds.isEmpty
       )
     },
     test("tokens that the server doesn't know any more, which it can say in two ways") {

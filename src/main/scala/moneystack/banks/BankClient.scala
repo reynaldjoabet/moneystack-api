@@ -30,7 +30,8 @@ trait BankClient {
     * once. The rest is asked for after [[pause]].
     *
     * @param wanted
-    *   not empty: the accounts, and from when on
+    *   not empty: the accounts, and from when on. The one that goes back furthest is first, and is
+    *   always in the part
     */
   def transactions(
       bankTokens: BankTokens,
@@ -68,8 +69,8 @@ object BankClient {
   )
 
   /**
-    * @param accountStatements
-    *   without the accounts that could not be loaded
+    * @param failedAccountIds
+    *   those that were asked for and could not be loaded
     * @param bankLoginNeeded
     *   one of the banks wants the user to log in again
     * @param detail
@@ -77,6 +78,7 @@ object BankClient {
     */
   final case class Statements(
       accountStatements: List[AccountStatement],
+      failedAccountIds: List[ProviderAccountId] = Nil,
       bankLoginNeeded: Boolean = false,
       detail: Option[String] = None
   )

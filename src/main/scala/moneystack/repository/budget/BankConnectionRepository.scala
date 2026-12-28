@@ -127,11 +127,11 @@ final class BankConnectionRepository(database: CommonDatabase) {
                       currency = CASE WHEN a.account_id IS NULL THEN excluded.currency ELSE a.currency END""".update
               .run()
         }
-        val names: List[String] = kept.map(_.id.value)
-        val _                   =
+        val keptIds: List[String] = kept.map(_.id.value)
+        val _                     =
           sql"""DELETE FROM budget.connected_bank_accounts
                 WHERE bank_connection_id = $bankConnectionId AND account_id IS NULL
-                  AND NOT provider_account_id = ANY($names)""".update.run()
+                  AND NOT provider_account_id = ANY($keptIds)""".update.run()
       }
     }
 
@@ -184,7 +184,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
         CommonDatabase.expectOneRow(
           sql"""UPDATE budget.connected_bank_accounts
                 SET account_id = $budgetAccountId, since = ${Option.when(linked)(since)},
-                    load_from = ${Option.when(linked)(loadFrom)}, pending = $linked
+                    load_from = ${Option.when(linked)(loadFrom)}, pending = $linked, failed = false
                 WHERE id = $connectedBankAccountId""".update.run()
         )
         if (linked)
@@ -221,12 +221,12 @@ final class BankConnectionRepository(database: CommonDatabase) {
   }
 
   /**
-    * The next ones for this server alone, for [[Reserved]]. If it stops meanwhile, another one
-    * takes them after that.
+    * The next ones for this server alone, for [[ReservationTime]]. If it stops meanwhile, another
+    * one takes them after that.
     */
   def reserve(limit: Int, now: Instant): UIO[List[DueBankConnection]] =
     database.transact {
-      val reservedUntil = now.plus(Reserved)
+      val reservedUntil = now.plus(ReservationTime)
       val reserved      =
         sql"""WITH due AS (
                 SELECT c.id FROM budget.bank_connections c
@@ -284,9 +284,9 @@ final class BankConnectionRepository(database: CommonDatabase) {
       connectedBankAccountId: ConnectedBankAccountId,
       providerTransactionIds: List[ProviderTransactionId]
   ): UIO[Set[ProviderTransactionId]] = {
-    val names: List[String] = providerTransactionIds.map(_.value)
+    val ids: List[String] = providerTransactionIds.map(_.value)
     database.connect(
-      sql"""SELECT w.id FROM unnest($names) AS w(id)
+      sql"""SELECT w.id FROM unnest($ids) AS w(id)
             WHERE NOT EXISTS (SELECT 1 FROM budget.loaded_bank_transactions l
                               WHERE l.connected_bank_account_id = $connectedBankAccountId
                                 AND l.provider_transaction_id = w.id)"""
@@ -319,10 +319,10 @@ final class BankConnectionRepository(database: CommonDatabase) {
           .run()
           .flatten
       Option.when(linked.contains(dueBankAccount.budgetAccountId)) {
-        val names: List[String] = transactions.map((id, _) => id.value)
-        val fresh               =
+        val ids: List[String] = transactions.map((id, _) => id.value)
+        val fresh             =
           sql"""INSERT INTO budget.loaded_bank_transactions (connected_bank_account_id, provider_transaction_id)
-                SELECT ${dueBankAccount.id}, unnest($names) ON CONFLICT DO NOTHING
+                SELECT ${dueBankAccount.id}, unnest($ids) ON CONFLICT DO NOTHING
                 RETURNING provider_transaction_id""".returning[ProviderTransactionId].run().toSet
         val freshTransactions =
           transactions.collect { case (id, Some(transaction)) if fresh(id) => transaction }
@@ -353,7 +353,21 @@ final class BankConnectionRepository(database: CommonDatabase) {
     database
       .connect(
         // Not when the user has linked it anew meanwhile
-        sql"""UPDATE budget.connected_bank_accounts SET load_from = $loadFrom, pending = ${!complete}
+        sql"""UPDATE budget.connected_bank_accounts SET load_from = $loadFrom, pending = ${!complete}, failed = false
+              WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
+                AND load_from = ${dueBankAccount.loadFrom}""".update.run()
+      )
+      .unit
+
+  /**
+    * Leaves an account that could not be loaded out of the rest of this round, so that one that
+    * always fails doesn't hold up the others. The next round tries it again.
+    */
+  def recordFailed(dueBankAccount: DueBankAccount): UIO[Unit] =
+    database
+      .connect(
+        // Not when the user has linked it anew meanwhile
+        sql"""UPDATE budget.connected_bank_accounts SET pending = false, failed = true
               WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
                 AND load_from = ${dueBankAccount.loadFrom}""".update.run()
       )
@@ -372,29 +386,31 @@ final class BankConnectionRepository(database: CommonDatabase) {
   ): UIO[Unit] =
     withReservation(dueBankConnection, problem, now) {
       val id   = dueBankConnection.id
-      val left =
+      val left = isLeft(id)
+      if (!left) startRound(id)
+      val failed =
         sql"""SELECT EXISTS (SELECT 1 FROM budget.connected_bank_accounts
-                             WHERE bank_connection_id = $id AND pending AND account_id IS NOT NULL)"""
+                             WHERE bank_connection_id = $id AND failed AND account_id IS NOT NULL)"""
           .query[Boolean]
           .run()
           .contains(true)
-      if (!left) startRound(id)
-      val nextSyncAt = now.plus(if (left) pause else Interval)
-      val syncedAt   = Option.unless(left)(now)
+      // The problem can be that of an account that is left, or that failed earlier in this round
+      val keepsProblem = left || failed
+      val nextSyncAt   = now.plus(if (left) pause else Interval)
+      val syncedAt     = Option.unless(keepsProblem)(now)
       sql"""UPDATE budget.bank_connections
             SET reserved_until = NULL, refusals = 0, next_sync_at = $nextSyncAt,
                 synced_at = coalesce($syncedAt, synced_at),
-                -- An account that is left may be the one with the problem
-                problem = CASE WHEN $left THEN coalesce($problem, problem) ELSE $problem END,
-                problem_detail = CASE WHEN $left THEN coalesce($problemDetail, problem_detail) ELSE $problemDetail END
+                problem = CASE WHEN $keepsProblem THEN coalesce($problem, problem) ELSE $problem END,
+                problem_detail = CASE WHEN $keepsProblem AND $problem::text IS NULL THEN problem_detail
+                                      ELSE $problemDetail END
             WHERE id = $id""".update.run()
     }
 
   /**
-    * Ends the reservation after nothing could be loaded. The next round tries all accounts again,
-    * so that one that always fails doesn't hold up the others.
+    * Ends the reservation after nothing could be loaded. The round goes on at `nextSyncAt`.
     */
-  def endRound(
+  def postpone(
       dueBankConnection: DueBankConnection,
       problem: BankConnectionProblem,
       problemDetail: Option[String],
@@ -402,7 +418,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       now: Instant
   ): UIO[Unit] =
     withReservation(dueBankConnection, Some(problem), now) {
-      startRound(dueBankConnection.id)
+      if (!isLeft(dueBankConnection.id)) startRound(dueBankConnection.id)
       sql"""UPDATE budget.bank_connections
             SET reserved_until = NULL, problem = $problem, problem_detail = $problemDetail,
                 next_sync_at = $nextSyncAt
@@ -463,6 +479,16 @@ final class BankConnectionRepository(database: CommonDatabase) {
       }
     }
 
+  /**
+    * Whether this round still has to load an account.
+    */
+  private def isLeft(id: BankConnectionId)(using DbTx): Boolean =
+    sql"""SELECT EXISTS (SELECT 1 FROM budget.connected_bank_accounts
+                         WHERE bank_connection_id = $id AND pending AND account_id IS NOT NULL)"""
+      .query[Boolean]
+      .run()
+      .contains(true)
+
   private def startRound(id: BankConnectionId)(using DbTx): Unit = {
     val _ =
       sql"""UPDATE budget.connected_bank_accounts SET pending = true
@@ -480,7 +506,7 @@ object BankConnectionRepository {
   /**
     * More than one part of the slowest provider takes.
     */
-  private val Reserved = 15.minutes
+  private val ReservationTime = 15.minutes
 
   /**
     * How often everything is loaded.

@@ -34,7 +34,7 @@ final class BankConnectionRoutes(
   private val support = RouteSupport[BankConnectionError](failed)
   import support.*
 
-  private val own = Routes(
+  private val withoutProvider = Routes(
     Method.GET / "budget" / "bank-connections" -> handler((_: Request) =>
       respond(bankConnectionService.list)
     ),
@@ -58,7 +58,7 @@ final class BankConnectionRoutes(
     )
   )
 
-  private val asking = Routes(
+  private val withProvider = Routes(
     Method.POST / "budget" / "bank-connections" -> handler((req: Request) =>
       withBody[NewBankConnection, BankConnectionView](req, Status.Created)(
         (user, newBankConnection) =>
@@ -82,13 +82,14 @@ final class BankConnectionRoutes(
     )
   )
 
-  val routes: Routes[AccessTokenClaims, Response] = own ++ asking @@ providerLimit.limitConcurrency
+  val routes: Routes[AccessTokenClaims, Response] =
+    withoutProvider ++ withProvider @@ providerLimit.limitConcurrency
 
 }
 
 object BankConnectionRoutes {
 
-  private val MaxAsking = ConcurrentRequestLimit(16)
+  private val MaxProviderRequests = ConcurrentRequestLimit(16)
 
   /**
     * Without the tokens as text, so that they are not printed with the rest.
@@ -163,7 +164,9 @@ object BankConnectionRoutes {
   val layer: URLayer[BankConnectionService, BankConnectionRoutes] =
     ZLayer.fromZIO(
       ZIO.serviceWithZIO[BankConnectionService](bankConnectionService =>
-        RequestLimitMiddleware.make(MaxAsking).map(BankConnectionRoutes(bankConnectionService, _))
+        RequestLimitMiddleware
+          .make(MaxProviderRequests)
+          .map(BankConnectionRoutes(bankConnectionService, _))
       )
     )
 

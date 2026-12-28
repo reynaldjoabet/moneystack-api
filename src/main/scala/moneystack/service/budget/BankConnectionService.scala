@@ -12,7 +12,7 @@ import moneystack.model.budget.*
 import moneystack.model.text.Title
 import moneystack.repository.budget.BankConnectionRepository
 import moneystack.repository.usage.UsageRepository
-import resourceserver.infra.LogContext
+import resourceserver.infra.{CommonHttpClient, LogContext}
 import resourceserver.model.jose.Subject
 
 /**
@@ -203,16 +203,16 @@ final class BankConnectionService(
 
   private def syncDue(access: BankAccess): UIO[Int] =
     for {
-      now               <- Clock.instant
-      dueBankConnection <- bankConnectionRepository.reserve(AtOnce, now)
-      _                 <- ZIO.foreachParDiscard(dueBankConnection)(due =>
+      now                <- Clock.instant
+      dueBankConnections <- bankConnectionRepository.reserve(ConnectionsAtOnce, now)
+      _                  <- ZIO.foreachParDiscard(dueBankConnections)(dueBankConnection =>
              // One that fails stays reserved for a while, and the others go on
-             step(access, due).catchAllCause(cause =>
+             step(access, dueBankConnection).catchAllCause(cause =>
                ZIO.logErrorCause("A bank connection was not synchronized", cause) @@
-                 LogContext.details("bankConnectionId" -> due.id.value)
+                 LogContext.details("bankConnectionId" -> dueBankConnection.id.value)
              )
            )
-    } yield dueBankConnection.size
+    } yield dueBankConnections.size
 
   private def step(access: BankAccess, dueBankConnection: DueBankConnection): UIO[Unit] = {
     val client = access.clients(dueBankConnection.provider)
@@ -226,8 +226,11 @@ final class BankConnectionService(
         else
           access.cipher.decrypt(dueBankConnection.id, dueBankConnection.encryptedTokens) match {
             case None =>
-              // Our key was changed
-              refused(dueBankConnection, now)
+              // The user can only enter them again, whoever's mistake it is
+              ZIO.logError(
+                "The tokens of a bank connection can't be decrypted. Was BANK_TOKENS_KEY changed?"
+              ) @@ LogContext.details("bankConnectionId" -> dueBankConnection.id.value) *>
+                refused(dueBankConnection, now)
             case Some(bankTokens) =>
               client
                 .transactions(
@@ -255,10 +258,17 @@ final class BankConnectionService(
       dueBankAccount   <-
         dueBankConnection.accounts.find(_.providerAccountId == accountStatement.id)
     } yield (dueBankAccount, accountStatement)
+    val failedAccounts = dueBankConnection.accounts.filter(dueBankAccount =>
+      statements.failedAccountIds.contains(dueBankAccount.providerAccountId)
+    )
     val problem =
       if (statements.bankLoginNeeded) Some(BankConnectionProblem.BankLoginNeeded)
-      else statements.detail.map(_ => BankConnectionProblem.Unavailable)
+      else
+        Option.when(statements.detail.isDefined || failedAccounts.nonEmpty)(
+          BankConnectionProblem.Unavailable
+        )
     for {
+      _    <- ZIO.foreachDiscard(failedAccounts)(bankConnectionRepository.recordFailed)
       full <- ZIO.foldLeft(statementsOfAccounts)(false) {
                 case (true, _)                            => ZIO.succeed(true)
                 case (false, (account, accountStatement)) =>
@@ -268,8 +278,8 @@ final class BankConnectionService(
       now <- Clock.instant
       _   <-
         if (full) endFull(dueBankConnection, now)
-        else if (statementsOfAccounts.isEmpty)
-          bankConnectionRepository.endRound(
+        else if (statementsOfAccounts.isEmpty && failedAccounts.isEmpty)
+          bankConnectionRepository.postpone(
             dueBankConnection,
             problem.getOrElse(BankConnectionProblem.Unavailable),
             statements.detail,
@@ -302,7 +312,7 @@ final class BankConnectionService(
       fresh <- bankConnectionRepository
                  .notLoaded(dueBankAccount.id, wanted.map(_.id))
                  .map(ids => wanted.filter(transaction => ids(transaction.id)).sortBy(_.date))
-      complete <- ZIO.foldLeft(fresh.grouped(StoredAtOnce).toList)(true) {
+      complete <- ZIO.foldLeft(fresh.grouped(TransactionsAtOnce).toList)(true) {
                     case (false, _)   => ZIO.succeed(false)
                     case (true, part) =>
                       storageFull(dueBankConnection.ownerId).flatMap(full =>
@@ -376,8 +386,16 @@ final class BankConnectionService(
               retryAfter.fold(RetryAfter)(_.max(RetryAfter).min(1.day)),
               now
             )
-          case Failure.Unreachable(_) | Failure.Refused(_) | Failure.Malformed(_) =>
+          case Failure.Unreachable(
+                CommonHttpClient.Failure.NoAnswer(_) | CommonHttpClient.Failure.TimedOut
+              ) =>
             unavailable(dueBankConnection, RetryAfter, now)
+          case Failure.Unreachable(CommonHttpClient.Failure.TooLarge) | Failure.Refused(_) |
+              Failure.Malformed(_) =>
+            // It can be only about the account that every request asks for, such as a closed one
+            ZIO.foreachDiscard(dueBankConnection.accounts.headOption)(
+              bankConnectionRepository.recordFailed
+            ) *> unavailable(dueBankConnection, RetryAfter, now)
         }
       )
 
@@ -389,7 +407,7 @@ final class BankConnectionService(
       wait: Duration,
       now: Instant
   ): UIO[Unit] =
-    bankConnectionRepository.endRound(
+    bankConnectionRepository.postpone(
       dueBankConnection,
       BankConnectionProblem.Unavailable,
       None,
@@ -398,7 +416,7 @@ final class BankConnectionService(
     )
 
   private def endFull(dueBankConnection: DueBankConnection, now: Instant): UIO[Unit] =
-    bankConnectionRepository.endRound(
+    bankConnectionRepository.postpone(
       dueBankConnection,
       BankConnectionProblem.StorageFull,
       None,
@@ -460,10 +478,10 @@ object BankConnectionService {
   private val FirstDays  = 180L
   private val OldestDays = 730L
 
-  private val Overlap      = 14.days
-  private val RetryAfter   = 1.hour
-  private val AtOnce       = 4
-  private val StoredAtOnce = 500
+  private val Overlap            = 14.days
+  private val RetryAfter         = 1.hour
+  private val ConnectionsAtOnce  = 4
+  private val TransactionsAtOnce = 500
 
   // A day earlier, because of the time zones
   private def startOf(date: LocalDate): Instant =
@@ -517,8 +535,8 @@ object BankConnectionService {
   }
 
   // Not the exception itself, whose message can have the address that a user gave us
-  private def kindOf(cause: resourceserver.infra.CommonHttpClient.Failure): String = {
-    import resourceserver.infra.CommonHttpClient.Failure.*
+  private def kindOf(cause: CommonHttpClient.Failure): String = {
+    import CommonHttpClient.Failure.*
     cause match {
       case NoAnswer(exception) => exception.getClass.getSimpleName
       case TimedOut            => "timed out"
@@ -553,7 +571,9 @@ object BankConnectionService {
                  .catchAllCause(cause =>
                    ZIO.logErrorCause("Bank connections not synchronized", cause).as(0)
                  )
-                 .flatMap(count => ZIO.sleep(if (count >= AtOnce) 1.second else access.pause))
+                 .flatMap(count =>
+                   ZIO.sleep(if (count >= ConnectionsAtOnce) 1.second else access.pause)
+                 )
                  .forever
                  .forkScoped
              )

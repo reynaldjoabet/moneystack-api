@@ -82,14 +82,14 @@ object LunchFlowClient {
   def withLimits(client: Client): LunchFlowClient =
     LunchFlowClient(CommonHttpClient(client, Timeout, MaxBytes))
 
-  private final case class FlowAccount(
+  private final case class LunchFlowAccount(
       id: Long,
       name: String,
       @jsonField("institution_name") institutionName: Option[String],
       currency: Option[String]
   )
 
-  private final case class FlowTransaction(
+  private final case class LunchFlowTransaction(
       id: Option[String],
       amount: BigDecimal,
       date: String,
@@ -98,22 +98,22 @@ object LunchFlowClient {
       isPending: Option[Boolean]
   )
 
-  private final case class Accounts(accounts: List[FlowAccount])
-  private final case class Transactions(transactions: List[FlowTransaction])
+  private final case class Accounts(accounts: List[LunchFlowAccount])
+  private final case class Transactions(transactions: List[LunchFlowTransaction])
 
-  private given JsonDecoder[FlowAccount]     = DeriveJsonDecoder.gen[FlowAccount]
-  private given JsonDecoder[FlowTransaction] = DeriveJsonDecoder.gen[FlowTransaction]
-  private given JsonDecoder[Accounts]        = DeriveJsonDecoder.gen[Accounts]
-  private given JsonDecoder[Transactions]    = DeriveJsonDecoder.gen[Transactions]
+  private given JsonDecoder[LunchFlowAccount]     = DeriveJsonDecoder.gen[LunchFlowAccount]
+  private given JsonDecoder[LunchFlowTransaction] = DeriveJsonDecoder.gen[LunchFlowTransaction]
+  private given JsonDecoder[Accounts]             = DeriveJsonDecoder.gen[Accounts]
+  private given JsonDecoder[Transactions]         = DeriveJsonDecoder.gen[Transactions]
 
-  private def providerAccount(account: FlowAccount) =
+  private def providerAccount(lunchFlowAccount: LunchFlowAccount) =
     for {
-      id           <- ProviderAccountId.option(account.id.toString)
-      currencyCode <- account.currency.flatMap(BankClient.currency)
+      id           <- ProviderAccountId.option(lunchFlowAccount.id.toString)
+      currencyCode <- lunchFlowAccount.currency.flatMap(BankClient.currency)
     } yield ProviderAccount(
       id,
-      BankClient.title(account.name, Title("Account")),
-      account.institutionName.flatMap(BankClient.title(_)),
+      BankClient.title(lunchFlowAccount.name, Title("Account")),
+      lunchFlowAccount.institutionName.flatMap(BankClient.title(_)),
       currencyCode,
       None
     )
@@ -121,18 +121,18 @@ object LunchFlowClient {
   /**
     * None while it is pending. It has no id then.
     */
-  private def providerTransaction(transaction: FlowTransaction) =
+  private def providerTransaction(lunchFlowTransaction: LunchFlowTransaction) =
     for {
-      id <- transaction.id.flatMap(ProviderTransactionId.option)
-      if !transaction.isPending.contains(true)
+      id <- lunchFlowTransaction.id.flatMap(ProviderTransactionId.option)
+      if !lunchFlowTransaction.isPending.contains(true)
       // Some have a time after the day
-      date <- Try(LocalDate.parse(transaction.date.take(10))).toOption
+      date <- Try(LocalDate.parse(lunchFlowTransaction.date.take(10))).toOption
     } yield ProviderTransaction(
       id,
       date,
-      transaction.amount,
-      transaction.description.getOrElse(""),
-      transaction.merchant
+      lunchFlowTransaction.amount,
+      lunchFlowTransaction.description.getOrElse(""),
+      lunchFlowTransaction.merchant
     )
 
 }

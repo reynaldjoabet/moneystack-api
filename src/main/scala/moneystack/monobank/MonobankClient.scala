@@ -64,19 +64,19 @@ final class MonobankClient(
       bankTokens: BankTokens,
       wantedAccount: WantedAccount,
       until: Long,
-      left: Int
-  ): IO[Failure, List[MonoTransaction]] = {
+      pagesLeft: Int
+  ): IO[Failure, List[MonobankTransaction]] = {
     val from = wantedAccount.from.getEpochSecond
-    load[List[MonoTransaction]](
+    load[List[MonobankTransaction]](
       bankTokens,
       s"/personal/statement/${BankClient.inPath(wantedAccount.id)}/$from/$until"
     ).flatMap { page =>
       val oldest = page.map(_.time).minOption.getOrElse(from)
       if (page.sizeIs < PageSize || oldest <= from) ZIO.succeed(page)
-      else if (left <= 1 || oldest >= until)
+      else if (pagesLeft <= 1 || oldest >= until)
         ZIO.fail(Failure.Malformed("More transactions than expected"))
       else
-        pages(bankTokens, wantedAccount, oldest, left - 1).delay(pause).map(page ++ _)
+        pages(bankTokens, wantedAccount, oldest, pagesLeft - 1).delay(pause).map(page ++ _)
     }
   }
 
@@ -107,7 +107,7 @@ object MonobankClient {
   def withLimits(client: Client): MonobankClient =
     MonobankClient(CommonHttpClient(client, Timeout, MaxBytes))
 
-  private final case class MonoAccount(
+  private final case class MonobankAccount(
       id: String,
       balance: Long,
       currencyCode: Int,
@@ -116,10 +116,10 @@ object MonobankClient {
       iban: Option[String]
   )
 
-  private final case class ClientInfo(accounts: List[MonoAccount])
+  private final case class ClientInfo(accounts: List[MonobankAccount])
 
   // Its amounts are in minor units
-  private final case class MonoTransaction(
+  private final case class MonobankTransaction(
       id: String,
       time: Long,
       description: Option[String],
@@ -127,52 +127,47 @@ object MonobankClient {
       comment: Option[String]
   )
 
-  private given JsonDecoder[MonoAccount]     = DeriveJsonDecoder.gen[MonoAccount]
-  private given JsonDecoder[ClientInfo]      = DeriveJsonDecoder.gen[ClientInfo]
-  private given JsonDecoder[MonoTransaction] = DeriveJsonDecoder.gen[MonoTransaction]
+  private given JsonDecoder[MonobankAccount]     = DeriveJsonDecoder.gen[MonobankAccount]
+  private given JsonDecoder[ClientInfo]          = DeriveJsonDecoder.gen[ClientInfo]
+  private given JsonDecoder[MonobankTransaction] = DeriveJsonDecoder.gen[MonobankTransaction]
 
-  // The numbers of ISO 4217. Old currencies share some of them
-  private val currencies: Map[Int, CurrencyCode] =
+  // The numbers of ISO 4217. Without those that an old and a new currency share
+  private val currencyCodes: Map[Int, CurrencyCode] =
     Currency.getAvailableCurrencies.asScala.toList
       .groupMap(_.getNumericCode)(_.getCurrencyCode)
       .collect { case (number, List(code)) => CurrencyCode.option(code).map(number -> _) }
       .flatten
-      .toMap ++ Map(
-      980 -> CurrencyCode("UAH"),
-      840 -> CurrencyCode.USD,
-      978 -> CurrencyCode.EUR,
-      826 -> CurrencyCode.GBP,
-      985 -> CurrencyCode("PLN")
-    )
+      .toMap
 
-  private def providerAccount(account: MonoAccount) =
+  private def providerAccount(monobankAccount: MonobankAccount) =
     for {
-      id           <- ProviderAccountId.option(account.id)
-      currencyCode <- currencies.get(account.currencyCode)
-      card          = account.maskedPan.flatMap(_.headOption).map(number => s" ${number.takeRight(4)}")
-      kind          = account.`type`.fold("Account")(_.capitalize)
+      id           <- ProviderAccountId.option(monobankAccount.id)
+      currencyCode <- currencyCodes.get(monobankAccount.currencyCode)
+      card          =
+        monobankAccount.maskedPan.flatMap(_.headOption).map(number => s" ${number.takeRight(4)}")
+      accountType = monobankAccount.`type`.fold("Account")(_.capitalize)
     } yield ProviderAccount(
       id,
-      BankClient.title(kind + card.getOrElse(""), Title("Account")),
+      BankClient.title(accountType + card.getOrElse(""), Title("Account")),
       Some(Title("Monobank")),
       currencyCode,
-      Some(account.balance)
+      Some(monobankAccount.balance)
     )
 
   /**
     * Also those that the bank only holds: they keep their id, and shops take days to collect.
     */
-  private def providerTransaction(transaction: MonoTransaction) =
+  private def providerTransaction(monobankTransaction: MonobankTransaction) =
     for {
-      id   <- ProviderTransactionId.option(transaction.id)
-      date <- Try(Instant.ofEpochSecond(transaction.time).atZone(Kyiv).toLocalDate).toOption
+      id   <- ProviderTransactionId.option(monobankTransaction.id)
+      date <- Try(Instant.ofEpochSecond(monobankTransaction.time).atZone(Kyiv).toLocalDate).toOption
     } yield ProviderTransaction(
       id,
       date,
-      BigDecimal(transaction.amount) / 100,
-      transaction.description.getOrElse(""),
+      BigDecimal(monobankTransaction.amount) / 100,
+      monobankTransaction.description.getOrElse(""),
       None,
-      transaction.comment
+      monobankTransaction.comment
     )
 
 }

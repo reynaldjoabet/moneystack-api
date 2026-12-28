@@ -69,29 +69,35 @@ final class SimpleFinClient(httpClient: CommonHttpClient) extends BankClient {
   ): IO[Failure, Statements] = {
     val from  = wanted.map(_.from).min
     val until = Ordering[Instant].min(from.plus(LongestPeriod), now)
+    // The others have everything until then already
+    val asked = wanted.filter(wantedAccount =>
+      !wantedAccount.from.isAfter(from) || wantedAccount.from.isBefore(until)
+    )
     load(
       bankTokens,
       List(
         "start-date" -> from.getEpochSecond.toString,
         // The end is not included
         "end-date" -> (until.getEpochSecond + 1L).toString
-      ) ++ wanted.map(wantedAccount => "account" -> wantedAccount.id.value)
+      ) ++ asked.map(wantedAccount => "account" -> wantedAccount.id.value)
     ).map { accountSet =>
       val incomplete = accountSet.errors.filter(_.code.startsWith("act.")).flatMap(_.accountId)
       // Of a bank that wants a login we would only get what is old
       val withoutLogin =
         accountSet.errors.filter(_.code.startsWith("con.")).flatMap(_.connectionId)
+      val accountStatements = for {
+        wantedAccount    <- asked
+        simpleFinAccount <- accountSet.accounts.find(_.id == wantedAccount.id.value)
+        if !incomplete.contains(simpleFinAccount.id) &&
+          !simpleFinAccount.connectionId.exists(withoutLogin.contains)
+      } yield AccountStatement(
+        wantedAccount.id,
+        simpleFinAccount.transactions.getOrElse(Nil).flatMap(providerTransaction),
+        until
+      )
       Statements(
-        for {
-          wantedAccount <- wanted.filter(_.from.isBefore(until))
-          account       <- accountSet.accounts.find(_.id == wantedAccount.id.value)
-          if !incomplete.contains(account.id) &&
-            !account.connectionId.exists(withoutLogin.contains)
-        } yield AccountStatement(
-          wantedAccount.id,
-          account.transactions.getOrElse(Nil).flatMap(providerTransaction),
-          until
-        ),
+        accountStatements,
+        asked.map(_.id).filterNot(accountStatements.map(_.id).contains),
         accountSet.errors.exists(_.code == "con.auth"),
         accountSet.errors.headOption.map(problem => BankClient.cleaned(problem.message).take(500))
       )
@@ -177,7 +183,7 @@ object SimpleFinClient {
 
   private final case class Connection(@jsonField("conn_id") id: String, name: String)
 
-  private final case class FinTransaction(
+  private final case class SimpleFinTransaction(
       id: String,
       posted: Long,
       amount: String,
@@ -188,65 +194,65 @@ object SimpleFinClient {
       pending: Option[Boolean]
   )
 
-  private final case class FinAccount(
+  private final case class SimpleFinAccount(
       id: String,
       name: String,
       @jsonField("conn_id") connectionId: Option[String],
       currency: String,
       balance: String,
-      transactions: Option[List[FinTransaction]]
+      transactions: Option[List[SimpleFinTransaction]]
   )
 
   private final case class AccountSet(
       errlist: Option[List[Problem]],
       connections: Option[List[Connection]],
-      accounts: List[FinAccount]
+      accounts: List[SimpleFinAccount]
   ) {
     def errors: List[Problem] = errlist.getOrElse(Nil)
   }
 
-  private given JsonDecoder[Problem]        = DeriveJsonDecoder.gen[Problem]
-  private given JsonDecoder[Connection]     = DeriveJsonDecoder.gen[Connection]
-  private given JsonDecoder[FinTransaction] = DeriveJsonDecoder.gen[FinTransaction]
-  private given JsonDecoder[FinAccount]     = DeriveJsonDecoder.gen[FinAccount]
-  private given JsonDecoder[AccountSet]     = DeriveJsonDecoder.gen[AccountSet]
+  private given JsonDecoder[Problem]              = DeriveJsonDecoder.gen[Problem]
+  private given JsonDecoder[Connection]           = DeriveJsonDecoder.gen[Connection]
+  private given JsonDecoder[SimpleFinTransaction] = DeriveJsonDecoder.gen[SimpleFinTransaction]
+  private given JsonDecoder[SimpleFinAccount]     = DeriveJsonDecoder.gen[SimpleFinAccount]
+  private given JsonDecoder[AccountSet]           = DeriveJsonDecoder.gen[AccountSet]
 
   /**
     * None for an account in something that is no currency, which SimpleFIN allows.
     */
-  private def providerAccount(accountSet: AccountSet, account: FinAccount) =
+  private def providerAccount(accountSet: AccountSet, simpleFinAccount: SimpleFinAccount) =
     for {
-      id           <- ProviderAccountId.option(account.id)
-      currencyCode <- BankClient.currency(account.currency)
+      id           <- ProviderAccountId.option(simpleFinAccount.id)
+      currencyCode <- BankClient.currency(simpleFinAccount.currency)
     } yield ProviderAccount(
       id,
-      BankClient.title(account.name, Title("Account")),
+      BankClient.title(simpleFinAccount.name, Title("Account")),
       accountSet.connections
         .getOrElse(Nil)
-        .find(connection => account.connectionId.contains(connection.id))
+        .find(connection => simpleFinAccount.connectionId.contains(connection.id))
         .flatMap(connection => BankClient.title(connection.name)),
       currencyCode,
-      DecimalText.parse(account.balance).flatMap(BankClient.minorUnits)
+      DecimalText.parse(simpleFinAccount.balance).flatMap(BankClient.minorUnits)
     )
 
   /**
     * None while it is pending: its amount can still change. It has a day, and no time of day that
     * would say in which time zone.
     */
-  private def providerTransaction(transaction: FinTransaction) =
+  private def providerTransaction(simpleFinTransaction: SimpleFinTransaction) =
     for {
-      id     <- ProviderTransactionId.option(transaction.id)
-      amount <- DecimalText.parse(transaction.amount)
-      if transaction.posted != 0L && !transaction.pending.contains(true)
+      id     <- ProviderTransactionId.option(simpleFinTransaction.id)
+      amount <- DecimalText.parse(simpleFinTransaction.amount)
+      if simpleFinTransaction.posted != 0L && !simpleFinTransaction.pending.contains(true)
       // When it was bought is what the user remembers
-      at    = transaction.transactedAt.filter(_ > 0L).getOrElse(transaction.posted)
+      at    = simpleFinTransaction.transactedAt.filter(_ > 0L).getOrElse(simpleFinTransaction.posted)
       date <- Try(Instant.ofEpochSecond(at).atZone(ZoneOffset.UTC).toLocalDate).toOption
     } yield ProviderTransaction(
       id,
       date,
       amount,
-      transaction.description.getOrElse(""),
-      transaction.payee
+      simpleFinTransaction.description.getOrElse(""),
+      simpleFinTransaction.payee
     )
 
 }

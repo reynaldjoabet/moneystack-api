@@ -395,6 +395,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
                          now
                        )
                      ),
+                   failedAccountIds = List(ProviderAccountId("savings")),
                    bankLoginNeeded = true,
                    detail = Some("Log in")
                  )
@@ -406,11 +407,42 @@ object BankConnectionSpec extends ZIOSpecDefault {
         listed        <- found.list
         notifications <- found.anna("GET", "/notifications")
       } yield assertTrue(
-        titles.size == 2,
-        asked == List(2, 1, 2, 1),
+        titles.size == 4,
+        asked == List(2, 2, 2, 2),
+        field(listed, "syncedAt").isEmpty,
         listed.body.contains(""""problem":"bank_login_needed","problemDetail":"Log in""""),
         ids(notifications).size == 1,
         !notifications.body.contains("Log in\"")
+      )
+    },
+    test("an account that the provider refuses doesn't hold up the others, and stays a problem") {
+      for {
+        found     <- fixture
+        day       <- today
+        connected <- found.connect()
+        first     <- found.budgetAccount()
+        second    <- found.budgetAccount()
+        // Asked for first each time, because it goes back furthest
+        _ <- found.link(connected, "Checking", first, s""","since":"${day.minusDays(300)}"""")
+        _ <- found.link(connected, "Savings", second)
+        // One account in each request, like most providers
+        _ <- found.banks.answerWith((bankTokens, wanted, now) =>
+               if (wanted.headOption.exists(_.id == ProviderAccountId("checking")))
+                 ZIO.fail(Failure.Refused(400))
+               else TestBankAccess.all(transaction("1", day))(bankTokens, wanted.take(1), now)
+             )
+        _        <- found.sync.repeatN(1)
+        titles   <- found.titles
+        listed   <- found.list
+        _        <- found.banks.answerWith(TestBankAccess.all(transaction("1", day)))
+        _        <- found.sync
+        repaired <- found.list
+      } yield assertTrue(
+        titles == List("Title 1"),
+        field(listed, "problem").contains("unavailable"),
+        field(listed, "syncedAt").isEmpty,
+        field(repaired, "problem").isEmpty,
+        field(repaired, "syncedAt").isDefined
       )
     },
     test("two bank accounts can share a budget account and the ids of their transactions") {

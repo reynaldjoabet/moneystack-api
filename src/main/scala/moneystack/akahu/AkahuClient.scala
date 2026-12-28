@@ -62,7 +62,7 @@ final class AkahuClient(httpClient: CommonHttpClient, address: HttpsUrl = AkahuC
       wantedAccount: WantedAccount,
       until: Instant,
       cursor: Option[String],
-      left: Int
+      pagesLeft: Int
   ): IO[Failure, List[AkahuTransaction]] = {
     val query = (List(
       // The start is not included
@@ -76,11 +76,11 @@ final class AkahuClient(httpClient: CommonHttpClient, address: HttpsUrl = AkahuC
       s"/accounts/${BankClient.inPath(wantedAccount.id)}/transactions?$query"
     ).flatMap(page =>
       page.cursor.flatMap(_.next) match {
-        case None                 => ZIO.succeed(page.items)
-        case Some(_) if left <= 1 =>
+        case None                      => ZIO.succeed(page.items)
+        case Some(_) if pagesLeft <= 1 =>
           ZIO.fail(Failure.Malformed("More transactions than expected"))
         case next =>
-          pages(bankTokens, wantedAccount, until, next, left - 1).map(page.items ++ _)
+          pages(bankTokens, wantedAccount, until, next, pagesLeft - 1).map(page.items ++ _)
       }
     )
   }
@@ -150,29 +150,29 @@ object AkahuClient {
   private given transactionPage: JsonDecoder[Page[AkahuTransaction]] =
     DeriveJsonDecoder.gen[Page[AkahuTransaction]]
 
-  private def providerAccount(account: AkahuAccount) =
+  private def providerAccount(akahuAccount: AkahuAccount) =
     for {
-      id           <- ProviderAccountId.option(account.id)
-      currencyCode <- account.balance.currency.flatMap(BankClient.currency)
+      id           <- ProviderAccountId.option(akahuAccount.id)
+      currencyCode <- akahuAccount.balance.currency.flatMap(BankClient.currency)
     } yield ProviderAccount(
       id,
-      BankClient.title(account.name, Title("Account")),
-      account.connection.flatMap(connection => BankClient.title(connection.name)),
+      BankClient.title(akahuAccount.name, Title("Account")),
+      akahuAccount.connection.flatMap(connection => BankClient.title(connection.name)),
       currencyCode,
-      account.balance.current.flatMap(BankClient.minorUnits)
+      akahuAccount.balance.current.flatMap(BankClient.minorUnits)
     )
 
-  private def providerTransaction(transaction: AkahuTransaction) =
+  private def providerTransaction(akahuTransaction: AkahuTransaction) =
     for {
-      id <- ProviderTransactionId.option(transaction.id)
+      id <- ProviderTransactionId.option(akahuTransaction.id)
       // Midnight in New Zealand is the day before in UTC
-      date <- Try(Instant.parse(transaction.date).atZone(Auckland).toLocalDate).toOption
+      date <- Try(Instant.parse(akahuTransaction.date).atZone(Auckland).toLocalDate).toOption
     } yield ProviderTransaction(
       id,
       date,
-      transaction.amount,
-      transaction.description.getOrElse(""),
-      transaction.merchant.map(_.name)
+      akahuTransaction.amount,
+      akahuTransaction.description.getOrElse(""),
+      akahuTransaction.merchant.map(_.name)
     )
 
 }
