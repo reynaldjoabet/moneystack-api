@@ -16,7 +16,7 @@ import resourceserver.testkit.TestHttpClient.Reply
   * What one user with a valid token can do to all others by taking too much: places, memory, the
   * catalogue that everybody shares, or the attention of somebody else.
   */
-object UserLimitAttackSpec extends ZIOSpecDefault {
+object UsageLimitAttackSpec extends ZIOSpecDefault {
 
   private val Scopes = "portfolio:read portfolio:write budget:read budget:write"
 
@@ -347,7 +347,7 @@ object UserLimitAttackSpec extends ZIOSpecDefault {
     }
   )
 
-  def spec = suite("UserLimitAttackSpec")(requests, storage, sharing) @@
+  def spec = suite("UsageLimitAttackSpec")(requests, storage, sharing) @@
     TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(1.minute)
 
 }

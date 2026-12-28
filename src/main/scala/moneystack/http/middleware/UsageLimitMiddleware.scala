@@ -1,4 +1,4 @@
-package moneystack.http
+package moneystack.http.middleware
 
 import zio.*
 import zio.http.{Handler, Method, Request, Response, Routes}
@@ -16,13 +16,13 @@ import resourceserver.model.token.AccessTokenClaims
   *
   * Each server counts the requests that it works on itself.
   */
-final class UserLimitMiddleware private (
+final class UsageLimitMiddleware private (
     active: Ref[Map[Subject, Int]],
     usage: UsageRepository,
     config: UsageConfig
 ) {
 
-  import UserLimitMiddleware.{isWrite, StorageFull}
+  import UsageLimitMiddleware.{isWrite, StorageFull}
 
   /**
     * One request more than allowed is refused at once: 503 and `Retry-After`, as when the whole
@@ -92,7 +92,7 @@ final class UserLimitMiddleware private (
 
 }
 
-object UserLimitMiddleware {
+object UsageLimitMiddleware {
 
   // zio-http has none for its methods
   private given CanEqual[Method, Method] = CanEqual.derived
@@ -102,13 +102,13 @@ object UserLimitMiddleware {
   private val StorageFull: ApiError =
     ApiError.Conflict("You have stored as much as one user can. Delete something first")
 
-  val layer: URLayer[UsageRepository & UsageConfig, UserLimitMiddleware] =
+  val layer: URLayer[UsageRepository & UsageConfig, UsageLimitMiddleware] =
     ZLayer.fromZIO(
       for {
         usage  <- ZIO.service[UsageRepository]
         config <- ZIO.service[UsageConfig]
         active <- Ref.make(Map.empty[Subject, Int])
-      } yield new UserLimitMiddleware(active, usage, config)
+      } yield new UsageLimitMiddleware(active, usage, config)
     )
 
 }

@@ -4,10 +4,11 @@ import zio.*
 
 import moneystack.config.money.MoneyConfig
 import moneystack.config.usage.UsageConfig
-import moneystack.http.{FeatureRoutes, UserLimitMiddleware}
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
+import moneystack.http.middleware.UsageLimitMiddleware
 import moneystack.http.portfolio.PortfolioRoutes
+import moneystack.http.FeatureRoutes
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
@@ -45,7 +46,7 @@ private[moneystack] object FeatureLayers {
         ZLayer.succeed(money.baseCurrency),
         ZLayer.succeed(usage),
         UsageRepository.layer,
-        UserLimitMiddleware.layer,
+        UsageLimitMiddleware.layer,
         ZLayer(RequestLimitMiddleware.make(usage.maxHeavy)),
         portfolio,
         budget,

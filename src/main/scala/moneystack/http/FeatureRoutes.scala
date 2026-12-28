@@ -4,6 +4,7 @@ import zio.http.{Response, Routes}
 
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
+import moneystack.http.middleware.UsageLimitMiddleware
 import moneystack.http.portfolio.PortfolioRoutes
 import resourceserver.http.middleware.{AuthMiddleware, RequestLimitMiddleware}
 import resourceserver.http.ApiRoutes
@@ -17,12 +18,12 @@ final class FeatureRoutes(
     portfolio: PortfolioRoutes,
     budget: BudgetRoutes,
     accounting: AccountingRoutes,
-    userLimits: UserLimitMiddleware,
+    usageLimits: UsageLimitMiddleware,
     heavyLimit: RequestLimitMiddleware
 ) {
 
   import FeatureRoutes.*
-  import userLimits.{limitRequests, limitStorage}
+  import usageLimits.{limitRequests, limitStorage}
 
   /**
     * For all users together, unlike the other two: a few users with much data could otherwise fill
