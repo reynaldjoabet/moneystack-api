@@ -101,10 +101,10 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.runOrRollback {
         for {
-          found <- DocumentRepository.find(document).toRight(LedgerError.DocumentNotFound(document))
-          _     <- found.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          added  = DocumentEvent(document, kind, note, Some(by), now)
-          _      = OfficeRepository.addEvent(added)
+          doc  <- DocumentRepository.find(document).toRight(LedgerError.DocumentNotFound(document))
+          _    <- doc.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
+          added = DocumentEvent(document, kind, note, Some(by), now)
+          _     = OfficeRepository.addEvent(added)
         } yield added
       }
     }
@@ -225,9 +225,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                           by,
                           now
                         )
-                        .map { document =>
-                          OfficeRepository.recordRun(r.id, n, document.document.id)
-                          Some(document.document.id)
+                        .map { doc =>
+                          OfficeRepository.recordRun(r.id, n, doc.document.id)
+                          Some(doc.document.id)
                         }
                   }
                 }

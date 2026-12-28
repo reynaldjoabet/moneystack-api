@@ -79,12 +79,12 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
                     CatalogService.NewContact(ContactKind.Vendor, Title("Wrong side"), None, None)
                   )
         before <- services.ledger.trialBalance(date(12, 31))
-        draft  <-
+        saved  <-
           services.workflow
             .saveDraft(DocumentKind.Invoice, None, consulting(acme, date(1, 5)), accountant)
         edited <- services.workflow.saveDraft(
                     DocumentKind.Invoice,
-                    Some(draft.draft.id),
+                    Some(saved.draft.id),
                     consulting(acme, date(1, 6), amount = 70_000),
                     accountant
                   )
@@ -94,15 +94,15 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
             .flip
         list   <- services.workflow.drafts(DocumentKind.Invoice)
         after  <- services.ledger.trialBalance(date(12, 31))
-        issued <- services.workflow.issueDraft(draft.draft.id, accountant)
-        again  <- services.workflow.issueDraft(draft.draft.id, accountant).flip
+        issued <- services.workflow.issueDraft(saved.draft.id, accountant)
+        again  <- services.workflow.issueDraft(saved.draft.id, accountant).flip
         _      <-
           services.workflow
             .markSent(issued.document.id, Some(FreeText("emailed to ap@acme")), accountant)
         hist <- events(issued.document.id)
         left <- services.workflow.drafts(DocumentKind.Invoice)
       } yield assertTrue(
-        edited.draft.id == draft.draft.id,
+        edited.draft.id == saved.draft.id,
         wrong == LedgerError.ContactKindMismatch(vendor.id, "customer"),
         list.map(_.document.lines.head.unitPriceMinor.map(p => p.value: Long)) == List(
           Some(70_000L)
@@ -110,16 +110,16 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
         after.totalDebitMinor == before.totalDebitMinor, // a draft posts nothing
         (issued.document.totalMinor.value: Long) == 70_000L,
         issued.document.number.startsWith("INV-"),
-        again == LedgerError.DraftNotFound(draft.draft.id),
+        again == LedgerError.DraftNotFound(saved.draft.id),
         hist == List(DocumentEventKind.Issued, DocumentEventKind.Sent),
         left.isEmpty
       )
     },
     test("recurring invoices issue each due occurrence once, keeping payment terms") {
       for {
-        services  <- books
-        club      <- customer(Title("Monthly Retainer Ltd"))
-        recurring <-
+        services <- books
+        club     <- customer(Title("Monthly Retainer Ltd"))
+        created  <-
           services.workflow.createRecurring(DocumentKind.Invoice, retainer(club), accountant)
         first <- services.workflow.runRecurring(date(3, 31), accountant)
         again <- services.workflow.runRecurring(date(3, 31), accountant)
@@ -128,7 +128,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault {
           ZIO.foreach(first.issued)(id =>
             services.trade.document(id).someOrFailException.map(_.document)
           )
-        view  <- services.workflow.recurring.map(_.find(_.recurring.id == recurring.recurring.id))
+        view  <- services.workflow.recurring.map(_.find(_.recurring.id == created.recurring.id))
         _     <- services.trade.voidDocument(first.issued(1), date(3, 1), accountant)
         voidH <- events(first.issued(1))
       } yield assertTrue(

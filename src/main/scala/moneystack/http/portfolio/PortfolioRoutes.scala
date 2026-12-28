@@ -446,7 +446,7 @@ final class PortfolioRoutes(
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       authed(user =>
         (QueryReader.asOf(req) <*> currency(req) <*> without(req)).flatMap((day, ccy, kinds) =>
-          netWorth.netWorth(user, day, ccy, kinds).mapBoth(refused, JsonBody.ok(_))
+          netWorth.on(user, day, ccy, kinds).mapBoth(refused, JsonBody.ok(_))
         )
       )
     ),

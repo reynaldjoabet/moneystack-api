@@ -299,7 +299,7 @@ final class NetWorthService(
   /**
     * Without the other assets of the kinds in `without`; the loans that paid for them stay.
     */
-  def netWorth(
+  def on(
       owner: Subject,
       asOf: LocalDate,
       base: CurrencyCode,

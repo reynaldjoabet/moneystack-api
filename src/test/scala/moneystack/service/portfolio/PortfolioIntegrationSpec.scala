@@ -281,7 +281,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         notMine <- netWorth.addPayment(you, loan.id, pay(date(2, 1), 1_000)).flip
         tooMuch <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 13_000)).either
         paid    <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 1_000))
-        worth   <- netWorth.netWorth(me, date(6, 1), usd)
+        worth   <- netWorth.on(me, date(6, 1), usd)
         kept    <- netWorth.deletePayment(you, loan.id, paid.id).flip
         list    <- netWorth.payments(me, loan.id)
         _       <- netWorth.deletePayment(me, loan.id, paid.id)
@@ -345,8 +345,8 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                  None
                )
              )
-        all     <- netWorth.netWorth(me, date(2, 1), usd)
-        without <- netWorth.netWorth(me, date(2, 1), usd, Set(AltAssetKind.RealEstate))
+        all     <- netWorth.on(me, date(2, 1), usd)
+        without <- netWorth.on(me, date(2, 1), usd, Set(AltAssetKind.RealEstate))
       } yield assertTrue(all.totalAssets == BigDecimal(1_000), without.totalAssets == BigDecimal(0))
     }
   ).provideLayer(TestServices.portfolio) @@ TestAspect.timeout(3.minutes)

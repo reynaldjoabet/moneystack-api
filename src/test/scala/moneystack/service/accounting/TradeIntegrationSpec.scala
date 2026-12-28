@@ -82,7 +82,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   ) =
     NewLine(Some(item.id), None, quantity(count), price.map(minor), None, tax.map(_.id))
 
-  private def document(kind: DocumentKind, contact: Contact, date: LocalDate, lines: NewLine*) =
+  private def doc(kind: DocumentKind, contact: Contact, date: LocalDate, lines: NewLine*) =
     books.flatMap(
       _.trade.createDocument(
         kind,
@@ -153,22 +153,22 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
                  CatalogService.NewTaxRate(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
                )
         bill1 <-
-          document(DocumentKind.Bill, vendor, date(1, 10), itemLine(widget, "10", tax = Some(vat)))
-        _ <- document(
+          doc(DocumentKind.Bill, vendor, date(1, 10), itemLine(widget, "10", tax = Some(vat)))
+        _ <- doc(
                DocumentKind.Bill,
                vendor,
                date(1, 11),
                itemLine(widget, "10", price = Some(1_300))
              )
-        invoice <- document(
+        invoice <- doc(
                      DocumentKind.Invoice,
                      customer,
                      date(1, 20),
                      itemLine(widget, "5", tax = Some(vat))
                    )
         stock <- stockOf(widget)
-        short <- document(DocumentKind.Invoice, customer, date(1, 21), itemLine(widget, "100")).flip
-        next  <- document(DocumentKind.Invoice, customer, date(1, 22), itemLine(widget, "1"))
+        short <- doc(DocumentKind.Invoice, customer, date(1, 21), itemLine(widget, "100")).flip
+        next  <- doc(DocumentKind.Invoice, customer, date(1, 22), itemLine(widget, "1"))
       } yield assertTrue(
         (bill1.document.totalMinor.value: Long) == 12_000L,
         bill1.document.number == "BILL-000001",
@@ -184,7 +184,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         service <- serviceItem(Sku("S-1"), 1_000)
         docs    <-
           ZIO.foreachPar(1 to 8)(_ =>
-            document(DocumentKind.Invoice, buyer, date(1, 5), itemLine(service, "1"))
+            doc(DocumentKind.Invoice, buyer, date(1, 5), itemLine(service, "1"))
           )
       } yield assertTrue(
         docs.map(_.document.number).sorted == (1 to 8).map(n => f"INV-$n%06d").toList
@@ -195,7 +195,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         services      <- books
         buyer         <- contact(ContactKind.Customer, Title("Beta"))
         service       <- serviceItem(Sku("SETUP-1"), 10_000)
-        invoice       <- document(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
+        invoice       <- doc(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
         firstPayment  <- settle(DocumentKind.Invoice, buyer, date(2, 5), None, invoice -> 4_000)
         firstStatus   <- status(invoice)
         over          <- settle(DocumentKind.Invoice, buyer, date(2, 6), None, invoice -> 7_000).flip
@@ -227,7 +227,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       for {
         buyer   <- contact(ContactKind.Customer, Title("Racer"))
         service <- serviceItem(Sku("RACE-1"), 10_000)
-        invoice <- document(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
+        invoice <- doc(DocumentKind.Invoice, buyer, date(2, 1), itemLine(service, "1"))
         results <- ZIO.foreachPar(1 to 2)(_ =>
                      settle(DocumentKind.Invoice, buyer, date(2, 5), None, invoice -> 6_000).either
                    )
@@ -245,7 +245,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         alice   <- contact(ContactKind.Customer, Title("Alice"))
         bob     <- contact(ContactKind.Customer, Title("Bob"))
         service <- serviceItem(Sku("X-1"), 1_000)
-        invoice <- document(DocumentKind.Invoice, alice, date(2, 1), itemLine(service, "1"))
+        invoice <- doc(DocumentKind.Invoice, alice, date(2, 1), itemLine(service, "1"))
         err     <- settle(DocumentKind.Invoice, bob, date(2, 2), None, invoice -> 500).flip
       } yield assertTrue(
         err == LedgerError.AllocationMismatch(invoice.document.id, "not a invoice of this contact")
@@ -259,7 +259,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         _        <- services.ledger.setRate(
                FxRate(CurrencyCode.EUR, date(3, 1), ExchangeRate.assume(BigDecimal("1.0833")))
              )
-        invoice      <- document(DocumentKind.Invoice, buyer, date(3, 2), itemLine(service, "1"))
+        invoice      <- doc(DocumentKind.Invoice, buyer, date(3, 2), itemLine(service, "1"))
         firstPayment <-
           settle(DocumentKind.Invoice, buyer, date(3, 10), Some("1.2"), invoice -> 33_333)
         secondPayment <-
@@ -285,8 +285,8 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         vendor    <- contact(ContactKind.Vendor, Title("Parts Inc"))
         customer  <- contact(ContactKind.Customer, Title("Delta"))
         part      <- stockItem(Sku("P-1"), sell = 900, cost = 500)
-        bill      <- document(DocumentKind.Bill, vendor, date(4, 1), itemLine(part, "4"))
-        invoice   <- document(DocumentKind.Invoice, customer, date(4, 2), itemLine(part, "3"))
+        bill      <- doc(DocumentKind.Bill, vendor, date(4, 1), itemLine(part, "4"))
+        invoice   <- doc(DocumentKind.Invoice, customer, date(4, 2), itemLine(part, "3"))
         afterSale <- stockOf(part)
         consumed  <- services.trade.voidDocument(bill.document.id, date(4, 3), accountant).flip
         _         <- services.trade.voidDocument(invoice.document.id, date(4, 3), accountant)
