@@ -34,8 +34,8 @@ object BudgetId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 
-type ScheduleId = ScheduleId.T
-object ScheduleId extends RefinedType[UUID, Pure] {
+type RecurringTransactionId = RecurringTransactionId.T
+object RecurringTransactionId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 

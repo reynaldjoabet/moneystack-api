@@ -2,7 +2,7 @@ package moneystack.service.budget
 
 import java.time.LocalDate
 
-import zio.{Schedule as _, *}
+import zio.*
 
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
@@ -18,10 +18,10 @@ import cats.syntax.all.*
 import BudgetChecks.*
 
 /**
-  * Looking ahead: budgets with period status, schedules (subscriptions, bills, instalments,
-  * repeating items) with upcoming occurrences and payment, and objectives (savings goals, money
-  * lent or borrowed). The reports themselves are the shared pure functions in `Reports` and
-  * `Periods`.
+  * Looking ahead: budgets with period status, recurring transactions (subscriptions, bills,
+  * instalments, repeating items) with upcoming occurrences and payment, and objectives (savings
+  * goals, money lent or borrowed). The reports themselves are the shared pure functions in
+  * `Reports` and `Periods`.
   */
 final class PlanService(
     database: CommonDatabase,
@@ -101,7 +101,7 @@ final class PlanService(
     */
   def budgets(owner: Subject, asOf: LocalDate): IO[BudgetError, List[BudgetView]] =
     (plans.budgets(owner).map(_.filterNot(_.archived)) <&> plans.periodMarks(owner) <&> plans
-      .schedules(owner)).flatMap { (ownBudgets, marks, schedules) =>
+      .recurringTransactions(owner)).flatMap { (ownBudgets, marks, recurringTransactions) =>
       // A budget reads its current period and the ones before it: one for rollover, up to 3 for the usual pace.
       val periods = ownBudgets.flatMap(b =>
         Periods
@@ -141,7 +141,7 @@ final class PlanService(
                   Reports
                     .planned(
                       b,
-                      schedules,
+                      recurringTransactions,
                       paid,
                       p,
                       budgetSnapshot.categories,
@@ -362,9 +362,9 @@ final class PlanService(
              period.days <= Calendars.MaxDays,
              BudgetError.Invalid(s"a calendar has at most ${Calendars.MaxDays} days")
            )
-      ownWallets     <- wallets.owned(owner).map(_.filterNot(_.archived))
-      schedules      <- plans.schedules(owner)
-      budgetSnapshot <-
+      ownWallets            <- wallets.owned(owner).map(_.filterNot(_.archived))
+      recurringTransactions <- plans.recurringTransactions(owner)
+      budgetSnapshot        <-
         loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct)
       only   = Some(ownWallets.map(_.id))
       moves <- loader.balanceChangesByDay(
@@ -378,7 +378,7 @@ final class PlanService(
                           Calendars.build(
                             ownWallets,
                             moves,
-                            schedules,
+                            recurringTransactions,
                             entries,
                             count,
                             period,
@@ -390,94 +390,102 @@ final class PlanService(
                         )
     } yield budgetCalendar
 
-  // ---- schedules ----
+  // ---- recurring transactions ----
 
-  def createSchedule(owner: Subject, newSchedule: NewSchedule): IO[BudgetError, Schedule] =
+  def createRecurringTransaction(
+      owner: Subject,
+      newRecurringTransaction: NewRecurringTransaction
+  ): IO[BudgetError, RecurringTransaction] =
     for {
       ownWallets <- wallets.owned(owner)
       categories <- catalog.categories(owner)
       payees     <- catalog.payees(owner)
       _          <- check(
-             ownWallets.exists(_.id == newSchedule.walletId),
-             BudgetError.WalletNotFound(newSchedule.walletId)
+             ownWallets.exists(_.id == newRecurringTransaction.walletId),
+             BudgetError.WalletNotFound(newRecurringTransaction.walletId)
            )
       _ <- check(
-             newSchedule.txKind != TransactionKind.Transfer,
-             BudgetError.Invalid("schedules record income or expenses")
+             newRecurringTransaction.txKind != TransactionKind.Transfer,
+             BudgetError.Invalid("recurring transactions record income or expenses")
            )
-      _ <- check(newSchedule.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
       _ <- check(
-             newSchedule.interval.forall(i => i >= 1 && i <= 366),
+             newRecurringTransaction.amountMinor > 0,
+             BudgetError.Invalid("the amount must be positive")
+           )
+      _ <- check(
+             newRecurringTransaction.interval.forall(i => i >= 1 && i <= 366),
              BudgetError.Invalid("the interval must be 1-366")
            )
       _ <- check(
-             newSchedule.maxOccurrences.forall(_ > 0),
+             newRecurringTransaction.maxOccurrences.forall(_ > 0),
              BudgetError.Invalid("max occurrences must be positive")
            )
       _ <- check(
-             newSchedule.endDate.forall(!_.isBefore(newSchedule.startDate)),
+             newRecurringTransaction.endDate.forall(!_.isBefore(newRecurringTransaction.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
       _ <- check(
-             newSchedule.remindDaysBefore.forall(d => d >= 0 && d <= 60),
+             newRecurringTransaction.remindDaysBefore.forall(d => d >= 0 && d <= 60),
              BudgetError.Invalid("reminders are 0-60 days ahead")
            )
       _ <-
-        ZIO.foreachDiscard(newSchedule.categoryId)(c =>
+        ZIO.foreachDiscard(newRecurringTransaction.categoryId)(c =>
           check(
             categories.exists(x =>
-              x.id == c && (x.kind == CategoryKind.Income) == (newSchedule.txKind == TransactionKind.Income)
+              x.id == c && (x.kind == CategoryKind.Income) == (newRecurringTransaction.txKind == TransactionKind.Income)
             ),
             BudgetError.CategoryNotFound(c)
           )
         )
-      _ <- ZIO.foreachDiscard(newSchedule.categoryId.flatMap(c => categories.find(_.id == c)))(c =>
-             ZIO.fromEither(TransactionDrafts.usable(c))
-           )
+      _ <- ZIO.foreachDiscard(
+             newRecurringTransaction.categoryId.flatMap(c => categories.find(_.id == c))
+           )(c => ZIO.fromEither(TransactionDrafts.usable(c)))
       _ <- check(
-             !newSchedule.lastDayOfMonth.contains(
+             !newRecurringTransaction.lastDayOfMonth.contains(
                true
-             ) || newSchedule.frequency == Frequency.Monthly || newSchedule.frequency == Frequency.Yearly,
-             BudgetError.Invalid("the last day of the month is for monthly and yearly schedules")
+             ) || newRecurringTransaction.frequency == Frequency.Monthly || newRecurringTransaction.frequency == Frequency.Yearly,
+             BudgetError.Invalid(
+               "the last day of the month is for monthly and yearly recurring transactions"
+             )
            )
-      _ <- ZIO.foreachDiscard(newSchedule.payeeId)(p =>
+      _ <- ZIO.foreachDiscard(newRecurringTransaction.payeeId)(p =>
              check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
            )
-      id            <- newId
-      now           <- Clock.instant
-      savedSchedule <- plans.createSchedule(
-                         Schedule(
-                           ScheduleId.assume(id),
-                           owner,
-                           newSchedule.kind,
-                           newSchedule.title,
-                           newSchedule.walletId,
-                           newSchedule.txKind,
-                           newSchedule.amountMinor,
-                           newSchedule.categoryId,
-                           newSchedule.payeeId,
-                           newSchedule.note,
-                           newSchedule.frequency,
-                           newSchedule.interval.getOrElse(1),
-                           newSchedule.startDate,
-                           newSchedule.endDate,
-                           newSchedule.maxOccurrences,
-                           newSchedule.autoPay.getOrElse(false),
-                           newSchedule.remindDaysBefore.getOrElse(3),
-                           0,
-                           active = true,
-                           now,
-                           newSchedule.lastDayOfMonth.getOrElse(false)
-                         )
-                       )
-    } yield savedSchedule
+      id                        <- newId
+      now                       <- Clock.instant
+      savedRecurringTransaction <- plans.createRecurringTransaction(
+                                     RecurringTransaction(
+                                       RecurringTransactionId.assume(id),
+                                       owner,
+                                       newRecurringTransaction.kind,
+                                       newRecurringTransaction.title,
+                                       newRecurringTransaction.walletId,
+                                       newRecurringTransaction.txKind,
+                                       newRecurringTransaction.amountMinor,
+                                       newRecurringTransaction.categoryId,
+                                       newRecurringTransaction.payeeId,
+                                       newRecurringTransaction.note,
+                                       newRecurringTransaction.frequency,
+                                       newRecurringTransaction.interval.getOrElse(1),
+                                       newRecurringTransaction.startDate,
+                                       newRecurringTransaction.endDate,
+                                       newRecurringTransaction.maxOccurrences,
+                                       newRecurringTransaction.autoPay.getOrElse(false),
+                                       newRecurringTransaction.remindDaysBefore.getOrElse(3),
+                                       0,
+                                       active = true,
+                                       now,
+                                       newRecurringTransaction.lastDayOfMonth.getOrElse(false)
+                                     )
+                                   )
+    } yield savedRecurringTransaction
 
-  def setScheduleActive(
+  def setRecurringTransactionActive(
       owner: Subject,
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       active: Boolean
-  ): UIO[Option[Schedule]] =
-    plans.setScheduleActive(owner, scheduleId, active)
+  ): UIO[Option[RecurringTransaction]] =
+    plans.setRecurringTransactionActive(owner, recurringTransactionId, active)
 
   /**
     * Moves the next payment only, to a day between the ones around it; `None` puts it back on its
@@ -485,86 +493,100 @@ final class PlanService(
     */
   def moveNext(
       owner: Subject,
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       to: Option[LocalDate]
-  ): IO[BudgetError, Schedule] =
+  ): IO[BudgetError, RecurringTransaction] =
     for {
-      schedule <- ownedSchedule(owner, scheduleId)
-      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(scheduleId))
-      _        <- check(
-             to.forall(Periods.canMoveTo(schedule, _)),
+      recurringTransaction <- ownedRecurringTransaction(owner, recurringTransactionId)
+      _                    <- found(
+             Periods.nextDue(recurringTransaction),
+             BudgetError.RecurringTransactionFinished(recurringTransactionId)
+           )
+      _ <- check(
+             to.forall(Periods.canMoveTo(recurringTransaction, _)),
              BudgetError.Invalid("the date must be between the previous payment and the one after")
            )
-      movedSchedule <- plans
-                         .moveNext(owner, scheduleId, schedule.nextIndex, to)
-                         .someOrFail(BudgetError.Invalid("the schedule changed meanwhile; retry"))
-    } yield movedSchedule
+      movedRecurringTransaction <-
+        plans
+          .moveNext(owner, recurringTransactionId, recurringTransaction.nextIndex, to)
+          .someOrFail(BudgetError.Invalid("the recurring transaction changed meanwhile; retry"))
+    } yield movedRecurringTransaction
 
-  def schedules(owner: Subject): UIO[List[ScheduleView]] =
+  def recurringTransactions(owner: Subject): UIO[List[RecurringTransactionView]] =
     plans
-      .schedules(owner)
-      .map(_.map(s => ScheduleView(s, Periods.nextDue(s), Periods.monthlyCost(s).toLong)))
+      .recurringTransactions(owner)
+      .map(
+        _.map(s => RecurringTransactionView(s, Periods.nextDue(s), Periods.monthlyCost(s).toLong))
+      )
 
   /**
     * Unpaid occurrences up to `days` ahead, plus anything overdue.
     */
   def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[Upcoming]] =
-    (plans.schedules(owner) <&> wallets.owned(owner)).map { (schedules, ownWallets) =>
-      val ccy = ownWallets.map(w => w.id -> w.currency).toMap
-      schedules
-        .flatMap { s =>
-          Periods.occurrences(s, LocalDate.MIN, today.plusDays(days.toLong.max(0))).take(366).map {
-            (_, due) =>
-              Upcoming(
-                s.id,
-                s.title,
-                s.kind,
-                s.txKind,
-                due,
-                s.amountMinor,
-                ccy.getOrElse(s.walletId, CurrencyCode.USD),
-                due.isBefore(today),
-                !due.isAfter(today.plusDays(s.remindDaysBefore.toLong))
-              )
+    (plans.recurringTransactions(owner) <&> wallets.owned(owner)).map {
+      (recurringTransactions, ownWallets) =>
+        val ccy = ownWallets.map(w => w.id -> w.currency).toMap
+        recurringTransactions
+          .flatMap { s =>
+            Periods.occurrences(s, LocalDate.MIN, today.plusDays(days.toLong.max(0))).take(366).map {
+              (_, due) =>
+                Upcoming(
+                  s.id,
+                  s.title,
+                  s.kind,
+                  s.txKind,
+                  due,
+                  s.amountMinor,
+                  ccy.getOrElse(s.walletId, CurrencyCode.USD),
+                  due.isBefore(today),
+                  !due.isAfter(today.plusDays(s.remindDaysBefore.toLong))
+                )
+            }
           }
-        }
-        .sortBy(_.due)
+          .sortBy(_.due)
     }
 
   /**
-    * Payments and income of the last two years that keep coming back and have no schedule yet, the
-    * most frequent first.
+    * Payments and income of the last two years that keep coming back and are no recurring
+    * transaction yet, the most frequent first.
     */
-  def scheduleSuggestions(
+  def recurringTransactionSuggestions(
       owner: Subject,
       today: LocalDate,
       limit: Int
-  ): UIO[List[ScheduleSuggestion]] =
+  ): UIO[List[RecurringTransactionSuggestion]] =
     for {
       ownWallets           <- wallets.owned(owner).map(_.filterNot(_.archived))
       repeatedTransactions <- plans.repeatedTransactions(
                                 owner,
                                 ownWallets.map(_.id),
-                                today.minusMonths(ScheduleSuggestions.MonthsBack),
+                                today.minusMonths(RecurringTransactionSuggestions.MonthsBack),
                                 today
                               )
-    } yield ScheduleSuggestions
+    } yield RecurringTransactionSuggestions
       .from(repeatedTransactions, ownWallets.map(w => w.id -> w.currency).toMap, today)
       .take(limit)
 
-  private def ownedSchedule(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Schedule] =
+  private def ownedRecurringTransaction(
+      owner: Subject,
+      recurringTransactionId: RecurringTransactionId
+  ): IO[BudgetError, RecurringTransaction] =
     plans
-      .schedules(owner)
-      .flatMap(schedules =>
-        found(schedules.find(_.id == scheduleId), BudgetError.ScheduleNotFound(scheduleId))
+      .recurringTransactions(owner)
+      .flatMap(recurringTransactions =>
+        found(
+          recurringTransactions.find(_.id == recurringTransactionId),
+          BudgetError.RecurringTransactionNotFound(recurringTransactionId)
+        )
       )
 
   /**
-    * Records occurrence `schedule.nextIndex` and moves the schedule on, in one transaction. The
-    * schedule comes first, as in [[processDue]]: in the other order the two could deadlock.
+    * Records occurrence `recurringTransaction.nextIndex` and moves the recurring transaction on, in
+    * one transaction. The recurring transaction comes first, as in [[processDue]]: in the other
+    * order the two could deadlock.
     */
   private def recordPayment(
-      schedule: Schedule,
+      recurringTransaction: RecurringTransaction,
       on: Option[LocalDate],
       amount: Option[Long],
       categories: List[Category]
@@ -575,16 +597,28 @@ final class PlanService(
       (day, made) <-
         found(
           TransactionDrafts
-            .payment(schedule, TransactionId.assume(id), on, amount, categories, auto = false, now),
-          BudgetError.ScheduleFinished(schedule.id)
+            .payment(
+              recurringTransaction,
+              TransactionId.assume(id),
+              on,
+              amount,
+              categories,
+              auto = false,
+              now
+            ),
+          BudgetError.RecurringTransactionFinished(recurringTransaction.id)
         )
       savedTransaction <- database.transactOrRollback {
                             val moved = PlanRepository
-                              .advance(schedule.id, schedule.nextIndex, schedule.nextIndex + 1)
+                              .advance(
+                                recurringTransaction.id,
+                                recurringTransaction.nextIndex,
+                                recurringTransaction.nextIndex + 1
+                              )
                             Option
                               .when(moved)(made)
                               .flatMap(TransactionRepository.insertIfNew)
-                              .toRight(BudgetError.AlreadyRecorded(schedule.id, day))
+                              .toRight(BudgetError.AlreadyRecorded(recurringTransaction.id, day))
                           }
     } yield savedTransaction
 
@@ -594,80 +628,96 @@ final class PlanService(
     */
   def pay(
       owner: Subject,
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       on: Option[LocalDate],
       amountMinor: Option[Long]
   ): IO[BudgetError, Transaction] =
     for {
-      schedule    <- ownedSchedule(owner, scheduleId)
-      _           <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
-      categories  <- catalog.categories(owner)
-      transaction <- recordPayment(schedule, on, amountMinor, categories)
+      recurringTransaction <- ownedRecurringTransaction(owner, recurringTransactionId)
+      _                    <- check(amountMinor.forall(_ > 0), BudgetError.Invalid("the amount must be positive"))
+      categories           <- catalog.categories(owner)
+      transaction          <- recordPayment(recurringTransaction, on, amountMinor, categories)
     } yield transaction
 
-  def skip(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Option[LocalDate]] =
+  def skip(
+      owner: Subject,
+      recurringTransactionId: RecurringTransactionId
+  ): IO[BudgetError, Option[LocalDate]] =
     for {
-      schedule <- ownedSchedule(owner, scheduleId)
-      _        <- found(Periods.nextDue(schedule), BudgetError.ScheduleFinished(scheduleId))
-      moved    <- database.transact(
-                 PlanRepository.advance(schedule.id, schedule.nextIndex, schedule.nextIndex + 1)
+      recurringTransaction <- ownedRecurringTransaction(owner, recurringTransactionId)
+      _                    <- found(
+             Periods.nextDue(recurringTransaction),
+             BudgetError.RecurringTransactionFinished(recurringTransactionId)
+           )
+      moved <- database.transact(
+                 PlanRepository.advance(
+                   recurringTransaction.id,
+                   recurringTransaction.nextIndex,
+                   recurringTransaction.nextIndex + 1
+                 )
                )
-      _ <- check(moved, BudgetError.Invalid("the schedule changed meanwhile; retry"))
-    } yield Periods.nextDue(schedule.advanced)
+      _ <- check(moved, BudgetError.Invalid("the recurring transaction changed meanwhile; retry"))
+    } yield Periods.nextDue(recurringTransaction.advanced)
 
   /**
     * Records the auto-pay occurrences due on or before `asOf`, at most `MaxAutoPaid` at once; safe
-    * to run repeatedly. More than that is only due when a daily schedule starts years ago.
+    * to run repeatedly. More than that is only due when a daily recurring transaction starts years
+    * ago.
     *
     * All of them in one transaction with a few statements, so that a slow database does not need
-    * longer than a request may take. A schedule that another request has moved on is left to it.
+    * longer than a request may take. A recurring transaction that another request has moved on is
+    * left to it.
     */
   def processDue(owner: Subject, asOf: LocalDate): UIO[Int] =
-    (plans.schedules(owner) <&> catalog.categories(owner)).flatMap { (schedules, categories) =>
-      // Each schedule once for every occurrence that is due, as it is when that one is the next
-      val dueSchedules = schedules.iterator
-        .filter(_.autoPay)
-        .flatMap(schedule =>
-          Iterator
-            .iterate(schedule)(_.advanced)
-            .takeWhile(Periods.nextDue(_).exists(!_.isAfter(asOf)))
-        )
-        .take(MaxAutoPaid)
-        .toList
-      val steps = dueSchedules
-        .groupMap(_.id)(_.nextIndex)
-        .map((scheduleId, indices) => (scheduleId, indices.min, indices.max + 1))
-        .toList
-      for {
-        now      <- Clock.instant
-        payments <-
-          ZIO.foreach(dueSchedules)(schedule =>
-            newId.map(id =>
-              TransactionDrafts
-                .payment(
-                  schedule,
-                  TransactionId.assume(id),
-                  None,
-                  None,
-                  categories,
-                  auto = true,
-                  now
-                )
-                .map((_, payment) => schedule.id -> payment)
-            )
+    (plans.recurringTransactions(owner) <&> catalog.categories(owner)).flatMap {
+      (recurringTransactions, categories) =>
+        // Each recurring transaction once for every occurrence that is due, as it is when that one is the next
+        val dueRecurringTransactions = recurringTransactions.iterator
+          .filter(_.autoPay)
+          .flatMap(recurringTransaction =>
+            Iterator
+              .iterate(recurringTransaction)(_.advanced)
+              .takeWhile(Periods.nextDue(_).exists(!_.isAfter(asOf)))
           )
-        paymentCount <- if (steps.isEmpty) ZIO.succeed(0)
-                        else
-                          database.transact {
-                            val movedScheduleIds = PlanRepository.advanceAll(steps)
-                            TransactionRepository.insertPayments(
-                              payments.flatten.collect {
-                                case (scheduleId, payment) if movedScheduleIds(scheduleId) =>
-                                  payment
-                              }
-                            )
-                          }
-      } yield paymentCount
+          .take(MaxAutoPaid)
+          .toList
+        val steps = dueRecurringTransactions
+          .groupMap(_.id)(_.nextIndex)
+          .map((recurringTransactionId, indices) =>
+            (recurringTransactionId, indices.min, indices.max + 1)
+          )
+          .toList
+        for {
+          now      <- Clock.instant
+          payments <-
+            ZIO.foreach(dueRecurringTransactions)(recurringTransaction =>
+              newId.map(id =>
+                TransactionDrafts
+                  .payment(
+                    recurringTransaction,
+                    TransactionId.assume(id),
+                    None,
+                    None,
+                    categories,
+                    auto = true,
+                    now
+                  )
+                  .map((_, payment) => recurringTransaction.id -> payment)
+              )
+            )
+          paymentCount <- if (steps.isEmpty) ZIO.succeed(0)
+                          else
+                            database.transact {
+                              val movedRecurringTransactionIds = PlanRepository.advanceAll(steps)
+                              TransactionRepository.insertPayments(
+                                payments.flatten.collect {
+                                  case (recurringTransactionId, payment)
+                                      if movedRecurringTransactionIds(recurringTransactionId) =>
+                                    payment
+                                }
+                              )
+                            }
+        } yield paymentCount
     }
 
   /**
@@ -683,11 +733,11 @@ final class PlanService(
     val nextOfEachLoan =
       loanPayments.map(_.groupBy(_.liabilityId).values.map(_.minBy(_.due)).toList)
     val loanCurrencies = nextOfEachLoan.toList.flatten.map(_.currency).distinct
-    (plans.schedules(owner) <&> loader.loadSnapshot(owner, currency :: loanCurrencies)).flatMap {
-      (schedules, budgetSnapshot) =>
+    (plans.recurringTransactions(owner) <&> loader.loadSnapshot(owner, currency :: loanCurrencies))
+      .flatMap { (recurringTransactions, budgetSnapshot) =>
         val subs =
-          schedules.filter(s =>
-            s.active && s.kind == ScheduleKind.Subscription && s.txKind == TransactionKind.Expense && Periods
+          recurringTransactions.filter(s =>
+            s.active && s.kind == RecurringTransactionKind.Subscription && s.txKind == TransactionKind.Expense && Periods
               .nextDue(s)
               .isDefined
           )
@@ -715,7 +765,7 @@ final class PlanService(
             loanCosts.map(_.sum)
           )
         )
-    }
+      }
   }
 
   // ---- objectives ----

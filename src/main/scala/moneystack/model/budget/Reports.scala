@@ -129,7 +129,7 @@ final case class BudgetStatus(
   * on the status is how much is missing.
   */
 final case class ScheduledBill(
-    scheduleId: ScheduleId,
+    recurringTransactionId: RecurringTransactionId,
     title: Title,
     due: LocalDate,
     amountMinor: Long,
@@ -719,30 +719,31 @@ object Reports {
   }
 
   /**
-    * `budget`'s scheduled payments due in `period`, in its currency, by due date: the schedules of
-    * its kind on its wallets and categories. A paid occurrence (in `paid`, by schedule and due
-    * date) counts even if the schedule has since been paused; an unpaid one only while it is active
-    * and not yet passed over; a skipped one not at all.
+    * `budget`'s scheduled payments due in `period`, in its currency, by due date: the recurring
+    * transactions of its kind on its wallets and categories. A paid occurrence (in `paid`, by
+    * recurring transaction and due date) counts even if the recurring transaction has since been
+    * paused; an unpaid one only while it is active and not yet passed over; a skipped one not at
+    * all.
     */
   def planned(
       budget: Budget,
-      schedules: List[Schedule],
-      paid: Set[(ScheduleId, LocalDate)],
+      recurringTransactions: List[RecurringTransaction],
+      paid: Set[(RecurringTransactionId, LocalDate)],
       period: Period,
       categories: List[Category],
       wallets: Map[WalletId, Wallet],
       fxTable: FxTable
   ): Either[BudgetError, List[ScheduledBill]] = {
-    val transactionKind = if (budget.income) TransactionKind.Income else TransactionKind.Expense
-    val included        = withSubcategories(budget.categoryIds, categories)
-    val excluded        = withSubcategories(budget.excludedCategoryIds, categories)
-    val ownSchedules    = schedules.filter { s =>
+    val transactionKind          = if (budget.income) TransactionKind.Income else TransactionKind.Expense
+    val included                 = withSubcategories(budget.categoryIds, categories)
+    val excluded                 = withSubcategories(budget.excludedCategoryIds, categories)
+    val ownRecurringTransactions = recurringTransactions.filter { s =>
       s.txKind == transactionKind &&
       (budget.walletIds.isEmpty || budget.walletIds.contains(s.walletId)) &&
       (budget.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
       !s.categoryId.exists(excluded.contains)
     }
-    ownSchedules
+    ownRecurringTransactions
       .flatTraverse { s =>
         val ccy = wallets.get(s.walletId).fold(budget.currency)(_.currency)
         Iterator

@@ -6,7 +6,8 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.text.{FreeText, Title}
 
 /**
-  * The request and response shapes of the planning routes (budgets, schedules, objectives).
+  * The request and response shapes of the planning routes (budgets, recurring transactions,
+  * objectives).
   */
 object PlanApi {
 
@@ -38,8 +39,8 @@ object PlanApi {
     */
   val MaxAveragePeriods = 12
 
-  final case class NewSchedule(
-      kind: ScheduleKind,
+  final case class NewRecurringTransaction(
+      kind: RecurringTransactionKind,
       title: Title,
       walletId: WalletId,
       txKind: TransactionKind,
@@ -55,21 +56,21 @@ object PlanApi {
       autoPay: Option[Boolean],
       remindDaysBefore: Option[Int],
       /**
-        * Due on the last day of the month, for monthly and yearly schedules.
+        * Due on the last day of the month, for monthly and yearly recurring transactions.
         */
       lastDayOfMonth: Option[Boolean] = None
   )
 
-  final case class ScheduleView(
-      schedule: Schedule,
+  final case class RecurringTransactionView(
+      recurringTransaction: RecurringTransaction,
       nextDue: Option[LocalDate],
       monthlyCostMinor: Long
   )
 
   final case class Upcoming(
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       title: Title,
-      kind: ScheduleKind,
+      kind: RecurringTransactionKind,
       txKind: TransactionKind,
       due: LocalDate,
       amountMinor: Long,

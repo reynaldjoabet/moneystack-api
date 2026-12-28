@@ -31,7 +31,7 @@ enum NotATransfer(val key: String) derives CanEqual {
   case Refund extends NotATransfer("refund")
 
   /**
-    * It pays a schedule or counts toward an objective, which a transfer would lose.
+    * It pays a recurring transaction or counts toward an objective, which a transfer would lose.
     */
   case Linked extends NotATransfer("linked")
 
@@ -77,7 +77,7 @@ object Transfers {
     if (transaction.kind == TransactionKind.Transfer) Some(NotATransfer.AlreadyTransfer)
     else if (transaction.refunded.nonEmpty || refunded(transaction.id)) Some(NotATransfer.Refund)
     else if (transaction.splits.nonEmpty) Some(NotATransfer.HasSplits)
-    else if (transaction.scheduleId.isDefined || transaction.objectiveId.isDefined)
+    else if (transaction.recurringTransactionId.isDefined || transaction.objectiveId.isDefined)
       Some(NotATransfer.Linked)
     else None
 

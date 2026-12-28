@@ -24,10 +24,10 @@ final case class RepeatedTransactions(
 )
 
 /**
-  * A schedule the user may want to make: it has what `NewSchedule` asks for, and starts on
-  * `nextDue`.
+  * A recurring transaction the user may want to make: it has what `NewRecurringTransaction` asks
+  * for, and starts on `nextDue`.
   */
-final case class ScheduleSuggestion(
+final case class RecurringTransactionSuggestion(
     walletId: WalletId,
     txKind: TransactionKind,
     payeeId: Option[PayeeId],
@@ -45,7 +45,7 @@ final case class ScheduleSuggestion(
 /**
   * Finds how often repeated transactions come back.
   */
-object ScheduleSuggestions {
+object RecurringTransactionSuggestions {
 
   /**
     * Far enough back to see something yearly three times.
@@ -89,7 +89,7 @@ object ScheduleSuggestions {
       repeatedTransactions: List[RepeatedTransactions],
       currencies: Map[WalletId, CurrencyCode],
       today: LocalDate
-  ): List[ScheduleSuggestion] =
+  ): List[RecurringTransactionSuggestion] =
     for {
       repeated <- repeatedTransactions
       currency <- currencies.get(repeated.walletId).toList
@@ -97,7 +97,7 @@ object ScheduleSuggestions {
                   .find(r => repeated.shortestGap >= r.shortest && repeated.longestGap <= r.longest)
                   .toList
       if !after(repeated.lastDate, rhythm, 2).isBefore(today)
-    } yield ScheduleSuggestion(
+    } yield RecurringTransactionSuggestion(
       repeated.walletId,
       repeated.txKind,
       repeated.payeeId,

@@ -132,18 +132,18 @@ final class EntryRepository(database: CommonDatabase) {
       )
 
   /**
-    * The scheduled payments recorded in `period`, by schedule and due date.
+    * The scheduled payments recorded in `period`, by recurring transaction and due date.
     */
   def paidOccurrences(
       walletIds: List[WalletId],
       period: Period
-  ): UIO[Set[(ScheduleId, LocalDate)]] =
+  ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
     if (walletIds.isEmpty) ZIO.succeed(Set.empty)
     else
       database.connect(
-        sql"""SELECT schedule_id, due_date FROM budget.transactions WHERE wallet_id = ANY($walletIds)
-                AND tx_date BETWEEN ${period.from} AND ${period.to} AND schedule_id IS NOT NULL"""
-          .query[(ScheduleId, LocalDate)]
+        sql"""SELECT recurring_transaction_id, due_date FROM budget.transactions WHERE wallet_id = ANY($walletIds)
+                AND tx_date BETWEEN ${period.from} AND ${period.to} AND recurring_transaction_id IS NOT NULL"""
+          .query[(RecurringTransactionId, LocalDate)]
           .run()
           .toSet
       )

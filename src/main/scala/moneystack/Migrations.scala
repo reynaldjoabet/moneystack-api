@@ -5,6 +5,7 @@ import scala.jdk.CollectionConverters.*
 import zio.{Task, ZIO}
 
 import moneystack.config.ApplicationConfig.MigrationConfig
+import org.flywaydb.core.api.MigrationVersion
 import org.flywaydb.core.Flyway
 import org.flywaydb.database.postgresql.PostgreSQLConfigurationExtension
 import org.postgresql.ds.PGSimpleDataSource
@@ -30,7 +31,15 @@ object Migrations {
              LogContext.details("migrations" -> result.migrationsExecuted)
     } yield ()
 
-  private def flyway(migrationConfig: MigrationConfig, database: DatabaseConfig): Flyway = {
+  /**
+    * @param target
+    *   the last migration to run; a test stops earlier, to fill a database as an older release did
+    */
+  private[moneystack] def flyway(
+      migrationConfig: MigrationConfig,
+      database: DatabaseConfig,
+      target: MigrationVersion = MigrationVersion.LATEST
+  ): Flyway = {
     val settings = Flyway
       .configure(getClass.getClassLoader)
       .dataSource(dataSource(migrationConfig, database))
@@ -38,6 +47,7 @@ object Migrations {
       // password again, so not longer
       .connectRetries(3)
       .locations("classpath:db/migration")
+      .target(target)
       .placeholders(Map[String, String]("api_user" -> database.user).asJava)
     // Its lock would otherwise be an open transaction, which CREATE INDEX CONCURRENTLY waits for
     settings

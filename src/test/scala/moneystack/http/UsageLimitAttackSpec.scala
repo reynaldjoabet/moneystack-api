@@ -230,7 +230,10 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
           hangUp
             .extend(stalled(server, "eve", "/budget/export", "from=2026-01-01&to=2026-01-01"))
             .delay(100.millis)
-            .repeat(Schedule.recurs(5) *> Schedule.recurWhile[String](_.contains("503")))
+            .repeat(
+              Schedule.recurs(5) *> Schedule
+                .recurWhile[String](_.contains("503"))
+            )
         refused <- eve("GET", "/budget/wallets")
         other   <- anna("GET", "/budget/wallets")
         _       <- hangUp.close(Exit.unit)

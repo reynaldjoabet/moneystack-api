@@ -130,11 +130,11 @@ object TransactionKind extends KeyedEnum[TransactionKind] { def key(a: Transacti
   */
 enum CategorySource(val key: String) derives CanEqual {
 
-  case Manual   extends CategorySource("manual")
-  case Payee    extends CategorySource("payee")
-  case Rule     extends CategorySource("rule")
-  case Schedule extends CategorySource("schedule")
-  case Unset    extends CategorySource("unset")
+  case Manual    extends CategorySource("manual")
+  case Payee     extends CategorySource("payee")
+  case Rule      extends CategorySource("rule")
+  case Recurring extends CategorySource("recurring")
+  case Unset     extends CategorySource("unset")
 
 }
 
@@ -156,8 +156,8 @@ final case class Split(
 /**
   * Income or expense on a wallet, or a transfer from `walletId` to `toWalletId` (`toAmountMinor`
   * differs across currencies). `refundOf` marks income that gives back an earlier expense;
-  * `objectiveId` counts the money toward a goal or loan; `scheduleId`/`dueDate` tie it to a
-  * recurring payment.
+  * `objectiveId` counts the money toward a goal or loan; `recurringTransactionId`/`dueDate` tie it
+  * to a recurring payment.
   */
 final case class Transaction(
     id: TransactionId,
@@ -177,7 +177,7 @@ final case class Transaction(
     toAmountMinor: Option[Long],
     refundOf: Option[TransactionId],
     objectiveId: Option[ObjectiveId],
-    scheduleId: Option[ScheduleId],
+    recurringTransactionId: Option[RecurringTransactionId],
     dueDate: Option[LocalDate],
     excludedBudgets: List[BudgetId],
     importKey: Option[String],
@@ -219,7 +219,7 @@ final case class Transaction(
         note = None,
         tags = Nil,
         objectiveId = None,
-        scheduleId = None,
+        recurringTransactionId = None,
         dueDate = None,
         excludedBudgets = Nil,
         needsReview = false
@@ -314,18 +314,20 @@ final case class Budget(
 
 final case class CategoryLimit(categoryId: CategoryId, amountMinor: Long)
 
-// ---------- Schedules (upcoming, subscriptions, bills, instalments) ----------
+// ---------- Recurring transactions (upcoming, subscriptions, bills, instalments) ----------
 
-enum ScheduleKind(val key: String) derives CanEqual {
+enum RecurringTransactionKind(val key: String) derives CanEqual {
 
-  case Subscription extends ScheduleKind("subscription")
-  case Bill         extends ScheduleKind("bill")
-  case Installment  extends ScheduleKind("installment")
-  case Repetitive   extends ScheduleKind("repetitive")
+  case Subscription extends RecurringTransactionKind("subscription")
+  case Bill         extends RecurringTransactionKind("bill")
+  case Installment  extends RecurringTransactionKind("installment")
+  case Repetitive   extends RecurringTransactionKind("repetitive")
 
 }
 
-object ScheduleKind extends KeyedEnum[ScheduleKind] { def key(a: ScheduleKind) = a.key }
+object RecurringTransactionKind extends KeyedEnum[RecurringTransactionKind] {
+  def key(a: RecurringTransactionKind) = a.key
+}
 
 enum Frequency(val key: String) derives CanEqual {
 
@@ -345,10 +347,10 @@ object Frequency extends KeyedEnum[Frequency] { def key(a: Frequency) = a.key }
   * due. With `lastDayOfMonth` it is due on the last day of its month. `movedTo` is another day for
   * the next occurrence only; the ones after it stay where they are.
   */
-final case class Schedule(
-    id: ScheduleId,
+final case class RecurringTransaction(
+    id: RecurringTransactionId,
     ownerId: Subject,
-    kind: ScheduleKind,
+    kind: RecurringTransactionKind,
     title: Title,
     walletId: WalletId,
     txKind: TransactionKind,
@@ -373,7 +375,7 @@ final case class Schedule(
   /**
     * As it is once the next occurrence is paid or skipped.
     */
-  def advanced: Schedule = copy(nextIndex = nextIndex + 1, movedTo = None)
+  def advanced: RecurringTransaction = copy(nextIndex = nextIndex + 1, movedTo = None)
 }
 
 // ---------- Objectives ----------
@@ -422,20 +424,20 @@ enum BudgetError derives CanEqual {
   case TagNotFound(id: TagId)
   case TransactionNotFound(id: TransactionId)
   case BudgetNotFound(id: BudgetId)
-  case ScheduleNotFound(id: ScheduleId)
+  case RecurringTransactionNotFound(id: RecurringTransactionId)
   case ObjectiveNotFound(id: ObjectiveId)
   case RuleNotFound(id: RuleId)
   case ReadOnlyWallet(id: WalletId)
   case Invalid(reason: String)
   case MissingFxRate(from: CurrencyCode, to: CurrencyCode)
-  case ScheduleFinished(id: ScheduleId)
-  case AlreadyRecorded(id: ScheduleId, due: LocalDate)
+  case RecurringTransactionFinished(id: RecurringTransactionId)
+  case AlreadyRecorded(id: RecurringTransactionId, due: LocalDate)
   case ImportFailed(errors: List[String])
   case ImportNotFound(id: ImportId)
 
   /**
-    * A trashed transaction can't come back: one with its id, import key or schedule occurrence is
-    * there now.
+    * A trashed transaction can't come back: one with its id, import key or recurring transaction
+    * occurrence is there now.
     */
   case RestoreBlocked(id: TransactionId)
 

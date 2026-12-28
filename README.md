@@ -25,7 +25,7 @@ If the keys, the authorization server or the database cannot be reached, request
 |---|---|---|---|
 | `/me` | Who the token is for | `profile:read` | The user's |
 | `/portfolio/...` | Accounts, trades, holdings, performance, goals, loans, net worth | `portfolio:read`, `portfolio:write` | The user's |
-| `/budget/...` | Wallets, transactions, budgets, schedules, insights | `budget:read`, `budget:write` | The user's, and wallets of others that they accepted, to read |
+| `/budget/...` | Wallets, transactions, budgets, recurring transactions, insights | `budget:read`, `budget:write` | The user's, and wallets of others that they accepted, to read |
 | `/accountant/...` | Ledger, invoices, bills, bank rules, stock, reports | `accounting:read`, `accounting:write` | The company's, for its accountants |
 
 - `GET` needs the `read` scope and every other method the `write` scope.
@@ -62,7 +62,7 @@ If the keys, the authorization server or the database cannot be reached, request
   with `Retry-After`.
 - All users together can keep 8 requests running on each server that load much of a user's data
   (`MAX_HEAVY_REQUESTS`): the portfolio reports, changes and imports of activities, and the import,
-  export, transfer and schedule suggestions and rule runs of the budget. One more gets the same 503.
+  export, both kinds of suggestions (transfers and recurring transactions) and rule runs of the budget. One more gets the same 503.
 - `GET /portfolio/activities` answers the newest 100, or up to 500 with `limit`, like
   `GET /budget/transactions`. For older ones, ask again with an earlier `to`.
 - An answer over 64 KB is sent in pieces, and until the client has taken it, it counts as one of the
@@ -77,19 +77,19 @@ If the keys, the authorization server or the database cannot be reached, request
 - A position can be split at most 100 times while it is open.
 - Once a user has stored as much as `MAX_STORED_PER_USER` allows, everything but `GET` and `DELETE`
   gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
-- `POST /budget/schedules/process` records at most 100 payments, so call it again until `recorded` is
+- `POST /budget/recurring-transactions/process` records at most 100 payments, so call it again until `recorded` is
   0. `asOf` can be at most a year ahead.
 - `GET /portfolio/liabilities/upcoming` answers the loan payments of the next 30 days, or up to 366
   with `days`. A recorded payment settles the due date it is nearest to.
 - `loans=true` on `GET /budget/calendar` and `GET /budget/subscriptions/cost` adds those payments. The
   token needs `portfolio:read` too, or the answer is 403. In the calendar they lower the balance of all
   wallets together, and cause no warning about one wallet, because a loan doesn't say which wallet pays
-  it. Leave them out if the loan also has a schedule in the budget, or it counts twice.
+  it. Leave them out if the loan is also a recurring transaction in the budget, or it counts twice.
 - `GET /budget/transactions/{id}/refund-suggestions` answers, for income, the purchases of the six
   months before it that it may give back, and for an expense the income of the six months after it. The
   same amount comes first, then the same payee, then the closest day.
-- `GET /budget/schedules/suggestions` answers payments and income that came back at least 3 times in the
-  last 25 months, on steady days and for about the same amount, and that have no schedule yet.
+- `GET /budget/recurring-transactions/suggestions` answers payments and income that came back at least 3 times in the
+  last 25 months, on steady days and for about the same amount, and that are no recurring transaction yet.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
   import removes it.
 - An asset that a user adds (`POST /portfolio/assets`, or an unknown symbol in an import) is only

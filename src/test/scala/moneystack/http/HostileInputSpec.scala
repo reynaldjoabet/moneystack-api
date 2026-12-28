@@ -227,7 +227,7 @@ object HostileInputSpec extends ZIOSpecDefault {
     ),
     Valid(
       "POST",
-      "/budget/schedules",
+      "/budget/recurring-transactions",
       List(
         "kind"             -> "\"subscription\"",
         "title"            -> text,
@@ -333,10 +333,10 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/budget/transactions",
     "/budget/export",
     "/budget/budgets",
-    "/budget/schedules",
+    "/budget/recurring-transactions",
     "/budget/calendar",
     "/budget/calendar?loans=true",
-    "/budget/schedules/suggestions",
+    "/budget/recurring-transactions/suggestions",
     "/budget/upcoming",
     "/budget/subscriptions/cost",
     "/budget/subscriptions/cost?loans=true",

@@ -77,7 +77,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       rule: String,
       imported: String,
       budget: String,
-      schedule: String,
+      recurringTransaction: String,
       objective: String
   )
 
@@ -163,7 +163,8 @@ object OwnershipSpec extends ZIOSpecDefault {
           "/budget/budgets",
           s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01"}"""
         )
-      schedule  <- created("/budget/schedules", newSchedule(wallet))
+      recurringTransaction <-
+        created("/budget/recurring-transactions", newRecurringTransaction(wallet))
       objective <-
         created("/budget/objectives", s"""{"kind":"goal","name":"O","targetMinor":100,$usd}""")
     } yield Belongings(
@@ -186,7 +187,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       rule,
       imported,
       budget,
-      schedule,
+      recurringTransaction,
       objective
     )
   }
@@ -197,7 +198,7 @@ object OwnershipSpec extends ZIOSpecDefault {
   private def newRule(action: String) =
     s"""{"name":"R","conditions":[{"field":"title","operator":"contains_any","values":["zzz"]}],"actions":[$action]}"""
 
-  private def newSchedule(wallet: String, more: String = "") =
+  private def newRecurringTransaction(wallet: String, more: String = "") =
     s"""{"kind":"bill","title":"S","walletId":"$wallet","txKind":"expense","amountMinor":5,"frequency":"monthly","startDate":"2026-01-01"$more}"""
 
   /**
@@ -298,10 +299,14 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("GET", s"/budget/budgets/$budget/history"),
       Attack("GET", s"/budget/budgets/$budget/averages"),
       Attack("GET", s"/budget/budgets/$budget/transactions"),
-      Attack("POST", s"/budget/schedules/$schedule/active", open),
-      Attack("POST", s"/budget/schedules/$schedule/pay", "{}"),
-      Attack("POST", s"/budget/schedules/$schedule/skip"),
-      Attack("PUT", s"/budget/schedules/$schedule/next-date", """{"date":"2026-01-02"}"""),
+      Attack("POST", s"/budget/recurring-transactions/$recurringTransaction/active", open),
+      Attack("POST", s"/budget/recurring-transactions/$recurringTransaction/pay", "{}"),
+      Attack("POST", s"/budget/recurring-transactions/$recurringTransaction/skip"),
+      Attack(
+        "PUT",
+        s"/budget/recurring-transactions/$recurringTransaction/next-date",
+        """{"date":"2026-01-02"}"""
+      ),
       Attack("POST", s"/budget/objectives/$objective/archive", shut)
     )
   }
@@ -388,16 +393,16 @@ object OwnershipSpec extends ZIOSpecDefault {
       ),
       Attack("POST", "/budget/budgets", plan(s""""walletIds":["$wallet"]""")),
       Attack("POST", "/budget/budgets", plan(s""""categoryIds":["$category"]""")),
-      Attack("POST", "/budget/schedules", newSchedule(wallet)),
+      Attack("POST", "/budget/recurring-transactions", newRecurringTransaction(wallet)),
       Attack(
         "POST",
-        "/budget/schedules",
-        newSchedule(bensBelongings.wallet, s""","categoryId":"$category"""")
+        "/budget/recurring-transactions",
+        newRecurringTransaction(bensBelongings.wallet, s""","categoryId":"$category"""")
       ),
       Attack(
         "POST",
-        "/budget/schedules",
-        newSchedule(bensBelongings.wallet, s""","payeeId":"$payee"""")
+        "/budget/recurring-transactions",
+        newRecurringTransaction(bensBelongings.wallet, s""","payeeId":"$payee"""")
       ),
       Attack("POST", "/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}""")),
       Attack(
@@ -628,12 +633,12 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/budget/imports",
         "/budget/trash",
         "/budget/budgets?asOf=2026-01-10",
-        "/budget/schedules",
+        "/budget/recurring-transactions",
         "/budget/upcoming",
         "/budget/calendar?from=2026-01-01&to=2026-01-31",
         "/budget/calendar?loans=true",
         "/budget/subscriptions/cost?loans=true",
-        "/budget/schedules/suggestions",
+        "/budget/recurring-transactions/suggestions",
         "/budget/objectives",
         "/budget/export?from=2026-01-01&to=2026-12-31",
         "/budget/insights/categories?from=2026-01-01&to=2026-12-31",

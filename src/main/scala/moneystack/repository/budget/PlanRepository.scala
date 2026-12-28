@@ -2,7 +2,7 @@ package moneystack.repository.budget
 
 import java.time.LocalDate
 
-import zio.{Schedule as _, *}
+import zio.*
 
 import moneystack.model.budget.*
 import moneystack.repository.budget.BudgetColumnCodecs.{given, *}
@@ -11,7 +11,8 @@ import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
-  * Budgets (with category limits), schedules, objectives and automation rules, per owner.
+  * Budgets (with category limits), recurring transactions, objectives and automation rules, per
+  * owner.
   */
 final class PlanRepository(database: CommonDatabase) {
 
@@ -19,9 +20,9 @@ final class PlanRepository(database: CommonDatabase) {
 
   /**
     * `owner`'s income and expenses from `from` to `to` that came back at least
-    * `ScheduleSuggestions.MinCount` times, on days of their own and for about the same amount, the
-    * most frequent first. Without those that a schedule recorded, or that have a schedule, also one
-    * that is stopped: the user knows about it.
+    * `RecurringTransactionSuggestions.MinCount` times, on days of their own and for about the same
+    * amount, the most frequent first. Without those that a recurring transaction recorded, or that
+    * are one already, stopped or not: the user knows about it.
     */
   def repeatedTransactions(
       owner: Subject,
@@ -37,7 +38,7 @@ final class PlanRepository(database: CommonDatabase) {
                        coalesce(t.payee_id::text, lower(t.title)) AS name
                 FROM budget.transactions t
                 WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
-                  AND t.kind IN ('income', 'expense') AND t.schedule_id IS NULL
+                  AND t.kind IN ('income', 'expense') AND t.recurring_transaction_id IS NULL
               ), spaced AS (
                 SELECT d.*, d.tx_date - lag(d.tx_date) OVER (PARTITION BY d.wallet_id, d.kind, d.name
                                                              ORDER BY d.tx_date, d.id) AS gap
@@ -51,14 +52,14 @@ final class PlanRepository(database: CommonDatabase) {
                        min(s.gap) AS shortest_gap, max(s.gap) AS longest_gap
                 FROM spaced s
                 GROUP BY s.wallet_id, s.kind, s.payee_id, s.name
-                HAVING count(*) >= ${ScheduleSuggestions.MinCount} AND min(s.gap) > 0
+                HAVING count(*) >= ${RecurringTransactionSuggestions.MinCount} AND min(s.gap) > 0
                    AND max(s.gap) - min(s.gap) <= $MaxGapDifference AND max(s.amount_minor) / 2 <= min(s.amount_minor)
               )
               SELECT r.wallet_id, r.kind, r.payee_id, r.title, r.category_id, r.amount_minor, r.last_date, r.times,
                      r.shortest_gap, r.longest_gap
               FROM repeated r
               WHERE NOT EXISTS (
-                SELECT 1 FROM budget.schedules p
+                SELECT 1 FROM budget.recurring_transactions p
                 WHERE p.wallet_id = r.wallet_id AND p.tx_kind = r.kind
                   AND (p.payee_id = r.payee_id OR lower(p.title) = lower(r.title))
               )
@@ -141,30 +142,32 @@ final class PlanRepository(database: CommonDatabase) {
             RETURNING $PeriodMarkColumns""".returning[BudgetPeriodMark].run().head
     )
 
-  def createSchedule(schedule: Schedule): UIO[Schedule] =
+  def createRecurringTransaction(
+      recurringTransaction: RecurringTransaction
+  ): UIO[RecurringTransaction] =
     database.connect(
-      sql"INSERT INTO budget.schedules ($ScheduleColumns) VALUES ($schedule) RETURNING $ScheduleColumns"
-        .returning[Schedule]
+      sql"INSERT INTO budget.recurring_transactions ($RecurringTransactionColumns) VALUES ($recurringTransaction) RETURNING $RecurringTransactionColumns"
+        .returning[RecurringTransaction]
         .run()
         .head
     )
 
-  def schedules(owner: Subject): UIO[List[Schedule]] =
+  def recurringTransactions(owner: Subject): UIO[List[RecurringTransaction]] =
     database.connect(
-      sql"SELECT $ScheduleColumns FROM budget.schedules WHERE owner_id = $owner ORDER BY title"
-        .query[Schedule]
+      sql"SELECT $RecurringTransactionColumns FROM budget.recurring_transactions WHERE owner_id = $owner ORDER BY title"
+        .query[RecurringTransaction]
         .run()
         .toList
     )
 
-  def setScheduleActive(
+  def setRecurringTransactionActive(
       owner: Subject,
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       active: Boolean
-  ): UIO[Option[Schedule]] =
+  ): UIO[Option[RecurringTransaction]] =
     database.connect(
-      sql"UPDATE budget.schedules SET active = $active WHERE id = $scheduleId AND owner_id = $owner RETURNING $ScheduleColumns"
-        .returning[Schedule]
+      sql"UPDATE budget.recurring_transactions SET active = $active WHERE id = $recurringTransactionId AND owner_id = $owner RETURNING $RecurringTransactionColumns"
+        .returning[RecurringTransaction]
         .run()
         .headOption
     )
@@ -175,13 +178,16 @@ final class PlanRepository(database: CommonDatabase) {
     */
   def moveNext(
       owner: Subject,
-      scheduleId: ScheduleId,
+      recurringTransactionId: RecurringTransactionId,
       index: Int,
       to: Option[LocalDate]
-  ): UIO[Option[Schedule]] =
+  ): UIO[Option[RecurringTransaction]] =
     database.connect(
-      sql"""UPDATE budget.schedules SET moved_to = $to WHERE id = $scheduleId AND owner_id = $owner AND next_index = $index
-            RETURNING $ScheduleColumns""".returning[Schedule].run().headOption
+      sql"""UPDATE budget.recurring_transactions SET moved_to = $to WHERE id = $recurringTransactionId AND owner_id = $owner AND next_index = $index
+            RETURNING $RecurringTransactionColumns"""
+        .returning[RecurringTransaction]
+        .run()
+        .headOption
     )
 
   def createObjective(objective: Objective): UIO[Objective] =
@@ -253,7 +259,7 @@ final class PlanRepository(database: CommonDatabase) {
 
 object PlanRepository {
 
-  // More than any of the rhythms in `ScheduleSuggestions` allows
+  // More than any of the rhythms in `RecurringTransactionSuggestions` allows
   private val MaxGapDifference = 14
 
   // Of the groups, before the ones without a rhythm are left out
@@ -269,7 +275,7 @@ object PlanRepository {
 
   private val PeriodMarkColumns = SqlLiteral("budget_id, period_start, note, rollover_reset")
 
-  private val ScheduleColumns = SqlLiteral(
+  private val RecurringTransactionColumns = SqlLiteral(
     """id, owner_id, kind, title, wallet_id, tx_kind, amount_minor, category_id, payee_id, note, frequency, every,
        start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at, last_day_of_month, moved_to"""
   )
@@ -283,28 +289,32 @@ object PlanRepository {
   )
 
   /**
-    * Moves a schedule on to occurrence `next` inside the caller's transaction, if it is still at
-    * `expected`: of two requests recording the same occurrence, only one moves it.
+    * Moves a recurring transaction on to occurrence `next` inside the caller's transaction, if it
+    * is still at `expected`: of two requests recording the same occurrence, only one moves it.
     */
-  def advance(scheduleId: ScheduleId, expected: Int, next: Int)(using DbTx): Boolean =
-    sql"UPDATE budget.schedules SET next_index = $next, moved_to = NULL WHERE id = $scheduleId AND next_index = $expected".update
+  def advance(recurringTransactionId: RecurringTransactionId, expected: Int, next: Int)(using
+      DbTx
+  ): Boolean =
+    sql"UPDATE budget.recurring_transactions SET next_index = $next, moved_to = NULL WHERE id = $recurringTransactionId AND next_index = $expected".update
       .run() > 0
 
   /**
-    * [[advance]] for several schedules, each from its expected occurrence to its next one; answers
-    * those that moved. A schedule that was stopped in the meantime stays where it is. The rows are
-    * locked in the order of their ids, so that two runs can't deadlock.
+    * [[advance]] for several recurring transactions, each from its expected occurrence to its next
+    * one; answers those that moved. A recurring transaction that was stopped in the meantime stays
+    * where it is. The rows are locked in the order of their ids, so that two runs can't deadlock.
     */
-  def advanceAll(steps: List[(ScheduleId, Int, Int)])(using DbTx): Set[ScheduleId] = {
-    val (scheduleIds, expected, next) = steps.unzip3
-    val _                             =
-      sql"SELECT id FROM budget.schedules WHERE id = ANY($scheduleIds) ORDER BY id FOR NO KEY UPDATE"
-        .query[ScheduleId]
+  def advanceAll(
+      steps: List[(RecurringTransactionId, Int, Int)]
+  )(using DbTx): Set[RecurringTransactionId] = {
+    val (recurringTransactionIds, expected, next) = steps.unzip3
+    val _                                         =
+      sql"SELECT id FROM budget.recurring_transactions WHERE id = ANY($recurringTransactionIds) ORDER BY id FOR NO KEY UPDATE"
+        .query[RecurringTransactionId]
         .run()
-    sql"""UPDATE budget.schedules s SET next_index = step.next, moved_to = NULL
-          FROM unnest($scheduleIds, $expected, $next) AS step(id, expected, next)
+    sql"""UPDATE budget.recurring_transactions s SET next_index = step.next, moved_to = NULL
+          FROM unnest($recurringTransactionIds, $expected, $next) AS step(id, expected, next)
           WHERE s.id = step.id AND s.next_index = step.expected AND s.active RETURNING s.id"""
-      .returning[ScheduleId]
+      .returning[RecurringTransactionId]
       .run()
       .toSet
   }

@@ -251,8 +251,9 @@ final class TransactionRepository(database: CommonDatabase) {
   /**
     * The income or expenses in `walletIds` that can be the other side of a refund: purchases of at
     * least the amount of `transaction` before it if it is income, else income of at most its amount
-    * after it. Those that are part of a refund already are left out, and so is what a schedule
-    * recorded. First those of the same amount, then of the same payee, then the closest day.
+    * after it. Those that are part of a refund already are left out, and so is what a recurring
+    * transaction recorded. First those of the same amount, then of the same payee, then the closest
+    * day.
     */
   def refundMatches(
       transaction: Transaction,
@@ -272,7 +273,7 @@ final class TransactionRepository(database: CommonDatabase) {
           sql"""SELECT $Columns FROM budget.transactions t
                 WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = ${transaction.ownerId}
                   AND t.tx_date BETWEEN $from AND $to AND $otherSide
-                  AND t.refund_of IS NULL AND t.schedule_id IS NULL
+                  AND t.refund_of IS NULL AND t.recurring_transaction_id IS NULL
                   AND NOT EXISTS (SELECT 1 FROM budget.transactions r WHERE r.refund_of = t.id)
                   AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits s WHERE s.refund_of = t.id)
                   AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits s
@@ -506,7 +507,7 @@ final class TransactionRepository(database: CommonDatabase) {
 
   /**
     * Puts `transaction` back and takes it out of the trash; `None` if something now in its place
-    * (same id, import key or schedule occurrence) prevents it.
+    * (same id, import key or recurring transaction occurrence) prevents it.
     */
   def restore(transaction: Transaction): UIO[Option[Transaction]] =
     database.transact {
@@ -542,7 +543,7 @@ object TransactionRepository {
     */
   private val Columns = SqlLiteral(
     """id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, category_id, category_source, payee_id, tags,
-       to_wallet_id, to_amount_minor, refund_of, objective_id, schedule_id, due_date, excluded_budgets, import_key,
+       to_wallet_id, to_amount_minor, refund_of, objective_id, recurring_transaction_id, due_date, excluded_budgets, import_key,
        created_by, created_at, exclude_from_stats, needs_review, to_import_key"""
   )
 
@@ -644,8 +645,8 @@ object TransactionRepository {
   }
 
   /**
-    * Inserts `transaction` unless the schedule occurrence or import key is already recorded; `None`
-    * if it was. Runs in the caller's transaction, so its splits commit with it.
+    * Inserts `transaction` unless the recurring transaction occurrence or import key is already
+    * recorded; `None` if it was. Runs in the caller's transaction, so its splits commit with it.
     */
   def insertIfNew(transaction: Transaction)(using DbTx): Option[Transaction] = {
     val transactionRow = TransactionRow.of(transaction)
@@ -660,8 +661,8 @@ object TransactionRepository {
   }
 
   /**
-    * Inserts the payments of schedules, which are new and have no splits, except those already
-    * recorded; answers how many were new. Runs in the caller's transaction.
+    * Inserts the payments of recurring transactions, which are new and have no splits, except those
+    * already recorded; answers how many were new. Runs in the caller's transaction.
     */
   def insertPayments(payments: List[Transaction])(using DbTx): Int =
     batchUpdate(payments) { payment =>

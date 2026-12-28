@@ -190,15 +190,15 @@ object Rules {
   }
 
   /**
-    * Applies `rule`'s actions. A category chosen by hand (or by its schedule) is never overwritten;
-    * tags are added, not replaced.
+    * Applies `rule`'s actions. A category chosen by hand (or by its recurring transaction) is never
+    * overwritten; tags are added, not replaced.
     */
   def applyTo(rule: Rule, transaction: Transaction): Transaction =
     rule.actions.foldLeft(transaction) { (t, action) =>
       action match {
         case Action.SetCategory(categoryId) =>
           if (
-            t.categorySource == CategorySource.Manual || t.categorySource == CategorySource.Schedule || t.kind == TransactionKind.Transfer ||
+            t.categorySource == CategorySource.Manual || t.categorySource == CategorySource.Recurring || t.kind == TransactionKind.Transfer ||
             t.splits.nonEmpty
           ) t
           else t.copy(categoryId = Some(categoryId), categorySource = CategorySource.Rule)

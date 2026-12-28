@@ -11,7 +11,7 @@ import moneystack.model.budget.MoneyApi.{Filter, TransferPair}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
 import moneystack.service.budget.MoneyService.{NewTransaction, NewWallet}
-import moneystack.service.budget.PlanService.NewSchedule
+import moneystack.service.budget.PlanService.NewRecurringTransaction
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
 
@@ -122,7 +122,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test(
-      "payments that keep coming back are suggested as schedules, once, and only the user's own"
+      "payments that keep coming back are suggested as recurring transactions, once, and only the user's own"
     ) {
       val (me, other) = (newUser, newUser)
       val today       = date(6, 10)
@@ -145,12 +145,12 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
              )
         // The titles of a bank differ in case only
         _           <- budgetServices.money.addTransaction(me, expense(mine, 3_500, date(2, 5), Title("GYM")))
-        suggestions <- budgetServices.plans.scheduleSuggestions(me, today, 10)
+        suggestions <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
         suggestion   = suggestions.head
-        _           <- budgetServices.plans.createSchedule(
+        _           <- budgetServices.plans.createRecurringTransaction(
                me,
-               NewSchedule(
-                 ScheduleKind.Subscription,
+               NewRecurringTransaction(
+                 RecurringTransactionKind.Subscription,
                  suggestion.title,
                  suggestion.walletId,
                  suggestion.txKind,
@@ -167,7 +167,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
                  None
                )
              )
-        afterwards <- budgetServices.plans.scheduleSuggestions(me, today, 10)
+        afterwards <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
       } yield assertTrue(
         suggestions.map(s => (s.title: String, s.count, s.amountMinor, s.nextDue)) ==
           List(("Gym", 5, 3_500L, date(7, 5))),
@@ -261,47 +261,53 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         listedTransactions.map(_.id) == List(transaction.id)
       )
     },
-    test("refused: recording one schedule occurrence twice, from many requests at once") {
+    test(
+      "refused: recording one recurring transaction occurrence twice, from many requests at once"
+    ) {
       val me = newUser
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        schedule       <- budgetServices.plans.createSchedule(
-                      me,
-                      NewSchedule(
-                        ScheduleKind.Bill,
-                        Title("Rent"),
-                        mainWallet.id,
-                        TransactionKind.Expense,
-                        120_000,
-                        None,
-                        None,
-                        None,
-                        Frequency.Monthly,
-                        None,
-                        date(1, 1),
-                        None,
-                        None,
-                        None,
-                        None
-                      )
-                    )
+        budgetServices       <- module
+        mainWallet           <- wallet(me, Title("Main"))
+        recurringTransaction <- budgetServices.plans.createRecurringTransaction(
+                                  me,
+                                  NewRecurringTransaction(
+                                    RecurringTransactionKind.Bill,
+                                    Title("Rent"),
+                                    mainWallet.id,
+                                    TransactionKind.Expense,
+                                    120_000,
+                                    None,
+                                    None,
+                                    None,
+                                    Frequency.Monthly,
+                                    None,
+                                    date(1, 1),
+                                    None,
+                                    None,
+                                    None,
+                                    None
+                                  )
+                                )
         results <-
-          ZIO.foreachPar(1 to 8)(_ => budgetServices.plans.pay(me, schedule.id, None, None).either)
+          ZIO.foreachPar(1 to 8)(_ =>
+            budgetServices.plans.pay(me, recurringTransaction.id, None, None).either
+          )
         transactions <- budgetServices.money.transactions(
                           me,
                           moneystack.service.budget.MoneyService
                             .Filter(None, None, None, date(1, 1), date(12, 31), 100)
                         )
-        paid = transactions.filter(_.scheduleId.contains(schedule.id)).flatMap(_.dueDate)
-        // A request that reads the schedule after another one paid pays the next month, as it should; what must
+        paid = transactions
+                 .filter(_.recurringTransactionId.contains(recurringTransaction.id))
+                 .flatMap(_.dueDate)
+        // A request that reads the recurring transaction after another one paid pays the next month, as it should; what must
         // not happen is one month recorded twice, or a success that recorded nothing.
       } yield assertTrue(
         paid.nonEmpty,
         paid.distinct == paid,
         results.count(_.isRight) == paid.size,
         results.collect { case Left(e) => e }.forall {
-          case BudgetError.AlreadyRecorded(id, _) => id == schedule.id
+          case BudgetError.AlreadyRecorded(id, _) => id == recurringTransaction.id
           case _                                  => false
         }
       )
@@ -548,44 +554,48 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     test("a moved payment is paid once on its new day, the next one keeps its own, and the calendar shows it") {
       val (me, other) = (newUser, newUser)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"), opening = 10_000)
-        schedule       <- budgetServices.plans.createSchedule(
-                      me,
-                      NewSchedule(
-                        ScheduleKind.Bill,
-                        Title("Rent"),
-                        mainWallet.id,
-                        TransactionKind.Expense,
-                        6_000,
-                        None,
-                        None,
-                        None,
-                        Frequency.Monthly,
-                        None,
-                        date(1, 31),
-                        None,
-                        None,
-                        Some(true),
-                        None,
-                        Some(true)
-                      )
-                    )
-        notMine                <- budgetServices.plans.moveNext(other, schedule.id, Some(date(1, 28))).flip
-        tooFar                 <- budgetServices.plans.moveNext(me, schedule.id, Some(date(2, 28))).either
-        _                      <- budgetServices.plans.moveNext(me, schedule.id, Some(date(1, 28)))
-        cal                    <- budgetServices.plans.calendar(me, Period(date(1, 1), date(2, 28)), date(1, 5), usd)
-        runs                   <- ZIO.foreachPar(1 to 4)(_ => budgetServices.plans.processDue(me, date(1, 28)))
-        transactions           <- budgetServices.money.transactions(me, all)
-        remainingScheduleViews <- budgetServices.plans.schedules(me)
-        waiting                <- budgetServices.money.review(me, 10)
+        budgetServices       <- module
+        mainWallet           <- wallet(me, Title("Main"), opening = 10_000)
+        recurringTransaction <- budgetServices.plans.createRecurringTransaction(
+                                  me,
+                                  NewRecurringTransaction(
+                                    RecurringTransactionKind.Bill,
+                                    Title("Rent"),
+                                    mainWallet.id,
+                                    TransactionKind.Expense,
+                                    6_000,
+                                    None,
+                                    None,
+                                    None,
+                                    Frequency.Monthly,
+                                    None,
+                                    date(1, 31),
+                                    None,
+                                    None,
+                                    Some(true),
+                                    None,
+                                    Some(true)
+                                  )
+                                )
+        notMine <-
+          budgetServices.plans.moveNext(other, recurringTransaction.id, Some(date(1, 28))).flip
+        tooFar <-
+          budgetServices.plans.moveNext(me, recurringTransaction.id, Some(date(2, 28))).either
+        _                                  <- budgetServices.plans.moveNext(me, recurringTransaction.id, Some(date(1, 28)))
+        cal                                <- budgetServices.plans.calendar(me, Period(date(1, 1), date(2, 28)), date(1, 5), usd)
+        runs                               <- ZIO.foreachPar(1 to 4)(_ => budgetServices.plans.processDue(me, date(1, 28)))
+        transactions                       <- budgetServices.money.transactions(me, all)
+        remainingRecurringTransactionViews <- budgetServices.plans.recurringTransactions(me)
+        waiting                            <- budgetServices.money.review(me, 10)
       } yield assertTrue(
-        notMine == BudgetError.ScheduleNotFound(schedule.id),
+        notMine == BudgetError.RecurringTransactionNotFound(recurringTransaction.id),
         tooFar.isLeft,
         cal.lowBalances.map(l => (l.date, l.balanceMinor)) == List((date(2, 28), -2_000L)),
         runs.sum == 1,
         transactions.map(x => (x.date, x.dueDate)) == List((date(1, 28), Some(date(1, 31)))),
-        remainingScheduleViews.map(v => (v.nextDue, v.schedule.movedTo)) == List(
+        remainingRecurringTransactionViews.map(v =>
+          (v.nextDue, v.recurringTransaction.movedTo)
+        ) == List(
           (Some(date(2, 28)), None)
         ),
         waiting.waiting == 1
@@ -593,8 +603,8 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
     },
     test("due payments are recorded once each, 100 at most, also while the user pays by hand") {
       val me                                             = newUser
-      def daily(title: String, wallet: Wallet, day: Int) = NewSchedule(
-        ScheduleKind.Bill,
+      def daily(title: String, wallet: Wallet, day: Int) = NewRecurringTransaction(
+        RecurringTransactionKind.Bill,
         Title.assume(title),
         wallet.id,
         TransactionKind.Expense,
@@ -616,10 +626,10 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         budgetServices <- module
         plans           = budgetServices.plans
         mainWallet     <- wallet(me, Title("Main"))
-        first          <- plans.createSchedule(me, daily("A", mainWallet, 1))
-        second         <- plans.createSchedule(me, daily("B", mainWallet, 1))
-        stopped        <- plans.createSchedule(me, daily("C", mainWallet, 1))
-        _              <- plans.setScheduleActive(me, stopped.id, active = false)
+        first          <- plans.createRecurringTransaction(me, daily("A", mainWallet, 1))
+        second         <- plans.createRecurringTransaction(me, daily("B", mainWallet, 1))
+        stopped        <- plans.createRecurringTransaction(me, daily("C", mainWallet, 1))
+        _              <- plans.setRecurringTransactionActive(me, stopped.id, active = false)
         one            <- plans.processDue(me, until)
         // Together with payments by hand. An error is fine for these, a deadlock would be a defect
         (runs, paid) <-
@@ -630,21 +640,28 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         rest         <- plans.processDue(me, until)
         again        <- plans.processDue(me, until)
         transactions <- budgetServices.money.transactions(me, all.copy(limit = 500))
-        views        <- plans.schedules(me)
-        days          = (scheduleId: ScheduleId) =>
-                 transactions.filter(_.scheduleId.contains(scheduleId)).flatMap(_.dueDate).sorted
-        next = (scheduleId: ScheduleId) =>
-                 views.find(_.schedule.id == scheduleId).map(_.schedule.nextIndex)
+        views        <- plans.recurringTransactions(me)
+        days          = (recurringTransactionId: RecurringTransactionId) =>
+                 transactions
+                   .filter(_.recurringTransactionId.contains(recurringTransactionId))
+                   .flatMap(_.dueDate)
+                   .sorted
+        next = (recurringTransactionId: RecurringTransactionId) =>
+                 views
+                   .find(_.recurringTransaction.id == recurringTransactionId)
+                   .map(_.recurringTransaction.nextIndex)
       } yield assertTrue(
         one == 100,
         again == 0,
         one + runs.sum + rest + paid.count(_.isRight) == transactions.size,
-        // Without a gap from the first day on, and as many as the schedule moved on
-        List(first.id, second.id).forall(scheduleId =>
-          days(scheduleId) == days(scheduleId).indices
+        // Without a gap from the first day on, and as many as the recurring transaction moved on
+        List(first.id, second.id).forall(recurringTransactionId =>
+          days(recurringTransactionId) == days(recurringTransactionId).indices
             .map(n => date(1, 1).plusDays(n.toLong))
             .toList &&
-            next(scheduleId).contains(days(scheduleId).size) && days(scheduleId).size >= 70
+            next(recurringTransactionId).contains(days(recurringTransactionId).size) && days(
+              recurringTransactionId
+            ).size >= 70
         ),
         days(stopped.id).isEmpty
       )

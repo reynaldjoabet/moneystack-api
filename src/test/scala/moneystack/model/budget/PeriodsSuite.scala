@@ -40,36 +40,44 @@ class PeriodsSuite extends munit.FunSuite {
     )
   }
 
-  test("schedule due dates keep the anchor day and respect limits") {
-    val monthlySchedule = schedule(Frequency.Monthly, date(1, 31))
+  test("recurring transaction due dates keep the anchor day and respect limits") {
+    val monthlyRecurringTransaction = recurringTransaction(Frequency.Monthly, date(1, 31))
     assertEquals(
-      (0 to 3).toList.flatMap(Periods.due(monthlySchedule, _)),
+      (0 to 3).toList.flatMap(Periods.due(monthlyRecurringTransaction, _)),
       List(date(1, 31), date(2, 28), date(3, 31), date(4, 30))
     )
-    val instalments = schedule(Frequency.Monthly, date(1, 1), max = Some(3))
+    val instalments = recurringTransaction(Frequency.Monthly, date(1, 1), max = Some(3))
     assertEquals(Periods.due(instalments, 3), None)
-    val ending = schedule(Frequency.Weekly, date(1, 1), interval = 2, end = Some(date(1, 20)))
+    val ending =
+      recurringTransaction(Frequency.Weekly, date(1, 1), interval = 2, end = Some(date(1, 20)))
     assertEquals(
       Periods.occurrences(ending, date(1, 1), date(12, 31)).map(_._2),
       List(date(1, 1), date(1, 15))
     )
     assertEquals(Periods.nextDue(instalments.copy(nextIndex = 3)), None)
-    assertEquals(Periods.nextDue(monthlySchedule.copy(active = false)), None)
+    assertEquals(Periods.nextDue(monthlyRecurringTransaction.copy(active = false)), None)
   }
 
   test("monthly-equivalent cost") {
-    assertEquals(Periods.monthlyCost(schedule(Frequency.Monthly, date(1, 1))), BigDecimal(1599))
     assertEquals(
-      Periods.monthlyCost(schedule(Frequency.Yearly, date(1, 1)).copy(amountMinor = 12000)),
+      Periods.monthlyCost(recurringTransaction(Frequency.Monthly, date(1, 1))),
+      BigDecimal(1599)
+    )
+    assertEquals(
+      Periods.monthlyCost(
+        recurringTransaction(Frequency.Yearly, date(1, 1)).copy(amountMinor = 12000)
+      ),
       BigDecimal(1000)
     )
     assertEquals(
-      Periods.monthlyCost(schedule(Frequency.Weekly, date(1, 1)).copy(amountMinor = 1200)),
+      Periods.monthlyCost(
+        recurringTransaction(Frequency.Weekly, date(1, 1)).copy(amountMinor = 1200)
+      ),
       BigDecimal(5200)
     )
     assertEquals(
       Periods.monthlyCost(
-        schedule(Frequency.Monthly, date(1, 1), interval = 3).copy(amountMinor = 3000)
+        recurringTransaction(Frequency.Monthly, date(1, 1), interval = 3).copy(amountMinor = 3000)
       ),
       BigDecimal(1000)
     )

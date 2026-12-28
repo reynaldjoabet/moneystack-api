@@ -11,7 +11,7 @@ import cats.syntax.all.*
   * An unpaid scheduled payment, in its wallet's currency.
   */
 final case class CalendarPayment(
-    scheduleId: ScheduleId,
+    recurringTransactionId: RecurringTransactionId,
     title: Title,
     walletId: WalletId,
     txKind: TransactionKind,
@@ -119,7 +119,7 @@ object Calendars {
   def build(
       wallets: List[Wallet],
       movements: List[(WalletId, LocalDate, Long)],
-      schedules: List[Schedule],
+      recurringTransactions: List[RecurringTransaction],
       entries: List[Entry],
       recorded: Map[LocalDate, Int],
       period: Period,
@@ -129,7 +129,7 @@ object Calendars {
       loanPayments: List[CalendarLoanPayment] = Nil
   ): Either[BudgetError, BudgetCalendar] = {
     val byId                    = wallets.map(w => w.id -> w).toMap
-    val plannedCalendarPayments = schedules.flatMap(s =>
+    val plannedCalendarPayments = recurringTransactions.flatMap(s =>
       byId
         .get(s.walletId)
         .toList
@@ -233,7 +233,9 @@ object Calendars {
                       recorded.getOrElse(day, 0),
                       inPeriod
                         .getOrElse(day, Nil)
-                        .sortBy(payment => (payment.title: String, payment.scheduleId.value)),
+                        .sortBy(payment =>
+                          (payment.title: String, payment.recurringTransactionId.value)
+                        ),
                       ofDay.sum,
                       loansInPeriod.getOrElse(day, Nil)
                     )

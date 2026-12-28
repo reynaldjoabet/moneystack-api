@@ -58,7 +58,7 @@ object Periods {
   def previous(budget: Budget, period: Period): Option[Period] =
     periodOf(budget, period.from.minusDays(1))
 
-  // ---- schedules ----
+  // ---- recurring transactions ----
 
   def stepUnit(frequency: Frequency): ChronoUnit = frequency match {
     case Frequency.Daily   => ChronoUnit.DAYS
@@ -67,54 +67,67 @@ object Periods {
     case Frequency.Yearly  => ChronoUnit.YEARS
   }
 
-  private def regularDate(schedule: Schedule, index: Int): LocalDate = {
+  private def regularDate(recurringTransaction: RecurringTransaction, index: Int): LocalDate = {
     val date =
-      schedule.startDate.plus(index.toLong * schedule.interval, stepUnit(schedule.frequency))
-    if (schedule.lastDayOfMonth) date.`with`(TemporalAdjusters.lastDayOfMonth()) else date
+      recurringTransaction.startDate.plus(
+        index.toLong * recurringTransaction.interval,
+        stepUnit(recurringTransaction.frequency)
+      )
+    if (recurringTransaction.lastDayOfMonth) date.`with`(TemporalAdjusters.lastDayOfMonth())
+    else date
   }
 
   /**
-    * The date the schedule gives occurrence `index`, if it still runs then. It identifies the
-    * occurrence, moved or not.
+    * The date the recurring transaction gives occurrence `index`, if it still runs then. It
+    * identifies the occurrence, moved or not.
     */
-  def scheduled(schedule: Schedule, index: Int): Option[LocalDate] =
+  def scheduled(recurringTransaction: RecurringTransaction, index: Int): Option[LocalDate] =
     Option
-      .when(index >= 0 && schedule.maxOccurrences.forall(index < _))(regularDate(schedule, index))
-      .filter(d => schedule.endDate.forall(!d.isAfter(_)))
+      .when(index >= 0 && recurringTransaction.maxOccurrences.forall(index < _))(
+        regularDate(recurringTransaction, index)
+      )
+      .filter(d => recurringTransaction.endDate.forall(!d.isAfter(_)))
 
   /**
     * Whether the next occurrence can move to `date`: after the occurrence before it, before the one
     * after it.
     */
-  def canMoveTo(schedule: Schedule, date: LocalDate): Boolean =
-    scheduled(schedule, schedule.nextIndex).isDefined && date.isBefore(
-      regularDate(schedule, schedule.nextIndex + 1)
+  def canMoveTo(recurringTransaction: RecurringTransaction, date: LocalDate): Boolean =
+    scheduled(recurringTransaction, recurringTransaction.nextIndex).isDefined && date.isBefore(
+      regularDate(recurringTransaction, recurringTransaction.nextIndex + 1)
     ) &&
-      (schedule.nextIndex == 0 || date.isAfter(regularDate(schedule, schedule.nextIndex - 1)))
+      (recurringTransaction.nextIndex == 0 || date.isAfter(
+        regularDate(recurringTransaction, recurringTransaction.nextIndex - 1)
+      ))
 
   /**
-    * Due date of occurrence `index`, if the schedule still runs then: its scheduled date, or the
-    * day it was moved to.
+    * Due date of occurrence `index`, if the recurring transaction still runs then: its scheduled
+    * date, or the day it was moved to.
     */
-  def due(schedule: Schedule, index: Int): Option[LocalDate] =
-    scheduled(schedule, index).map(d =>
-      schedule.movedTo
-        .filter(m => index == schedule.nextIndex && canMoveTo(schedule, m))
+  def due(recurringTransaction: RecurringTransaction, index: Int): Option[LocalDate] =
+    scheduled(recurringTransaction, index).map(d =>
+      recurringTransaction.movedTo
+        .filter(m => index == recurringTransaction.nextIndex && canMoveTo(recurringTransaction, m))
         .getOrElse(d)
     )
 
-  def nextDue(schedule: Schedule): Option[LocalDate] =
-    if (schedule.active) due(schedule, schedule.nextIndex) else None
+  def nextDue(recurringTransaction: RecurringTransaction): Option[LocalDate] =
+    if (recurringTransaction.active) due(recurringTransaction, recurringTransaction.nextIndex)
+    else None
 
   /**
     * Unpaid occurrences due in `[from, to]`, with their indices.
     */
-  def occurrences(schedule: Schedule, from: LocalDate, to: LocalDate): List[(Int, LocalDate)] =
-    if (!schedule.active) Nil
+  def occurrences(
+      recurringTransaction: RecurringTransaction,
+      from: LocalDate,
+      to: LocalDate
+  ): List[(Int, LocalDate)] =
+    if (!recurringTransaction.active) Nil
     else
       Iterator
-        .from(schedule.nextIndex)
-        .map(n => n -> due(schedule, n))
+        .from(recurringTransaction.nextIndex)
+        .map(n => n -> due(recurringTransaction, n))
         .takeWhile { case (_, d) => d.exists(!_.isAfter(to)) }
         .collect { case (n, Some(d)) if !d.isBefore(from) => n -> d }
         .toList
@@ -122,14 +135,14 @@ object Periods {
   /**
     * Monthly-equivalent cost, for comparing subscriptions billed at different frequencies.
     */
-  def monthlyCost(schedule: Schedule): BigDecimal = {
-    val perUnit = schedule.frequency match {
+  def monthlyCost(recurringTransaction: RecurringTransaction): BigDecimal = {
+    val perUnit = recurringTransaction.frequency match {
       case Frequency.Daily   => BigDecimal(365) / 12
       case Frequency.Weekly  => BigDecimal(52) / 12
       case Frequency.Monthly => BigDecimal(1)
       case Frequency.Yearly  => BigDecimal(1) / 12
     }
-    (BigDecimal(schedule.amountMinor) * perUnit / schedule.interval)
+    (BigDecimal(recurringTransaction.amountMinor) * perUnit / recurringTransaction.interval)
       .setScale(0, BigDecimal.RoundingMode.HALF_EVEN)
   }
 

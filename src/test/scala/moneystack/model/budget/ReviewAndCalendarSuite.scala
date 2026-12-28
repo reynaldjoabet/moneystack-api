@@ -41,7 +41,8 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     transaction(checking, TransactionKind.Expense, 5_000, date(3, 1), title = "To savings")
 
   private val monthly =
-    schedule(Frequency.Monthly, date(1, 30)).copy(walletId = checking.id, amountMinor = 6_000)
+    recurringTransaction(Frequency.Monthly, date(1, 30))
+      .copy(walletId = checking.id, amountMinor = 6_000)
 
   private def id = TransactionId.assume(UUID.randomUUID())
 
@@ -416,28 +417,29 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
   }
 
-  // ---- schedules ----
+  // ---- recurring transactions ----
 
   test("last day of the month, whatever its length") {
-    val schedule = monthly.copy(startDate = date(1, 15), lastDayOfMonth = true)
+    val recurringTransaction = monthly.copy(startDate = date(1, 15), lastDayOfMonth = true)
     assertEquals(
-      (0 to 3).toList.flatMap(Periods.due(schedule, _)),
+      (0 to 3).toList.flatMap(Periods.due(recurringTransaction, _)),
       List(date(1, 31), date(2, 28), date(3, 31), date(4, 30))
     )
   }
 
   test("a moved date changes one occurrence, and keeps the date that identifies it") {
-    val schedule = monthly.copy(startDate = date(1, 10), nextIndex = 1, movedTo = Some(date(2, 6)))
-    assertEquals(Periods.nextDue(schedule), Some(date(2, 6)))
-    assertEquals(Periods.scheduled(schedule, 1), Some(date(2, 10)))
+    val recurringTransaction =
+      monthly.copy(startDate = date(1, 10), nextIndex = 1, movedTo = Some(date(2, 6)))
+    assertEquals(Periods.nextDue(recurringTransaction), Some(date(2, 6)))
+    assertEquals(Periods.scheduled(recurringTransaction, 1), Some(date(2, 10)))
     assertEquals(
-      Periods.occurrences(schedule, date(1, 1), date(3, 31)).map(_._2),
+      Periods.occurrences(recurringTransaction, date(1, 1), date(3, 31)).map(_._2),
       List(date(2, 6), date(3, 10))
     )
-    assertEquals(Periods.nextDue(schedule.advanced), Some(date(3, 10)))
+    assertEquals(Periods.nextDue(recurringTransaction.advanced), Some(date(3, 10)))
     val Some((day, transaction)) =
       TransactionDrafts.payment(
-        schedule,
+        recurringTransaction,
         id,
         None,
         None,
@@ -452,9 +454,10 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("refused: moving a payment past the ones around it") {
-    val schedule = monthly.copy(startDate = date(1, 10), nextIndex = 1)
+    val recurringTransaction = monthly.copy(startDate = date(1, 10), nextIndex = 1)
     assertEquals(
-      List(date(1, 10), date(1, 11), date(3, 9), date(3, 10)).map(Periods.canMoveTo(schedule, _)),
+      List(date(1, 10), date(1, 11), date(3, 9), date(3, 10))
+        .map(Periods.canMoveTo(recurringTransaction, _)),
       List(false, true, true, false)
     )
   }
@@ -464,7 +467,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   private def calendar(
       from: LocalDate,
       to: LocalDate,
-      schedules: List[Schedule],
+      recurringTransactions: List[RecurringTransaction],
       today: LocalDate,
       moves: List[(WalletId, LocalDate, Long)] = Nil,
       loanPayments: List[CalendarLoanPayment] = Nil
@@ -473,7 +476,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       .build(
         List(checking, euros),
         moves,
-        schedules,
+        recurringTransactions,
         Nil,
         Map.empty,
         Period(from, to),
@@ -486,11 +489,11 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
 
   test("the balance follows what happened, then what is planned, and warns before a cash wallet goes below zero") {
     // 100.00 to start with, 10.00 spent on the 2nd, 60.00 due on the 10th of each month.
-    val schedule = monthly.copy(startDate = date(3, 10))
-    val forecast = calendar(
+    val recurringTransaction = monthly.copy(startDate = date(3, 10))
+    val forecast             = calendar(
       date(3, 1),
       date(4, 30),
-      List(schedule),
+      List(recurringTransaction),
       today = date(3, 5),
       moves = List((checking.id, date(3, 2), -1_000L))
     )
@@ -510,21 +513,24 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("an overdue payment counts tomorrow, a long overdue one doesn't, and today's balance is left alone") {
-    val schedule = monthly.copy(startDate = date(3, 3), maxOccurrences = Some(1))
+    val recurringTransaction = monthly.copy(startDate = date(3, 3), maxOccurrences = Some(1))
     assertEquals(
-      calendar(date(3, 4), date(3, 6), List(schedule), today = date(3, 4)).days.map(_.balanceMinor),
+      calendar(date(3, 4), date(3, 6), List(recurringTransaction), today = date(3, 4)).days
+        .map(_.balanceMinor),
       List(10_000L, 4_000L, 4_000L)
     )
     assertEquals(
-      calendar(date(5, 4), date(5, 6), List(schedule), today = date(5, 4)).days.map(_.balanceMinor),
+      calendar(date(5, 4), date(5, 6), List(recurringTransaction), today = date(5, 4)).days
+        .map(_.balanceMinor),
       List(10_000L, 10_000L, 10_000L)
     )
   }
 
   test("a calendar that starts later still counts the payments before it") {
-    val schedule = monthly.copy(startDate = date(3, 10), maxOccurrences = Some(1))
+    val recurringTransaction = monthly.copy(startDate = date(3, 10), maxOccurrences = Some(1))
     assertEquals(
-      calendar(date(4, 1), date(4, 2), List(schedule), today = date(3, 5)).days.map(_.balanceMinor),
+      calendar(date(4, 1), date(4, 2), List(recurringTransaction), today = date(3, 5)).days
+        .map(_.balanceMinor),
       List(4_000L, 4_000L)
     )
   }
@@ -570,12 +576,12 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("a wallet already below zero isn't warned about again") {
-    val schedule = monthly.copy(startDate = date(3, 10))
+    val recurringTransaction = monthly.copy(startDate = date(3, 10))
     assertEquals(
       calendar(
         date(3, 1),
         date(3, 31),
-        List(schedule),
+        List(recurringTransaction),
         today = date(3, 5),
         moves = List((checking.id, date(3, 2), -20_000L))
       ).lowBalances,

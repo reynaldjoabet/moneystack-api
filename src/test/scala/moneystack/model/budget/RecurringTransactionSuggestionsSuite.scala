@@ -9,7 +9,7 @@ import moneystack.model.text.Title
 /**
   * How often repeated transactions come back.
   */
-class ScheduleSuggestionsSuite extends munit.FunSuite {
+class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
 
   private val checking = wallet()
 
@@ -19,7 +19,7 @@ class ScheduleSuggestionsSuite extends munit.FunSuite {
       last: LocalDate = date(6, 1),
       today: LocalDate = date(6, 10)
   ) =
-    ScheduleSuggestions
+    RecurringTransactionSuggestions
       .from(
         List(
           RepeatedTransactions(

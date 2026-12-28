@@ -8,8 +8,8 @@ import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
 /**
-  * Builds transactions from what a user, a CSV file or a schedule gives, checking it against the
-  * owner's data. Pure.
+  * Builds transactions from what a user, a CSV file or a recurring transaction gives, checking it
+  * against the owner's data. Pure.
   */
 object TransactionDrafts {
 
@@ -200,7 +200,7 @@ object TransactionDrafts {
         ),
         newTransaction.refundOf,
         newTransaction.objectiveId,
-        old.flatMap(_.scheduleId),
+        old.flatMap(_.recurringTransactionId),
         old.flatMap(_.dueDate),
         newTransaction.excludedBudgets.getOrElse(Nil).distinct,
         old.flatMap(_.importKey),
@@ -343,11 +343,12 @@ object TransactionDrafts {
   }
 
   /**
-    * The next occurrence of `schedule` as a transaction, with the date the schedule gives it;
-    * `None` when it has ended. `auto` marks a payment nobody confirmed, which waits for review.
+    * The next occurrence of `recurringTransaction` as a transaction, with the date the recurring
+    * transaction gives it; `None` when it has ended. `auto` marks a payment nobody confirmed, which
+    * waits for review.
     */
   def payment(
-      schedule: Schedule,
+      recurringTransaction: RecurringTransaction,
       transactionId: TransactionId,
       on: Option[LocalDate],
       amountMinor: Option[Long],
@@ -355,35 +356,38 @@ object TransactionDrafts {
       auto: Boolean,
       now: Instant
   ): Option[(LocalDate, Transaction)] =
-    (Periods.nextDue(schedule), Periods.scheduled(schedule, schedule.nextIndex)).mapN {
-      (due, scheduled) =>
-        val transaction = Transaction(
-          transactionId,
-          schedule.ownerId,
-          schedule.walletId,
-          schedule.txKind,
-          amountMinor.getOrElse(schedule.amountMinor),
-          on.getOrElse(due),
-          schedule.title,
-          schedule.note,
-          schedule.categoryId,
-          if (schedule.categoryId.isDefined) CategorySource.Schedule else CategorySource.Unset,
-          schedule.payeeId,
-          Nil,
-          Nil,
-          None,
-          None,
-          None,
-          None,
-          Some(schedule.id),
-          Some(scheduled),
-          Nil,
-          None,
-          schedule.ownerId,
-          now,
-          needsReview = auto
-        )
-        (scheduled, withDefaultTags(transaction, categories))
+    (
+      Periods.nextDue(recurringTransaction),
+      Periods.scheduled(recurringTransaction, recurringTransaction.nextIndex)
+    ).mapN { (due, scheduled) =>
+      val transaction = Transaction(
+        transactionId,
+        recurringTransaction.ownerId,
+        recurringTransaction.walletId,
+        recurringTransaction.txKind,
+        amountMinor.getOrElse(recurringTransaction.amountMinor),
+        on.getOrElse(due),
+        recurringTransaction.title,
+        recurringTransaction.note,
+        recurringTransaction.categoryId,
+        if (recurringTransaction.categoryId.isDefined) CategorySource.Recurring
+        else CategorySource.Unset,
+        recurringTransaction.payeeId,
+        Nil,
+        Nil,
+        None,
+        None,
+        None,
+        None,
+        Some(recurringTransaction.id),
+        Some(scheduled),
+        Nil,
+        None,
+        recurringTransaction.ownerId,
+        now,
+        needsReview = auto
+      )
+      (scheduled, withDefaultTags(transaction, categories))
     }
 
 }

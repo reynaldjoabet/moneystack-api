@@ -155,7 +155,7 @@ final class BudgetDataLoader(
   def paidOccurrences(
       budgetSnapshot: BudgetSnapshot,
       period: Period
-  ): UIO[Set[(ScheduleId, LocalDate)]] =
+  ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
     reports.paidOccurrences(chosenWalletIds(budgetSnapshot, None), period)
 
   /**

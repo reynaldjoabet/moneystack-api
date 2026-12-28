@@ -113,17 +113,17 @@ object Fixtures {
       Instant.EPOCH
     )
 
-  def schedule(
+  def recurringTransaction(
       frequency: Frequency,
       start: LocalDate,
       interval: Int = 1,
       max: Option[Int] = None,
       end: Option[LocalDate] = None
-  ): Schedule =
-    Schedule(
-      ScheduleId.assume(UUID.randomUUID()),
+  ): RecurringTransaction =
+    RecurringTransaction(
+      RecurringTransactionId.assume(UUID.randomUUID()),
       owner,
-      ScheduleKind.Subscription,
+      RecurringTransactionKind.Subscription,
       Title("Netflix"),
       WalletId.assume(UUID.randomUUID()),
       TransactionKind.Expense,

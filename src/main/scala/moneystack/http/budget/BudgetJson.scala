@@ -19,10 +19,13 @@ object BudgetJson {
   given JsonCodec[CategoryKind]   = EnumCodec(CategoryKind.render, CategoryKind.parse)
   given JsonCodec[CategorySource] = EnumCodec(CategorySource.render, CategorySource.parse)
   given JsonCodec[Recurrence]     = EnumCodec(Recurrence.render, Recurrence.parse)
-  given JsonCodec[ScheduleKind]   = EnumCodec(ScheduleKind.render, ScheduleKind.parse)
-  given JsonCodec[Frequency]      = EnumCodec(Frequency.render, Frequency.parse)
-  given JsonCodec[ObjectiveKind]  = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
-  given JsonCodec[Bucket]         = EnumCodec(Bucket.render, Bucket.parse)
+
+  given JsonCodec[RecurringTransactionKind] =
+    EnumCodec(RecurringTransactionKind.render, RecurringTransactionKind.parse)
+
+  given JsonCodec[Frequency]     = EnumCodec(Frequency.render, Frequency.parse)
+  given JsonCodec[ObjectiveKind] = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
+  given JsonCodec[Bucket]        = EnumCodec(Bucket.render, Bucket.parse)
 
   given JsonEncoder[Wallet]              = DeriveJsonEncoder.gen[Wallet]
   given JsonEncoder[MoneyApi.WalletView] = DeriveJsonEncoder.gen[MoneyApi.WalletView]
@@ -61,18 +64,24 @@ object BudgetJson {
   given JsonEncoder[PlanApi.PeriodTransactions] = DeriveJsonEncoder.gen[PlanApi.PeriodTransactions]
   given JsonEncoder[ScheduledBill]              = DeriveJsonEncoder.gen[ScheduledBill]
   given JsonEncoder[BudgetAverages]             = DeriveJsonEncoder.gen[BudgetAverages]
-  given JsonEncoder[Schedule]                   = DeriveJsonEncoder.gen[Schedule]
-  given JsonEncoder[PlanApi.ScheduleView]       = DeriveJsonEncoder.gen[PlanApi.ScheduleView]
-  given JsonEncoder[PlanApi.Upcoming]           = DeriveJsonEncoder.gen[PlanApi.Upcoming]
-  given JsonEncoder[PlanApi.SubscriptionCost]   = DeriveJsonEncoder.gen[PlanApi.SubscriptionCost]
-  given JsonEncoder[CalendarPayment]            = DeriveJsonEncoder.gen[CalendarPayment]
-  given JsonEncoder[ScheduleSuggestion]         = DeriveJsonEncoder.gen[ScheduleSuggestion]
-  given JsonEncoder[CalendarLoanPayment]        = DeriveJsonEncoder.gen[CalendarLoanPayment]
-  given JsonEncoder[CalendarDay]                = DeriveJsonEncoder.gen[CalendarDay]
-  given JsonEncoder[LowBalance]                 = DeriveJsonEncoder.gen[LowBalance]
-  given JsonEncoder[BudgetCalendar]             = DeriveJsonEncoder.gen[BudgetCalendar]
-  given JsonEncoder[Objective]                  = DeriveJsonEncoder.gen[Objective]
-  given JsonEncoder[ObjectiveProgress]          = DeriveJsonEncoder.gen[ObjectiveProgress]
+  given JsonEncoder[RecurringTransaction]       = DeriveJsonEncoder.gen[RecurringTransaction]
+
+  given JsonEncoder[PlanApi.RecurringTransactionView] =
+    DeriveJsonEncoder.gen[PlanApi.RecurringTransactionView]
+
+  given JsonEncoder[PlanApi.Upcoming]         = DeriveJsonEncoder.gen[PlanApi.Upcoming]
+  given JsonEncoder[PlanApi.SubscriptionCost] = DeriveJsonEncoder.gen[PlanApi.SubscriptionCost]
+  given JsonEncoder[CalendarPayment]          = DeriveJsonEncoder.gen[CalendarPayment]
+
+  given JsonEncoder[RecurringTransactionSuggestion] =
+    DeriveJsonEncoder.gen[RecurringTransactionSuggestion]
+
+  given JsonEncoder[CalendarLoanPayment] = DeriveJsonEncoder.gen[CalendarLoanPayment]
+  given JsonEncoder[CalendarDay]         = DeriveJsonEncoder.gen[CalendarDay]
+  given JsonEncoder[LowBalance]          = DeriveJsonEncoder.gen[LowBalance]
+  given JsonEncoder[BudgetCalendar]      = DeriveJsonEncoder.gen[BudgetCalendar]
+  given JsonEncoder[Objective]           = DeriveJsonEncoder.gen[Objective]
+  given JsonEncoder[ObjectiveProgress]   = DeriveJsonEncoder.gen[ObjectiveProgress]
 
   given JsonEncoder[Summary]             = DeriveJsonEncoder.gen[Summary]
   given JsonEncoder[CategoryTotal]       = DeriveJsonEncoder.gen[CategoryTotal]
@@ -92,8 +101,11 @@ object BudgetJson {
   given JsonDecoder[MoneyApi.NewTransaction] = DeriveJsonDecoder.gen[MoneyApi.NewTransaction]
   given JsonDecoder[MoneyApi.NewRule]        = DeriveJsonDecoder.gen[MoneyApi.NewRule]
   given JsonDecoder[PlanApi.NewBudget]       = DeriveJsonDecoder.gen[PlanApi.NewBudget]
-  given JsonDecoder[PlanApi.NewSchedule]     = DeriveJsonDecoder.gen[PlanApi.NewSchedule]
-  given JsonDecoder[PlanApi.NewObjective]    = DeriveJsonDecoder.gen[PlanApi.NewObjective]
+
+  given JsonDecoder[PlanApi.NewRecurringTransaction] =
+    DeriveJsonDecoder.gen[PlanApi.NewRecurringTransaction]
+
+  given JsonDecoder[PlanApi.NewObjective] = DeriveJsonDecoder.gen[PlanApi.NewObjective]
 
   final case class ExcludeFromStatsBody(ids: List[TransactionId], excluded: Boolean)
   given JsonDecoder[ExcludeFromStatsBody] = DeriveJsonDecoder.gen[ExcludeFromStatsBody]

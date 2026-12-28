@@ -5,7 +5,7 @@ import java.util.UUID
 
 import scala.util.Try
 
-import zio.{Schedule as _, Tag as _, *}
+import zio.{Tag as _, *}
 import zio.http.*
 import zio.json.JsonEncoder
 
@@ -429,16 +429,17 @@ final class BudgetRoutes(
     )
   )
 
-  private val schedules = Routes(
-    Method.GET / "budget" / "schedules" -> handler((_: Request) =>
-      respond(user => plans.schedules(user))
+  private val recurringTransactions = Routes(
+    Method.GET / "budget" / "recurring-transactions" -> handler((_: Request) =>
+      respond(user => plans.recurringTransactions(user))
     ),
-    Method.POST / "budget" / "schedules" -> handler((req: Request) =>
-      withBody[PlanService.NewSchedule, Schedule](req, Status.Created)((user, newSchedule) =>
-        plans.createSchedule(user, newSchedule)
+    Method.POST / "budget" / "recurring-transactions" -> handler((req: Request) =>
+      withBody[PlanService.NewRecurringTransaction, RecurringTransaction](req, Status.Created)(
+        (user, newRecurringTransaction) =>
+          plans.createRecurringTransaction(user, newRecurringTransaction)
       )
     ),
-    Method.POST / "budget" / "schedules" / "process" -> handler((req: Request) =>
+    Method.POST / "budget" / "recurring-transactions" / "process" -> handler((req: Request) =>
       withUser(user =>
         for {
           today <- QueryReader.today
@@ -451,30 +452,38 @@ final class BudgetRoutes(
         } yield JsonBody.ok(Map("recorded" -> paymentCount))
       )
     ),
-    Method.POST / "budget" / "schedules" / uuid("id") / "active" -> handler(
+    Method.POST / "budget" / "recurring-transactions" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
             .read[ActiveBody](req)
             .flatMap(activeBody =>
               plans
-                .setScheduleActive(user, ScheduleId.assume(id), activeBody.active)
+                .setRecurringTransactionActive(
+                  user,
+                  RecurringTransactionId.assume(id),
+                  activeBody.active
+                )
                 .map(orNotFound)
             )
         )
     ),
-    Method.POST / "budget" / "schedules" / uuid("id") / "pay" -> handler((id: UUID, req: Request) =>
-      withBody[BudgetJson.PayBody, Transaction](req, Status.Created)((user, payBody) =>
-        plans.pay(user, ScheduleId.assume(id), payBody.date, payBody.amountMinor)
-      )
-    ),
-    Method.POST / "budget" / "schedules" / uuid("id") / "skip" -> handler((id: UUID, _: Request) =>
-      respond(user => plans.skip(user, ScheduleId.assume(id)).map(next => Map("nextDue" -> next)))
-    ),
-    Method.PUT / "budget" / "schedules" / uuid("id") / "next-date" -> handler(
+    Method.POST / "budget" / "recurring-transactions" / uuid("id") / "pay" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BudgetJson.NextDateBody, Schedule](req)((user, nextDateBody) =>
-          plans.moveNext(user, ScheduleId.assume(id), nextDateBody.date)
+        withBody[BudgetJson.PayBody, Transaction](req, Status.Created)((user, payBody) =>
+          plans.pay(user, RecurringTransactionId.assume(id), payBody.date, payBody.amountMinor)
+        )
+    ),
+    Method.POST / "budget" / "recurring-transactions" / uuid("id") / "skip" -> handler(
+      (id: UUID, _: Request) =>
+        respond(user =>
+          plans.skip(user, RecurringTransactionId.assume(id)).map(next => Map("nextDue" -> next))
+        )
+    ),
+    Method.PUT / "budget" / "recurring-transactions" / uuid("id") / "next-date" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[BudgetJson.NextDateBody, RecurringTransaction](req)((user, nextDateBody) =>
+          plans.moveNext(user, RecurringTransactionId.assume(id), nextDateBody.date)
         )
     ),
     // From the first to the last day of this month, unless the caller says otherwise.
@@ -669,11 +678,11 @@ final class BudgetRoutes(
         } yield JsonBody.ok(foundTransferMatches)
       )
     ),
-    // Payments that keep coming back and have no schedule yet.
-    Method.GET / "budget" / "schedules" / "suggestions" -> handler((req: Request) =>
+    // Payments that keep coming back and are no recurring transaction yet.
+    Method.GET / "budget" / "recurring-transactions" / "suggestions" -> handler((req: Request) =>
       withUser(user =>
         (QueryReader.today <*> QueryReader.limit(req))
-          .flatMap((today, limit) => plans.scheduleSuggestions(user, today, limit))
+          .flatMap((today, limit) => plans.recurringTransactionSuggestions(user, today, limit))
           .map(JsonBody.ok(_))
       )
     ),
@@ -709,7 +718,7 @@ final class BudgetRoutes(
     * The others, without `heavyRoutes` and `sharedRoutes`.
     */
   val routes: Routes[AccessTokenClaims, Response] =
-    wallets ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ schedules ++ objectives ++
+    wallets ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ recurringTransactions ++ objectives ++
       insightRoutes
 
 }
@@ -726,12 +735,12 @@ object BudgetRoutes {
     import BudgetError.*
     budgetError match {
       case WalletNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) |
-          TransactionNotFound(_) | BudgetNotFound(_) | ScheduleNotFound(_) | ObjectiveNotFound(_) |
-          RuleNotFound(_) | ImportNotFound(_) =>
+          TransactionNotFound(_) | BudgetNotFound(_) | RecurringTransactionNotFound(_) |
+          ObjectiveNotFound(_) | RuleNotFound(_) | ImportNotFound(_) =>
         ApiError.Missing(budgetError.toString)
       case ReadOnlyWallet(_) => ApiError.Forbidden(budgetError.toString)
-      case ScheduleFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) | TooManyInvitations |
-          TooManySharedWallets =>
+      case RecurringTransactionFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) |
+          TooManyInvitations | TooManySharedWallets =>
         ApiError.Conflict(budgetError.toString)
       case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
       case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(budgetError.toString)

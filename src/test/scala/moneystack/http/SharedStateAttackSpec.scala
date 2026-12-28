@@ -385,14 +385,14 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
         _        <-
           anna(
             "POST",
-            "/budget/schedules",
+            "/budget/recurring-transactions",
             s"""{"kind":"bill","title":"S","walletId":"$main","txKind":"expense","amountMinor":1,"frequency":"daily","startDate":"1900-01-01","autoPay":true}"""
           )
-        future <- anna("POST", "/budget/schedules/process?asOf=2200-12-31")
+        future <- anna("POST", "/budget/recurring-transactions/process?asOf=2200-12-31")
         none   <- database.transact(
                   sql"SELECT count(*) FROM budget.transactions".query[Long].run().head
                 )
-        past <- anna("POST", "/budget/schedules/process")
+        past <- anna("POST", "/budget/recurring-transactions/process")
       } yield assertTrue(
         (future.status, none) == (400, 0L),
         (past.status, past.body) == (200, """{"recorded":100}""")

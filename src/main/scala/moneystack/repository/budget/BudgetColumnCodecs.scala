@@ -29,11 +29,14 @@ object BudgetColumnCodecs {
   given tagId: DbCodec[TagId]                 = ColumnCodecs.uuidOf(TagId.assume, _.value)
   given transactionId: DbCodec[TransactionId] = ColumnCodecs.uuidOf(TransactionId.assume, _.value)
   given budgetId: DbCodec[BudgetId]           = ColumnCodecs.uuidOf(BudgetId.assume, _.value)
-  given scheduleId: DbCodec[ScheduleId]       = ColumnCodecs.uuidOf(ScheduleId.assume, _.value)
-  given objectiveId: DbCodec[ObjectiveId]     = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
-  given ruleId: DbCodec[RuleId]               = ColumnCodecs.uuidOf(RuleId.assume, _.value)
-  given importId: DbCodec[ImportId]           = ColumnCodecs.uuidOf(ImportId.assume, _.value)
-  given walletIds: SqlArrayCodec[WalletId]    = ColumnCodecs.uuidArrayOf(WalletId.assume, _.value)
+
+  given recurringTransactionId: DbCodec[RecurringTransactionId] =
+    ColumnCodecs.uuidOf(RecurringTransactionId.assume, _.value)
+
+  given objectiveId: DbCodec[ObjectiveId]  = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
+  given ruleId: DbCodec[RuleId]            = ColumnCodecs.uuidOf(RuleId.assume, _.value)
+  given importId: DbCodec[ImportId]        = ColumnCodecs.uuidOf(ImportId.assume, _.value)
+  given walletIds: SqlArrayCodec[WalletId] = ColumnCodecs.uuidArrayOf(WalletId.assume, _.value)
 
   given categoryIds: SqlArrayCodec[CategoryId] =
     ColumnCodecs.uuidArrayOf(CategoryId.assume, _.value)
@@ -41,8 +44,8 @@ object BudgetColumnCodecs {
   given tagIds: SqlArrayCodec[TagId]       = ColumnCodecs.uuidArrayOf(TagId.assume, _.value)
   given budgetIds: SqlArrayCodec[BudgetId] = ColumnCodecs.uuidArrayOf(BudgetId.assume, _.value)
 
-  given scheduleIds: SqlArrayCodec[ScheduleId] =
-    ColumnCodecs.uuidArrayOf(ScheduleId.assume, _.value)
+  given recurringTransactionIds: SqlArrayCodec[RecurringTransactionId] =
+    ColumnCodecs.uuidArrayOf(RecurringTransactionId.assume, _.value)
 
   given transactionIds: SqlArrayCodec[TransactionId] =
     ColumnCodecs.uuidArrayOf(TransactionId.assume, _.value)
@@ -60,8 +63,8 @@ object BudgetColumnCodecs {
 
   given recurrence: DbCodec[Recurrence] = ColumnCodecs.enumOf(Recurrence.parse, Recurrence.render)
 
-  given scheduleKind: DbCodec[ScheduleKind] =
-    ColumnCodecs.enumOf(ScheduleKind.parse, ScheduleKind.render)
+  given recurringTransactionKind: DbCodec[RecurringTransactionKind] =
+    ColumnCodecs.enumOf(RecurringTransactionKind.parse, RecurringTransactionKind.render)
 
   given frequency: DbCodec[Frequency] = ColumnCodecs.enumOf(Frequency.parse, Frequency.render)
 
@@ -73,19 +76,19 @@ object BudgetColumnCodecs {
   given repeated: DbCodec[RepeatedTransactions] = DbCodec.derived
   given largestExpense: DbCodec[LargestExpense] = DbCodec.derived
 
-  given wallet: DbCodec[Wallet]               = DbCodec.derived
-  given share: DbCodec[WalletShare]           = DbCodec.derived
-  given invitation: DbCodec[WalletInvitation] = DbCodec.derived
-  given category: DbCodec[Category]           = DbCodec.derived
-  given payee: DbCodec[Payee]                 = DbCodec.derived
-  given tag: DbCodec[Tag]                     = DbCodec.derived
-  given split: DbCodec[Split]                 = DbCodec.derived
-  given limit: DbCodec[CategoryLimit]         = DbCodec.derived
-  given periodMark: DbCodec[BudgetPeriodMark] = DbCodec.derived
-  given schedule: DbCodec[Schedule]           = DbCodec.derived
-  given objective: DbCodec[Objective]         = DbCodec.derived
-  given fxQuote: DbCodec[FxQuote]             = DbCodec.derived
-  given importRecord: DbCodec[ImportRecord]   = DbCodec.derived
+  given wallet: DbCodec[Wallet]                             = DbCodec.derived
+  given share: DbCodec[WalletShare]                         = DbCodec.derived
+  given invitation: DbCodec[WalletInvitation]               = DbCodec.derived
+  given category: DbCodec[Category]                         = DbCodec.derived
+  given payee: DbCodec[Payee]                               = DbCodec.derived
+  given tag: DbCodec[Tag]                                   = DbCodec.derived
+  given split: DbCodec[Split]                               = DbCodec.derived
+  given limit: DbCodec[CategoryLimit]                       = DbCodec.derived
+  given periodMark: DbCodec[BudgetPeriodMark]               = DbCodec.derived
+  given recurringTransaction: DbCodec[RecurringTransaction] = DbCodec.derived
+  given objective: DbCodec[Objective]                       = DbCodec.derived
+  given fxQuote: DbCodec[FxQuote]                           = DbCodec.derived
+  given importRecord: DbCodec[ImportRecord]                 = DbCodec.derived
 
   /**
     * JSON in a text column; a value that doesn't decode is a mistake of ours, as with the other
@@ -138,7 +141,7 @@ object BudgetColumnCodecs {
       toAmountMinor: Option[Long],
       refundOf: Option[TransactionId],
       objectiveId: Option[ObjectiveId],
-      scheduleId: Option[ScheduleId],
+      recurringTransactionId: Option[RecurringTransactionId],
       dueDate: Option[LocalDate],
       excludedBudgets: List[BudgetId],
       importKey: Option[String],
@@ -168,7 +171,7 @@ object BudgetColumnCodecs {
         toAmountMinor,
         refundOf,
         objectiveId,
-        scheduleId,
+        recurringTransactionId,
         dueDate,
         excludedBudgets,
         importKey,
@@ -201,7 +204,7 @@ object BudgetColumnCodecs {
         transaction.toAmountMinor,
         transaction.refundOf,
         transaction.objectiveId,
-        transaction.scheduleId,
+        transaction.recurringTransactionId,
         transaction.dueDate,
         transaction.excludedBudgets,
         transaction.importKey,

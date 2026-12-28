@@ -166,8 +166,8 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("without history, pace puts scheduled payments on their dates and spreads the rest evenly") {
-    val rentSchedule =
-      schedule(Frequency.Monthly, date(1, 1)).copy(
+    val rentRecurringTransaction =
+      recurringTransaction(Frequency.Monthly, date(1, 1)).copy(
         walletId = checking.id,
         amountMinor = 20_000,
         categoryId = Some(food.id),
@@ -175,25 +175,26 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
       )
     // March 20 is behind nextIndex without a payment, so it was skipped.
     val gym =
-      schedule(Frequency.Monthly, date(1, 20)).copy(
+      recurringTransaction(Frequency.Monthly, date(1, 20)).copy(
         walletId = checking.id,
         amountMinor = 5_000,
         categoryId = Some(food.id),
         nextIndex = 3
       )
     val subscription =
-      schedule(Frequency.Monthly, date(1, 25)).copy(walletId = checking.id, amountMinor = 1_500)
-    val salarySchedule = schedule(Frequency.Monthly, date(1, 28)).copy(
+      recurringTransaction(Frequency.Monthly, date(1, 25))
+        .copy(walletId = checking.id, amountMinor = 1_500)
+    val salaryRecurringTransaction = recurringTransaction(Frequency.Monthly, date(1, 28)).copy(
       walletId = checking.id,
       txKind = TransactionKind.Income,
       categoryId = Some(food.id)
     )
     val march          = Period(date(3, 1), date(3, 31))
-    val paid           = Set(rentSchedule.id -> date(3, 1))
+    val paid           = Set(rentRecurringTransaction.id -> date(3, 1))
     val scheduledBills = Reports
       .planned(
         monthly,
-        List(rentSchedule, gym, subscription, salarySchedule),
+        List(rentRecurringTransaction, gym, subscription, salaryRecurringTransaction),
         paid,
         march,
         categories,
@@ -219,14 +220,22 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     )
 
     val unpaid = Reports
-      .planned(monthly, List(rentSchedule), Set.empty, march, categories, wallets, FxTable.empty)
+      .planned(
+        monthly,
+        List(rentRecurringTransaction),
+        Set.empty,
+        march,
+        categories,
+        wallets,
+        FxTable.empty
+      )
       .toOption
       .get
     assertEquals(unpaid, Nil, "an occurrence behind nextIndex without a payment was skipped")
     val upcoming = Reports
       .planned(
         monthly,
-        List(rentSchedule.copy(nextIndex = 2)),
+        List(rentRecurringTransaction.copy(nextIndex = 2)),
         Set.empty,
         march,
         categories,
@@ -243,7 +252,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     assertEquals(
       Reports.planned(
         monthly,
-        List(rentSchedule.copy(nextIndex = 2, active = false)),
+        List(rentRecurringTransaction.copy(nextIndex = 2, active = false)),
         Set.empty,
         march,
         categories,
@@ -251,7 +260,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         FxTable.empty
       ),
       Right(Nil),
-      "a paused schedule's unpaid ones don't"
+      "a paused recurring transaction's unpaid ones don't"
     )
   }
 
@@ -297,7 +306,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   test("bills still due are covered, earliest first, while the budget has money left") {
     def bill(day: Int, amount: Long, paid: Boolean = false) =
       ScheduledBill(
-        ScheduleId.assume(UUID.randomUUID()),
+        RecurringTransactionId.assume(UUID.randomUUID()),
         Title.assume(s"Bill $day"),
         date(3, day),
         amount,
