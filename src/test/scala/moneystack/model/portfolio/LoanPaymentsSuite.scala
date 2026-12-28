@@ -159,4 +159,56 @@ class LoanPaymentsSuite extends munit.FunSuite {
     assertEquals(PortfolioApi.watched(asset, Instant.EPOCH, Nil).price, None)
   }
 
+  // ---- upcoming ----
+
+  private def upcoming(
+      from: LocalDate,
+      until: LocalDate,
+      loan: Liability = loan,
+      statements: List[LiabilityStatement] = Nil,
+      payments: List[LoanPayment] = Nil
+  ) = Amortization.upcoming(loan, statements, payments, from, until)
+
+  test("the next payments are those of the loan's own schedule, today and the last day included") {
+    val expected = Amortization.forLiability(loan).slice(2, 5)
+    assertEquals(
+      upcoming(date(4, 1), date(6, 1)).map(p => (p.number, p.due, p.amount, p.interest, p.balance)),
+      expected.map(i => (i.number, i.date, i.payment, i.interest, i.balance))
+    )
+    assertEquals(upcoming(date(4, 2), date(4, 30)), Nil)
+  }
+
+  test("a loan from the 31st is due on the last day of a short month, and on the 31st after it") {
+    assertEquals(
+      upcoming(date(2, 1), date(4, 30), loan.copy(startDate = date(1, 31))).map(_.due),
+      List(date(2, 28), date(3, 31), date(4, 30))
+    )
+  }
+
+  test("a recorded payment settles the due date it is nearest to, and lowers what comes after") {
+    def due(payments: LoanPayment*) =
+      upcoming(date(2, 20), date(4, 1), payments = payments.toList).map(p => (p.due, p.interest))
+    assertEquals(
+      due(payment(date(2, 1), 2_000)),
+      List((date(3, 1), BigDecimal("100.00")), (date(4, 1), BigDecimal("90.34")))
+    )
+    assertEquals(
+      due(payment(date(2, 1), 1_000), payment(date(2, 19), 1_000)),
+      List((date(4, 1), BigDecimal("100.00"))),
+      "March was paid ten days early"
+    )
+  }
+
+  test("the balance of a statement counts, and a loan that is paid off, stopped or over has no payments") {
+    def statement(balance: Int) =
+      List(LiabilityStatement(loan.id, date(3, 15), BigDecimal(balance)))
+    assertEquals(
+      upcoming(date(3, 20), date(12, 31), statements = statement(1_500)).map(_.balance),
+      List(BigDecimal("448.81"), BigDecimal("0.00"))
+    )
+    assertEquals(upcoming(date(3, 20), date(12, 31), statements = statement(0)), Nil)
+    assertEquals(upcoming(date(3, 20), date(12, 31), loan.copy(active = false)), Nil)
+    assertEquals(upcoming(LocalDate.of(2028, 1, 1), LocalDate.of(2028, 12, 31)), Nil)
+  }
+
 }

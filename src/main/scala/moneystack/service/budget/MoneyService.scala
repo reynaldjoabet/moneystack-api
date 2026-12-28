@@ -499,6 +499,32 @@ final class MoneyService(
         transactionRepository.markReviewed(transactionIds.distinct, wallets.map(_.id))
       )
 
+  /**
+    * For income, the purchases it may give money back for, and for an expense the income that may
+    * be its refund: at most [[RefundMonths]] months apart, in the same currency, the likeliest
+    * first. Nothing for a transfer, or for what is part of a refund already.
+    */
+  def refundSuggestions(
+      owner: Subject,
+      transactionId: TransactionId,
+      limit: Int
+  ): IO[BudgetError, List[Transaction]] =
+    for {
+      transaction <- findOwned(owner, transactionId)
+      ownWallets  <- walletRepository.owned(owner)
+      refunded    <- transactionRepository.refundedAmong(List(transactionId))
+      currency     = ownWallets.find(_.id == transaction.walletId).map(_.currency)
+      walletIds    = ownWallets.filter(w => currency.contains(w.currency)).map(_.id)
+      partOfRefund = refunded.nonEmpty || transaction.refunded.nonEmpty
+      (from, to)   = if (transaction.kind == TransactionKind.Income)
+                     (transaction.date.minusMonths(RefundMonths), transaction.date)
+                   else (transaction.date, transaction.date.plusMonths(RefundMonths))
+      transactions <- if (partOfRefund || transaction.kind == TransactionKind.Transfer)
+                        ZIO.succeed(Nil)
+                      else
+                        transactionRepository.refundMatches(transaction, walletIds, from, to, limit)
+    } yield transactions
+
   // ---- transfers ----
 
   private def suggestions(
@@ -872,6 +898,11 @@ final class MoneyService(
 }
 
 object MoneyService {
+
+  /**
+    * How long after a purchase its refund is looked for.
+    */
+  private val RefundMonths = 6L
 
   export moneystack.model.budget.MoneyApi.*
 

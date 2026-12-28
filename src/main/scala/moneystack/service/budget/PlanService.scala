@@ -348,13 +348,14 @@ final class PlanService(
 
   /**
     * `owner`'s unarchived wallets day by day: what happened, what is planned, and the balance that
-    * leaves.
+    * leaves. `loanPayments` are those of the user's loans, when they asked for them.
     */
   def calendar(
       owner: Subject,
       period: Period,
       today: LocalDate,
-      currency: CurrencyCode
+      currency: CurrencyCode,
+      loanPayments: List[CalendarLoanPayment] = Nil
   ): IO[BudgetError, BudgetCalendar] =
     for {
       _ <- check(
@@ -363,9 +364,10 @@ final class PlanService(
            )
       ownWallets     <- wallets.owned(owner).map(_.filterNot(_.archived))
       schedules      <- plans.schedules(owner)
-      budgetSnapshot <- loader.loadSnapshot(owner, List(currency))
-      only            = Some(ownWallets.map(_.id))
-      moves          <- loader.balanceChangesByDay(
+      budgetSnapshot <-
+        loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct)
+      only   = Some(ownWallets.map(_.id))
+      moves <- loader.balanceChangesByDay(
                  ownWallets,
                  if (period.from.isBefore(today)) period.from else today,
                  period.to
@@ -382,7 +384,8 @@ final class PlanService(
                             period,
                             today,
                             budgetSnapshot.fx,
-                            currency
+                            currency,
+                            loanPayments
                           )
                         )
     } yield budgetCalendar
@@ -528,6 +531,27 @@ final class PlanService(
         .sortBy(_.due)
     }
 
+  /**
+    * Payments and income of the last two years that keep coming back and have no schedule yet, the
+    * most frequent first.
+    */
+  def scheduleSuggestions(
+      owner: Subject,
+      today: LocalDate,
+      limit: Int
+  ): UIO[List[ScheduleSuggestion]] =
+    for {
+      ownWallets           <- wallets.owned(owner).map(_.filterNot(_.archived))
+      repeatedTransactions <- plans.repeatedTransactions(
+                                owner,
+                                ownWallets.map(_.id),
+                                today.minusMonths(ScheduleSuggestions.MonthsBack),
+                                today
+                              )
+    } yield ScheduleSuggestions
+      .from(repeatedTransactions, ownWallets.map(w => w.id -> w.currency).toMap, today)
+      .take(limit)
+
   private def ownedSchedule(owner: Subject, scheduleId: ScheduleId): IO[BudgetError, Schedule] =
     plans
       .schedules(owner)
@@ -646,12 +670,20 @@ final class PlanService(
       } yield paymentCount
     }
 
+  /**
+    * What the user's subscriptions cost, and with `loanPayments` their loans too: the first payment
+    * of each loan counts.
+    */
   def subscriptionCost(
       owner: Subject,
       currency: CurrencyCode,
-      asOf: LocalDate
-  ): IO[BudgetError, SubscriptionCost] =
-    (plans.schedules(owner) <&> loader.loadSnapshot(owner, List(currency))).flatMap {
+      asOf: LocalDate,
+      loanPayments: Option[List[CalendarLoanPayment]] = None
+  ): IO[BudgetError, SubscriptionCost] = {
+    val nextOfEachLoan =
+      loanPayments.map(_.groupBy(_.liabilityId).values.map(_.minBy(_.due)).toList)
+    val loanCurrencies = nextOfEachLoan.toList.flatten.map(_.currency).distinct
+    (plans.schedules(owner) <&> loader.loadSnapshot(owner, currency :: loanCurrencies)).flatMap {
       (schedules, budgetSnapshot) =>
         val subs =
           schedules.filter(s =>
@@ -659,15 +691,32 @@ final class PlanService(
               .nextDue(s)
               .isDefined
           )
+        def converted(amountMinor: Long, from: CurrencyCode) =
+          Reports.convert(budgetSnapshot.fx, amountMinor, from, currency, asOf)
         ZIO.fromEither(
-          subs
-            .traverse { s =>
-              val ccy = budgetSnapshot.walletsById.get(s.walletId).fold(currency)(_.currency)
-              Reports.convert(budgetSnapshot.fx, Periods.monthlyCost(s).toLong, ccy, currency, asOf)
-            }
-            .map(ms => SubscriptionCost(currency, ms.sum, ms.sum * 12, subs.size))
+          for {
+            subscriptionCosts <- subs.traverse(s =>
+                                   converted(
+                                     Periods.monthlyCost(s).toLong,
+                                     budgetSnapshot.walletsById
+                                       .get(s.walletId)
+                                       .fold(currency)(_.currency)
+                                   )
+                                 )
+            loanCosts <-
+              nextOfEachLoan.traverse(
+                _.traverse(loanPayment => converted(loanPayment.amountMinor, loanPayment.currency))
+              )
+          } yield SubscriptionCost(
+            currency,
+            subscriptionCosts.sum,
+            subscriptionCosts.sum * 12,
+            subs.size,
+            loanCosts.map(_.sum)
+          )
         )
     }
+  }
 
   // ---- objectives ----
 

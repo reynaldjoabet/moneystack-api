@@ -245,6 +245,32 @@ final class NetWorthService(
       )
     }
 
+  /**
+    * The payments of `owner`'s active loans due from `from` until `until`, first due first.
+    */
+  def upcomingPayments(
+      owner: Subject,
+      from: LocalDate,
+      until: LocalDate
+  ): UIO[List[UpcomingLoanPayment]] =
+    (balanceSheet.liabilities(owner) <&> balanceSheet.statements(owner) <&> balanceSheet.payments(
+      owner
+    )).map { (liabilities, statements, payments) =>
+      val statementsOf = statements.groupBy(_.liabilityId)
+      val paymentsOf   = payments.groupBy(_.liabilityId)
+      liabilities
+        .flatMap(loan =>
+          Amortization.upcoming(
+            loan,
+            statementsOf.getOrElse(loan.id, Nil),
+            paymentsOf.getOrElse(loan.id, Nil),
+            from,
+            until
+          )
+        )
+        .sortBy(payment => (payment.due, payment.name: String, payment.liabilityId.value))
+    }
+
   private final case class BalanceSheetParts(
       altAssets: List[AltAsset],
       valuations: Map[AltAssetId, List[AltValuation]],

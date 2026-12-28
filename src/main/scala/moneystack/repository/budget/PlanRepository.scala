@@ -17,6 +17,57 @@ final class PlanRepository(database: CommonDatabase) {
 
   import PlanRepository.*
 
+  /**
+    * `owner`'s income and expenses from `from` to `to` that came back at least
+    * `ScheduleSuggestions.MinCount` times, on days of their own and for about the same amount, the
+    * most frequent first. Without those that a schedule recorded, or that have a schedule, also one
+    * that is stopped: the user knows about it.
+    */
+  def repeatedTransactions(
+      owner: Subject,
+      walletIds: List[WalletId],
+      from: LocalDate,
+      to: LocalDate
+  ): UIO[List[RepeatedTransactions]] =
+    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    else
+      database.connect(
+        sql"""WITH dated AS (
+                SELECT t.id, t.wallet_id, t.kind, t.payee_id, t.title, t.category_id, t.amount_minor, t.tx_date,
+                       coalesce(t.payee_id::text, lower(t.title)) AS name
+                FROM budget.transactions t
+                WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
+                  AND t.kind IN ('income', 'expense') AND t.schedule_id IS NULL
+              ), spaced AS (
+                SELECT d.*, d.tx_date - lag(d.tx_date) OVER (PARTITION BY d.wallet_id, d.kind, d.name
+                                                             ORDER BY d.tx_date, d.id) AS gap
+                FROM dated d
+              ), repeated AS (
+                SELECT s.wallet_id, s.kind, s.payee_id,
+                       (array_agg(s.title ORDER BY s.tx_date DESC))[1] AS title,
+                       (array_agg(s.category_id ORDER BY s.tx_date DESC))[1] AS category_id,
+                       (array_agg(s.amount_minor ORDER BY s.tx_date DESC))[1] AS amount_minor,
+                       max(s.tx_date) AS last_date, count(*)::int4 AS times,
+                       min(s.gap) AS shortest_gap, max(s.gap) AS longest_gap
+                FROM spaced s
+                GROUP BY s.wallet_id, s.kind, s.payee_id, s.name
+                HAVING count(*) >= ${ScheduleSuggestions.MinCount} AND min(s.gap) > 0
+                   AND max(s.gap) - min(s.gap) <= $MaxGapDifference AND max(s.amount_minor) / 2 <= min(s.amount_minor)
+              )
+              SELECT r.wallet_id, r.kind, r.payee_id, r.title, r.category_id, r.amount_minor, r.last_date, r.times,
+                     r.shortest_gap, r.longest_gap
+              FROM repeated r
+              WHERE NOT EXISTS (
+                SELECT 1 FROM budget.schedules p
+                WHERE p.wallet_id = r.wallet_id AND p.tx_kind = r.kind
+                  AND (p.payee_id = r.payee_id OR lower(p.title) = lower(r.title))
+              )
+              ORDER BY r.times DESC, r.last_date DESC, r.title, r.wallet_id, r.kind LIMIT $MaxRepeated"""
+          .query[RepeatedTransactions]
+          .run()
+          .toList
+      )
+
   def createBudget(budget: Budget): UIO[Budget] =
     database.transact {
       val budgetRow = BudgetRow.of(budget)
@@ -201,6 +252,12 @@ final class PlanRepository(database: CommonDatabase) {
 }
 
 object PlanRepository {
+
+  // More than any of the rhythms in `ScheduleSuggestions` allows
+  private val MaxGapDifference = 14
+
+  // Of the groups, before the ones without a rhythm are left out
+  private val MaxRepeated = 1_000
 
   /**
     * In the order of [[BudgetColumnCodecs.BudgetRow]]'s fields.

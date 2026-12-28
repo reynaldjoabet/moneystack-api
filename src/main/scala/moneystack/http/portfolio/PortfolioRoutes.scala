@@ -364,6 +364,17 @@ final class PortfolioRoutes(
     ),
     Method.GET / "portfolio" / "liabilities" ->
       handler((_: Request) => withUser(user => netWorth.liabilities(user).map(JsonBody.ok(_)))),
+    // The payments of all loans in the next `days` days, today included.
+    Method.GET / "portfolio" / "liabilities" / "upcoming" -> handler((req: Request) =>
+      withUser(user =>
+        for {
+          today    <- QueryReader.today
+          days     <- QueryReader.withDefault(req, "days", 30)(QueryReader.int)
+          upcoming <-
+            netWorth.upcomingPayments(user, today, today.plusDays(days.max(0).min(366).toLong))
+        } yield JsonBody.ok(upcoming)
+      )
+    ),
     Method.POST / "portfolio" / "liabilities" -> handler((req: Request) =>
       withBody[NetWorthService.NewLiability, Liability](req, Status.Created)((user, newLiability) =>
         netWorth.createLiability(user, newLiability)

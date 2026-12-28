@@ -90,6 +90,8 @@ private[moneystack] object FeatureLayers {
   private val budget: URLayer[CommonDatabase & CurrencyCode, BudgetRoutes] =
     ZLayer.makeSome[CommonDatabase & CurrencyCode, BudgetRoutes](
       budgetServices,
+      // For the loans in the calendar
+      portfolioServices,
       ZLayer.derive[BudgetRoutes]
     )
 

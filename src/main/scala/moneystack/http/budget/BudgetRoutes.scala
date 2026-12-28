@@ -9,16 +9,19 @@ import zio.{Schedule as _, Tag as _, *}
 import zio.http.*
 import zio.json.JsonEncoder
 
-import moneystack.http.{JsonBody, QueryReader, RouteSupport}
+import moneystack.http.{FeatureRoutes, JsonBody, QueryReader, RouteSupport}
 import moneystack.http.ActiveBody
 import moneystack.http.QueryReader.badRequest
 import moneystack.http.RouteSupport.Handled
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.service.budget.*
+import moneystack.service.portfolio.NetWorthService
 import resourceserver.http.error.ApiError
+import resourceserver.model.error.AuthError
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
+import resourceserver.model.Scope as TokenScope
 
 /**
   * The caller's budget under `/budget`; wallets that others shared, and the caller accepted, are
@@ -28,7 +31,8 @@ final class BudgetRoutes(
     defaultCurrency: CurrencyCode,
     money: MoneyService,
     plans: PlanService,
-    insights: InsightService
+    insights: InsightService,
+    netWorth: NetWorthService
 ) {
 
   import BudgetJson.given
@@ -66,6 +70,35 @@ final class BudgetRoutes(
 
   private def optionalInt(req: Request, name: String, default: Int): IO[Response, Int] =
     QueryReader.withDefault(req, name, default)(QueryReader.int)
+
+  /**
+    * The payments of the user's loans when the request has `loans=true`. They are in the portfolio,
+    * so the token needs the scope to read that too.
+    */
+  private def withLoans(req: Request)(
+      work: (Subject, (LocalDate, LocalDate) => UIO[Option[List[CalendarLoanPayment]]]) => IO[
+        Response,
+        Response
+      ]
+  ): Handled =
+    ZIO.serviceWithZIO[AccessTokenClaims](claims =>
+      optionalBoolean(req, "loans").flatMap { loans =>
+        ZIO
+          .fail(ApiError.Refused(AuthError.InsufficientScope(BudgetRoutes.PortfolioScope)).response)
+          .when(loans && !claims.scope.exists(_.includes(BudgetRoutes.PortfolioScope))) *>
+          withUser(user =>
+            work(
+              user,
+              (from, until) =>
+                ZIO.when(loans)(
+                  netWorth
+                    .upcomingPayments(user, from, until)
+                    .map(_.map(CalendarLoanPayment.of))
+                )
+            )
+          )
+      }
+    )
 
   // ---- routes ----
 
@@ -231,6 +264,19 @@ final class BudgetRoutes(
       withBody[MoneyService.NewTransaction, Transaction](req)((user, newTransaction) =>
         money.updateTransaction(user, TransactionId.assume(id), newTransaction)
       )
+    ),
+    // For income the purchases it may refund, for an expense the income that may be its refund.
+    Method.GET / "budget" / "transactions" / uuid("id") / "refund-suggestions" -> handler(
+      (id: UUID, req: Request) =>
+        withUser(user =>
+          QueryReader
+            .limit(req)
+            .flatMap(limit =>
+              money
+                .refundSuggestions(user, TransactionId.assume(id), limit)
+                .mapBoth(errorResponse, JsonBody.ok(_))
+            )
+        )
     ),
     // Bulk: excludes the listed transactions from reports and budgets, or brings them back.
     Method.POST / "budget" / "transactions" / "exclude-from-stats" -> handler((req: Request) =>
@@ -433,17 +479,18 @@ final class BudgetRoutes(
     ),
     // From the first to the last day of this month, unless the caller says otherwise.
     Method.GET / "budget" / "calendar" -> handler((req: Request) =>
-      withUser(user =>
+      withLoans(req)((user, loansDue) =>
         for {
           today <- QueryReader.today
           from  <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
           to    <-
             QueryReader.withDefault(req, "to", YearMonth.from(from).atEndOfMonth)(QueryReader.date)
-          _     <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
-          ccy   <- currency(req)
-          found <-
+          _            <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
+          ccy          <- currency(req)
+          loanPayments <- loansDue(today, to)
+          found        <-
             plans
-              .calendar(user, Period(from, to), today, ccy)
+              .calendar(user, Period(from, to), today, ccy, loanPayments.getOrElse(Nil))
               .mapBoth(errorResponse, JsonBody.ok(_))
         } yield found
       )
@@ -456,10 +503,17 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "subscriptions" / "cost" -> handler((req: Request) =>
-      withUser(user =>
-        (currency(req) <*> QueryReader.today).flatMap((ccy, today) =>
-          plans.subscriptionCost(user, ccy, today).mapBoth(errorResponse, JsonBody.ok(_))
-        )
+      withLoans(req)((user, loansDue) =>
+        for {
+          ccy   <- currency(req)
+          today <- QueryReader.today
+          // The next payment is less than two months away, also when this month's was paid early
+          loanPayments <- loansDue(today, today.plusMonths(2))
+          found        <-
+            plans
+              .subscriptionCost(user, ccy, today, loanPayments)
+              .mapBoth(errorResponse, JsonBody.ok(_))
+        } yield found
       )
     )
   )
@@ -615,6 +669,14 @@ final class BudgetRoutes(
         } yield JsonBody.ok(foundTransferMatches)
       )
     ),
+    // Payments that keep coming back and have no schedule yet.
+    Method.GET / "budget" / "schedules" / "suggestions" -> handler((req: Request) =>
+      withUser(user =>
+        (QueryReader.today <*> QueryReader.limit(req))
+          .flatMap((today, limit) => plans.scheduleSuggestions(user, today, limit))
+          .map(JsonBody.ok(_))
+      )
+    ),
     Method.POST / "budget" / "rules" / uuid("id") / "run" -> handler((id: UUID, req: Request) =>
       withUser(user =>
         optionalBoolean(req, "apply").flatMap(apply =>
@@ -653,6 +715,8 @@ final class BudgetRoutes(
 }
 
 object BudgetRoutes {
+
+  private val PortfolioScope = TokenScope(FeatureRoutes.PortfolioRead)
 
   /**
     * No `case _`: a new error does not compile until it has an answer. None of them hold anything

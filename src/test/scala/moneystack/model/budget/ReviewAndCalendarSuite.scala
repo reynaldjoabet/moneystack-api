@@ -8,6 +8,7 @@ import zio.json.ast.Json
 
 import moneystack.model.budget.MoneyApi.{Filter, NewTransaction}
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
+import moneystack.model.portfolio.LiabilityId
 import moneystack.model.text.Title
 import moneystack.repository.budget.TrashJson
 import moneystack.service.budget.TransactionDrafts
@@ -465,7 +466,8 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       to: LocalDate,
       schedules: List[Schedule],
       today: LocalDate,
-      moves: List[(WalletId, LocalDate, Long)] = Nil
+      moves: List[(WalletId, LocalDate, Long)] = Nil,
+      loanPayments: List[CalendarLoanPayment] = Nil
   ) =
     Calendars
       .build(
@@ -477,7 +479,8 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
         Period(from, to),
         today,
         fx,
-        usd
+        usd,
+        loanPayments
       )
       .fold(e => fail(e.toString), identity)
 
@@ -524,6 +527,46 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       calendar(date(4, 1), date(4, 2), List(schedule), today = date(3, 5)).days.map(_.balanceMinor),
       List(4_000L, 4_000L)
     )
+  }
+
+  private def loanPayment(due: LocalDate, amount: Long, currency: CurrencyCode = usd) =
+    CalendarLoanPayment(LiabilityId.assume(UUID.randomUUID()), Title("Car"), due, amount, currency)
+
+  test("a loan payment lowers the balance of all wallets, but isn't a warning about one of them") {
+    val payments = List(loanPayment(date(3, 5), 4_000), loanPayment(date(3, 7), 10_000, eur))
+    val forecast =
+      calendar(date(3, 4), date(3, 8), Nil, today = date(3, 5), loanPayments = payments)
+    assertEquals(
+      forecast.days.map(day => (day.balanceMinor, day.loanPayments.map(_.amountMinor))),
+      List(
+        (10_000L, Nil),
+        // Due today: it counts tomorrow, as a scheduled payment does
+        (10_000L, List(4_000L)),
+        (6_000L, Nil),
+        // 100.00 EUR at 2
+        (-14_000L, List(10_000L)),
+        (-14_000L, Nil)
+      )
+    )
+    assertEquals(forecast.lowBalances, Nil)
+    assertEquals(
+      (forecast.expectedExpenseMinor, forecast.closingBalanceMinor),
+      (24_000L, -14_000L)
+    )
+  }
+
+  test(
+    "a loan payment before a calendar that starts later is in its balance, not in its expenses"
+  ) {
+    val forecast = calendar(
+      date(4, 1),
+      date(4, 2),
+      Nil,
+      today = date(3, 5),
+      loanPayments = List(loanPayment(date(3, 10), 4_000))
+    )
+    assertEquals(forecast.days.map(_.balanceMinor), List(6_000L, 6_000L))
+    assertEquals(forecast.expectedExpenseMinor, 0L)
   }
 
   test("a wallet already below zero isn't warned about again") {

@@ -72,6 +72,109 @@ object BudgetIntegrationSpec extends ZIOSpecDefault {
         categories     <- budgetServices.money.categories(me)
       } yield assertTrue(categories.nonEmpty, categories.forall(_.ownerId == me))
     },
+    test("a refund is suggested the purchases it can be for, the same amount first") {
+      val (me, other) = (newUser, newUser)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        theirs         <- wallet(other, Title("Theirs"))
+        euros          <-
+          budgetServices.money.createWallet(
+            me,
+            NewWallet(Title("Euros"), WalletKind.Checking, CurrencyCode.EUR, None)
+          )
+        add = (owner: Subject, newTransaction: NewTransaction) =>
+                budgetServices.money.addTransaction(owner, newTransaction)
+        near <- add(me, expense(mine, 9_000, date(6, 9), Title("near")))
+        same <- add(me, expense(mine, 5_000, date(3, 1), Title("same amount")))
+        far  <- add(me, expense(mine, 9_000, date(5, 1), Title("far")))
+        _    <- add(me, expense(mine, 4_999, date(6, 9), Title("too small")))
+        _    <- add(me, expense(mine, 5_000, date(6, 11), Title("after it")))
+        _    <- add(
+               me,
+               expense(mine, 5_000, date(1, 1), Title("too long ago")).copy(date =
+                 LocalDate.of(2025, 12, 9)
+               )
+             )
+        _        <- add(me, expense(euros, 5_000, date(6, 9), Title("other currency")))
+        _        <- add(me, income(mine, 5_000, date(6, 9), Title("also income")))
+        _        <- add(other, expense(theirs, 5_000, date(6, 9), Title("somebody else's")))
+        returned <- add(me, expense(mine, 5_000, date(6, 9), Title("refunded")))
+        refund   <-
+          add(
+            me,
+            income(mine, 5_000, date(6, 9), Title("a refund")).copy(refundOf = Some(returned.id))
+          )
+        money       <- add(me, income(mine, 5_000, date(6, 10), Title("money back")))
+        found       <- budgetServices.money.refundSuggestions(me, money.id, 10)
+        first       <- budgetServices.money.refundSuggestions(me, money.id, 1)
+        backwards   <- budgetServices.money.refundSuggestions(me, near.id, 10)
+        linked      <- budgetServices.money.refundSuggestions(me, refund.id, 10)
+        paidBack    <- budgetServices.money.refundSuggestions(me, returned.id, 10)
+        budgetError <- budgetServices.money.refundSuggestions(other, money.id, 10).flip
+      } yield assertTrue(
+        found.map(_.id) == List(same.id, near.id, far.id),
+        first.map(_.id) == List(same.id),
+        backwards.map(_.title: String).toSet == Set("also income", "money back"),
+        linked.isEmpty,
+        paidBack.isEmpty,
+        budgetError == BudgetError.TransactionNotFound(money.id)
+      )
+    },
+    test(
+      "payments that keep coming back are suggested as schedules, once, and only the user's own"
+    ) {
+      val (me, other) = (newUser, newUser)
+      val today       = date(6, 10)
+      for {
+        budgetServices <- module
+        mine           <- wallet(me, Title("Main"))
+        theirs         <- wallet(other, Title("Theirs"))
+        monthly         = (owner: Subject, wallet: Wallet, title: Title, amounts: List[Long]) =>
+                    ZIO.foreachDiscard(amounts.zipWithIndex)((amount, i) =>
+                      budgetServices.money
+                        .addTransaction(owner, expense(wallet, amount, date(3 + i, 5), title))
+                    )
+        _ <- monthly(me, mine, Title("Gym"), List(3_000, 3_000, 3_500, 3_500))
+        _ <- monthly(me, mine, Title("Twice"), List(3_000, 3_000))
+        _ <- monthly(me, mine, Title("Any amount"), List(1_000, 9_000, 2_000, 500))
+        _ <- monthly(other, theirs, Title("Somebody else's"), List(3_000, 3_000, 3_000, 3_000))
+        // Four times too, but on no steady days
+        _ <- ZIO.foreachDiscard(List(date(5, 1), date(5, 3), date(5, 20), date(6, 1)))(day =>
+               budgetServices.money.addTransaction(me, expense(mine, 2_000, day, Title("Food")))
+             )
+        // The titles of a bank differ in case only
+        _           <- budgetServices.money.addTransaction(me, expense(mine, 3_500, date(2, 5), Title("GYM")))
+        suggestions <- budgetServices.plans.scheduleSuggestions(me, today, 10)
+        suggestion   = suggestions.head
+        _           <- budgetServices.plans.createSchedule(
+               me,
+               NewSchedule(
+                 ScheduleKind.Subscription,
+                 suggestion.title,
+                 suggestion.walletId,
+                 suggestion.txKind,
+                 suggestion.amountMinor,
+                 suggestion.categoryId,
+                 suggestion.payeeId,
+                 None,
+                 suggestion.frequency,
+                 Some(suggestion.interval),
+                 suggestion.nextDue,
+                 None,
+                 None,
+                 None,
+                 None
+               )
+             )
+        afterwards <- budgetServices.plans.scheduleSuggestions(me, today, 10)
+      } yield assertTrue(
+        suggestions.map(s => (s.title: String, s.count, s.amountMinor, s.nextDue)) ==
+          List(("Gym", 5, 3_500L, date(7, 5))),
+        suggestion.frequency == Frequency.Monthly,
+        afterwards.isEmpty
+      )
+    },
     test("refused: writing to a wallet shared read-only") {
       val (alice, bob) = (newUser, newUser)
       for {

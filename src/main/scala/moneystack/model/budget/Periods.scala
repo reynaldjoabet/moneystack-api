@@ -60,7 +60,7 @@ object Periods {
 
   // ---- schedules ----
 
-  private def stepUnit(frequency: Frequency): ChronoUnit = frequency match {
+  def stepUnit(frequency: Frequency): ChronoUnit = frequency match {
     case Frequency.Daily   => ChronoUnit.DAYS
     case Frequency.Weekly  => ChronoUnit.WEEKS
     case Frequency.Monthly => ChronoUnit.MONTHS

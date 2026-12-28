@@ -3,6 +3,7 @@ package moneystack.model.budget
 import java.time.LocalDate
 
 import moneystack.model.money.{CurrencyCode, FxTable}
+import moneystack.model.portfolio.{LiabilityId, UpcomingLoanPayment}
 import moneystack.model.text.Title
 import cats.syntax.all.*
 
@@ -20,8 +21,36 @@ final case class CalendarPayment(
 )
 
 /**
+  * A payment due on one of the loans in the user's portfolio. A loan says nothing about the wallet
+  * it is paid from, so it belongs to none.
+  */
+final case class CalendarLoanPayment(
+    liabilityId: LiabilityId,
+    title: Title,
+    due: LocalDate,
+    amountMinor: Long,
+    currency: CurrencyCode
+)
+
+object CalendarLoanPayment {
+
+  /**
+    * The portfolio counts in whole units with decimals, the budget in hundredths.
+    */
+  def of(upcomingLoanPayment: UpcomingLoanPayment): CalendarLoanPayment =
+    CalendarLoanPayment(
+      upcomingLoanPayment.liabilityId,
+      upcomingLoanPayment.name,
+      upcomingLoanPayment.due,
+      (upcomingLoanPayment.amount * 100).toLongExact,
+      upcomingLoanPayment.currency
+    )
+
+}
+
+/**
   * A day's recorded income and spending, what is planned for it, and the balance of all wallets as
-  * it ends.
+  * it ends, less the loan payments due by then.
   */
 final case class CalendarDay(
     date: LocalDate,
@@ -29,7 +58,8 @@ final case class CalendarDay(
     expenseMinor: Long,
     transactions: Int,
     planned: List[CalendarPayment],
-    balanceMinor: Long
+    balanceMinor: Long,
+    loanPayments: List[CalendarLoanPayment] = Nil
 )
 
 /**
@@ -46,8 +76,8 @@ final case class LowBalance(
 )
 
 /**
-  * `expected...` add up the planned payments in the period; `closingBalanceMinor` is the balance as
-  * it ends.
+  * `expected...` add up the planned payments, and those of loans, in the period;
+  * `closingBalanceMinor` is the balance as it ends.
   */
 final case class BudgetCalendar(
     period: Period,
@@ -82,6 +112,9 @@ object Calendars {
     * of `period`, where one day can stand for all before `period` and today. `recorded` counts the
     * transactions of each day. Planned payments change balances from tomorrow on: today's balance
     * is what the user has now, so a payment due today or overdue counts tomorrow.
+    *
+    * `loanPayments`, due from today on, count in the same way, but only for all wallets together:
+    * nobody has said which one pays them, so none of them can cause a [[LowBalance]].
     */
   def build(
       wallets: List[Wallet],
@@ -92,7 +125,8 @@ object Calendars {
       period: Period,
       today: LocalDate,
       fxTable: FxTable,
-      currency: CurrencyCode
+      currency: CurrencyCode,
+      loanPayments: List[CalendarLoanPayment] = Nil
   ): Either[BudgetError, BudgetCalendar] = {
     val byId                    = wallets.map(w => w.id -> w).toMap
     val plannedCalendarPayments = schedules.flatMap(s =>
@@ -109,12 +143,10 @@ object Calendars {
     )
     def signed(payment: CalendarPayment) =
       if (payment.txKind == TransactionKind.Income) payment.amountMinor else -payment.amountMinor
-    val tomorrow = today.plusDays(1)
-    val expected =
-      plannedCalendarPayments.groupBy(payment =>
-        if (payment.due.isAfter(today)) payment.due else tomorrow
-      )
-    val changes =
+    val tomorrow                 = today.plusDays(1)
+    def countsOn(due: LocalDate) = if (due.isAfter(today)) due else tomorrow
+    val expected                 = plannedCalendarPayments.groupBy(payment => countsOn(payment.due))
+    val changes                  =
       (movements ++ expected.toList.flatMap((day, xs) =>
         xs.map(payment => (payment.walletId, day, signed(payment)))
       ))
@@ -160,18 +192,37 @@ object Calendars {
 
     val inPeriod =
       plannedCalendarPayments.filter(payment => period.contains(payment.due)).groupBy(_.due)
-    val entriesOn  = entries.groupBy(_.date)
-    val perWallet  = balances(period.from)
-    val byCurrency = wallets.groupBy(_.currency).toList
+    val loansInPeriod =
+      loanPayments.filter(loanPayment => period.contains(loanPayment.due)).groupBy(_.due)
+    val entriesOn       = entries.groupBy(_.date)
+    val perWallet       = balances(period.from)
+    val byCurrency      = wallets.groupBy(_.currency)
+    val loansByCurrency = loanPayments.groupBy(_.currency)
+    // What the loans have cost by the end of `day`
+    def paidOnLoans(ofCurrency: CurrencyCode, day: LocalDate) =
+      loansByCurrency
+        .getOrElse(ofCurrency, Nil)
+        .filterNot(loanPayment => countsOn(loanPayment.due).isAfter(day))
+        .map(_.amountMinor)
+        .sum
     // One sum per currency and day, so that each day is converted once per currency.
-    val totals = byCurrency.map((ccy, walletsOfCurrency) =>
-      ccy -> walletsOfCurrency.flatMap(w => perWallet(w.id)).groupMapReduce(_._1)(_._2)(_ + _)
+    val totals = (byCurrency.keySet ++ loansByCurrency.keySet).toList.map(ccy =>
+      ccy -> byCurrency
+        .getOrElse(ccy, Nil)
+        .flatMap(w => perWallet(w.id))
+        .groupMapReduce(_._1)(_._2)(_ + _)
     )
     for {
       days <- daysOf(period).traverse { day =>
                 totals
                   .traverse((ccy, sums) =>
-                    Reports.convert(fxTable, sums.getOrElse(day, 0L), ccy, currency, day)
+                    Reports.convert(
+                      fxTable,
+                      sums.getOrElse(day, 0L) - paidOnLoans(ccy, day),
+                      ccy,
+                      currency,
+                      day
+                    )
                   )
                   .map { ofDay =>
                     val dayEntries = entriesOn.getOrElse(day, Nil)
@@ -183,7 +234,8 @@ object Calendars {
                       inPeriod
                         .getOrElse(day, Nil)
                         .sortBy(payment => (payment.title: String, payment.scheduleId.value)),
-                      ofDay.sum
+                      ofDay.sum,
+                      loansInPeriod.getOrElse(day, Nil)
                     )
                   }
               }
@@ -193,13 +245,23 @@ object Calendars {
             .convert(fxTable, payment.amountMinor, payment.currency, currency, payment.due)
             .map(payment.txKind -> _)
         )
+      convertedLoanPayments <-
+        loansInPeriod.values.flatten.toList.traverse(loanPayment =>
+          Reports.convert(
+            fxTable,
+            loanPayment.amountMinor,
+            loanPayment.currency,
+            currency,
+            loanPayment.due
+          )
+        )
     } yield BudgetCalendar(
       period,
       currency,
       days,
       lows,
       converted.collect { case (TransactionKind.Income, a) => a }.sum,
-      converted.collect { case (TransactionKind.Expense, a) => a }.sum,
+      converted.collect { case (TransactionKind.Expense, a) => a }.sum + convertedLoanPayments.sum,
       days.lastOption.fold(0L)(_.balanceMinor)
     )
   }

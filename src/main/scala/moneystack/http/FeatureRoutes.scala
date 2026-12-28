@@ -52,13 +52,13 @@ final class FeatureRoutes(
 
 object FeatureRoutes {
 
-  private val PortfolioRead   = ScopeToken("portfolio:read")
-  private val PortfolioWrite  = ScopeToken("portfolio:write")
-  private val BudgetRead      = ScopeToken("budget:read")
-  private val BudgetWrite     = ScopeToken("budget:write")
-  private val AccountingRead  = ScopeToken("accounting:read")
-  private val AccountingWrite = ScopeToken("accounting:write")
-  private val MarketDataWrite = ScopeToken("market-data:write")
+  private[http] val PortfolioRead = ScopeToken("portfolio:read")
+  private val PortfolioWrite      = ScopeToken("portfolio:write")
+  private val BudgetRead          = ScopeToken("budget:read")
+  private val BudgetWrite         = ScopeToken("budget:write")
+  private val AccountingRead      = ScopeToken("accounting:read")
+  private val AccountingWrite     = ScopeToken("accounting:write")
+  private val MarketDataWrite     = ScopeToken("market-data:write")
 
   /**
     * For the metadata.

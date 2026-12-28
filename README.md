@@ -62,7 +62,7 @@ If the keys, the authorization server or the database cannot be reached, request
   with `Retry-After`.
 - All users together can keep 8 requests running on each server that load much of a user's data
   (`MAX_HEAVY_REQUESTS`): the portfolio reports, changes and imports of activities, and the import,
-  export, transfer suggestions and rule runs of the budget. One more gets the same 503.
+  export, transfer and schedule suggestions and rule runs of the budget. One more gets the same 503.
 - `GET /portfolio/activities` answers the newest 100, or up to 500 with `limit`, like
   `GET /budget/transactions`. For older ones, ask again with an earlier `to`.
 - An answer over 64 KB is sent in pieces, and until the client has taken it, it counts as one of the
@@ -79,6 +79,17 @@ If the keys, the authorization server or the database cannot be reached, request
   gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
 - `POST /budget/schedules/process` records at most 100 payments, so call it again until `recorded` is
   0. `asOf` can be at most a year ahead.
+- `GET /portfolio/liabilities/upcoming` answers the loan payments of the next 30 days, or up to 366
+  with `days`. A recorded payment settles the due date it is nearest to.
+- `loans=true` on `GET /budget/calendar` and `GET /budget/subscriptions/cost` adds those payments. The
+  token needs `portfolio:read` too, or the answer is 403. In the calendar they lower the balance of all
+  wallets together, and cause no warning about one wallet, because a loan doesn't say which wallet pays
+  it. Leave them out if the loan also has a schedule in the budget, or it counts twice.
+- `GET /budget/transactions/{id}/refund-suggestions` answers, for income, the purchases of the six
+  months before it that it may give back, and for an expense the income of the six months after it. The
+  same amount comes first, then the same payee, then the closest day.
+- `GET /budget/schedules/suggestions` answers payments and income that came back at least 3 times in the
+  last 25 months, on steady days and for about the same amount, and that have no schedule yet.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
   import removes it.
 - An asset that a user adds (`POST /portfolio/assets`, or an unknown symbol in an import) is only

@@ -86,6 +86,7 @@ object PortfolioJson {
   given JsonEncoder[FireResult]               = DeriveJsonEncoder.gen[FireResult]
 
   given JsonEncoder[LoanInstallment]           = DeriveJsonEncoder.gen[LoanInstallment]
+  given JsonEncoder[UpcomingLoanPayment]       = DeriveJsonEncoder.gen[UpcomingLoanPayment]
   given JsonEncoder[NetWorthApi.LoanSchedule]  = DeriveJsonEncoder.gen[NetWorthApi.LoanSchedule]
   given JsonEncoder[NetWorthApi.NetWorthLine]  = DeriveJsonEncoder.gen[NetWorthApi.NetWorthLine]
   given JsonEncoder[NetWorthApi.NetWorth]      = DeriveJsonEncoder.gen[NetWorthApi.NetWorth]

@@ -249,6 +249,43 @@ final class TransactionRepository(database: CommonDatabase) {
       )
 
   /**
+    * The income or expenses in `walletIds` that can be the other side of a refund: purchases of at
+    * least the amount of `transaction` before it if it is income, else income of at most its amount
+    * after it. Those that are part of a refund already are left out, and so is what a schedule
+    * recorded. First those of the same amount, then of the same payee, then the closest day.
+    */
+  def refundMatches(
+      transaction: Transaction,
+      walletIds: List[WalletId],
+      from: LocalDate,
+      to: LocalDate,
+      limit: Int
+  ): UIO[List[Transaction]] =
+    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    else {
+      val otherSide =
+        if (transaction.kind == TransactionKind.Income)
+          sql"t.kind = 'expense' AND t.amount_minor >= ${transaction.amountMinor}"
+        else sql"t.kind = 'income' AND t.amount_minor <= ${transaction.amountMinor}"
+      database.transact(
+        withSplitsOf(
+          sql"""SELECT $Columns FROM budget.transactions t
+                WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = ${transaction.ownerId}
+                  AND t.tx_date BETWEEN $from AND $to AND $otherSide
+                  AND t.refund_of IS NULL AND t.schedule_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM budget.transactions r WHERE r.refund_of = t.id)
+                  AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits s WHERE s.refund_of = t.id)
+                  AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits s
+                                  WHERE s.transaction_id = t.id AND s.refund_of IS NOT NULL)
+                ORDER BY t.amount_minor = ${transaction.amountMinor} DESC,
+                         coalesce(t.payee_id = ${transaction.payeeId}, false) DESC,
+                         abs(t.tx_date - ${transaction.date}), t.created_at DESC, t.id
+                LIMIT $limit""".query[TransactionRow].run()
+        )
+      )
+    }
+
+  /**
     * Replaces `expense` with `transfer` and deletes `income`, its other side. False, changing
     * nothing, if either has changed since it was read, for example linked by another request. The
     * income always goes first, so that two requests sharing a transaction wait for each other

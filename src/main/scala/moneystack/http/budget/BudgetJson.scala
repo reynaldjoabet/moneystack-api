@@ -66,6 +66,8 @@ object BudgetJson {
   given JsonEncoder[PlanApi.Upcoming]           = DeriveJsonEncoder.gen[PlanApi.Upcoming]
   given JsonEncoder[PlanApi.SubscriptionCost]   = DeriveJsonEncoder.gen[PlanApi.SubscriptionCost]
   given JsonEncoder[CalendarPayment]            = DeriveJsonEncoder.gen[CalendarPayment]
+  given JsonEncoder[ScheduleSuggestion]         = DeriveJsonEncoder.gen[ScheduleSuggestion]
+  given JsonEncoder[CalendarLoanPayment]        = DeriveJsonEncoder.gen[CalendarLoanPayment]
   given JsonEncoder[CalendarDay]                = DeriveJsonEncoder.gen[CalendarDay]
   given JsonEncoder[LowBalance]                 = DeriveJsonEncoder.gen[LowBalance]
   given JsonEncoder[BudgetCalendar]             = DeriveJsonEncoder.gen[BudgetCalendar]

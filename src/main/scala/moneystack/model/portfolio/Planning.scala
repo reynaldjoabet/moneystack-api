@@ -5,6 +5,9 @@ import java.time.temporal.ChronoUnit
 
 import scala.math.BigDecimal.RoundingMode
 
+import moneystack.model.money.CurrencyCode
+import moneystack.model.text.Title
+
 // ---------- Save-up goals ----------
 
 final case class SaveUpInput(
@@ -431,6 +434,22 @@ final case class LoanInstallment(
 )
 
 /**
+  * A payment of a loan that is still to come. `number` counts from the first payment of the loan,
+  * and `balance` is what is owed after it.
+  */
+final case class UpcomingLoanPayment(
+    liabilityId: LiabilityId,
+    name: Title,
+    currency: CurrencyCode,
+    number: Int,
+    due: LocalDate,
+    amount: BigDecimal,
+    interest: BigDecimal,
+    principal: BigDecimal,
+    balance: BigDecimal
+)
+
+/**
   * Amortisation with monthly payments one month apart from the anchor.
   */
 object Amortization {
@@ -578,6 +597,63 @@ object Amortization {
           .lastOption
           .fold(money(balance))(_.balance)
     }
+
+  /**
+    * The payments of `loan` due from `from` until `until`, until it is paid off. They are due each
+    * month on the day the loan started. A recorded payment settles the due date it is nearest to
+    * (the earlier one when it is as near to both), so a loan paid some days early doesn't show that
+    * payment again.
+    */
+  def upcoming(
+      loan: Liability,
+      statements: List[LiabilityStatement],
+      payments: List[LoanPayment],
+      from: LocalDate,
+      until: LocalDate
+  ): List[UpcomingLoanPayment] = {
+    val settled = payments.map(payment => nearestDue(loan, payment.date)).toSet
+    // Each date is counted from the start: a month after 28 February is 28 March, not the 31st
+    def unsettled =
+      Iterator
+        .from(1)
+        .map(number => (number, loan.startDate.plusMonths(number.toLong)))
+        .dropWhile((_, due) => due.isBefore(from))
+        .filterNot((number, _) => settled(number))
+    unsettled.nextOption().filter(_ => loan.active).toList.flatMap { (_, first) =>
+      val before = first.minusDays(1)
+      unsettled
+        .zip(rowsFrom(loan, balanceOn(loan, statements, before, payments), before))
+        .takeWhile { case ((_, due), _) => !due.isAfter(until) }
+        .map { case ((number, due), loanInstallment) =>
+          UpcomingLoanPayment(
+            loan.id,
+            loan.name,
+            loan.currency,
+            number,
+            due,
+            loanInstallment.payment,
+            loanInstallment.interest,
+            loanInstallment.principal,
+            loanInstallment.balance
+          )
+        }
+        .toList
+    }
+  }
+
+  /**
+    * The number of the due date nearest to `date`; the first payment is due a month after the
+    * start.
+    */
+  private def nearestDue(loan: Liability, date: LocalDate): Int = {
+    val months = ChronoUnit.MONTHS.between(loan.startDate, date).toInt
+    List(months, months + 1)
+      .filter(_ >= 1)
+      .minByOption(number =>
+        ChronoUnit.DAYS.between(loan.startDate.plusMonths(number.toLong), date).abs
+      )
+      .getOrElse(1)
+  }
 
   /**
     * What a payment on `date` is made against: the latest statement (or the principal) less the

@@ -245,6 +245,58 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         bad.headers.get("content-type").exists(_.startsWith("application/json"))
       )
     },
+    test("the payments of loans, in the portfolio, and in the budget for who may read both") {
+      val both = "budget:read portfolio:read"
+      for {
+        server <- TestApiServer.start()
+        today  <- Clock.instant.map(_.toString.take(10))
+        // Its first payment is due in a month
+        made <- server.call(
+                  "POST",
+                  "/portfolio/liabilities",
+                  PortfolioAll,
+                  loan.replace("2026-01-01", today)
+                )
+        id        = field(made, "id")
+        to        = java.time.LocalDate.parse(today).plusMonths(1).toString
+        calendar  = s"/budget/calendar?from=$today&to=$to"
+        cost      = "/budget/subscriptions/cost"
+        upcoming <- server.call("GET", "/portfolio/liabilities/upcoming?days=31", "portfolio:read")
+        none     <- server.call("GET", "/portfolio/liabilities/upcoming?days=5", "portfolio:read")
+        others   <-
+          server.call("GET", "/portfolio/liabilities/upcoming", "portfolio:read", user = "user-2")
+        with1    <- server.call("GET", s"$calendar&loans=true", both)
+        with2    <- server.call("GET", s"$cost?loans=true", both)
+        theirs   <- server.call("GET", s"$calendar&loans=true", both, user = "user-2")
+        without1 <- server.call("GET", calendar, "budget:read")
+        without2 <- server.call("GET", cost, "budget:read")
+        refused1 <- server.call("GET", s"$calendar&loans=true", "budget:read")
+        refused2 <- server.call("GET", s"$cost?loans=true", "budget:read")
+        // Reading a loan with a scope that only allows changing it, or for another feature
+        refused3 <-
+          server.call("GET", s"$calendar&loans=true", "budget:read portfolio:write accounting:read")
+      } yield assertTrue(
+        made.status == 201,
+        upcoming.status == 200,
+        upcoming.body.contains(id),
+        upcoming.body.contains(s""""due":"$to""""),
+        none.body == "[]",
+        others.body == "[]",
+        // 100.00 of principal and 12.00 of interest
+        with1.body.contains(id),
+        with1.body.contains(""""expectedExpenseMinor":11200"""),
+        with2.body.contains(""""loansMonthlyMinor":11200"""),
+        theirs.status == 200,
+        !theirs.body.contains(id),
+        (without1.status, without2.status) == (200, 200),
+        !without1.body.contains(id),
+        without1.body.contains(""""expectedExpenseMinor":0"""),
+        !without2.body.contains("loansMonthlyMinor"),
+        List(refused1, refused2, refused3).map(_.status) == List(403, 403, 403),
+        refused1.body.contains("insufficient_scope"),
+        !refused1.body.contains(id)
+      )
+    },
     test("a budget: review, transfers, calendar, filters and the CSV export") {
       val unknown = "00000000-0000-0000-0000-000000000001"
       for {

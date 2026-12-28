@@ -70,6 +70,7 @@ object BudgetColumnCodecs {
 
   given entrySum: DbCodec[EntrySum]             = DbCodec.derived
   given objectiveSum: DbCodec[ObjectiveSum]     = DbCodec.derived
+  given repeated: DbCodec[RepeatedTransactions] = DbCodec.derived
   given largestExpense: DbCodec[LargestExpense] = DbCodec.derived
 
   given wallet: DbCodec[Wallet]               = DbCodec.derived
