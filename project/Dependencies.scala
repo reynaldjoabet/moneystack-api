@@ -10,6 +10,9 @@ object Dependencies {
 
     val cats = "2.13.0"
 
+    // The same as in deploy/migrations/job.yaml
+    val flyway = "13.15.0"
+
   }
 
   // For the ledger and the budget: steps over a list that stop at the first error (`traverse`, `foldLeftM`)
@@ -17,6 +20,9 @@ object Dependencies {
 
   // Arrays of PostgreSQL, for `= ANY(?)`
   lazy val magnumPg = "com.augustnagro" %% "magnumpg" % Version.magnum
+
+  // Makes the tables when the server starts in development. In production the job does it, with Flyway's own image
+  lazy val flyway = "org.flywaydb" % "flyway-database-postgresql" % Version.flyway
 
   // Checks ES256 and PS256 signatures in native code. Security relevant: keep it up to date. A jar holds the library
   // of one platform, so the resource server cannot bring it. This is the one of this computer, for `run` and the tests

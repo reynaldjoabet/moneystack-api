@@ -87,6 +87,8 @@ If the keys, the authorization server or the database cannot be reached, request
   `/portfolio/own-assets/{id}/classifications/{taxonomy}`. One user can have 500 of them.
 - A user can't add a symbol that is shared already. When it becomes shared later, they keep their own,
   and its symbol goes on meaning theirs. `shared` in `GET /portfolio/assets` says which one it is.
+- `GET /portfolio/assets` answers the first 100 by symbol, or up to 500 with `limit`. For the next ones,
+  ask again with the last symbol as `after`.
 - With `PROOF_STORE=memory` there is no database, so only `/me` is there.
 
 ## Adding a route
@@ -107,7 +109,7 @@ does that itself, see [Whose data is it](#whose-data-is-it).
 
 `BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/budget` for its routes, `service/budget`, `repository/budget` and
 `model/budget`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
-on its tables in `deploy/migrations/afterMigrate.sql`.
+on its tables in `src/main/resources/db/migration/afterMigrate.sql`.
 
 ### Whose data is it
 
@@ -236,17 +238,17 @@ what it is about, such as `http/budget`, `service/budget` and `repository/budget
 
 | Package | What is in it | Uses |
 |---|---|---|
-| `moneystack` | `Main`, which starts the server with our API. `FeatureLayers` puts the parts of the features together | all |
+| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `FeatureLayers` puts the parts of the features together | all |
 | `http` | The routes of `portfolio`, `budget` and `accounting`, which `FeatureRoutes` protects | `service` |
 | `service` | The rules of the features | `repository` |
 | `repository` | The data of the features, in PostgreSQL | `model` |
-| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`), read and checked at startup | `model` |
+| `config` | `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig` and `MigrationConfig`, inside it), read and checked at startup | `model` |
 | `model` | The values, documents and errors of the features, without any effects | |
 
 A package can also use what is below it in the table, but never what is above it.
 
 A type in `model` is in the folder of the topic that uses it, such as `model/budget`. A new setting goes in
-the folder of its topic in `config`, and in `ApplicationConfig`.
+`ApplicationConfig`, in the class of its topic.
 
 ### The server library
 
@@ -288,6 +290,7 @@ mistake by name, and stops with status 1.
 | `DATABASE_PORT` | `5432` | |
 | `DATABASE_TLS` | `verified` | Or `disabled`, for a database on the same machine |
 | `DATABASE_POOL_SIZE` | `8` | Connections of each server. Not measured |
+| `DATABASE_OWNER`, `DATABASE_OWNER_PASSWORD` | none | The user that owns the tables. With both, the server runs the migrations when it starts. Only with `ENVIRONMENT=development`: in production the server refuses to start with them |
 | `BASE_CURRENCY` | `USD` | What the books are kept in, and what amounts are shown in unless a request names a currency. The server does not start when the books are kept in another one |
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
@@ -297,7 +300,7 @@ mistake by name, and stops with status 1.
 | `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. See below |
 | `MAX_UNSENT_BYTES` | `67108864` | How much of large answers can wait in memory for slow clients, all together. An answer that is larger by itself is never sent |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |
-| `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` |
+| `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` and `DATABASE_OWNER` |
 | `PROOF_STORE` | `postgres` | `memory` needs no database, but is only safe with a single server that never restarts |
 
 Reports load what a user has stored into memory, so `MAX_STORED_PER_USER` times `MAX_HEAVY_REQUESTS` has to fit.
@@ -325,8 +328,14 @@ then the old one removed.
 - If `PUBLIC_URL` has a path, the proxy removes it from requests. It also sends
   `/.well-known/oauth-protected-resource<path>` here unchanged.
 - Run `src/main/resources/db/migration` with the user that owns the tables, before the new version
-  starts. Then run `deploy/migrations/afterMigrate.sql`, which gives the user of the server its rights.
-  The server does not start without the tables.
+  starts. Flyway runs `afterMigrate.sql` there after the others, which gives the user of the server its rights.
+  The server does not start without the tables. It only runs the migrations itself in
+  [development](#development): in production it must not have a login that can change the tables, or somebody
+  who breaks into it could also change the books.
+- An index on a table in use is made with `CREATE INDEX CONCURRENTLY`, alone in its file, so that nobody
+  has to wait for it. Flyway needs `FLYWAY_POSTGRESQL_TRANSACTIONAL_LOCK=false` for that, or it waits for
+  itself forever. When one is cut off, it leaves an index that is not valid: remove it with
+  `DROP INDEX CONCURRENTLY`, run `flyway repair`, and start the job again.
 - The certificates of the authorization server and the database must be trusted by the JVM. For a
   private authority, use `-Djavax.net.ssl.trustStore`.
 - ES256 and PS256 signatures are checked by Amazon's native crypto library. Its jar holds the library
@@ -411,7 +420,7 @@ Use one of them.
 |---|---|
 | `deploy` | The API and its route, for Envoy: 3 Pods, a limit for each client address, `/health` hidden from outside |
 | `deploy/image` | Which version runs. The API and the migrations both use it |
-| `deploy/migrations` | A job that brings the tables up to date, with a database user of its own |
+| `deploy/migrations` | A job that brings the tables up to date, with a database user and a namespace of its own |
 | `deploy/database` | `setup.sql` makes the database and its two users |
 | `deploy/monitoring` | For the Prometheus Operator: where the metrics are, and alerts |
 | `deploy/platform` | The shared Envoy Gateway. Once for each cluster, for all apps |
@@ -424,7 +433,8 @@ Change these before the first time:
 2. The addresses of the authorization server and the database in `deploy/base/deployment.yaml`, and that
    of the database in `deploy/migrations/job.yaml` too.
 3. The image in `deploy/image/kustomization.yaml`, and the registry in `dockerRepository` of `project/ImageBuild.scala`. See
-   [Image](#image). If the registry is private, the Pods need an `imagePullSecret`.
+   [Image](#image). If the registry is private, the Pods need an `imagePullSecret`,
+   in both namespaces.
 4. `numTrustedHops` in `deploy/platform/clienttraffic.yaml`: how many proxies are in front of Envoy. Too
    high, and clients can choose the address that their limit counts for. HAProxy needs the PROXY protocol
    instead: `deploy/haproxy/platform/values.yaml`.
@@ -436,12 +446,12 @@ certificate, in the namespace `infra`:
 ```
 kubectl apply -k deploy/platform            # after installing Envoy Gateway, see its kustomization.yaml
 psql -h <database> -U postgres -f deploy/database/setup.sql
-kubectl apply -f deploy/base/namespace.yaml
+kubectl apply -f deploy/base/namespace.yaml -f deploy/migrations/namespace.yaml
 kubectl create secret generic moneystack-api -n moneystack-api \
   --from-file=client-private-key=<file with the private JWK> \
   --from-literal=dpop-nonce-key="$(openssl rand -base64 32)" \
   --from-literal=database-password=<password of moneystack_api>
-kubectl create secret generic moneystack-api-migrations -n moneystack-api \
+kubectl create secret generic moneystack-api-migrations -n moneystack-api-migrations \
   --from-literal=database-password=<password of moneystack_api_owner>
 kubectl apply -k deploy/monitoring          # with the Prometheus Operator
 ```
@@ -449,13 +459,17 @@ kubectl apply -k deploy/monitoring          # with the Prometheus Operator
 And for each version, after changing the image:
 
 ```
-kubectl delete job moneystack-api-migrations -n moneystack-api --ignore-not-found
+kubectl delete job moneystack-api-migrations -n moneystack-api-migrations --ignore-not-found
 kubectl apply -k deploy/migrations
-kubectl wait -n moneystack-api --for=condition=complete --timeout=5m job/moneystack-api-migrations
+kubectl wait -n moneystack-api-migrations --for=condition=complete --timeout=5m job/moneystack-api-migrations
 kubectl apply -k deploy
 kubectl rollout status -n moneystack-api deployment/moneystack-api
 ```
 
+- The migrations have a namespace of their own, `moneystack-api-migrations`, because of the login of the user that
+  owns the tables. Whoever may start a Pod in a namespace can read every secret there, so with one namespace,
+  rights for the API would also be rights to change the books. Give as few people and programs as possible
+  rights there, ideally only the one that deploys. An administrator of the whole cluster can still read it.
 - With HAProxy, use `deploy/haproxy/platform` and `deploy/haproxy` in these commands. After a change, look
   for `ERROR` and `WARN` in its log: when it refuses a configuration it goes on with the old one, and when a
   namespace is not listed in `platform/hugconf.yaml` it leaves out the limit for each client.
@@ -556,7 +570,7 @@ tokens, and nothing that a client sent. They can still be read while the server 
 |---|---|---|
 | `http_request_duration_seconds` | `route`, `method`, `status` | Requests and how long they took. `_count` is their number. `/health` is not in it, nor what is refused before a route is chosen, such as a body that is too large |
 | `http_requests_active` | `route`, `method` | Requests that are worked on now |
-| `requests_refused_total` | `error`, `problem` | Why requests were refused, such as `InvalidToken` and `Expired`. `NonceNeeded` is normal: every client starts with it |
+| `requests_refused_total` | `error`, `problem` | Why requests were refused, such as `InvalidToken` and `Expired`. `UseDpopNonce` is normal: every client starts with it |
 | `dependency_call_duration_seconds` | `dependency`, `result` | Calls to `database`, `introspection` and `signing_keys`: `ok`, `failed` or `cancelled` |
 | `signing_keys_loaded_timestamp_seconds` | | When the keys of the authorization server were last loaded |
 | `database_connections_active`, `_max` | | Use of the connection pool. Only with PostgreSQL |
@@ -577,6 +591,31 @@ sbt --client Docker/publishLocal   # the Docker image
 ```
 
 The tests need Docker, for PostgreSQL.
+
+For `run`, make a database once. The script asks for a new password for each of the two users:
+
+```
+docker run -d --name moneystack-db -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=<a password> \
+  -v "$PWD/deploy/database:/database:ro" postgres:19.0-alpine
+docker exec -it moneystack-db psql -U postgres -f /database/setup.sql
+```
+
+Then start the server with these [settings](#settings) and the ones that have no default:
+
+```
+ENVIRONMENT=development
+DATABASE_HOST=localhost
+DATABASE_TLS=disabled
+DATABASE_NAME=moneystack_api
+DATABASE_USER=moneystack_api
+DATABASE_PASSWORD=<its password>
+DATABASE_OWNER=moneystack_api_owner
+DATABASE_OWNER_PASSWORD=<its password>
+```
+
+It brings the tables up to date each time it starts, with the same files as the job in production, so a new
+migration only needs a restart. After you delete or rename one, run `sbt --client clean`, because sbt keeps the old
+file in its output.
 
 GitHub runs them on Java 21 and 25 for every push and pull request to `main`, and every night
 (`.github/workflows/ci.yml`). In the branch protection, require the check `CI passed`.

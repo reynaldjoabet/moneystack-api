@@ -1,0 +1,15 @@
+# Of its own, and not that of the API, because of the secret here: the login of the user that owns the tables. Whoever may
+# start a Pod in a namespace can give it any secret of that namespace. So somebody with rights for the API only, a person
+# or a program, could otherwise read this login, and with it change the books.
+#
+# This only helps when fewer people and programs have rights here than in moneystack-api: ideally just the one that
+# deploys. It does not stop an administrator of the whole cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moneystack-api-migrations
+  labels:
+    # Without gateway-access, so that no route from outside can lead here
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

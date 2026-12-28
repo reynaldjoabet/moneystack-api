@@ -1,9 +1,18 @@
-# Nobody may call the job, and it only reaches the database.
+# Nobody may call the job, and it only reaches the database. As for the API: first nothing for every Pod in this namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: moneystack-api-migrations
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: moneystack-api-migrations
-  namespace: moneystack-api
+  namespace: moneystack-api-migrations
 spec:
   podSelector:
     matchLabels:

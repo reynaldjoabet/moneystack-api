@@ -2,8 +2,7 @@ package moneystack
 
 import zio.*
 
-import moneystack.config.money.MoneyConfig
-import moneystack.config.usage.UsageConfig
+import moneystack.config.ApplicationConfig.{MoneyConfig, UsageConfig}
 import moneystack.http.accounting.AccountingRoutes
 import moneystack.http.budget.BudgetRoutes
 import moneystack.http.middleware.UsageLimitMiddleware

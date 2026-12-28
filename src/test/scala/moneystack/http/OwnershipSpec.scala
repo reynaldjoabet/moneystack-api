@@ -5,7 +5,7 @@ import zio.http.{Path, Request, RoutePattern, URL}
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.config.money.MoneyConfig
+import moneystack.config.ApplicationConfig.MoneyConfig
 import moneystack.model.money.CurrencyCode
 import moneystack.testkit.TestApiServer
 import moneystack.FeatureLayers

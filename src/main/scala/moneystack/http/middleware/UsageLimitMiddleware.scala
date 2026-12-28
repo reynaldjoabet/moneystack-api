@@ -3,7 +3,7 @@ package moneystack.http.middleware
 import zio.*
 import zio.http.{Handler, Method, Request, Response, Routes}
 
-import moneystack.config.usage.UsageConfig
+import moneystack.config.ApplicationConfig.UsageConfig
 import moneystack.repository.usage.UsageRepository
 import resourceserver.http.error.ApiError
 import resourceserver.http.middleware.LargeAnswerMiddleware

@@ -3,6 +3,7 @@ package moneystack
 import zio.*
 
 import moneystack.config.ApplicationConfig
+import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.CommonDatabase
 import resourceserver.ResourceServerApp
@@ -13,5 +14,15 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
       config: ApplicationConfig,
       database: Option[CommonDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = FeatureLayers.api(config.money, config.usage, database)
+
+  /**
+    * In development the tables are made here. In production the job in `deploy/migrations` did it.
+    */
+  override def beforeStart(config: ApplicationConfig): Task[Unit] =
+    (config.migration, config.server.proofStore) match {
+      case (Some(migration), ProofStoreConfig.Postgres(database)) =>
+        Migrations.run(migration, database)
+      case (None, _) | (_, ProofStoreConfig.Memory) => ZIO.unit
+    }
 
 }

@@ -31,11 +31,15 @@ lazy val root = (project in file("."))
     // Checks access tokens and DPoP proofs, and runs the server around our API. It brings ZIO, zio-http and the other
     // libraries. `sbt --client publishLocal` in the project zio-http-resource-server puts it on this computer
     // The last part: our code uses its code, and our tests also use its test kit
-    libraryDependencies  += "moneystack" %% "zio-http-resource-server" % "0.1.2-SNAPSHOT" % "compile->compile;test->test",
-    libraryDependencies ++= Seq(catsCore, magnumPg, nativeCrypto),
+    libraryDependencies  += "moneystack" %% "zio-http-resource-server" % "0.1.3-SNAPSHOT" % "compile->compile;test->test",
+    libraryDependencies ++= Seq(catsCore, flyway, magnumPg, nativeCrypto),
     Compile / mainClass  := Some("moneystack.Main"),
     // A JVM of their own, so that Testcontainers removes its container when the tests end
     Test / fork := true,
+    // All in one JVM, with one PostgreSQL. By default sbt splits them over two JVMs, each with a PostgreSQL. That saves
+    // a few of 55 seconds, but then the database is sometimes slower than the server allows, and tests fail with a 503.
+    // ZIO runs the tests at the same time within the JVM. `HeavySuite` also needs this
+    Test / testTopology := TestTopology.subprojectExclusive,
     // The native crypto library. Without this, Java warns about it, and a later version will refuse it
     Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
   )

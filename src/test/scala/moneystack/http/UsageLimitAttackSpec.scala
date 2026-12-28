@@ -7,11 +7,11 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.config.usage.UsageConfig
+import moneystack.config.ApplicationConfig.UsageConfig
 import moneystack.model.usage.StorageUnits
 import moneystack.repository.portfolio.MarketRepository
-import moneystack.testkit.TestApiServer
-import resourceserver.model.RequestLimit
+import moneystack.testkit.{HeavySuite, TestApiServer}
+import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
@@ -88,10 +88,11 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("one user cannot take the places of the others, and gets their own back") {
       for {
         database <- TestDatabase.scoped()
-        server   <- TestApiServer.start(
-                    Some(database),
-                    UsageConfig(RequestLimit(2), StorageUnits(50000L), RequestLimit(50))
-                  )
+        server   <-
+          TestApiServer.start(
+            Some(database),
+            UsageConfig(ConcurrentRequestLimit(2), StorageUnits(50000L), ConcurrentRequestLimit(50))
+          )
         (eve, anna) = (User(server, "eve"), User(server, "anna"))
         _          <- eve("GET", "/budget/wallets")
         _          <- anna("GET", "/budget/wallets")
@@ -133,18 +134,32 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("all users together cannot load too much at once, and small requests still work") {
       for {
         database <- TestDatabase.scoped()
-        server   <- TestApiServer.start(
-                    Some(database),
-                    UsageConfig(RequestLimit(50), StorageUnits(50000L), RequestLimit(2))
-                  )
+        server   <-
+          TestApiServer.start(
+            Some(database),
+            UsageConfig(ConcurrentRequestLimit(50), StorageUnits(50000L), ConcurrentRequestLimit(2))
+          )
         (eve, anna) = (User(server, "eve"), User(server, "anna"))
         _          <- eve("GET", "/budget/wallets")
         _          <- anna("GET", "/budget/wallets")
-        locked     <- Promise.make[Nothing, Unit]
-        finish     <- Promise.make[Nothing, Unit]
+        _          <- eve(
+               "POST",
+               "/portfolio/accounts",
+               """{"name":"A","kind":"brokerage","currency":"EUR"}"""
+             )
+        // Reports in dollars need it for the account in euros
+        _ <-
+          database.transact(
+            sql"INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ('EUR', 'USD', '2020-01-01', 1)".update
+              .run()
+          )
+        locked <- Promise.make[Nothing, Unit]
+        finish <- Promise.make[Nothing, Unit]
         // The reports wait for this lock
         lock <- database.transact {
-                  val _ = sql"LOCK TABLE portfolio.fx_rates IN ACCESS EXCLUSIVE MODE".update.run()
+                  val _ =
+                    sql"LOCK TABLE portfolio.fx_rates IN ACCESS EXCLUSIVE MODE".update
+                      .run()
                   Unsafe.unsafe { implicit unsafe =>
                     val _ = Runtime.default.unsafe.run(locked.succeed(()) *> finish.await)
                   }
@@ -161,6 +176,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                 .run()
                 .head
             )
+            .delay(20.millis)
             .repeatUntil(_ == 2L)
         heavy <- ZIO.foreach(
                    List(
@@ -199,10 +215,11 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("one user cannot collect large answers without reading them") {
       for {
         database <- TestDatabase.scoped()
-        server   <- TestApiServer.start(
-                    Some(database),
-                    UsageConfig(RequestLimit(1), StorageUnits(50000L), RequestLimit(50))
-                  )
+        server   <-
+          TestApiServer.start(
+            Some(database),
+            UsageConfig(ConcurrentRequestLimit(1), StorageUnits(50000L), ConcurrentRequestLimit(50))
+          )
         (eve, anna) = (User(server, "eve"), User(server, "anna"))
         main       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         // About 11 MB, more than the network holds by itself, and just less than an export may have
@@ -215,7 +232,12 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
              }
         hangUp <- Scope.make
         status <-
-          hangUp.extend(stalled(server, "eve", "/budget/export", "from=2026-01-01&to=2026-01-01"))
+          // Reading so much can take longer than the database has when all tests run at once. That answer is small, and
+          // gives the place back
+          hangUp
+            .extend(stalled(server, "eve", "/budget/export", "from=2026-01-01&to=2026-01-01"))
+            .delay(100.millis)
+            .repeat(Schedule.recurs(5) *> Schedule.recurWhile[String](_.contains("503")))
         refused <- eve("GET", "/budget/wallets")
         other   <- anna("GET", "/budget/wallets")
         _       <- hangUp.close(Exit.unit)
@@ -253,9 +275,10 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     test("a user who stored too much can still read and delete, and then goes on") {
       for {
         // One wallet is 100, each of the 20 categories that come with it 10, and a transaction 1
-        server <- TestApiServer.start(usage =
-                    UsageConfig(RequestLimit(50), StorageUnits(302L), RequestLimit(50))
-                  )
+        server <-
+          TestApiServer.start(usage =
+            UsageConfig(ConcurrentRequestLimit(50), StorageUnits(302L), ConcurrentRequestLimit(50))
+          )
         eve     = User(server, "eve")
         main   <- eve("POST", "/budget/wallets", wallet("W")).map(id)
         one    <- eve("POST", "/budget/transactions", spent(main))
@@ -305,10 +328,11 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         // 300 for a wallet with its categories, and 100 for the transactions
-        server <- TestApiServer.start(
-                    Some(database),
-                    UsageConfig(RequestLimit(50), StorageUnits(500L), RequestLimit(50))
-                  )
+        server <-
+          TestApiServer.start(
+            Some(database),
+            UsageConfig(ConcurrentRequestLimit(50), StorageUnits(500L), ConcurrentRequestLimit(50))
+          )
         (eve, anna) = (User(server, "eve"), User(server, "anna"))
         ben         = User(server, "ben")
         many       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
@@ -343,9 +367,11 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         )
         .mkString("[", ",", "]")
       for {
-        server <- TestApiServer.start(
-                    usage = UsageConfig(RequestLimit(50), StorageUnits(50L), RequestLimit(50))
-                  )
+        server <-
+          TestApiServer.start(
+            usage =
+              UsageConfig(ConcurrentRequestLimit(50), StorageUnits(50L), ConcurrentRequestLimit(50))
+          )
         eve    = User(server, "eve")
         asset <- eve(
                    "POST",
@@ -677,6 +703,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
   )
 
   def spec = suite("UsageLimitAttackSpec")(requests, storage, sharing) @@
-    TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(1.minute)
+    TestAspect.withLiveClock @@ TestAspect.withLiveRandom @@ TestAspect.timeout(1.minute) @@
+    HeavySuite.oneAtATime
 
 }

@@ -2,7 +2,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: moneystack-api-migrations
-  namespace: moneystack-api
+  namespace: moneystack-api-migrations
 spec:
   backoffLimit: 2
   activeDeadlineSeconds: 240
@@ -58,7 +58,10 @@ spec:
                   name: moneystack-api-migrations
                   key: database-password
             - name: FLYWAY_LOCATIONS
-              value: filesystem:/sql,filesystem:/callbacks
+              value: filesystem:/sql
+            # Its lock would otherwise be an open transaction, which CREATE INDEX CONCURRENTLY waits for
+            - name: FLYWAY_POSTGRESQL_TRANSACTIONAL_LOCK
+              value: "false"
             - name: FLYWAY_CONNECT_RETRIES
               value: "5"
             - name: FLYWAY_PLACEHOLDERS_API_USER
@@ -71,18 +74,12 @@ spec:
             - name: sql
               mountPath: /sql
               readOnly: true
-            - name: callbacks
-              mountPath: /callbacks
-              readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: sql
           emptyDir:
             sizeLimit: 8Mi
-        - name: callbacks
-          configMap:
-            name: moneystack-api-migrations
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi

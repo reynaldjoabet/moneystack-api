@@ -7,8 +7,8 @@
 CREATE ROLE moneystack_api_owner LOGIN;
 \password moneystack_api_owner
 
--- The API. Owns nothing, and gets its rights on the tables from deploy/migrations/afterMigrate.sql. The limit leaves
--- room for 6 Pods with DATABASE_POOL_SIZE=8, so raise it with them
+-- The API. Owns nothing, and gets its rights on the tables from afterMigrate.sql, next to the migrations. The limit
+-- leaves room for 6 Pods with DATABASE_POOL_SIZE=8, so raise it with them
 CREATE ROLE moneystack_api LOGIN CONNECTION LIMIT 48;
 \password moneystack_api
 

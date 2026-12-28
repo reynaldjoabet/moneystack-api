@@ -5,11 +5,11 @@ import java.util.Base64
 import zio.*
 import zio.test.*
 
-import moneystack.config.usage.UsageConfig
+import moneystack.config.ApplicationConfig.UsageConfig
 import moneystack.model.money.CurrencyCode
 import moneystack.model.usage.StorageUnits
 import resourceserver.config.SettingReader
-import resourceserver.model.RequestLimit
+import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.TestCredentials.serverKey
 
 /**
@@ -33,6 +33,9 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
     "DATABASE_USER"     -> "api",
     "DATABASE_PASSWORD" -> "correct, horse"
   )
+
+  private val owner =
+    Map("DATABASE_OWNER" -> "api_owner", "DATABASE_OWNER_PASSWORD" -> "battery")
 
   private def load(settings: Map[String, String]) =
     ConfigProvider.fromMap(settings).load(ApplicationConfig.config)
@@ -65,14 +68,55 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
         found   <- load(valid ++ names.map(_ -> "7"))
         wrong   <- ZIO.foreach(List("", "x", "-1"))(value => refused(valid ++ names.map(_ -> value)))
       } yield assertTrue(
-        default.usage == UsageConfig(RequestLimit(6), StorageUnits(25000L), RequestLimit(8)),
-        found.usage == UsageConfig(RequestLimit(7), StorageUnits(7L), RequestLimit(7)),
+        default.usage == UsageConfig(
+          ConcurrentRequestLimit(6),
+          StorageUnits(25000L),
+          ConcurrentRequestLimit(8)
+        ),
+        found.usage == UsageConfig(
+          ConcurrentRequestLimit(7),
+          StorageUnits(7L),
+          ConcurrentRequestLimit(7)
+        ),
         wrong.forall(_.toSet == names.toSet)
       )
     },
+    test("reads the owner of the tables in development, and needs none") {
+      for {
+        none  <- load(valid)
+        found <- load(valid ++ owner + ("ENVIRONMENT" -> "development"))
+      } yield assertTrue(
+        none.migration.isEmpty,
+        found.migration.map(_.owner).contains("api_owner"),
+        found.migration.map(_.password.stringValue).contains("battery")
+      )
+    },
+    test("refuses the owner of the tables in production, also when only half is there") {
+      for {
+        default    <- refused(valid ++ owner)
+        production <- refused(valid ++ owner + ("ENVIRONMENT" -> "production"))
+        halves     <- ZIO.foreach(owner.toList)(half => refused(valid + half).map(half._1 -> _))
+      } yield assertTrue(
+        default.toSet == owner.keySet,
+        production.toSet == owner.keySet,
+        halves.forall((name, found) => found == List(name))
+      )
+    },
+    test("refuses half of the owner's login in development, and an empty one") {
+      val development = valid + ("ENVIRONMENT" -> "development")
+      for {
+        noPassword <- refused(development ++ owner - "DATABASE_OWNER_PASSWORD")
+        noOwner    <- refused(development ++ owner - "DATABASE_OWNER")
+        empty      <- refused(development ++ owner.map((name, _) => name -> ""))
+      } yield assertTrue(
+        noPassword == List("DATABASE_OWNER_PASSWORD"),
+        noOwner == List("DATABASE_OWNER"),
+        empty.toSet == owner.keySet
+      )
+    },
     test("reports mistakes in our settings and in those of the server at once") {
-      refused(valid - "ISSUER" ++ Map("PORT" -> "x", "BASE_CURRENCY" -> "x")).map(found =>
-        assertTrue(found.toSet == Set("ISSUER", "PORT", "BASE_CURRENCY"))
+      refused(valid - "ISSUER" ++ Map("PORT" -> "x", "BASE_CURRENCY" -> "x") ++ owner).map(found =>
+        assertTrue(found.toSet == Set("ISSUER", "PORT", "BASE_CURRENCY") ++ owner.keySet)
       )
     }
   )
