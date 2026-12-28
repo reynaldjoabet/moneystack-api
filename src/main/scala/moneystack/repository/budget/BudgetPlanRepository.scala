@@ -34,31 +34,31 @@ final class BudgetPlanRepository(database: CommonDatabase) {
     */
   def repeatedTransactionGroups(
       owner: Subject,
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       from: LocalDate,
       to: LocalDate
   ): UIO[List[RepeatedTransactionGroup]] =
-    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else {
       val (shortestGaps, longestGaps) = RecurringTransactionSuggestions.gapRanges.unzip
       database.connect(
         sql"""WITH unlinked AS (
-                SELECT t.id, t.wallet_id, t.kind, t.payee_id, t.title, t.category_id, t.amount_minor, t.tx_date,
+                SELECT t.id, t.account_id, t.kind, t.payee_id, t.title, t.category_id, t.amount_minor, t.tx_date,
                        CASE WHEN t.payee_id IS NULL THEN ${plainTitle(
             "t.title"
           )} ELSE t.payee_id::text END AS payee_or_title
                 FROM budget.transactions t
-                WHERE t.wallet_id = ANY($walletIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
+                WHERE t.account_id = ANY($budgetAccountIds) AND t.owner_id = $owner AND t.tx_date BETWEEN $from AND $to
                   AND t.kind IN ('income', 'expense') AND t.recurring_transaction_id IS NULL
               ), counted AS (
-                SELECT u.*, count(*) OVER (PARTITION BY u.wallet_id, u.kind, u.payee_or_title) AS transaction_count,
-                       lag(u.amount_minor) OVER (PARTITION BY u.wallet_id, u.kind, u.payee_or_title
+                SELECT u.*, count(*) OVER (PARTITION BY u.account_id, u.kind, u.payee_or_title) AS transaction_count,
+                       lag(u.amount_minor) OVER (PARTITION BY u.account_id, u.kind, u.payee_or_title
                                                  ORDER BY u.amount_minor, u.id) AS next_lower_amount
                 FROM unlinked u
               ), amounts_numbered AS (
                 -- Similar amounts have the same number: a new one starts more than a quarter above the amount below it
                 SELECT c.*, count(*) FILTER (WHERE c.amount_minor::numeric * 4 > c.next_lower_amount::numeric * 5)
-                              OVER (PARTITION BY c.wallet_id, c.kind, c.payee_or_title
+                              OVER (PARTITION BY c.account_id, c.kind, c.payee_or_title
                                     ORDER BY c.amount_minor, c.id) AS similar_amount_number
                 FROM counted c
                 WHERE c.transaction_count >= ${RecurringTransactionSuggestions.MinCount}
@@ -68,12 +68,12 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                 FROM amounts_numbered n CROSS JOIN LATERAL
                   (VALUES (1, 0::int8), (2, n.similar_amount_number), (3, n.amount_minor)) AS way(split_level, split_key)
               ), spaced AS (
-                SELECT x.*, x.tx_date - lag(x.tx_date) OVER (PARTITION BY x.wallet_id, x.kind, x.payee_or_title,
+                SELECT x.*, x.tx_date - lag(x.tx_date) OVER (PARTITION BY x.account_id, x.kind, x.payee_or_title,
                                                                           x.split_level, x.split_key
                                                              ORDER BY x.tx_date, x.id) AS gap
                 FROM split x
               ), repeated AS (
-                SELECT s.wallet_id, s.kind, s.payee_id, s.payee_or_title, s.split_level,
+                SELECT s.account_id, s.kind, s.payee_id, s.payee_or_title, s.split_level,
                        (array_agg(s.title ORDER BY s.tx_date DESC, s.id DESC))[1] AS title,
                        (array_agg(s.category_id ORDER BY s.tx_date DESC, s.id DESC))[1] AS category_id,
                        (array_agg(s.amount_minor ORDER BY s.tx_date DESC, s.id DESC))[1] AS amount_minor,
@@ -84,7 +84,7 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                        (array_agg(s.id ORDER BY s.tx_date DESC, s.id DESC) FILTER (WHERE s.gap IS DISTINCT FROM 0))
                          [1:${RecurringTransactionSuggestions.MaxTransactions}] AS transaction_ids
                 FROM spaced s
-                GROUP BY s.wallet_id, s.kind, s.payee_id, s.payee_or_title, s.split_level, s.split_key
+                GROUP BY s.account_id, s.kind, s.payee_id, s.payee_or_title, s.split_level, s.split_key
                 HAVING count(*) >= ${RecurringTransactionSuggestions.MinCount} AND max(s.amount_minor) / 2 <= min(s.amount_minor)
               ), steady AS (
                 SELECT r.*, usual.shortest_gap, usual.longest_gap
@@ -104,42 +104,42 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                 SELECT s.* FROM steady s
                 WHERE s.split_level = 3 OR NOT EXISTS (
                   SELECT 1 FROM steady cheaper JOIN steady dearer
-                    ON dearer.wallet_id = cheaper.wallet_id AND dearer.kind = cheaper.kind
+                    ON dearer.account_id = cheaper.account_id AND dearer.kind = cheaper.kind
                       AND dearer.payee_or_title = cheaper.payee_or_title AND dearer.split_level = 3
                       AND dearer.lowest_amount > cheaper.lowest_amount
                       AND dearer.first_date < cheaper.last_date AND cheaper.first_date < dearer.last_date
-                  WHERE cheaper.wallet_id = s.wallet_id AND cheaper.kind = s.kind
+                  WHERE cheaper.account_id = s.account_id AND cheaper.kind = s.kind
                     AND cheaper.payee_or_title = s.payee_or_title AND cheaper.split_level = 3
                     AND cheaper.lowest_amount >= s.lowest_amount AND dearer.highest_amount <= s.highest_amount)
               ), known_plans AS (
-                SELECT wallet_id, tx_kind AS kind, payee_id, ${plainTitle(
+                SELECT account_id, tx_kind AS kind, payee_id, ${plainTitle(
             "title"
           )} AS plain_title, amount_minor
-                FROM budget.recurring_transactions WHERE wallet_id = ANY($walletIds)
+                FROM budget.recurring_transactions WHERE account_id = ANY($budgetAccountIds)
                 UNION
-                SELECT wallet_id, tx_kind, payee_id, ${plainTitle("title")}, amount_minor
-                FROM budget.rejected_recurring_transactions WHERE wallet_id = ANY($walletIds)
+                SELECT account_id, tx_kind, payee_id, ${plainTitle("title")}, amount_minor
+                FROM budget.rejected_recurring_transactions WHERE account_id = ANY($budgetAccountIds)
                 UNION
-                SELECT wallet_id, kind, payee_id, ${plainTitle("title")}, amount_minor
+                SELECT account_id, kind, payee_id, ${plainTitle("title")}, amount_minor
                 FROM budget.transactions
-                WHERE wallet_id = ANY($walletIds) AND tx_date BETWEEN $from AND $to AND recurring_transaction_id IS NOT NULL
+                WHERE account_id = ANY($budgetAccountIds) AND tx_date BETWEEN $from AND $to AND recurring_transaction_id IS NOT NULL
               )
-              SELECT p.wallet_id, p.kind, p.payee_id, p.title, p.category_id, p.amount_minor, p.last_date,
+              SELECT p.account_id, p.kind, p.payee_id, p.title, p.category_id, p.amount_minor, p.last_date,
                      p.transaction_count, p.shortest_gap, p.longest_gap, p.transaction_ids
               FROM one_plan p
               WHERE NOT EXISTS (
                 SELECT 1 FROM one_plan whole
-                WHERE whole.wallet_id = p.wallet_id AND whole.kind = p.kind AND whole.payee_or_title = p.payee_or_title
+                WHERE whole.account_id = p.account_id AND whole.kind = p.kind AND whole.payee_or_title = p.payee_or_title
                   AND whole.split_level < p.split_level
                   AND whole.lowest_amount <= p.lowest_amount AND whole.highest_amount >= p.highest_amount
               ) AND NOT EXISTS (
                 SELECT 1 FROM known_plans known
-                WHERE known.wallet_id = p.wallet_id AND known.kind = p.kind
+                WHERE known.account_id = p.account_id AND known.kind = p.kind
                   AND (known.payee_id = p.payee_id OR known.plain_title = ${plainTitle("p.title")})
                   AND known.amount_minor::numeric * 5 >= p.lowest_amount::numeric * 4
                   AND known.amount_minor::numeric * 4 <= p.highest_amount::numeric * 5
               )
-              ORDER BY p.transaction_count DESC, p.last_date DESC, p.title, p.wallet_id, p.kind, p.amount_minor
+              ORDER BY p.transaction_count DESC, p.last_date DESC, p.title, p.account_id, p.kind, p.amount_minor
               LIMIT $MaxGroups"""
           .query[RepeatedTransactionGroup]
           .run()
@@ -157,7 +157,7 @@ final class BudgetPlanRepository(database: CommonDatabase) {
     database.connect(
       sql"""INSERT INTO budget.rejected_recurring_transactions ($RejectedRecurringTransactionColumns)
             VALUES ($rejectedRecurringTransaction)
-            ON CONFLICT (wallet_id, tx_kind, payee_id, title, amount_minor) DO UPDATE SET title = EXCLUDED.title
+            ON CONFLICT (account_id, tx_kind, payee_id, title, amount_minor) DO UPDATE SET title = EXCLUDED.title
             RETURNING $RejectedRecurringTransactionColumns"""
         .returning[RejectedRecurringTransaction]
         .run()
@@ -402,19 +402,19 @@ object BudgetPlanRepository {
     * In the order of [[BudgetColumnCodecs.BudgetRow]]'s fields.
     */
   private val BudgetColumns = SqlLiteral(
-    """id, owner_id, name, amount_minor, currency, recurrence, period_length, start_date, end_date, wallet_ids, category_ids,
+    """id, owner_id, name, amount_minor, currency, recurrence, period_length, start_date, end_date, account_ids, category_ids,
        excluded_category_ids, income, rollover, pinned, archived, created_at"""
   )
 
   private val PeriodMarkColumns = SqlLiteral("budget_id, period_start, note, rollover_reset")
 
   private val RecurringTransactionColumns = SqlLiteral(
-    """id, owner_id, kind, title, wallet_id, tx_kind, amount_minor, category_id, payee_id, note, frequency, every,
+    """id, owner_id, kind, title, account_id, tx_kind, amount_minor, category_id, payee_id, note, frequency, every,
        start_date, end_date, max_occurrences, auto_pay, remind_days_before, next_index, active, created_at, last_day_of_month, moved_to"""
   )
 
   private val RejectedRecurringTransactionColumns = SqlLiteral(
-    "id, owner_id, wallet_id, tx_kind, payee_id, title, amount_minor, created_at"
+    "id, owner_id, account_id, tx_kind, payee_id, title, amount_minor, created_at"
   )
 
   /**
@@ -448,7 +448,7 @@ object BudgetPlanRepository {
       sql"""SELECT id, tx_date, kind = ${recurringTransaction.txKind} AND recurring_transaction_id IS NULL
                                 AND tx_date < ${recurringTransaction.startDate}
             FROM budget.transactions
-            WHERE id = ANY($distinctTransactionIds) AND wallet_id = ${recurringTransaction.walletId}
+            WHERE id = ANY($distinctTransactionIds) AND account_id = ${recurringTransaction.budgetAccountId}
               AND owner_id = ${recurringTransaction.ownerId}
             ORDER BY id FOR NO KEY UPDATE"""
         .query[PastTransaction]

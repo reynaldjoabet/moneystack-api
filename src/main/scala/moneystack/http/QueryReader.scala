@@ -38,7 +38,7 @@ object QueryReader {
   ): IO[Response, A] = optional(request, name)(parse).map(_.getOrElse(default))
 
   /**
-    * Every value of a parameter that can be repeated, as in `?wallet=a&wallet=b`.
+    * Every value of a parameter that can be repeated, as in `?account=a&account=b`.
     */
   def repeated[A](request: Request, name: String)(
       parse: String => Either[String, A]

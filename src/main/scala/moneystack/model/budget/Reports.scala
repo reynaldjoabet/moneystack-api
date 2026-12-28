@@ -18,7 +18,7 @@ import cats.syntax.all.*
   */
 final case class Entry(
     date: LocalDate,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     kind: CategoryKind,
     categoryId: Option[CategoryId],
     amountMinor: Long,
@@ -69,10 +69,10 @@ final case class CategoryChange(
 
 final case class FlowLink(source: String, target: String, valueMinor: Long)
 
-final case class WalletBalance(
-    walletId: WalletId,
+final case class BudgetAccountBalance(
+    budgetAccountId: BudgetAccountId,
     name: Title,
-    kind: WalletKind,
+    kind: BudgetAccountKind,
     currency: CurrencyCode,
     balanceMinor: Long,
     baseMinor: Long
@@ -374,26 +374,26 @@ object Reports {
   }
 
   /**
-    * Signed effect of a transaction on each wallet it touches, in the wallet's own currency.
+    * Signed effect of a transaction on each account it touches, in the account's own currency.
     */
-  def effects(transaction: Transaction): List[(WalletId, Long)] = transaction.kind match {
-    case TransactionKind.Income   => List(transaction.walletId -> transaction.amountMinor)
-    case TransactionKind.Expense  => List(transaction.walletId -> -transaction.amountMinor)
+  def effects(transaction: Transaction): List[(BudgetAccountId, Long)] = transaction.kind match {
+    case TransactionKind.Income   => List(transaction.budgetAccountId -> transaction.amountMinor)
+    case TransactionKind.Expense  => List(transaction.budgetAccountId -> -transaction.amountMinor)
     case TransactionKind.Transfer =>
-      (transaction.walletId -> -transaction.amountMinor) :: transaction.toWalletId
+      (transaction.budgetAccountId -> -transaction.amountMinor) :: transaction.toBudgetAccountId
         .map(_ -> transaction.toAmountMinor.getOrElse(transaction.amountMinor))
         .toList
   }
 
   def balances(
-      wallets: List[Wallet],
+      budgetAccounts: List[BudgetAccount],
       transactions: List[Transaction],
       asOf: LocalDate,
       fxTable: FxTable,
       currency: CurrencyCode
-  ): Either[BudgetError, List[WalletBalance]] =
+  ): Either[BudgetError, List[BudgetAccountBalance]] =
     balances(
-      wallets,
+      budgetAccounts,
       transactions.filter(!_.date.isAfter(asOf)).flatMap(effects).groupMapReduce(_._1)(_._2)(_ + _),
       asOf,
       fxTable,
@@ -401,22 +401,32 @@ object Reports {
     )
 
   /**
-    * Balances from what has already `moved` in or out of each wallet.
+    * Balances from what has already `moved` in or out of each account.
     */
   def balances(
-      wallets: List[Wallet],
-      moved: Map[WalletId, Long],
+      budgetAccounts: List[BudgetAccount],
+      moved: Map[BudgetAccountId, Long],
       asOf: LocalDate,
       fxTable: FxTable,
       currency: CurrencyCode
-  ): Either[BudgetError, List[WalletBalance]] =
-    wallets
-      .foldLeft[Either[BudgetError, List[WalletBalance]]](Right(Nil)) { (acc, w) =>
-        val native = w.openingBalanceMinor + moved.getOrElse(w.id, 0L)
-        acc.flatMap(l =>
-          convert(fxTable, native, w.currency, currency, asOf)
-            .map(b => WalletBalance(w.id, w.name, w.kind, w.currency, native, b) :: l)
-        )
+  ): Either[BudgetError, List[BudgetAccountBalance]] =
+    budgetAccounts
+      .foldLeft[Either[BudgetError, List[BudgetAccountBalance]]](Right(Nil)) {
+        (acc, budgetAccount) =>
+          val native = budgetAccount.openingBalanceMinor + moved.getOrElse(budgetAccount.id, 0L)
+          acc.flatMap(l =>
+            convert(fxTable, native, budgetAccount.currency, currency, asOf)
+              .map(b =>
+                BudgetAccountBalance(
+                  budgetAccount.id,
+                  budgetAccount.name,
+                  budgetAccount.kind,
+                  budgetAccount.currency,
+                  native,
+                  b
+                ) :: l
+              )
+          )
       }
       .map(_.reverse)
 
@@ -484,7 +494,9 @@ object Reports {
   ): Boolean =
     entry.kind == (if (budget.income) CategoryKind.Income else CategoryKind.Expense) &&
       !entry.excludedBudgets.contains(budget.id) &&
-      (budget.walletIds.isEmpty || budget.walletIds.contains(entry.walletId)) &&
+      (budget.budgetAccountIds.isEmpty || budget.budgetAccountIds.contains(
+        entry.budgetAccountId
+      )) &&
       (budget.categoryIds.isEmpty || entry.categoryId.exists(included.contains)) &&
       !entry.categoryId.exists(excluded.contains)
 
@@ -720,7 +732,7 @@ object Reports {
 
   /**
     * `budget`'s scheduled payments due in `period`, in its currency, by due date: the recurring
-    * transactions of its kind on its wallets and categories. A paid occurrence (in `paid`, by
+    * transactions of its kind on its accounts and categories. A paid occurrence (in `paid`, by
     * recurring transaction and due date) counts even if the recurring transaction has since been
     * paused; an unpaid one only while it is active and not yet passed over; a skipped one not at
     * all.
@@ -731,7 +743,7 @@ object Reports {
       paid: Set[(RecurringTransactionId, LocalDate)],
       period: Period,
       categories: List[Category],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable
   ): Either[BudgetError, List[ScheduledBill]] = {
     val transactionKind          = if (budget.income) TransactionKind.Income else TransactionKind.Expense
@@ -739,13 +751,13 @@ object Reports {
     val excluded                 = withSubcategories(budget.excludedCategoryIds, categories)
     val ownRecurringTransactions = recurringTransactions.filter { s =>
       s.txKind == transactionKind &&
-      (budget.walletIds.isEmpty || budget.walletIds.contains(s.walletId)) &&
+      (budget.budgetAccountIds.isEmpty || budget.budgetAccountIds.contains(s.budgetAccountId)) &&
       (budget.categoryIds.isEmpty || s.categoryId.exists(included.contains)) &&
       !s.categoryId.exists(excluded.contains)
     }
     ownRecurringTransactions
       .flatTraverse { s =>
-        val ccy = wallets.get(s.walletId).fold(budget.currency)(_.currency)
+        val ccy = budgetAccounts.get(s.budgetAccountId).fold(budget.currency)(_.currency)
         Iterator
           .from(0)
           .map(n => n -> Periods.due(s, n))

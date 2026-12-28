@@ -10,13 +10,13 @@ import moneystack.model.money.CurrencyCode
 object InsightApi {
 
   /**
-    * `netWorthMinor` sums every wallet (credit cards and loans count as they stand, usually
+    * `netWorthMinor` sums every account (credit cards and loans count as they stand, usually
     * negative).
     */
   final case class Balances(
       asOf: LocalDate,
       currency: CurrencyCode,
-      wallets: List[WalletBalance],
+      budgetAccounts: List[BudgetAccountBalance],
       netWorthMinor: Long
   )
 

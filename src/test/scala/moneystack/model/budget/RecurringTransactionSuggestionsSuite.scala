@@ -12,7 +12,7 @@ import moneystack.model.Frequency
   */
 class RecurringTransactionSuggestionsSuite extends munit.FunSuite {
 
-  private val checking = wallet()
+  private val checking = budgetAccount()
 
   private def suggested(
       shortestGap: Int,

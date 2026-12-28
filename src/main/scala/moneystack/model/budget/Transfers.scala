@@ -15,9 +15,9 @@ final case class TransferMatch(expense: Transaction, income: Transaction, score:
   */
 enum NotATransfer(val key: String) derives CanEqual {
 
-  case NotFound        extends NotATransfer("not_found")
-  case AlreadyTransfer extends NotATransfer("already_transfer")
-  case SameWallet      extends NotATransfer("same_wallet")
+  case NotFound          extends NotATransfer("not_found")
+  case AlreadyTransfer   extends NotATransfer("already_transfer")
+  case SameBudgetAccount extends NotATransfer("same_account")
 
   /**
     * Only for a bulk change: nobody has said what arrives in the other currency.
@@ -38,7 +38,7 @@ enum NotATransfer(val key: String) derives CanEqual {
 }
 
 /**
-  * Turning income and expenses that only move money between one's own wallets into transfers.
+  * Turning income and expenses that only move money between one's own accounts into transfers.
   */
 object Transfers {
 
@@ -91,40 +91,43 @@ object Transfers {
     )
 
   /**
-    * `transaction` as a transfer between its wallet and `otherWallet`: to `otherWallet` if it was
-    * an expense, from it if it was income.
+    * `transaction` as a transfer between its account and `otherBudgetAccount`: to
+    * `otherBudgetAccount` if it was an expense, from it if it was income.
     */
-  def withWallet(
+  def withBudgetAccount(
       transaction: Transaction,
-      otherWallet: Wallet,
-      wallets: Map[WalletId, Wallet],
+      otherBudgetAccount: BudgetAccount,
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       refunded: Set[TransactionId]
   ): Either[NotATransfer, Transaction] =
-    wallets.get(transaction.walletId).toRight(NotATransfer.NotFound).flatMap { ownWallet =>
-      blocked(transaction, refunded) match {
-        case Some(reason)                                       => Left(reason)
-        case None if ownWallet.id == otherWallet.id             => Left(NotATransfer.SameWallet)
-        case None if ownWallet.currency != otherWallet.currency => Left(NotATransfer.OtherCurrency)
-        case None if transaction.kind == TransactionKind.Income =>
-          Right(
-            uncategorised(transaction).copy(
-              walletId = otherWallet.id,
-              toWalletId = Some(ownWallet.id),
-              toAmountMinor = Some(transaction.amountMinor),
-              // The key belongs to the wallet it was imported into, which is now the receiving one.
-              importKey = None,
-              toImportKey = transaction.importKey
-            )
-          )
-        case None =>
-          Right(
-            uncategorised(transaction)
-              .copy(
-                toWalletId = Some(otherWallet.id),
-                toAmountMinor = Some(transaction.amountMinor)
+    budgetAccounts.get(transaction.budgetAccountId).toRight(NotATransfer.NotFound).flatMap {
+      ownBudgetAccount =>
+        blocked(transaction, refunded) match {
+          case Some(reason)                                         => Left(reason)
+          case None if ownBudgetAccount.id == otherBudgetAccount.id =>
+            Left(NotATransfer.SameBudgetAccount)
+          case None if ownBudgetAccount.currency != otherBudgetAccount.currency =>
+            Left(NotATransfer.OtherCurrency)
+          case None if transaction.kind == TransactionKind.Income =>
+            Right(
+              uncategorised(transaction).copy(
+                budgetAccountId = otherBudgetAccount.id,
+                toBudgetAccountId = Some(ownBudgetAccount.id),
+                toAmountMinor = Some(transaction.amountMinor),
+                // The key belongs to the account it was imported into, which is now the receiving one.
+                importKey = None,
+                toImportKey = transaction.importKey
               )
-          )
-      }
+            )
+          case None =>
+            Right(
+              uncategorised(transaction)
+                .copy(
+                  toBudgetAccountId = Some(otherBudgetAccount.id),
+                  toAmountMinor = Some(transaction.amountMinor)
+                )
+            )
+        }
     }
 
   /**
@@ -138,7 +141,11 @@ object Transfers {
   ): Either[NotATransfer, Transaction] =
     blocked(expense, refunded)
       .orElse(blocked(income, refunded))
-      .orElse(Option.when(expense.walletId == income.walletId)(NotATransfer.SameWallet))
+      .orElse(
+        Option.when(expense.budgetAccountId == income.budgetAccountId)(
+          NotATransfer.SameBudgetAccount
+        )
+      )
       .orElse(
         Option.when(
           expense.kind != TransactionKind.Expense || income.kind != TransactionKind.Income
@@ -150,7 +157,7 @@ object Transfers {
         uncategorised(expense).copy(
           note = expense.note.orElse(income.note),
           tags = (expense.tags ++ income.tags).distinct,
-          toWalletId = Some(income.walletId),
+          toBudgetAccountId = Some(income.budgetAccountId),
           toAmountMinor = Some(income.amountMinor),
           excludeFromStats = expense.excludeFromStats || income.excludeFromStats,
           toImportKey = income.importKey
@@ -165,24 +172,24 @@ object Transfers {
   private def score(
       expense: Transaction,
       income: Transaction,
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable
   ): Option[Int] = {
     val days = ChronoUnit.DAYS.between(expense.date, income.date).abs
     for {
-      fromWallet <- wallets.get(expense.walletId)
-      toWallet   <- wallets.get(income.walletId)
-      if fromWallet.id != toWallet.id && days <= MaxDaysApart
+      fromBudgetAccount <- budgetAccounts.get(expense.budgetAccountId)
+      toBudgetAccount   <- budgetAccounts.get(income.budgetAccountId)
+      if fromBudgetAccount.id != toBudgetAccount.id && days <= MaxDaysApart
       lost <-
-        if (fromWallet.currency == toWallet.currency)
+        if (fromBudgetAccount.currency == toBudgetAccount.currency)
           Option.when(expense.amountMinor == income.amountMinor)(BigDecimal(0))
         else
           Reports
             .convert(
               fxTable,
               expense.amountMinor,
-              fromWallet.currency,
-              toWallet.currency,
+              fromBudgetAccount.currency,
+              toBudgetAccount.currency,
               expense.date
             )
             .toOption
@@ -199,7 +206,7 @@ object Transfers {
     */
   def suggest(
       transactions: List[Transaction],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable,
       refunded: Set[TransactionId],
       rejected: Set[(TransactionId, TransactionId)],
@@ -218,7 +225,7 @@ object Transfers {
       .take(MaxCompared)
       .filterNot((expense, income) => rejected((expense.id, income.id)))
       .flatMap((expense, income) =>
-        score(expense, income, wallets, fxTable)
+        score(expense, income, budgetAccounts, fxTable)
           .filter(_ >= minScore)
           .map(TransferMatch(expense, income, _))
       )

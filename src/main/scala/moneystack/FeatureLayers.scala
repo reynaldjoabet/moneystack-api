@@ -32,10 +32,10 @@ private[moneystack] object FeatureLayers {
       "portfolio.watchlist",
       "budget.transfer_rejections",
       "accounting.reconciled_lines",
-      "budget.wallet_invitations",
       "portfolio.own_assets",
       "budget.recurring_transactions",
-      "budget.rejected_recurring_transactions"
+      "budget.rejected_recurring_transactions",
+      "budget.account_invitations"
     )
 
   /**
@@ -120,7 +120,7 @@ private[moneystack] object FeatureLayers {
 
   def budgetServices: URLayer[CommonDatabase, MoneyService & BudgetPlanService & InsightService] =
     ZLayer.makeSome[CommonDatabase, MoneyService & BudgetPlanService & InsightService](
-      budgetRepository.WalletRepository.layer,
+      budgetRepository.BudgetAccountRepository.layer,
       budgetRepository.CatalogRepository.layer,
       budgetRepository.TransactionRepository.layer,
       budgetRepository.EntryRepository.layer,

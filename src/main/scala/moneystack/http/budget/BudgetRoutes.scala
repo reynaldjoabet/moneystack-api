@@ -24,7 +24,7 @@ import resourceserver.model.token.AccessTokenClaims
 import resourceserver.model.Scope as TokenScope
 
 /**
-  * The caller's budget under `/budget`; wallets that others shared, and the caller accepted, are
+  * The caller's budget under `/budget`; accounts that others shared, and the caller accepted, are
   * readable but only their owners write.
   */
 final class BudgetRoutes(
@@ -46,24 +46,24 @@ final class BudgetRoutes(
       CurrencyCode.either(s.toUpperCase)
     )
 
-  private def walletFilter(req: Request): IO[Response, Option[List[WalletId]]] =
+  private def budgetAccountFilter(req: Request): IO[Response, Option[List[BudgetAccountId]]] =
     QueryReader
-      .repeated(req, "wallet")(QueryReader.uuid("wallet id", WalletId.assume))
-      .map(walletIds => Option.when(walletIds.nonEmpty)(walletIds))
+      .repeated(req, "account")(QueryReader.uuid("account id", BudgetAccountId.assume))
+      .map(budgetAccountIds => Option.when(budgetAccountIds.nonEmpty)(budgetAccountIds))
 
   /**
-    * Period, currency and wallet filter, the arguments most insight routes share.
+    * Period, currency and account filter, the arguments most insight routes share.
     */
   private def reportFilters(
       req: Request,
-      wallets: Boolean
-  ): IO[Response, (Period, CurrencyCode, Option[List[WalletId]])] =
+      budgetAccounts: Boolean
+  ): IO[Response, (Period, CurrencyCode, Option[List[BudgetAccountId]])] =
     for {
-      walletIds  <- if (wallets) walletFilter(req) else ZIO.none
-      (from, to) <- QueryReader.period(req)
-      _          <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
-      ccy        <- currency(req)
-    } yield (Period(from, to), ccy, walletIds)
+      budgetAccountIds <- if (budgetAccounts) budgetAccountFilter(req) else ZIO.none
+      (from, to)       <- QueryReader.period(req)
+      _                <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
+      ccy              <- currency(req)
+    } yield (Period(from, to), ccy, budgetAccountIds)
 
   private def optionalBoolean(req: Request, name: String): IO[Response, Boolean] =
     QueryReader.withDefault(req, name, false)(QueryReader.boolean)
@@ -102,53 +102,54 @@ final class BudgetRoutes(
 
   // ---- routes ----
 
-  private val wallets = Routes(
-    Method.GET / "budget" / "wallets" -> handler((_: Request) =>
-      respond(user => money.wallets(user))
+  private val budgetAccounts = Routes(
+    Method.GET / "budget" / "accounts" -> handler((_: Request) =>
+      respond(user => money.budgetAccounts(user))
     ),
-    Method.POST / "budget" / "wallets" -> handler((req: Request) =>
-      withBody[MoneyService.NewWallet, Wallet](req, Status.Created)((user, newWallet) =>
-        money.createWallet(user, newWallet)
+    Method.POST / "budget" / "accounts" -> handler((req: Request) =>
+      withBody[MoneyService.NewBudgetAccount, BudgetAccount](req, Status.Created)(
+        (user, newBudgetAccount) => money.createBudgetAccount(user, newBudgetAccount)
       )
     ),
-    Method.POST / "budget" / "wallets" / uuid("id") / "archive" -> handler(
+    Method.POST / "budget" / "accounts" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
             .read[BudgetJson.ArchiveBody](req)
             .flatMap(archiveBody =>
               money
-                .setWalletArchived(user, WalletId.assume(id), archiveBody.archived)
+                .setBudgetAccountArchived(user, BudgetAccountId.assume(id), archiveBody.archived)
                 .map(orNotFound)
             )
         )
     ),
-    Method.POST / "budget" / "wallets" / uuid("id") / "shares" -> handler(
+    Method.POST / "budget" / "accounts" / uuid("id") / "shares" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
             .read[BudgetJson.ShareBody](req)
             .flatMap(shareBody =>
               money
-                .shareWallet(user, WalletId.assume(id), shareBody.userId)
+                .shareBudgetAccount(user, BudgetAccountId.assume(id), shareBody.userId)
                 .mapBoth(errorResponse, _ => Response.status(Status.NoContent))
             )
         )
     ),
-    Method.DELETE / "budget" / "wallets" / uuid("id") / "shares" / string("member") ->
+    Method.DELETE / "budget" / "accounts" / uuid("id") / "shares" / string("member") ->
       handler((id: UUID, member: String, _: Request) =>
         QueryReader
           .orBadRequest(Subject.either(member))
           .flatMap(other =>
-            noContent(user => money.unshareWallet(user, WalletId.assume(id), other))
+            noContent(user => money.unshareBudgetAccount(user, BudgetAccountId.assume(id), other))
           )
       ),
     Method.GET / "budget" / "invitations" -> handler((_: Request) =>
       respond(user => money.invitations(user))
     ),
-    // To decline, or to leave later: DELETE /budget/wallets/{id}/shares/{own user id}
+    // To decline, or to leave later: DELETE /budget/accounts/{id}/shares/{own user id}
     Method.POST / "budget" / "invitations" / uuid("id") / "accept" -> handler(
-      (id: UUID, _: Request) => noContent(user => money.acceptInvitation(user, WalletId.assume(id)))
+      (id: UUID, _: Request) =>
+        noContent(user => money.acceptInvitation(user, BudgetAccountId.assume(id)))
     )
   )
 
@@ -221,8 +222,8 @@ final class BudgetRoutes(
     Method.GET / "budget" / "transactions" -> handler((req: Request) =>
       withUser(user =>
         for {
-          walletIds <- walletFilter(req)
-          cat       <- QueryReader.optional(req, "category")(
+          budgetAccountIds <- budgetAccountFilter(req)
+          cat              <- QueryReader.optional(req, "category")(
                    QueryReader.uuid("category id", CategoryId.assume)
                  )
           text         <- QueryReader.optional(req, "q")(QueryReader.textUpTo(TransactionSearch.MaxLength))
@@ -238,7 +239,7 @@ final class BudgetRoutes(
                               user,
                               MoneyService
                                 .Filter(
-                                  walletIds.flatMap(_.headOption),
+                                  budgetAccountIds.flatMap(_.headOption),
                                   cat,
                                   text,
                                   from,
@@ -305,14 +306,14 @@ final class BudgetRoutes(
         money.markReviewed(user, reviewedBody.ids).map(updatedCount)
       )
     ),
-    // Bulk: makes the listed expenses transfers to a wallet, and the listed income transfers from it.
+    // Bulk: makes the listed expenses transfers to an account, and the listed income transfers from it.
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
       withBody[BudgetJson.ToTransfersBody, MoneyService.BulkTransfer](req)(
         (user, toTransfersBody) =>
           money.convertToTransfers(
             user,
             toTransfersBody.ids,
-            toTransfersBody.walletId,
+            toTransfersBody.budgetAccountId,
             toTransfersBody.dryRun.getOrElse(false)
           )
       )
@@ -573,25 +574,27 @@ final class BudgetRoutes(
   /**
     * An insight over the [[reportFilters]], answered as JSON.
     */
-  private def insight[A: JsonEncoder](req: Request, wallets: Boolean = true)(
-      report: (Subject, Period, CurrencyCode, Option[List[WalletId]]) => IO[BudgetError, A]
+  private def insight[A: JsonEncoder](req: Request, budgetAccounts: Boolean = true)(
+      report: (Subject, Period, CurrencyCode, Option[List[BudgetAccountId]]) => IO[BudgetError, A]
   ): Handled =
     withUser(user =>
-      reportFilters(req, wallets).flatMap((period, ccy, walletIds) =>
-        report(user, period, ccy, walletIds).mapBoth(errorResponse, JsonBody.ok(_))
+      reportFilters(req, budgetAccounts).flatMap((period, ccy, budgetAccountIds) =>
+        report(user, period, ccy, budgetAccountIds).mapBoth(errorResponse, JsonBody.ok(_))
       )
     )
 
   private val insightRoutes = Routes(
     Method.GET / "budget" / "insights" / "summary" -> handler((req: Request) =>
-      insight(req)((user, period, ccy, walletIds) => insights.summary(user, period, ccy, walletIds))
+      insight(req)((user, period, ccy, budgetAccountIds) =>
+        insights.summary(user, period, ccy, budgetAccountIds)
+      )
     ),
     Method.GET / "budget" / "insights" / "categories" -> handler((req: Request) =>
       QueryReader
         .withDefault(req, "kind", CategoryKind.Expense)(CategoryKind.parse)
         .flatMap(categoryKind =>
-          insight(req)((user, period, ccy, walletIds) =>
-            insights.categories(user, period, categoryKind, ccy, walletIds)
+          insight(req)((user, period, ccy, budgetAccountIds) =>
+            insights.categories(user, period, categoryKind, ccy, budgetAccountIds)
           )
         )
     ),
@@ -599,17 +602,21 @@ final class BudgetRoutes(
       QueryReader
         .withDefault(req, "bucket", Bucket.Month)(Bucket.parse)
         .flatMap(bucket =>
-          insight(req)((user, period, ccy, walletIds) =>
-            insights.trend(user, period, bucket, ccy, walletIds)
+          insight(req)((user, period, ccy, budgetAccountIds) =>
+            insights.trend(user, period, bucket, ccy, budgetAccountIds)
           )
         )
     ),
-    // These take no wallet filter; they ignore a `wallet` parameter.
+    // These take no account filter; they ignore an `account` parameter.
     Method.GET / "budget" / "insights" / "compare" -> handler((req: Request) =>
-      insight(req, wallets = false)((user, period, ccy, _) => insights.compare(user, period, ccy))
+      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+        insights.compare(user, period, ccy)
+      )
     ),
     Method.GET / "budget" / "insights" / "cashflow" -> handler((req: Request) =>
-      insight(req, wallets = false)((user, period, ccy, _) => insights.cashflow(user, period, ccy))
+      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+        insights.cashflow(user, period, ccy)
+      )
     ),
     Method.GET / "budget" / "insights" / "balances" -> handler((req: Request) =>
       withUser(user =>
@@ -619,7 +626,7 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "insights" / "balance-history" -> handler((req: Request) =>
-      insight(req, wallets = false)((user, period, ccy, _) =>
+      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
         insights.balanceHistory(user, period, ccy)
       )
     ),
@@ -633,13 +640,15 @@ final class BudgetRoutes(
         req,
         "transfers"
       )).flatMap((tags, tr) =>
-        insight(req, wallets = false)((user, period, ccy, _) =>
+        insight(req, budgetAccounts = false)((user, period, ccy, _) =>
           insights.tags(user, period, tags, ccy, tr)
         )
       )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" -> handler((req: Request) =>
-      insight(req, wallets = false)((user, period, ccy, _) => plans.unbudgeted(user, period, ccy))
+      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+        plans.unbudgeted(user, period, ccy)
+      )
     ),
     Method.GET / "budget" / "insights" / "recap" -> handler((req: Request) =>
       withUser(user =>
@@ -661,7 +670,7 @@ final class BudgetRoutes(
     * server works on only a few of these at once for all users together.
     */
   val heavyRoutes: Routes[AccessTokenClaims, Response] = Routes(
-    Method.POST / "budget" / "wallets" / uuid("id") / "import" -> handler(
+    Method.POST / "budget" / "accounts" / uuid("id") / "import" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           for {
@@ -669,7 +678,7 @@ final class BudgetRoutes(
             body  <- bodyText(req)
             found <-
               money
-                .importCsv(user, WalletId.assume(id), body, dry)
+                .importCsv(user, BudgetAccountId.assume(id), body, dry)
                 .mapBoth(errorResponse, JsonBody.ok(_))
           } yield found
         )
@@ -728,7 +737,7 @@ final class BudgetRoutes(
         )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
-      insight(req, wallets = false)((user, period, ccy, _) =>
+      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
         plans.unbudgetedTransactions(user, period, ccy)
       )
     )
@@ -738,7 +747,7 @@ final class BudgetRoutes(
     * The others, without `heavyRoutes` and `sharedRoutes`.
     */
   val routes: Routes[AccessTokenClaims, Response] =
-    wallets ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ recurringTransactions ++ objectives ++
+    budgetAccounts ++ catalogue ++ transactions ++ reviewAndTransfers ++ rules ++ importsAndTrash ++ budgets ++ recurringTransactions ++ objectives ++
       insightRoutes
 
 }
@@ -754,14 +763,14 @@ object BudgetRoutes {
   private def failed(budgetError: BudgetError): ApiError = {
     import BudgetError.*
     budgetError match {
-      case WalletNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) |
+      case BudgetAccountNotFound(_) | CategoryNotFound(_) | PayeeNotFound(_) | TagNotFound(_) |
           TransactionNotFound(_) | BudgetNotFound(_) | RecurringTransactionNotFound(_) |
           RejectedRecurringTransactionNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) |
           ImportNotFound(_) =>
         ApiError.Missing(budgetError.toString)
-      case ReadOnlyWallet(_) => ApiError.Forbidden(budgetError.toString)
+      case ReadOnlyBudgetAccount(_) => ApiError.Forbidden(budgetError.toString)
       case RecurringTransactionFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) |
-          TooManyInvitations | TooManySharedWallets =>
+          TooManyInvitations | TooManySharedBudgetAccounts =>
         ApiError.Conflict(budgetError.toString)
       case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
       case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(budgetError.toString)

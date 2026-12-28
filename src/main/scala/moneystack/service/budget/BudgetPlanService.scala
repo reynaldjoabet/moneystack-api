@@ -8,10 +8,10 @@ import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Frequency
 import moneystack.repository.budget.{
+  BudgetAccountRepository,
   BudgetPlanRepository,
   CatalogRepository,
-  TransactionRepository,
-  WalletRepository
+  TransactionRepository
 }
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -27,7 +27,7 @@ import BudgetChecks.*
 final class BudgetPlanService(
     database: CommonDatabase,
     loader: BudgetDataLoader,
-    wallets: WalletRepository,
+    budgetAccounts: BudgetAccountRepository,
     catalog: CatalogRepository,
     plans: BudgetPlanRepository
 ) {
@@ -38,12 +38,12 @@ final class BudgetPlanService(
 
   def createBudget(owner: Subject, newBudget: NewBudget): IO[BudgetError, Budget] =
     for {
-      ownWallets <- wallets.owned(owner)
-      categories <- catalog.categories(owner)
-      len         = newBudget.periodLength.getOrElse(1)
-      _          <- check(newBudget.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
-      _          <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
-      _          <- check(
+      ownBudgetAccounts <- budgetAccounts.owned(owner)
+      categories        <- catalog.categories(owner)
+      len                = newBudget.periodLength.getOrElse(1)
+      _                 <- check(newBudget.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
+      _                 <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
+      _                 <- check(
              newBudget.recurrence != Recurrence.Custom || newBudget.endDate.isDefined,
              BudgetError.Invalid("a custom budget needs an end date")
            )
@@ -51,8 +51,11 @@ final class BudgetPlanService(
              newBudget.endDate.forall(!_.isBefore(newBudget.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
-      _ <- ZIO.foreachDiscard(newBudget.walletIds.getOrElse(Nil))(w =>
-             check(ownWallets.exists(_.id == w), BudgetError.WalletNotFound(w))
+      _ <- ZIO.foreachDiscard(newBudget.budgetAccountIds.getOrElse(Nil))(budgetAccountId =>
+             check(
+               ownBudgetAccounts.exists(_.id == budgetAccountId),
+               BudgetError.BudgetAccountNotFound(budgetAccountId)
+             )
            )
       chosenCategoryIds =
         newBudget.categoryIds.getOrElse(Nil) ++ newBudget.excludedCategoryIds.getOrElse(
@@ -79,7 +82,7 @@ final class BudgetPlanService(
                          len,
                          newBudget.startDate,
                          newBudget.endDate,
-                         newBudget.walletIds.getOrElse(Nil).distinct,
+                         newBudget.budgetAccountIds.getOrElse(Nil).distinct,
                          newBudget.categoryIds.getOrElse(Nil).distinct,
                          newBudget.excludedCategoryIds.getOrElse(Nil).distinct,
                          newBudget.income.getOrElse(false),
@@ -146,7 +149,7 @@ final class BudgetPlanService(
                       paid,
                       p,
                       budgetSnapshot.categories,
-                      budgetSnapshot.walletsById,
+                      budgetSnapshot.budgetAccountsById,
                       budgetSnapshot.fx
                     )
                 )
@@ -348,7 +351,7 @@ final class BudgetPlanService(
     } yield PeriodTransactions(period, transactions)
 
   /**
-    * `owner`'s unarchived wallets day by day: what happened, what is planned, and the balance that
+    * `owner`'s unarchived accounts day by day: what happened, what is planned, and the balance that
     * leaves. `loanPayments` are those of the user's loans, when they asked for them.
     */
   def calendar(
@@ -363,13 +366,13 @@ final class BudgetPlanService(
              period.days <= Calendars.MaxDays,
              BudgetError.Invalid(s"a calendar has at most ${Calendars.MaxDays} days")
            )
-      ownWallets            <- wallets.owned(owner).map(_.filterNot(_.archived))
+      ownBudgetAccounts     <- budgetAccounts.owned(owner).map(_.filterNot(_.archived))
       recurringTransactions <- plans.recurringTransactions(owner)
       budgetSnapshot        <-
         loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct)
-      only   = Some(ownWallets.map(_.id))
+      only   = Some(ownBudgetAccounts.map(_.id))
       moves <- loader.balanceChangesByDay(
-                 ownWallets,
+                 ownBudgetAccounts,
                  if (period.from.isBefore(today)) period.from else today,
                  period.to
                )
@@ -377,7 +380,7 @@ final class BudgetPlanService(
       count          <- loader.transactionCounts(budgetSnapshot, period, only)
       budgetCalendar <- ZIO.fromEither(
                           Calendars.build(
-                            ownWallets,
+                            ownBudgetAccounts,
                             moves,
                             recurringTransactions,
                             entries,
@@ -398,12 +401,12 @@ final class BudgetPlanService(
       newRecurringTransaction: NewRecurringTransaction
   ): IO[BudgetError, RecurringTransaction] =
     for {
-      ownWallets <- wallets.owned(owner)
-      categories <- catalog.categories(owner)
-      payees     <- catalog.payees(owner)
-      _          <- check(
-             ownWallets.exists(_.id == newRecurringTransaction.walletId),
-             BudgetError.WalletNotFound(newRecurringTransaction.walletId)
+      ownBudgetAccounts <- budgetAccounts.owned(owner)
+      categories        <- catalog.categories(owner)
+      payees            <- catalog.payees(owner)
+      _                 <- check(
+             ownBudgetAccounts.exists(_.id == newRecurringTransaction.budgetAccountId),
+             BudgetError.BudgetAccountNotFound(newRecurringTransaction.budgetAccountId)
            )
       _ <- check(
              newRecurringTransaction.txKind != TransactionKind.Transfer,
@@ -467,7 +470,7 @@ final class BudgetPlanService(
                                        owner,
                                        newRecurringTransaction.kind,
                                        newRecurringTransaction.title,
-                                       newRecurringTransaction.walletId,
+                                       newRecurringTransaction.budgetAccountId,
                                        newRecurringTransaction.txKind,
                                        newRecurringTransaction.amountMinor,
                                        newRecurringTransaction.categoryId,
@@ -532,9 +535,9 @@ final class BudgetPlanService(
     * Unpaid occurrences up to `days` ahead, plus anything overdue.
     */
   def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[UpcomingTransaction]] =
-    (plans.recurringTransactions(owner) <&> wallets.owned(owner)).map {
-      (recurringTransactions, ownWallets) =>
-        val ccy = ownWallets.map(w => w.id -> w.currency).toMap
+    (plans.recurringTransactions(owner) <&> budgetAccounts.owned(owner)).map {
+      (recurringTransactions, ownBudgetAccounts) =>
+        val ccy = ownBudgetAccounts.map(a => a.id -> a.currency).toMap
         recurringTransactions
           .flatMap { s =>
             Periods.occurrences(s, LocalDate.MIN, today.plusDays(days.toLong.max(0))).take(366).map {
@@ -546,7 +549,7 @@ final class BudgetPlanService(
                   s.txKind,
                   due,
                   s.amountMinor,
-                  ccy.getOrElse(s.walletId, CurrencyCode.USD),
+                  ccy.getOrElse(s.budgetAccountId, CurrencyCode.USD),
                   due.isBefore(today),
                   !due.isAfter(today.plusDays(s.remindDaysBefore.toLong))
                 )
@@ -565,17 +568,17 @@ final class BudgetPlanService(
       limit: Int
   ): UIO[List[RecurringTransactionSuggestion]] =
     for {
-      ownWallets                <- wallets.owned(owner).map(_.filterNot(_.archived))
+      ownBudgetAccounts         <- budgetAccounts.owned(owner).map(_.filterNot(_.archived))
       repeatedTransactionGroups <- plans.repeatedTransactionGroups(
                                      owner,
-                                     ownWallets.map(_.id),
+                                     ownBudgetAccounts.map(_.id),
                                      today.minusMonths(
                                        RecurringTransactionSuggestions.MonthsBack
                                      ),
                                      today
                                    )
     } yield RecurringTransactionSuggestions
-      .from(repeatedTransactionGroups, ownWallets.map(w => w.id -> w.currency).toMap, today)
+      .from(repeatedTransactionGroups, ownBudgetAccounts.map(a => a.id -> a.currency).toMap, today)
       .take(limit)
 
   /**
@@ -587,10 +590,13 @@ final class BudgetPlanService(
   ): IO[BudgetError, RejectedRecurringTransaction] = {
     import newRejectedRecurringTransaction.*
     for {
-      ownWallets <- wallets.owned(owner)
-      payees     <- catalog.payees(owner)
-      _          <- check(ownWallets.exists(_.id == walletId), BudgetError.WalletNotFound(walletId))
-      _          <- ZIO.foreachDiscard(payeeId)(p =>
+      ownBudgetAccounts <- budgetAccounts.owned(owner)
+      payees            <- catalog.payees(owner)
+      _                 <- check(
+             ownBudgetAccounts.exists(_.id == budgetAccountId),
+             BudgetError.BudgetAccountNotFound(budgetAccountId)
+           )
+      _ <- ZIO.foreachDiscard(payeeId)(p =>
              check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
            )
       _ <- check(
@@ -604,7 +610,7 @@ final class BudgetPlanService(
                                         RejectedRecurringTransaction(
                                           RejectedRecurringTransactionId.assume(id),
                                           owner,
-                                          walletId,
+                                          budgetAccountId,
                                           txKind,
                                           payeeId,
                                           title,
@@ -813,8 +819,8 @@ final class BudgetPlanService(
             subscriptionCosts <- subs.traverse(s =>
                                    converted(
                                      Periods.monthlyCost(s).toLong,
-                                     budgetSnapshot.walletsById
-                                       .get(s.walletId)
+                                     budgetSnapshot.budgetAccountsById
+                                       .get(s.budgetAccountId)
                                        .fold(currency)(_.currency)
                                    )
                                  )
@@ -889,7 +895,8 @@ object BudgetPlanService {
   val MaxAutoPaid = 100
 
   val layer: URLayer[
-    CommonDatabase & BudgetDataLoader & WalletRepository & CatalogRepository & BudgetPlanRepository,
+    CommonDatabase & BudgetDataLoader & BudgetAccountRepository & CatalogRepository &
+      BudgetPlanRepository,
     BudgetPlanService
   ] = ZLayer.derive[BudgetPlanService]
 

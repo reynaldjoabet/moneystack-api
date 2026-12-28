@@ -60,7 +60,7 @@ enum RuleCondition derives CanEqual {
   case Payee(in: Boolean, ids: List[PayeeId])
   case Amount(op: AmountOperator, min: Option[Long], max: Option[Long])
   case Kind(kind: TransactionKind)
-  case Wallet(in: Boolean, ids: List[WalletId])
+  case BudgetAccount(in: Boolean, ids: List[BudgetAccountId])
   case DayOfMonth(min: Int, max: Int)
 
 }
@@ -122,8 +122,8 @@ object Rules {
       case RuleCondition.Amount(AmountOperator.Lte, _, None)                      => "lte needs max"
       case RuleCondition.DayOfMonth(min, max) if min < 1 || max > 31 || min > max =>
         "day of month must be within 1-31, min <= max"
-      case RuleCondition.Payee(_, ids) if ids.isEmpty  => "payee conditions need ids"
-      case RuleCondition.Wallet(_, ids) if ids.isEmpty => "wallet conditions need ids"
+      case RuleCondition.Payee(_, ids) if ids.isEmpty         => "payee conditions need ids"
+      case RuleCondition.BudgetAccount(_, ids) if ids.isEmpty => "account conditions need ids"
     }
     if (conditions.isEmpty) bad("a rule needs at least one condition")
     else if (conditions.size > MaxConditions) bad(s"at most $MaxConditions conditions")
@@ -187,9 +187,9 @@ object Rules {
           case AmountOperator.Between => min.exists(amount >= _) && max.exists(amount <= _)
           case AmountOperator.Equals  => min.contains(amount)
         }
-      case RuleCondition.Kind(k)            => transaction.kind == k
-      case RuleCondition.Wallet(in, ids)    => ids.contains(transaction.walletId) == in
-      case RuleCondition.DayOfMonth(lo, hi) =>
+      case RuleCondition.Kind(k)                => transaction.kind == k
+      case RuleCondition.BudgetAccount(in, ids) => ids.contains(transaction.budgetAccountId) == in
+      case RuleCondition.DayOfMonth(lo, hi)     =>
         transaction.date.getDayOfMonth >= lo && transaction.date.getDayOfMonth <= hi
     }
 

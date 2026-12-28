@@ -8,30 +8,32 @@ import moneystack.model.Frequency
 import moneystack.model.KeyedEnum
 import resourceserver.model.jose.Subject
 
-// ---------- Wallets ----------
+// ---------- Accounts ----------
 
-enum WalletKind(val key: String) derives CanEqual {
+enum BudgetAccountKind(val key: String) derives CanEqual {
 
-  case Cash       extends WalletKind("cash")
-  case Checking   extends WalletKind("checking")
-  case Savings    extends WalletKind("savings")
-  case CreditCard extends WalletKind("credit_card")
-  case Loan       extends WalletKind("loan")
-  case Investment extends WalletKind("investment")
-  case Other      extends WalletKind("other")
+  case Cash       extends BudgetAccountKind("cash")
+  case Checking   extends BudgetAccountKind("checking")
+  case Savings    extends BudgetAccountKind("savings")
+  case CreditCard extends BudgetAccountKind("credit_card")
+  case Loan       extends BudgetAccountKind("loan")
+  case Investment extends BudgetAccountKind("investment")
+  case Other      extends BudgetAccountKind("other")
 
 }
 
-object WalletKind extends KeyedEnum[WalletKind] { def key(a: WalletKind) = a.key }
+object BudgetAccountKind extends KeyedEnum[BudgetAccountKind] {
+  def key(a: BudgetAccountKind) = a.key
+}
 
 /**
   * A place money sits. Amounts are minor units of `currency`; credit cards and loans run negative.
   */
-final case class Wallet(
-    id: WalletId,
+final case class BudgetAccount(
+    id: BudgetAccountId,
     ownerId: Subject,
     name: Title,
-    kind: WalletKind,
+    kind: BudgetAccountKind,
     currency: CurrencyCode,
     openingBalanceMinor: Long,
     archived: Boolean,
@@ -39,16 +41,20 @@ final case class Wallet(
 )
 
 /**
-  * Read-only access to a wallet for another user (household sharing).
+  * Read-only access to an account for another user (household sharing).
   */
-final case class WalletShare(walletId: WalletId, userId: Subject, createdAt: Instant)
+final case class BudgetAccountShare(
+    budgetAccountId: BudgetAccountId,
+    userId: Subject,
+    createdAt: Instant
+)
 
 /**
-  * A wallet that its owner offers to a user, who sees nothing else of it before accepting.
+  * An account that its owner offers to a user, who sees nothing else of it before accepting.
   */
-final case class WalletInvitation(
-    walletId: WalletId,
-    walletName: Title,
+final case class BudgetAccountInvitation(
+    budgetAccountId: BudgetAccountId,
+    budgetAccountName: Title,
     ownerId: Subject,
     createdAt: Instant
 )
@@ -155,15 +161,15 @@ final case class Split(
 ) derives CanEqual
 
 /**
-  * Income or expense on a wallet, or a transfer from `walletId` to `toWalletId` (`toAmountMinor`
-  * differs across currencies). `refundOf` marks income that gives back an earlier expense;
-  * `objectiveId` counts the money toward a goal or loan; `recurringTransactionId`/`dueDate` tie it
-  * to a recurring payment.
+  * Income or expense on an account, or a transfer from `budgetAccountId` to `toBudgetAccountId`
+  * (`toAmountMinor` differs across currencies). `refundOf` marks income that gives back an earlier
+  * expense; `objectiveId` counts the money toward a goal or loan;
+  * `recurringTransactionId`/`dueDate` tie it to a recurring payment.
   */
 final case class Transaction(
     id: TransactionId,
     ownerId: Subject,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     kind: TransactionKind,
     amountMinor: Long,
     date: LocalDate,
@@ -174,7 +180,7 @@ final case class Transaction(
     payeeId: Option[PayeeId],
     tags: List[TagId],
     splits: List[Split],
-    toWalletId: Option[WalletId],
+    toBudgetAccountId: Option[BudgetAccountId],
     toAmountMinor: Option[Long],
     refundOf: Option[TransactionId],
     objectiveId: Option[ObjectiveId],
@@ -209,12 +215,12 @@ final case class Transaction(
   def refunded: List[TransactionId] = (refundOf.toList ++ splits.flatMap(_.refundOf)).distinct
 
   /**
-    * What `user` may see of it, who can see `walletIds`. Of a transfer that comes from a wallet
-    * they can't see, that is what the statement of the receiving wallet would say: the day, the
-    * title and the amount. The note and the links are about the other wallet.
+    * What `user` may see of it, who can see `budgetAccountIds`. Of a transfer that comes from an
+    * account they can't see, that is what the statement of the receiving account would say: the
+    * day, the title and the amount. The note and the links are about the other account.
     */
-  def seenBy(user: Subject, walletIds: Set[WalletId]): Transaction =
-    if (ownerId == user || walletIds(walletId)) this
+  def seenBy(user: Subject, budgetAccountIds: Set[BudgetAccountId]): Transaction =
+    if (ownerId == user || budgetAccountIds(budgetAccountId)) this
     else
       copy(
         note = None,
@@ -246,11 +252,12 @@ object TrashedTransaction {
 }
 
 /**
-  * One CSV import into a wallet. `remaining` of the transactions it added are still there to undo.
+  * One CSV import into an account. `remaining` of the transactions it added are still there to
+  * undo.
   */
 final case class ImportRecord(
     id: ImportId,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     rows: Int,
     imported: Int,
     duplicates: Int,
@@ -288,7 +295,7 @@ object Recurrence extends KeyedEnum[Recurrence] { def key(a: Recurrence) = a.key
 
 /**
   * A spending (or, with `income`, earning) target per period. Periods are `periodLength` units of
-  * `recurrence` from `startDate`. Empty filters mean all wallets / all categories of the right
+  * `recurrence` from `startDate`. Empty filters mean all accounts / all categories of the right
   * kind; a category filter takes its subcategories with it. With `rollover`, the previous period's
   * unspent amount is added.
   */
@@ -302,7 +309,7 @@ final case class Budget(
     periodLength: Int,
     startDate: LocalDate,
     endDate: Option[LocalDate],
-    walletIds: List[WalletId],
+    budgetAccountIds: List[BudgetAccountId],
     categoryIds: List[CategoryId],
     excludedCategoryIds: List[CategoryId],
     income: Boolean,
@@ -342,7 +349,7 @@ final case class RecurringTransaction(
     ownerId: Subject,
     kind: RecurringTransactionKind,
     title: Title,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     txKind: TransactionKind,
     amountMinor: Long,
     categoryId: Option[CategoryId],
@@ -375,7 +382,7 @@ final case class RecurringTransaction(
 final case class RejectedRecurringTransaction(
     id: RejectedRecurringTransactionId,
     ownerId: Subject,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     txKind: TransactionKind,
     payeeId: Option[PayeeId],
     title: Title,
@@ -423,7 +430,7 @@ final case class Objective(
 
 enum BudgetError derives CanEqual {
 
-  case WalletNotFound(id: WalletId)
+  case BudgetAccountNotFound(id: BudgetAccountId)
   case CategoryNotFound(id: CategoryId)
   case PayeeNotFound(id: PayeeId)
   case TagNotFound(id: TagId)
@@ -433,7 +440,7 @@ enum BudgetError derives CanEqual {
   case RejectedRecurringTransactionNotFound(id: RejectedRecurringTransactionId)
   case ObjectiveNotFound(id: ObjectiveId)
   case RuleNotFound(id: RuleId)
-  case ReadOnlyWallet(id: WalletId)
+  case ReadOnlyBudgetAccount(id: BudgetAccountId)
   case Invalid(reason: String)
   case MissingFxRate(from: CurrencyCode, to: CurrencyCode)
   case RecurringTransactionFinished(id: RecurringTransactionId)
@@ -448,14 +455,14 @@ enum BudgetError derives CanEqual {
   case RestoreBlocked(id: TransactionId)
 
   /**
-    * The wallet is offered to or shared with as many people as it can be, or its owner has offered
-    * as many wallets to this one as they may.
+    * The account is offered to or shared with as many people as it can be, or its owner has offered
+    * as many accounts to this one as they may.
     */
   case TooManyInvitations
 
   /**
-    * The user sees as many wallets of others as they can.
+    * The user sees as many accounts of others as they can.
     */
-  case TooManySharedWallets
+  case TooManySharedBudgetAccounts
 
 }

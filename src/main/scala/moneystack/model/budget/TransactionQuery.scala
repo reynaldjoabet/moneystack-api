@@ -5,18 +5,18 @@ import resourceserver.model.jose.Subject
 /**
   * Which transactions `user` asks for.
   *
-  * @param wallets
+  * @param accounts
   *   where they are looked for: some of `visible`
   * @param visible
-  *   all wallets the user can see. What a transaction says about another wallet is not searched
+  *   all accounts the user can see. What a transaction says about another account is not searched
   * @param converted
-  *   the limits for the wallets whose amounts are compared in another currency, instead of `min`
+  *   the limits for the accounts whose amounts are compared in another currency, instead of `min`
   *   and `max`
   */
 final case class TransactionQuery(
     user: Subject,
-    wallets: List[WalletId],
-    visible: List[WalletId],
+    budgetAccounts: List[BudgetAccountId],
+    visible: List[BudgetAccountId],
     period: Period,
     category: Option[CategoryId],
     search: Option[TransactionSearch],
@@ -24,7 +24,7 @@ final case class TransactionQuery(
     excludedTags: List[TagId],
     min: Option[Long],
     max: Option[Long],
-    converted: List[(List[WalletId], AmountLimits)],
+    converted: List[(List[BudgetAccountId], AmountLimits)],
     limit: Int
 )
 

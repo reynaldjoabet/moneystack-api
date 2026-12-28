@@ -23,12 +23,12 @@ final case class BudgetCsvRow(
 ) {
 
   /**
-    * Stable per wallet, so re-importing a statement adds nothing.
+    * Stable per account, so re-importing a statement adds nothing.
     */
-  def key(walletId: WalletId): String = {
+  def key(budgetAccountId: BudgetAccountId): String = {
     val raw =
       List(
-        walletId.value.toString,
+        budgetAccountId.value.toString,
         date.toString,
         kind.key,
         amountMinor.toString,
@@ -187,7 +187,7 @@ object BudgetCsv {
   val ExportHeader: List[String] = List(
     "date",
     "type",
-    "wallet",
+    "account",
     "amount",
     "currency",
     "category",
@@ -198,26 +198,26 @@ object BudgetCsv {
   )
 
   /**
-    * One CSV line per transaction; amounts in major units, transfers shown from the source wallet.
-    * Every text goes through `Csv.escapeFormula`, because the owner of a shared wallet chose it.
+    * One CSV line per transaction; amounts in major units, transfers shown from the source account.
+    * Every text goes through `Csv.escapeFormula`, because the owner of a shared account chose it.
     */
   def write(
       transactions: List[Transaction],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       categories: Map[CategoryId, Category],
       payees: Map[PayeeId, Payee],
       tags: Map[TagId, Tag]
   ): String = {
     def major(minor: Long) = (BigDecimal(minor) / 100).setScale(2).toString
     val lines              = transactions.sortBy(t => (t.date, t.createdAt)).map { t =>
-      val w = wallets.get(t.walletId)
+      val budgetAccount = budgetAccounts.get(t.budgetAccountId)
       Csv.row(
         List(
           t.date.toString,
           t.kind.key,
-          w.fold("")(w => Csv.escapeFormula(w.name)),
+          budgetAccount.fold("")(a => Csv.escapeFormula(a.name)),
           major(t.amountMinor),
-          w.fold("")(_.currency),
+          budgetAccount.fold("")(_.currency),
           t.categoryId.flatMap(categories.get).fold("")(c => Csv.escapeFormula(c.name)),
           t.payeeId.flatMap(payees.get).fold("")(p => Csv.escapeFormula(p.name)),
           Csv.escapeFormula(t.title),

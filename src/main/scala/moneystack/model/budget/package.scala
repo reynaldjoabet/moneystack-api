@@ -4,8 +4,8 @@ import java.util.UUID
 
 import io.github.iltotore.iron.*
 
-type WalletId = WalletId.T
-object WalletId extends RefinedType[UUID, Pure] {
+type BudgetAccountId = BudgetAccountId.T
+object BudgetAccountId extends RefinedType[UUID, Pure] {
   given CanEqual[T, T] = CanEqual.derived
 }
 

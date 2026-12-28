@@ -16,10 +16,10 @@ object BudgetJson {
   export RuleJson.given
   export SplitJson.given
 
-  given JsonCodec[WalletKind]     = EnumCodec(WalletKind.render, WalletKind.parse)
-  given JsonCodec[CategoryKind]   = EnumCodec(CategoryKind.render, CategoryKind.parse)
-  given JsonCodec[CategorySource] = EnumCodec(CategorySource.render, CategorySource.parse)
-  given JsonCodec[Recurrence]     = EnumCodec(Recurrence.render, Recurrence.parse)
+  given JsonCodec[BudgetAccountKind] = EnumCodec(BudgetAccountKind.render, BudgetAccountKind.parse)
+  given JsonCodec[CategoryKind]      = EnumCodec(CategoryKind.render, CategoryKind.parse)
+  given JsonCodec[CategorySource]    = EnumCodec(CategorySource.render, CategorySource.parse)
+  given JsonCodec[Recurrence]        = EnumCodec(Recurrence.render, Recurrence.parse)
 
   given JsonCodec[RecurringTransactionKind] =
     EnumCodec(RecurringTransactionKind.render, RecurringTransactionKind.parse)
@@ -28,15 +28,15 @@ object BudgetJson {
   given JsonCodec[ObjectiveKind] = EnumCodec(ObjectiveKind.render, ObjectiveKind.parse)
   given JsonCodec[Bucket]        = EnumCodec(Bucket.render, Bucket.parse)
 
-  given JsonEncoder[Wallet]              = DeriveJsonEncoder.gen[Wallet]
-  given JsonEncoder[MoneyApi.WalletView] = DeriveJsonEncoder.gen[MoneyApi.WalletView]
-  given JsonEncoder[WalletInvitation]    = DeriveJsonEncoder.gen[WalletInvitation]
-  given JsonEncoder[Category]            = DeriveJsonEncoder.gen[Category]
-  given JsonEncoder[Payee]               = DeriveJsonEncoder.gen[Payee]
-  given JsonEncoder[Tag]                 = DeriveJsonEncoder.gen[Tag]
-  given JsonEncoder[Transaction]         = DeriveJsonEncoder.gen[Transaction]
-  given JsonEncoder[Rule]                = DeriveJsonEncoder.gen[Rule]
-  given JsonEncoder[MoneyApi.RuleRun]    = DeriveJsonEncoder.gen[MoneyApi.RuleRun]
+  given JsonEncoder[BudgetAccount]              = DeriveJsonEncoder.gen[BudgetAccount]
+  given JsonEncoder[MoneyApi.BudgetAccountView] = DeriveJsonEncoder.gen[MoneyApi.BudgetAccountView]
+  given JsonEncoder[BudgetAccountInvitation]    = DeriveJsonEncoder.gen[BudgetAccountInvitation]
+  given JsonEncoder[Category]                   = DeriveJsonEncoder.gen[Category]
+  given JsonEncoder[Payee]                      = DeriveJsonEncoder.gen[Payee]
+  given JsonEncoder[Tag]                        = DeriveJsonEncoder.gen[Tag]
+  given JsonEncoder[Transaction]                = DeriveJsonEncoder.gen[Transaction]
+  given JsonEncoder[Rule]                       = DeriveJsonEncoder.gen[Rule]
+  given JsonEncoder[MoneyApi.RuleRun]           = DeriveJsonEncoder.gen[MoneyApi.RuleRun]
 
   given JsonEncoder[MoneyApi.TransactionImportReport] =
     DeriveJsonEncoder.gen[MoneyApi.TransactionImportReport]
@@ -94,24 +94,24 @@ object BudgetJson {
   given JsonEncoder[Objective]           = DeriveJsonEncoder.gen[Objective]
   given JsonEncoder[ObjectiveProgress]   = DeriveJsonEncoder.gen[ObjectiveProgress]
 
-  given JsonEncoder[Summary]             = DeriveJsonEncoder.gen[Summary]
-  given JsonEncoder[CategoryTotal]       = DeriveJsonEncoder.gen[CategoryTotal]
-  given JsonEncoder[TrendPoint]          = DeriveJsonEncoder.gen[TrendPoint]
-  given JsonEncoder[CategoryChange]      = DeriveJsonEncoder.gen[CategoryChange]
-  given JsonEncoder[FlowLink]            = DeriveJsonEncoder.gen[FlowLink]
-  given JsonEncoder[WalletBalance]       = DeriveJsonEncoder.gen[WalletBalance]
-  given JsonEncoder[InsightApi.Balances] = DeriveJsonEncoder.gen[InsightApi.Balances]
-  given JsonEncoder[Streak]              = DeriveJsonEncoder.gen[Streak]
-  given JsonEncoder[Recap]               = DeriveJsonEncoder.gen[Recap]
+  given JsonEncoder[Summary]              = DeriveJsonEncoder.gen[Summary]
+  given JsonEncoder[CategoryTotal]        = DeriveJsonEncoder.gen[CategoryTotal]
+  given JsonEncoder[TrendPoint]           = DeriveJsonEncoder.gen[TrendPoint]
+  given JsonEncoder[CategoryChange]       = DeriveJsonEncoder.gen[CategoryChange]
+  given JsonEncoder[FlowLink]             = DeriveJsonEncoder.gen[FlowLink]
+  given JsonEncoder[BudgetAccountBalance] = DeriveJsonEncoder.gen[BudgetAccountBalance]
+  given JsonEncoder[InsightApi.Balances]  = DeriveJsonEncoder.gen[InsightApi.Balances]
+  given JsonEncoder[Streak]               = DeriveJsonEncoder.gen[Streak]
+  given JsonEncoder[Recap]                = DeriveJsonEncoder.gen[Recap]
   private final case class DayBalance(date: LocalDate, balanceMinor: Long) derives JsonEncoder
   given JsonEncoder[(LocalDate, Long)] = JsonEncoder[DayBalance].contramap(DayBalance(_, _))
 
-  given JsonDecoder[MoneyApi.NewWallet]      = DeriveJsonDecoder.gen[MoneyApi.NewWallet]
-  given JsonDecoder[MoneyApi.NewCategory]    = DeriveJsonDecoder.gen[MoneyApi.NewCategory]
-  given JsonDecoder[MoneyApi.NewPayee]       = DeriveJsonDecoder.gen[MoneyApi.NewPayee]
-  given JsonDecoder[MoneyApi.NewTransaction] = DeriveJsonDecoder.gen[MoneyApi.NewTransaction]
-  given JsonDecoder[MoneyApi.NewRule]        = DeriveJsonDecoder.gen[MoneyApi.NewRule]
-  given JsonDecoder[BudgetPlanApi.NewBudget] = DeriveJsonDecoder.gen[BudgetPlanApi.NewBudget]
+  given JsonDecoder[MoneyApi.NewBudgetAccount] = DeriveJsonDecoder.gen[MoneyApi.NewBudgetAccount]
+  given JsonDecoder[MoneyApi.NewCategory]      = DeriveJsonDecoder.gen[MoneyApi.NewCategory]
+  given JsonDecoder[MoneyApi.NewPayee]         = DeriveJsonDecoder.gen[MoneyApi.NewPayee]
+  given JsonDecoder[MoneyApi.NewTransaction]   = DeriveJsonDecoder.gen[MoneyApi.NewTransaction]
+  given JsonDecoder[MoneyApi.NewRule]          = DeriveJsonDecoder.gen[MoneyApi.NewRule]
+  given JsonDecoder[BudgetPlanApi.NewBudget]   = DeriveJsonDecoder.gen[BudgetPlanApi.NewBudget]
 
   given JsonDecoder[BudgetPlanApi.NewRecurringTransaction] =
     DeriveJsonDecoder.gen[BudgetPlanApi.NewRecurringTransaction]
@@ -132,7 +132,7 @@ object BudgetJson {
 
   final case class ToTransfersBody(
       ids: List[TransactionId],
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       dryRun: Option[Boolean]
   )
 

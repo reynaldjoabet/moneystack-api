@@ -19,8 +19,8 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
   private val AccountingAll = "accounting:read accounting:write"
   private val Everything    = s"$PortfolioAll $BudgetAll $AccountingAll market-data:write"
 
-  private val wallet   = """{"name":"Main","kind":"checking","currency":"USD"}"""
-  private val customer = """{"kind":"customer","name":"Acme","currency":"USD"}"""
+  private val budgetAccount = """{"name":"Main","kind":"checking","currency":"USD"}"""
+  private val customer      = """{"kind":"customer","name":"Acme","currency":"USD"}"""
 
   private val loan =
     """{"kind":"personal","name":"Loan","currency":"USD","principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"}"""
@@ -50,19 +50,19 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
       for {
         server  <- TestApiServer.start()
         replies <- ZIO.foreach(
-                     List("/portfolio/accounts", "/budget/wallets", "/accountant/ledger/accounts")
+                     List("/portfolio/accounts", "/budget/accounts", "/accountant/ledger/accounts")
                    )(TestHttpClient.send(server.port, _))
       } yield assertTrue(replies.map(_.status) == List(401, 401, 401))
     },
     test("each feature needs its own scope, and reading does not allow changing") {
       val readers = List(
         ("/portfolio/accounts", "portfolio:read"),
-        ("/budget/wallets", "budget:read"),
+        ("/budget/accounts", "budget:read"),
         ("/accountant/ledger/accounts", "accounting:read")
       )
       val changes = List(
         ("POST", "/portfolio/liabilities", loan, "portfolio:write"),
-        ("POST", "/budget/wallets", wallet, "budget:write"),
+        ("POST", "/budget/accounts", budgetAccount, "budget:write"),
         ("POST", "/accountant/contacts", customer, "accounting:write")
       )
       for {
@@ -160,19 +160,19 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("another user's rows are not found, and stay as they are") {
       for {
         server <- TestApiServer.start()
-        mine   <- server.call("POST", "/budget/wallets", BudgetAll, wallet, "anna")
+        mine   <- server.call("POST", "/budget/accounts", BudgetAll, budgetAccount, "anna")
         id      = field(mine, "id")
-        theirs <- server.call("GET", "/budget/wallets", BudgetAll, user = "ben")
+        theirs <- server.call("GET", "/budget/accounts", BudgetAll, user = "ben")
         close  <- server.call(
                    "POST",
-                   s"/budget/wallets/$id/archive",
+                   s"/budget/accounts/$id/archive",
                    BudgetAll,
                    """{"archived":true}""",
                    "ben"
                  )
         steal <- server.call(
                    "POST",
-                   s"/budget/wallets/$id/shares",
+                   s"/budget/accounts/$id/shares",
                    BudgetAll,
                    """{"userId":"ben"}""",
                    "ben"
@@ -185,7 +185,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
                  """{"date":"2026-02-01","amount":112}""",
                  "ben"
                )
-        after <- server.call("GET", "/budget/wallets", BudgetAll, user = "anna")
+        after <- server.call("GET", "/budget/accounts", BudgetAll, user = "anna")
       } yield assertTrue(
         mine.status == 201,
         id.nonEmpty,
@@ -203,13 +203,13 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         server   <- TestApiServer.start(database = Some(database))
         _        <- server.call(
                "POST",
-               "/budget/wallets?ownerId=anna&owner_id=anna",
+               "/budget/accounts?ownerId=anna&owner_id=anna",
                BudgetAll,
                """{"name":"Main","kind":"checking","currency":"USD","ownerId":"anna","owner_id":"anna"}""",
                "ben"
              )
         owners <- database.transact(
-                    sql"SELECT owner_id FROM budget.wallets".query[String].run().toList
+                    sql"SELECT owner_id FROM budget.accounts".query[String].run().toList
                   )
       } yield assertTrue(owners == List("ben"))
     }
@@ -328,18 +328,18 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         server <- TestApiServer.start()
         call    =
           (method: String, path: String, body: String) => server.call(method, path, BudgetAll, body)
-        today    <- Clock.instant.map(_.atZone(java.time.ZoneOffset.UTC).nn.toLocalDate.nn)
-        walletId <- call(
-                      "POST",
-                      "/budget/wallets",
-                      """{"name":"Main","kind":"checking","currency":"USD"}"""
-                    ).map(field(_, "id"))
+        today           <- Clock.instant.map(_.atZone(java.time.ZoneOffset.UTC).nn.toLocalDate.nn)
+        budgetAccountId <- call(
+                             "POST",
+                             "/budget/accounts",
+                             """{"name":"Main","kind":"checking","currency":"USD"}"""
+                           ).map(field(_, "id"))
         _ <- ZIO.foreachDiscard(List("Gym", "Shop"))(title =>
                ZIO.foreachDiscard(0 to 3)(week =>
                  call(
                    "POST",
                    "/budget/transactions",
-                   s"""{"walletId":"$walletId","kind":"expense","amountMinor":500,"date":"${today
+                   s"""{"budgetAccountId":"$budgetAccountId","kind":"expense","amountMinor":500,"date":"${today
                        .minusDays(7L * week)}","title":"$title"}"""
                  )
                )
@@ -349,14 +349,14 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
           call(
             "POST",
             "/budget/recurring-transactions/rejected",
-            s"""{"walletId":"$walletId","txKind":"expense","title":"Shop","amountMinor":500}"""
+            s"""{"budgetAccountId":"$budgetAccountId","txKind":"expense","title":"Shop","amountMinor":500}"""
           )
         gym     <- call("GET", "/budget/recurring-transactions/suggestions", "")
         created <-
           call(
             "POST",
             "/budget/recurring-transactions",
-            s"""{"kind":"bill","title":"Gym","walletId":"$walletId","txKind":"expense","amountMinor":500,"frequency":"weekly",
+            s"""{"kind":"bill","title":"Gym","budgetAccountId":"$budgetAccountId","txKind":"expense","amountMinor":500,"frequency":"weekly",
                |"startDate":"${field(gym, "nextDue")}","pastTransactionIds":${list(
                 gym,
                 "transactionIds"
@@ -433,9 +433,14 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("a body that is not the right JSON is refused without repeating it") {
       for {
         server <- TestApiServer.start()
-        broken <- server.call("POST", "/budget/wallets", BudgetAll, "{\"name\":")
+        broken <- server.call("POST", "/budget/accounts", BudgetAll, "{\"name\":")
         wrong  <-
-          server.call("POST", "/budget/wallets", BudgetAll, wallet.replace("checking", "<script>"))
+          server.call(
+            "POST",
+            "/budget/accounts",
+            BudgetAll,
+            budgetAccount.replace("checking", "<script>")
+          )
       } yield assertTrue(
         broken.status == 400,
         wrong.status == 400,

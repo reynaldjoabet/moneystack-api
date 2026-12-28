@@ -31,8 +31,9 @@ class KeywordSearchSuite extends munit.FunSuite {
   // These take less than half a second. With String.contains for each keyword it was 8 seconds or more
 
   test("a rule with the most keywords over long notes takes no processor away") {
-    val noted = transaction(wallet(), TransactionKind.Expense, 1, date(1, 1)).copy(note = note)
-    val took  = seconds {
+    val noted =
+      transaction(budgetAccount(), TransactionKind.Expense, 1, date(1, 1)).copy(note = note)
+    val took = seconds {
       val holds = Rules.matcher(rule(1))
       assert(!(1 to 500).exists(_ => holds(noted)))
     }

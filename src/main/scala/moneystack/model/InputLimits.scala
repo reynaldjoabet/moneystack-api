@@ -11,7 +11,7 @@ import moneystack.model.money.DecimalText
 /**
   * What the features accept in a body, a query or a CSV file, whatever the field is. Values outside
   * of this fit no column of the database, or make later sums fail. An amount that is too large in a
-  * shared wallet would then break the reports of everyone who uses the wallet.
+  * shared account would then break the reports of everyone who uses the account.
   */
 object InputLimits {
 

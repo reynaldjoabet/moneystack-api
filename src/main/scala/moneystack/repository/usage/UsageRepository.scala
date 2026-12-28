@@ -22,23 +22,23 @@ final class UsageRepository(database: CommonDatabase) {
     database
       .connect(
         sql"""
-          WITH wallet AS (SELECT id FROM budget.wallets WHERE owner_id = $user),
-               account AS (SELECT id FROM portfolio.accounts WHERE owner_id = $user),
+          WITH budget_account AS (SELECT id FROM budget.accounts WHERE owner_id = $user),
+               investment_account AS (SELECT id FROM portfolio.accounts WHERE owner_id = $user),
                asset AS (SELECT id FROM portfolio.alt_assets WHERE owner_id = $user),
                own_asset AS (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $user),
                liability AS (SELECT id FROM portfolio.liabilities WHERE owner_id = $user)
           SELECT coalesce(sum(units), 0)::int8 FROM (
-            SELECT count(*) * 100 AS units FROM wallet
-            UNION ALL SELECT count(*) * 100 FROM account
+            SELECT count(*) * 100 AS units FROM budget_account
+            UNION ALL SELECT count(*) * 100 FROM investment_account
             UNION ALL SELECT count(*) * 100 FROM asset
             UNION ALL SELECT count(*) * 100 FROM liability
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
                              + coalesce(sum(cardinality(tags) + cardinality(excluded_budgets)), 0) / 10
-              FROM budget.transactions WHERE wallet_id IN (SELECT id FROM wallet)
+              FROM budget.transactions WHERE account_id IN (SELECT id FROM budget_account)
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
                              + coalesce(sum(cardinality(s.tags)), 0) / 10
               FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-              WHERE t.wallet_id IN (SELECT id FROM wallet)
+              WHERE t.account_id IN (SELECT id FROM budget_account)
             UNION ALL SELECT count(*) + coalesce(sum(pg_column_size(data)), 0) / 1000
               FROM budget.transaction_trash WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.transfer_rejections WHERE owner_id = $user
@@ -51,7 +51,7 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) * 10 FROM budget.objectives WHERE owner_id = $user
             UNION ALL SELECT count(*) * 50 FROM budget.recurring_transactions WHERE owner_id = $user
             UNION ALL SELECT count(*) * 10 FROM budget.rejected_recurring_transactions WHERE owner_id = $user
-            UNION ALL SELECT count(*) * 50 + coalesce(sum(cardinality(wallet_ids) + cardinality(category_ids)
+            UNION ALL SELECT count(*) * 50 + coalesce(sum(cardinality(account_ids) + cardinality(category_ids)
                                                           + cardinality(excluded_category_ids)), 0) / 10
               FROM budget.budgets WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.category_limits l JOIN budget.budgets b ON b.id = l.budget_id
@@ -61,8 +61,9 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) * 50 + coalesce(sum(octet_length(conditions) + octet_length(actions)), 0) / 100
               FROM budget.rules WHERE owner_id = $user
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
-              FROM portfolio.activities WHERE account_id IN (SELECT id FROM account)
-            UNION ALL SELECT count(*) FROM portfolio.balance_snapshots WHERE account_id IN (SELECT id FROM account)
+              FROM portfolio.activities WHERE account_id IN (SELECT id FROM investment_account)
+            UNION ALL SELECT count(*) FROM portfolio.balance_snapshots
+              WHERE account_id IN (SELECT id FROM investment_account)
             UNION ALL SELECT count(*) FROM portfolio.alt_valuations WHERE asset_id IN (SELECT id FROM asset)
             UNION ALL SELECT count(*) FROM portfolio.liability_statements WHERE liability_id IN (SELECT id FROM liability)
             UNION ALL SELECT count(*) FROM portfolio.loan_payments WHERE liability_id IN (SELECT id FROM liability)

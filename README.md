@@ -25,7 +25,7 @@ If the keys, the authorization server or the database cannot be reached, request
 |---|---|---|---|
 | `/me` | Who the token is for | `profile:read` | The user's |
 | `/portfolio/...` | Accounts, trades, holdings, performance, goals, loans, net worth | `portfolio:read`, `portfolio:write` | The user's |
-| `/budget/...` | Wallets, transactions, budgets, recurring transactions, insights | `budget:read`, `budget:write` | The user's, and wallets of others that they accepted, to read |
+| `/budget/...` | Accounts, transactions, budgets, recurring transactions, insights | `budget:read`, `budget:write` | The user's, and accounts of others that they accepted, to read |
 | `/accountant/...` | Ledger, invoices, bills, bank rules, stock, reports | `accounting:read`, `accounting:write` | The company's, for its accountants |
 
 - `GET` needs the `read` scope and every other method the `write` scope.
@@ -44,19 +44,19 @@ If the keys, the authorization server or the database cannot be reached, request
   balance. A mistake is corrected with a reversal.
 - A body has at most 64 KB, also a CSV file. Numbers must be below 100,000,000,000,000 and dates from
   1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.readTree`).
-- Sharing a wallet only invites the other user. Nothing changes for them before they accept:
+- Sharing an account only invites the other user. Nothing changes for them before they accept:
 
   | Request | Who | What it does |
   |---|---|---|
-  | `POST /budget/wallets/{id}/shares` | The owner | Invites a user |
+  | `POST /budget/accounts/{id}/shares` | The owner | Invites a user |
   | `GET /budget/invitations` | The other user | Lists the invitations |
-  | `POST /budget/invitations/{id}/accept` | The other user | Accepts the wallet with this id |
-  | `DELETE /budget/wallets/{id}/shares/{user}` | Either of them | Takes back, declines or ends it |
+  | `POST /budget/invitations/{id}/accept` | The other user | Accepts the account with this id |
+  | `DELETE /budget/accounts/{id}/shares/{user}` | Either of them | Takes back, declines or ends it |
 
-  A wallet has at most 20 members and open invitations, and one user can have at most 5 open
-  invitations to the same other user. One user can accept at most 50 wallets of others. One more gets
+  An account has at most 20 members and open invitations, and one user can have at most 5 open
+  invitations to the same other user. One user can accept at most 50 accounts of others. One more gets
   409.
-- Members see a transfer between a shared wallet and one that they can't see with its title, amount
+- Members see a transfer between a shared account and one that they can't see with its title, amount
   and date. Its note, tags and other links are left out.
 - One user can keep 6 requests running on each server (`MAX_REQUESTS_PER_USER`). One more gets 503
   with `Retry-After`.
@@ -83,7 +83,7 @@ If the keys, the authorization server or the database cannot be reached, request
   with `days`. A recorded payment settles the due date it is nearest to.
 - `loans=true` on `GET /budget/calendar` and `GET /budget/subscriptions/cost` adds those payments. The
   token needs `portfolio:read` too, or the answer is 403. In the calendar they lower the balance of all
-  wallets together, and cause no warning about one wallet, because a loan doesn't say which wallet pays
+  accounts together, and cause no warning about one account, because a loan doesn't say which account pays
   it. Leave them out if the loan is also a recurring transaction in the budget, or it counts twice.
 - `GET /budget/transactions/{id}/refund-suggestions` answers, for income, the purchases of the six
   months before it that it may give back, and for an expense the income of the six months after it. The
@@ -94,7 +94,7 @@ If the keys, the authorization server or the database cannot be reached, request
   plans of one payee are two suggestions if their amounts differ.
 - To accept a suggestion, send its `transactionIds` as `pastTransactionIds` to `POST /budget/recurring-transactions`:
   they become payments of it. At most 120, on different days before `startDate`.
-- To reject one, send its `walletId`, `txKind`, `payeeId`, `title` and `amountMinor` to
+- To reject one, send its `budgetAccountId`, `txKind`, `payeeId`, `title` and `amountMinor` to
   `POST /budget/recurring-transactions/rejected`. It isn't suggested again unless its amount changes by more than about
   a quarter. `GET` on the same address lists the newest 500, and `DELETE` with the id lets it be suggested again.
 - In an exported CSV file, a text that a spreadsheet would take for a formula has a `'` in front. The
@@ -314,7 +314,7 @@ mistake by name, and stops with status 1.
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
 | `MAX_REQUESTS_PER_USER` | `6` | Requests of one user that each server works on at once. One more gets 503. Keep it below `DATABASE_POOL_SIZE`, or one user can take every connection |
-| `MAX_STORED_PER_USER` | `25000` | What one user can store. A transaction is 1, a wallet 100 (`UsageRepository`). Together with `MAX_HEAVY_REQUESTS` it decides how much memory reports need, see below |
+| `MAX_STORED_PER_USER` | `25000` | What one user can store. A transaction is 1, an account 100 (`UsageRepository`). Together with `MAX_HEAVY_REQUESTS` it decides how much memory reports need, see below |
 | `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. See below |
 | `MAX_UNSENT_BYTES` | `67108864` | How much of large answers can wait in memory for slow clients, all together. An answer that is larger by itself is never sent |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |

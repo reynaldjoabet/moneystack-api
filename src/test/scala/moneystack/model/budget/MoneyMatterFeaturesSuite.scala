@@ -14,17 +14,17 @@ import Fixtures.*
   */
 class MoneyMatterFeaturesSuite extends munit.FunSuite {
 
-  private val usd        = CurrencyCode.USD
-  private val checking   = wallet()
-  private val wallets    = Map(checking.id -> checking)
-  private val food       = category("Food")
-  private val categories = List(food)
+  private val usd            = CurrencyCode.USD
+  private val checking       = budgetAccount()
+  private val budgetAccounts = Map(checking.id -> checking)
+  private val food           = category("Food")
+  private val categories     = List(food)
 
   private val monthly =
     budget(Recurrence.Monthly, date(1, 1), amount = 30_000).copy(categoryIds = List(food.id))
 
   private def entries(transactions: List[Transaction]) =
-    InMemoryReports.entries(transactions, wallets, FxTable.empty, usd).toOption.get.map(_._2)
+    InMemoryReports.entries(transactions, budgetAccounts, FxTable.empty, usd).toOption.get.map(_._2)
 
   test("an excluded transaction, and a refund of it, leave reports but not balances") {
     val car =
@@ -39,10 +39,10 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     val transactions = List(car, laptop, refund, lunch)
     val summary      = Reports.summary(entries(transactions), Period(date(3, 1), date(3, 31)), usd, 1)
     assertEquals((summary.incomeMinor, summary.expenseMinor, summary.transactions), (0L, 1_500L, 1))
-    val movedWalletBalances =
+    val movedBudgetAccountBalances =
       Reports.balances(List(checking), transactions, date(3, 31), FxTable.empty, usd).toOption.get
     assertEquals(
-      movedWalletBalances.map(_.balanceMinor),
+      movedBudgetAccountBalances.map(_.balanceMinor),
       List(900_000L - 150_000 + 20_000 - 1_500),
       "balances still count all of them"
     )
@@ -169,7 +169,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   test("without history, pace puts scheduled payments on their dates and spreads the rest evenly") {
     val rentRecurringTransaction =
       recurringTransaction(Frequency.Monthly, date(1, 1)).copy(
-        walletId = checking.id,
+        budgetAccountId = checking.id,
         amountMinor = 20_000,
         categoryId = Some(food.id),
         nextIndex = 3
@@ -177,16 +177,16 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     // March 20 is behind nextIndex without a payment, so it was skipped.
     val gym =
       recurringTransaction(Frequency.Monthly, date(1, 20)).copy(
-        walletId = checking.id,
+        budgetAccountId = checking.id,
         amountMinor = 5_000,
         categoryId = Some(food.id),
         nextIndex = 3
       )
     val subscription =
       recurringTransaction(Frequency.Monthly, date(1, 25))
-        .copy(walletId = checking.id, amountMinor = 1_500)
+        .copy(budgetAccountId = checking.id, amountMinor = 1_500)
     val salaryRecurringTransaction = recurringTransaction(Frequency.Monthly, date(1, 28)).copy(
-      walletId = checking.id,
+      budgetAccountId = checking.id,
       txKind = TransactionKind.Income,
       categoryId = Some(food.id)
     )
@@ -199,7 +199,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         paid,
         march,
         categories,
-        wallets,
+        budgetAccounts,
         FxTable.empty
       )
       .toOption
@@ -227,7 +227,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         Set.empty,
         march,
         categories,
-        wallets,
+        budgetAccounts,
         FxTable.empty
       )
       .toOption
@@ -240,7 +240,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         Set.empty,
         march,
         categories,
-        wallets,
+        budgetAccounts,
         FxTable.empty
       )
       .toOption
@@ -257,7 +257,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         Set.empty,
         march,
         categories,
-        wallets,
+        budgetAccounts,
         FxTable.empty
       ),
       Right(Nil),
@@ -266,17 +266,29 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
   }
 
   test("tag targets compare the share of income; tagged transfers count when asked") {
-    val savings      = wallet(walletKind = WalletKind.Savings)
-    val both         = wallets + (savings.id -> savings)
+    val savings      = budgetAccount(budgetAccountKind = BudgetAccountKind.Savings)
+    val both         = budgetAccounts + (savings.id -> savings)
     val save         = Tag(TagId.assume(UUID.randomUUID()), owner, Title("Savings"), Some(BigDecimal(20)))
     val funTag       = Tag(TagId.assume(UUID.randomUUID()), owner, Title("Fun"), Some(BigDecimal(10)))
     val transactions = List(
       transaction(checking, TransactionKind.Income, 100_000, date(3, 1)),
       transaction(checking, TransactionKind.Expense, 12_000, date(3, 2), Some(food))
         .copy(tags = List(funTag.id)),
-      transaction(checking, TransactionKind.Transfer, 15_000, date(3, 3), toWallet = Some(savings))
+      transaction(
+        checking,
+        TransactionKind.Transfer,
+        15_000,
+        date(3, 3),
+        toBudgetAccount = Some(savings)
+      )
         .copy(tags = List(save.id)),
-      transaction(savings, TransactionKind.Transfer, 1_000, date(3, 4), toWallet = Some(checking))
+      transaction(
+        savings,
+        TransactionKind.Transfer,
+        1_000,
+        date(3, 4),
+        toBudgetAccount = Some(checking)
+      )
         .copy(tags = List(save.id), excludeFromStats = true)
     )
     val bookedEntries =

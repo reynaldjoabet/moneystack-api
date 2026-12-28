@@ -21,16 +21,16 @@ import Fixtures.*
   */
 class ReviewAndCalendarSuite extends munit.FunSuite {
 
-  private val usd      = CurrencyCode.USD
-  private val eur      = CurrencyCode.EUR
-  private val checking = wallet(opening = 10_000)
-  private val savings  = wallet(walletKind = WalletKind.Savings)
-  private val euros    = wallet(currency = eur)
-  private val wallets  = List(checking, savings, euros).map(w => w.id -> w).toMap
-  private val fx       = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal(2))))
-  private val food     = category("Food")
-  private val fun      = category("Fun")
-  private val salary   = category("Salary", CategoryKind.Income)
+  private val usd            = CurrencyCode.USD
+  private val eur            = CurrencyCode.EUR
+  private val checking       = budgetAccount(opening = 10_000)
+  private val savings        = budgetAccount(budgetAccountKind = BudgetAccountKind.Savings)
+  private val euros          = budgetAccount(currency = eur)
+  private val budgetAccounts = List(checking, savings, euros).map(a => a.id -> a).toMap
+  private val fx             = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal(2))))
+  private val food           = category("Food")
+  private val fun            = category("Fun")
+  private val salary         = category("Salary", CategoryKind.Income)
 
   private def tag(name: Title) = Tag(TagId.assume(UUID.randomUUID()), owner, name)
   private val work             = tag(Title("work"))
@@ -43,7 +43,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
 
   private val monthly =
     recurringTransaction(Frequency.Monthly, date(1, 30))
-      .copy(walletId = checking.id, amountMinor = 6_000)
+      .copy(budgetAccountId = checking.id, amountMinor = 6_000)
 
   private def id = TransactionId.assume(UUID.randomUUID())
 
@@ -52,7 +52,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   private val all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
 
   private def select(filter: Filter, transactions: List[Transaction]) =
-    InMemoryReports.select(filter, transactions, wallets, fx).map(_.map(_.id).toSet)
+    InMemoryReports.select(filter, transactions, budgetAccounts, fx).map(_.map(_.id).toSet)
 
   test("search finds an exact amount, however it is written") {
     val exact   = transaction(checking, TransactionKind.Expense, 123_456, date(1, 2))
@@ -233,7 +233,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       )
         .fold(e => fail(e.toString), identity)
     val entries = InMemoryReports
-      .entries(List(meal, ticket, refund), wallets, fx, usd)
+      .entries(List(meal, ticket, refund), budgetAccounts, fx, usd)
       .fold(e => fail(e.toString), _.map(_._2))
     val february = Period(date(2, 1), date(2, 28))
     assertEquals(
@@ -252,7 +252,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val withoutMeal =
       InMemoryReports.entries(
         List(meal.copy(excludeFromStats = true), ticket, refund),
-        wallets,
+        budgetAccounts,
         fx,
         usd
       )
@@ -317,9 +317,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       rejected: Set[(TransactionId, TransactionId)] = Set.empty,
       minScore: Int = 0
   ) =
-    Transfers.suggest(transactions, wallets, fx, Set.empty, rejected, minScore)
+    Transfers.suggest(transactions, budgetAccounts, fx, Set.empty, rejected, minScore)
 
-  test("the closest income of the same amount in another wallet is suggested, once") {
+  test("the closest income of the same amount in another account is suggested, once") {
     val sameDay           = transaction(savings, TransactionKind.Income, 5_000, date(3, 1))
     val laterTransaction  = transaction(savings, TransactionKind.Income, 5_000, date(3, 3))
     val secondTransaction = transaction(checking, TransactionKind.Expense, 5_000, date(3, 1))
@@ -347,7 +347,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     assertEquals(foundTransferMatches.map(_.expense.id).distinct.size, foundTransferMatches.size)
   }
 
-  test("not suggested: another amount, the same wallet, too many days apart, a rejected pair") {
+  test("not suggested: another amount, the same account, too many days apart, a rejected pair") {
     val income = transaction(savings, TransactionKind.Income, 5_000, date(3, 1))
     assertEquals(
       suggest(List(out, transaction(savings, TransactionKind.Income, 4_999, date(3, 1)))),
@@ -379,21 +379,25 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test(
-    "merging keeps both import keys; income turned into a transfer leaves from the other wallet"
+    "merging keeps both import keys; income turned into a transfer leaves from the other account"
   ) {
     val income =
       transaction(savings, TransactionKind.Income, 5_000, date(3, 2))
         .copy(importKey = Some("in"), needsReview = true)
     val merged = Transfers.merge(out.copy(importKey = Some("out")), income, Set.empty)
     assertEquals(
-      merged.map(t => (t.id, t.kind, t.toWalletId, t.toAmountMinor, t.importKey, t.toImportKey)),
+      merged.map(t =>
+        (t.id, t.kind, t.toBudgetAccountId, t.toAmountMinor, t.importKey, t.toImportKey)
+      ),
       Right(
         (out.id, TransactionKind.Transfer, Some(savings.id), Some(5_000L), Some("out"), Some("in"))
       )
     )
-    val converted = Transfers.withWallet(income, checking, wallets, Set.empty)
+    val converted = Transfers.withBudgetAccount(income, checking, budgetAccounts, Set.empty)
     assertEquals(
-      converted.map(t => (t.walletId, t.toWalletId, t.importKey, t.toImportKey, t.needsReview)),
+      converted.map(t =>
+        (t.budgetAccountId, t.toBudgetAccountId, t.importKey, t.toImportKey, t.needsReview)
+      ),
       Right((checking.id, Some(savings.id), None, Some("in"), false))
     )
   }
@@ -401,11 +405,14 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   test("what can't become a transfer says why") {
     def why(
         transaction: Transaction,
-        otherWallet: Wallet = savings,
+        otherBudgetAccount: BudgetAccount = savings,
         refunded: Set[TransactionId] = Set.empty
     ) =
-      Transfers.withWallet(transaction, otherWallet, wallets, refunded).left.toOption
-    assertEquals(why(out, checking), Some(NotATransfer.SameWallet))
+      Transfers
+        .withBudgetAccount(transaction, otherBudgetAccount, budgetAccounts, refunded)
+        .left
+        .toOption
+    assertEquals(why(out, checking), Some(NotATransfer.SameBudgetAccount))
     assertEquals(why(out, euros), Some(NotATransfer.OtherCurrency))
     assertEquals(why(out, refunded = Set(out.id)), Some(NotATransfer.Refund))
     assertEquals(
@@ -413,7 +420,15 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       Some(NotATransfer.HasSplits)
     )
     assertEquals(
-      why(transaction(checking, TransactionKind.Transfer, 1, date(3, 1), toWallet = Some(savings))),
+      why(
+        transaction(
+          checking,
+          TransactionKind.Transfer,
+          1,
+          date(3, 1),
+          toBudgetAccount = Some(savings)
+        )
+      ),
       Some(NotATransfer.AlreadyTransfer)
     )
   }
@@ -470,7 +485,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       to: LocalDate,
       recurringTransactions: List[RecurringTransaction],
       today: LocalDate,
-      moves: List[(WalletId, LocalDate, Long)] = Nil,
+      moves: List[(BudgetAccountId, LocalDate, Long)] = Nil,
       loanPayments: List[CalendarLoanPayment] = Nil
   ) =
     Calendars
@@ -488,7 +503,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       )
       .fold(e => fail(e.toString), identity)
 
-  test("the balance follows what happened, then what is planned, and warns before a cash wallet goes below zero") {
+  test("the balance follows what happened, then what is planned, and warns before a cash account goes below zero") {
     // 100.00 to start with, 10.00 spent on the 2nd, 60.00 due on the 10th of each month.
     val recurringTransaction = monthly.copy(startDate = date(3, 10))
     val forecast             = calendar(
@@ -504,7 +519,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       List(10_000L, 9_000L, 9_000L, 3_000L, 3_000L, -3_000L)
     )
     assertEquals(
-      forecast.lowBalances.map(l => (l.walletId, l.date, l.balanceMinor, l.causedBy.map(_.due))),
+      forecast.lowBalances.map(l =>
+        (l.budgetAccountId, l.date, l.balanceMinor, l.causedBy.map(_.due))
+      ),
       List((checking.id, date(4, 10), -3_000L, Some(date(4, 10))))
     )
     assertEquals(
@@ -539,7 +556,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   private def loanPayment(due: LocalDate, amount: Long, currency: CurrencyCode = usd) =
     CalendarLoanPayment(LiabilityId.assume(UUID.randomUUID()), Title("Car"), due, amount, currency)
 
-  test("a loan payment lowers the balance of all wallets, but isn't a warning about one of them") {
+  test("a loan payment lowers the balance of all accounts, but isn't a warning about one of them") {
     val payments = List(loanPayment(date(3, 5), 4_000), loanPayment(date(3, 7), 10_000, eur))
     val forecast =
       calendar(date(3, 4), date(3, 8), Nil, today = date(3, 5), loanPayments = payments)
@@ -576,7 +593,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     assertEquals(forecast.expectedExpenseMinor, 0L)
   }
 
-  test("a wallet already below zero isn't warned about again") {
+  test("an account already below zero isn't warned about again") {
     val recurringTransaction = monthly.copy(startDate = date(3, 10))
     assertEquals(
       calendar(

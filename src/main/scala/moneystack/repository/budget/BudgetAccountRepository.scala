@@ -1,0 +1,186 @@
+package moneystack.repository.budget
+
+import zio.*
+
+import moneystack.model.budget.*
+import moneystack.repository.budget.BudgetColumnCodecs.given
+import resourceserver.infra.CommonDatabase
+import resourceserver.model.jose.Subject
+import com.augustnagro.magnum.*
+
+/**
+  * Accounts and their read-only shares.
+  */
+final class BudgetAccountRepository(database: CommonDatabase) {
+
+  private val Columns = SqlLiteral(
+    "id, owner_id, name, kind, currency, opening_balance_minor, archived, created_at"
+  )
+
+  private val BudgetAccountColumns =
+    SqlLiteral("a.id, a.owner_id, a.name, a.kind, a.currency, a.opening_balance_minor, a.archived, a.created_at")
+
+  def create(budgetAccount: BudgetAccount): UIO[BudgetAccount] =
+    database.connect(
+      sql"INSERT INTO budget.accounts ($Columns) VALUES ($budgetAccount) RETURNING $Columns"
+        .returning[BudgetAccount]
+        .run()
+        .head
+    )
+
+  def owned(owner: Subject): UIO[List[BudgetAccount]] =
+    database.connect(
+      sql"SELECT $Columns FROM budget.accounts WHERE owner_id = $owner ORDER BY archived, name"
+        .query[BudgetAccount]
+        .run()
+        .toList
+    )
+
+  /**
+    * Accounts other users shared with `user`.
+    */
+  def sharedWith(user: Subject): UIO[List[BudgetAccount]] =
+    database.connect(
+      sql"""SELECT $BudgetAccountColumns FROM budget.accounts a JOIN budget.account_shares s ON s.account_id = a.id
+            WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
+    )
+
+  def setArchived(
+      owner: Subject,
+      budgetAccountId: BudgetAccountId,
+      archived: Boolean
+  ): UIO[Option[BudgetAccount]] =
+    database.connect(
+      sql"UPDATE budget.accounts SET archived = $archived WHERE id = $budgetAccountId AND owner_id = $owner RETURNING $Columns"
+        .returning[BudgetAccount]
+        .run()
+        .headOption
+    )
+
+  /**
+    * Offers an account of `owner` to a user. Nothing changes for one who has it already. False when
+    * there are too many: otherwise somebody could fill the list of a stranger, who then can't find
+    * the invitations that they wait for.
+    */
+  def invite(owner: Subject, budgetAccountShare: BudgetAccountShare): UIO[Boolean] =
+    database.transact {
+      // Of two requests of one owner, the second one waits and then counts the invitation of the first
+      val _ =
+        sql"SELECT id FROM budget.accounts WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
+          .query[BudgetAccountId]
+          .run()
+      val allowed =
+        sql"""SELECT (SELECT count(*) FROM budget.account_invitations i JOIN budget.accounts a ON a.id = i.account_id
+                      WHERE a.owner_id = $owner AND i.user_id = ${budgetAccountShare.userId} AND i.account_id <> ${budgetAccountShare.budgetAccountId})
+                       < ${BudgetAccountRepository.MaxOffers}
+                 AND (SELECT count(*) FROM (SELECT user_id FROM budget.account_invitations WHERE account_id = ${budgetAccountShare.budgetAccountId}
+                                            UNION SELECT user_id FROM budget.account_shares WHERE account_id = ${budgetAccountShare.budgetAccountId}) AS people
+                      WHERE user_id <> ${budgetAccountShare.userId}) < ${BudgetAccountRepository.MaxPeople}"""
+          .query[Boolean]
+          .run()
+          .contains(true)
+      if (allowed) {
+        val _ = sql"""INSERT INTO budget.account_invitations (account_id, user_id, created_at)
+              SELECT ${budgetAccountShare.budgetAccountId}, ${budgetAccountShare.userId}, ${budgetAccountShare.createdAt}
+              WHERE NOT EXISTS (SELECT 1 FROM budget.account_shares
+                                WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId})
+              ON CONFLICT (account_id, user_id) DO NOTHING""".update.run()
+      }
+      allowed
+    }
+
+  /**
+    * The newest accounts that are offered to `user`.
+    */
+  def invitations(user: Subject): UIO[List[BudgetAccountInvitation]] =
+    database.connect(
+      sql"""SELECT a.id, a.name, a.owner_id, i.created_at FROM budget.account_invitations i
+            JOIN budget.accounts a ON a.id = i.account_id WHERE i.user_id = $user
+            ORDER BY i.created_at DESC, a.id LIMIT ${BudgetAccountRepository.InvitationLimit}"""
+        .query[BudgetAccountInvitation]
+        .run()
+        .toList
+    )
+
+  /**
+    * Turns the invitation into a share. Refused, and the invitation stays, when the user has too
+    * many: reports read the categories of everybody who shares something with them.
+    */
+  def accept(budgetAccountShare: BudgetAccountShare): UIO[Either[BudgetError, Unit]] =
+    database.transactOrRollback {
+      // One at a time for each user, or several at once would each find room for themselves
+      val _ =
+        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('account_shares:' || ${budgetAccountShare.userId}, 0))) AS l"
+          .query[Int]
+          .run()
+      val invited =
+        sql"DELETE FROM budget.account_invitations WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId}".update
+          .run() > 0
+      val others =
+        sql"SELECT count(*) FROM budget.account_shares WHERE user_id = ${budgetAccountShare.userId} AND account_id <> ${budgetAccountShare.budgetAccountId}"
+          .query[Long]
+          .run()
+          .sum
+      if (!invited) Left(BudgetError.BudgetAccountNotFound(budgetAccountShare.budgetAccountId))
+      else if (others >= BudgetAccountRepository.MaxShared)
+        Left(BudgetError.TooManySharedBudgetAccounts)
+      else {
+        val _ =
+          sql"""INSERT INTO budget.account_shares (account_id, user_id, created_at) VALUES ($budgetAccountShare)
+                ON CONFLICT (account_id, user_id) DO NOTHING""".update.run()
+        Right(())
+      }
+    }.either
+
+  /**
+    * Ends the share or the invitation. False if there was neither.
+    */
+  def unshare(budgetAccountId: BudgetAccountId, user: Subject): UIO[Boolean] =
+    database.transact {
+      // In this order: it waits for someone who is accepting, and then finds the new share
+      val invitations =
+        sql"DELETE FROM budget.account_invitations WHERE account_id = $budgetAccountId AND user_id = $user".update
+          .run()
+      val shares =
+        sql"DELETE FROM budget.account_shares WHERE account_id = $budgetAccountId AND user_id = $user".update
+          .run()
+      invitations + shares > 0
+    }
+
+  def shares(owner: Subject): UIO[List[BudgetAccountShare]] =
+    database.connect(
+      sql"""SELECT s.account_id, s.user_id, s.created_at FROM budget.account_shares s
+            JOIN budget.accounts a ON a.id = s.account_id WHERE a.owner_id = $owner ORDER BY s.created_at"""
+        .query[BudgetAccountShare]
+        .run()
+        .toList
+    )
+
+}
+
+object BudgetAccountRepository {
+
+  /**
+    * Most invitations listed.
+    */
+  val InvitationLimit = 100
+
+  /**
+    * Most accounts that one owner offers to the same user at the same time.
+    */
+  val MaxOffers = 5
+
+  /**
+    * Most people an account is offered to or shared with.
+    */
+  val MaxPeople = 20
+
+  /**
+    * Most accounts of others that one user sees.
+    */
+  val MaxShared = 50
+
+  val layer: URLayer[CommonDatabase, BudgetAccountRepository] =
+    ZLayer.derive[BudgetAccountRepository]
+
+}

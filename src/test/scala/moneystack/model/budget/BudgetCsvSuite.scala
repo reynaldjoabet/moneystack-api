@@ -37,14 +37,14 @@ class BudgetCsvSuite extends munit.FunSuite {
   }
 
   test("keys ignore title case and spacing; export quotes awkward cells") {
-    val walletId          = WalletId.assume(UUID.randomUUID())
+    val budgetAccountId   = BudgetAccountId.assume(UUID.randomUUID())
     val firstBudgetCsvRow =
       BudgetCsv.parse("date,title,amount\n2026-03-01,Coffee Shop,-4.50").rows.head
     val secondBudgetCsvRow =
       BudgetCsv.parse("date,title,amount\n2026-03-01, coffee shop ,-4.5").rows.head
-    assertEquals(firstBudgetCsvRow.key(walletId), secondBudgetCsvRow.key(walletId))
+    assertEquals(firstBudgetCsvRow.key(budgetAccountId), secondBudgetCsvRow.key(budgetAccountId))
 
-    val checking = wallet()
+    val checking = budgetAccount()
     val lunch    =
       transaction(
         checking,
@@ -55,13 +55,13 @@ class BudgetCsvSuite extends munit.FunSuite {
       )
     val out =
       BudgetCsv.write(List(lunch), Map(checking.id -> checking), Map.empty, Map.empty, Map.empty)
-    assert(out.linesIterator.next().startsWith("date,type,wallet,amount"))
+    assert(out.linesIterator.next().startsWith("date,type,account,amount"))
     assert(out.contains("12.34"))
     assert(out.contains("\"Lunch, with \"\"Ann\"\"\""))
   }
 
   test("a text that a spreadsheet would run is exported as text, and imported as it was") {
-    val checking = wallet()
+    val checking = budgetAccount()
     val texts    = List("=1+1", "+1", "-1", "@A1", "\uFF1D1", "'=1", "'plain", "a=b")
     val out      = BudgetCsv.write(
       texts.map(text =>

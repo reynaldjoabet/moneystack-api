@@ -10,7 +10,7 @@ import Fixtures.*
 
 class RulesSuite extends munit.FunSuite {
 
-  private val checking = wallet()
+  private val checking = budgetAccount()
   private val coffee   = category("Coffee")
   private val tagId    = TagId.assume(UUID.randomUUID())
 
@@ -74,7 +74,10 @@ class RulesSuite extends munit.FunSuite {
 
   test("any-of rules, list and day conditions, and disabled rules") {
     val createdRule = rule(
-      List(RuleCondition.Wallet(in = false, List(checking.id)), RuleCondition.DayOfMonth(1, 5)),
+      List(
+        RuleCondition.BudgetAccount(in = false, List(checking.id)),
+        RuleCondition.DayOfMonth(1, 5)
+      ),
       List(Action.AddTags(List(tagId))),
       all = false
     )
@@ -128,7 +131,7 @@ class RulesSuite extends munit.FunSuite {
     val conditions = starbucks.conditions ++ List(
       RuleCondition.Payee(in = true, List(PayeeId.assume(UUID.randomUUID()))),
       RuleCondition.Kind(TransactionKind.Expense),
-      RuleCondition.Wallet(in = false, List(checking.id)),
+      RuleCondition.BudgetAccount(in = false, List(checking.id)),
       RuleCondition.DayOfMonth(1, 15)
     )
     assertEquals(conditions.toJson.fromJson[List[RuleCondition]], Right(conditions))

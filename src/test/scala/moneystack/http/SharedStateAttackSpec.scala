@@ -32,46 +32,46 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
   private def encoded(text: String): String =
     Base64.getUrlEncoder.withoutPadding.encodeToString(text.getBytes("UTF-8"))
 
-  private def wallet(name: String, currency: String = "USD") =
+  private def budgetAccount(name: String, currency: String = "USD") =
     s"""{"name":"$name","kind":"checking","currency":"$currency"}"""
 
   private val year = "from=2026-01-01&to=2026-12-31"
 
-  private val sharing = suite("sharing a wallet")(
+  private val sharing = suite("sharing an account")(
     test("changes nothing for the other user before they accept, and they can leave") {
       val reports = List(
         "/budget/insights/balances",
         s"/budget/insights/summary?$year",
         s"/budget/transactions?$year",
         s"/budget/export?$year",
-        "/budget/wallets"
+        "/budget/accounts"
       )
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        _          <- anna("POST", "/budget/wallets", wallet("Mine"))
-        // There is no rate for this currency, so a report with this wallet in it fails
-        trap <- eve("POST", "/budget/wallets", wallet("Trap", "XAF")).map(id)
+        _          <- anna("POST", "/budget/accounts", budgetAccount("Mine"))
+        // There is no rate for this currency, so a report with this account in it fails
+        trap <- eve("POST", "/budget/accounts", budgetAccount("Trap", "XAF")).map(id)
         _    <-
           eve(
             "POST",
             "/budget/transactions",
-            s"""{"walletId":"$trap","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"T"}"""
+            s"""{"budgetAccountId":"$trap","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"T"}"""
           )
         before   <- ZIO.foreach(reports)(anna("GET", _))
-        offered  <- eve("POST", s"/budget/wallets/$trap/shares", """{"userId":"anna"}""")
+        offered  <- eve("POST", s"/budget/accounts/$trap/shares", """{"userId":"anna"}""")
         after    <- ZIO.foreach(reports)(anna("GET", _))
         listed   <- anna("GET", "/budget/invitations")
         others   <- users.as("ben")("GET", "/budget/invitations")
         stolen   <- users.as("ben")("POST", s"/budget/invitations/$trap/accept")
         accepted <- anna("POST", s"/budget/invitations/$trap/accept")
         twice    <- anna("POST", s"/budget/invitations/$trap/accept")
-        seen     <- anna("GET", "/budget/wallets")
+        seen     <- anna("GET", "/budget/accounts")
         // Asking again is not a second invitation, which would come back after leaving
-        _        <- eve("POST", s"/budget/wallets/$trap/shares", """{"userId":"anna"}""")
+        _        <- eve("POST", s"/budget/accounts/$trap/shares", """{"userId":"anna"}""")
         none     <- anna("GET", "/budget/invitations")
-        left     <- anna("DELETE", s"/budget/wallets/$trap/shares/anna")
-        again    <- anna("DELETE", s"/budget/wallets/$trap/shares/anna")
+        left     <- anna("DELETE", s"/budget/accounts/$trap/shares/anna")
+        again    <- anna("DELETE", s"/budget/accounts/$trap/shares/anna")
         finally_ <- ZIO.foreach(reports)(anna("GET", _))
       } yield assertTrue(
         before.map(_.status).distinct == List(200),
@@ -94,45 +94,45 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        offered    <- eve("POST", "/budget/wallets", wallet("W")).map(id)
-        offer       = eve("POST", s"/budget/wallets/$offered/shares", """{"userId":"anna"}""")
+        offered    <- eve("POST", "/budget/accounts", budgetAccount("W")).map(id)
+        offer       = eve("POST", s"/budget/accounts/$offered/shares", """{"userId":"anna"}""")
         _          <- offer
-        no         <- anna("DELETE", s"/budget/wallets/$offered/shares/anna")
+        no         <- anna("DELETE", s"/budget/accounts/$offered/shares/anna")
         late       <- anna("POST", s"/budget/invitations/$offered/accept")
         _          <- offer
-        back       <- eve("DELETE", s"/budget/wallets/$offered/shares/anna")
+        back       <- eve("DELETE", s"/budget/accounts/$offered/shares/anna")
         later      <- anna("POST", s"/budget/invitations/$offered/accept")
       } yield assertTrue(
         (no.status, late.status) == (204, 404),
         (back.status, later.status) == (204, 404)
       )
     },
-    test("someone who may read a wallet cannot change it, or pass it on") {
+    test("someone who may read an account cannot change it, or pass it on") {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, ben) = (users.as("anna"), users.as("ben"))
-        shared     <- anna("POST", "/budget/wallets", wallet("Joint")).map(id)
+        shared     <- anna("POST", "/budget/accounts", budgetAccount("Joint")).map(id)
         spent      <-
           anna(
             "POST",
             "/budget/transactions",
-            s"""{"walletId":"$shared","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"T"}"""
+            s"""{"budgetAccountId":"$shared","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"T"}"""
           ).map(id)
-        _     <- anna("POST", s"/budget/wallets/$shared/shares", """{"userId":"ben"}""")
+        _     <- anna("POST", s"/budget/accounts/$shared/shares", """{"userId":"ben"}""")
         _     <- ben("POST", s"/budget/invitations/$shared/accept")
         read  <- ben("GET", s"/budget/transactions?$year")
         tries <-
           ZIO.foreach(
             List(
-              ("POST", s"/budget/wallets/$shared/archive", """{"archived":true}"""),
-              ("POST", s"/budget/wallets/$shared/shares", """{"userId":"carl"}"""),
-              ("DELETE", s"/budget/wallets/$shared/shares/carl", ""),
-              ("POST", s"/budget/wallets/$shared/import", "date,title,amount\n2026-01-03,S,-5"),
+              ("POST", s"/budget/accounts/$shared/archive", """{"archived":true}"""),
+              ("POST", s"/budget/accounts/$shared/shares", """{"userId":"carl"}"""),
+              ("DELETE", s"/budget/accounts/$shared/shares/carl", ""),
+              ("POST", s"/budget/accounts/$shared/import", "date,title,amount\n2026-01-03,S,-5"),
               ("DELETE", s"/budget/transactions/$spent", ""),
               (
                 "PUT",
                 s"/budget/transactions/$spent",
-                s"""{"walletId":"$shared","kind":"expense","amountMinor":2,"date":"2026-01-01","title":"T"}"""
+                s"""{"budgetAccountId":"$shared","kind":"expense","amountMinor":2,"date":"2026-01-01","title":"T"}"""
               )
             )
           )((method, path, body) => ben(method, path, body))
@@ -143,20 +143,20 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
         after.body == read.body
       )
     },
-    test("the export of a shared wallet holds no formula for a spreadsheet") {
+    test("the export of a shared account holds no formula for a spreadsheet") {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        shared     <- eve("POST", "/budget/wallets", wallet("@SUM(A1)")).map(id)
+        shared     <- eve("POST", "/budget/accounts", budgetAccount("@SUM(A1)")).map(id)
         _          <-
           ZIO.foreachDiscard(List("=HYPERLINK(A1)", "+1", "-1", "@x"))(text =>
             eve(
               "POST",
               "/budget/transactions",
-              s"""{"walletId":"$shared","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"$text","note":"\\t=1"}"""
+              s"""{"budgetAccountId":"$shared","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"$text","note":"\\t=1"}"""
             )
           )
-        _    <- eve("POST", s"/budget/wallets/$shared/shares", """{"userId":"anna"}""")
+        _    <- eve("POST", s"/budget/accounts/$shared/shares", """{"userId":"anna"}""")
         _    <- anna("POST", s"/budget/invitations/$shared/accept")
         csv  <- anna("GET", s"/budget/export?$year")
         cells = csv.body.linesIterator.drop(1).flatMap(_.split(",")).filter(_.nonEmpty).toList
@@ -352,7 +352,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
     test("documents that are nested at any depth are refused, and the server goes on") {
       for {
         server <- TestApiServer.start()
-        call    = server.call("POST", "/budget/wallets", Scopes, _)
+        call    = server.call("POST", "/budget/accounts", Scopes, _)
         // Closely spaced: the depth that breaks something depends on the size of the stack
         depths   = List(33, 100) ++ (250 to 6000 by 250) ++ List(16000, 32000)
         lists   <- ZIO.foreach(depths)(depth => call("[" * depth + "]" * depth))
@@ -381,12 +381,12 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         anna     <- TestApiServer.start(database = Some(database)).map(Users(_).as("anna"))
-        main     <- anna("POST", "/budget/wallets", wallet("Main")).map(id)
+        main     <- anna("POST", "/budget/accounts", budgetAccount("Main")).map(id)
         _        <-
           anna(
             "POST",
             "/budget/recurring-transactions",
-            s"""{"kind":"bill","title":"S","walletId":"$main","txKind":"expense","amountMinor":1,"frequency":"daily","startDate":"1900-01-01","autoPay":true}"""
+            s"""{"kind":"bill","title":"S","budgetAccountId":"$main","txKind":"expense","amountMinor":1,"frequency":"daily","startDate":"1900-01-01","autoPay":true}"""
           )
         future <- anna("POST", "/budget/recurring-transactions/process?asOf=2200-12-31")
         none   <- database.transact(
@@ -403,10 +403,10 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
   private val headers = test("every answer tells browsers to treat it as data") {
     for {
       server  <- TestApiServer.start()
-      refused <- TestHttpClient.send(server.port, "/budget/wallets")
+      refused <- TestHttpClient.send(server.port, "/budget/accounts")
       none    <- TestHttpClient.send(server.port, "/nothing")
       open    <- TestHttpClient.send(server.port, "/.well-known/oauth-protected-resource/v1")
-      own     <- server.call("GET", "/budget/wallets", Scopes)
+      own     <- server.call("GET", "/budget/accounts", Scopes)
       csv     <- server.call("GET", "/budget/export", Scopes)
     } yield assertTrue(
       List(refused, none, open, own, csv).map(_.status) == List(401, 404, 200, 200, 200),

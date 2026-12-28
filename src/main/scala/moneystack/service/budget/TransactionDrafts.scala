@@ -18,7 +18,7 @@ object TransactionDrafts {
     * `budgets` is only needed for a request that leaves some out.
     */
   final case class OwnedEntities(
-      wallets: List[Wallet],
+      budgetAccounts: List[BudgetAccount],
       categories: List[Category],
       payees: List[Payee],
       tags: List[Tag],
@@ -102,9 +102,9 @@ object TransactionDrafts {
       } yield ()
 
     for {
-      wallet <- ownedEntities.wallets
-                  .find(_.id == newTransaction.walletId)
-                  .toRight(BudgetError.WalletNotFound(newTransaction.walletId))
+      budgetAccount <- ownedEntities.budgetAccounts
+                         .find(_.id == newTransaction.budgetAccountId)
+                         .toRight(BudgetError.BudgetAccountNotFound(newTransaction.budgetAccountId))
       _ <- check(newTransaction.amountMinor > 0, BudgetError.Invalid("amount must be positive"))
       _ <- check(splits.sizeIs <= MaxSplits, BudgetError.Invalid(s"at most $MaxSplits splits"))
       _ <- (newTransaction.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(checkTagCount)
@@ -131,14 +131,14 @@ object TransactionDrafts {
       _ <- newTransaction.objectiveId.traverse_(o =>
              check(ownedEntities.objectives.exists(_.id == o), BudgetError.ObjectiveNotFound(o))
            )
-      // An edit may keep one that was deleted since. Without the check, the owner of a shared wallet could take spending
+      // An edit may keep one that was deleted since. Without the check, the owner of a shared account could take spending
       // out of the budgets of the people who can see it
       kept = old.toList.flatMap(_.excludedBudgets).toSet
       _   <-
         newTransaction.excludedBudgets
           .getOrElse(Nil)
           .traverse_(g => check(ownedEntities.budgets(g) || kept(g), BudgetError.BudgetNotFound(g)))
-      _ <- destination(newTransaction, wallet, ownedEntities.wallets)
+      _ <- destination(newTransaction, budgetAccount, ownedEntities.budgetAccounts)
       _ <- check(
              newTransaction.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),
              BudgetError.Invalid("refundOf goes on the transaction or on its splits, not both")
@@ -151,8 +151,8 @@ object TransactionDrafts {
           ) *>
             check(
               ownedEntities.purchases.exists(t =>
-                t.id == r && ownedEntities.wallets
-                  .exists(_.id == t.walletId) && t.kind == TransactionKind.Expense
+                t.id == r && ownedEntities.budgetAccounts
+                  .exists(_.id == t.budgetAccountId) && t.kind == TransactionKind.Expense
               ),
               BudgetError.Invalid("refundOf must be one of your expenses")
             )
@@ -183,7 +183,7 @@ object TransactionDrafts {
       val transaction = Transaction(
         transactionId,
         owner,
-        newTransaction.walletId,
+        newTransaction.budgetAccountId,
         newTransaction.kind,
         newTransaction.amountMinor,
         newTransaction.date,
@@ -194,7 +194,7 @@ object TransactionDrafts {
         payeeId,
         newTransaction.tags.getOrElse(Nil).distinct,
         splits.map(s => s.copy(tags = s.tags.distinct)),
-        newTransaction.toWalletId,
+        newTransaction.toBudgetAccountId,
         newTransaction.toAmountMinor.orElse(
           Option.when(newTransaction.kind == TransactionKind.Transfer)(newTransaction.amountMinor)
         ),
@@ -206,8 +206,9 @@ object TransactionDrafts {
         old.flatMap(_.importKey),
         owner,
         old.fold(now)(_.createdAt),
-        // The other side's key stays only while the money still goes to that wallet.
-        toImportKey = old.filter(_.toWalletId == newTransaction.toWalletId).flatMap(_.toImportKey)
+        // The other side's key stays only while the money still goes to that account.
+        toImportKey =
+          old.filter(_.toBudgetAccountId == newTransaction.toBudgetAccountId).flatMap(_.toImportKey)
       )
       val ruled = Rules.run(ownedEntities.usableRules, transaction)._1
       // As with categories, what the author chose beats a rule. Left out, an edit keeps an earlier exclusion.
@@ -225,29 +226,33 @@ object TransactionDrafts {
 
   private def destination(
       newTransaction: NewTransaction,
-      wallet: Wallet,
-      wallets: List[Wallet]
+      budgetAccount: BudgetAccount,
+      budgetAccounts: List[BudgetAccount]
   ): Either[BudgetError, Unit] =
     newTransaction.kind match {
       case TransactionKind.Transfer =>
         for {
           toId <-
-            newTransaction.toWalletId.toRight(BudgetError.Invalid("a transfer needs toWalletId"))
-          toWallet <- wallets.find(_.id == toId).toRight(BudgetError.WalletNotFound(toId))
-          _        <-
+            newTransaction.toBudgetAccountId.toRight(
+              BudgetError.Invalid("a transfer needs toBudgetAccountId")
+            )
+          toBudgetAccount <-
+            budgetAccounts.find(_.id == toId).toRight(BudgetError.BudgetAccountNotFound(toId))
+          _ <-
             check(
-              toWallet.id != wallet.id,
-              BudgetError.Invalid("a transfer needs two different wallets")
+              toBudgetAccount.id != budgetAccount.id,
+              BudgetError.Invalid("a transfer needs two different accounts")
             )
           _ <- check(
-                 toWallet.currency == wallet.currency || newTransaction.toAmountMinor.exists(_ > 0),
+                 toBudgetAccount.currency == budgetAccount.currency || newTransaction.toAmountMinor
+                   .exists(_ > 0),
                  BudgetError.Invalid("a transfer between currencies needs toAmountMinor")
                )
         } yield ()
       case TransactionKind.Income | TransactionKind.Expense =>
         check(
-          newTransaction.toWalletId.isEmpty && newTransaction.toAmountMinor.isEmpty,
-          BudgetError.Invalid("only transfers have a destination wallet")
+          newTransaction.toBudgetAccountId.isEmpty && newTransaction.toAmountMinor.isEmpty,
+          BudgetError.Invalid("only transfers have a destination account")
         )
     }
 
@@ -277,12 +282,12 @@ object TransactionDrafts {
   }
 
   /**
-    * The rows of a CSV file as transactions of `wallet`, waiting for review. A category the file
+    * The rows of a CSV file as transactions of `account`, waiting for review. A category the file
     * names is used even when archived: the file says what the past was.
     */
   def imported(
       owner: Subject,
-      wallet: Wallet,
+      budgetAccount: BudgetAccount,
       rows: List[(TransactionId, BudgetCsvRow)],
       ownedEntities: OwnedEntities,
       now: Instant
@@ -290,14 +295,14 @@ object TransactionDrafts {
     Rules
       .runAll(
         ownedEntities.usableRules,
-        rows.map((id, row) => fromRow(owner, id, wallet, row, ownedEntities, now))
+        rows.map((id, row) => fromRow(owner, id, budgetAccount, row, ownedEntities, now))
       )
       .map(withDefaultTags(_, ownedEntities.categories))
 
   private def fromRow(
       owner: Subject,
       transactionId: TransactionId,
-      wallet: Wallet,
+      budgetAccount: BudgetAccount,
       budgetCsvRow: BudgetCsvRow,
       ownedEntities: OwnedEntities,
       now: Instant
@@ -315,7 +320,7 @@ object TransactionDrafts {
     Transaction(
       transactionId,
       owner,
-      wallet.id,
+      budgetAccount.id,
       budgetCsvRow.kind,
       budgetCsvRow.amountMinor,
       budgetCsvRow.date,
@@ -335,7 +340,7 @@ object TransactionDrafts {
       None,
       None,
       Nil,
-      Some(budgetCsvRow.key(wallet.id)),
+      Some(budgetCsvRow.key(budgetAccount.id)),
       owner,
       now,
       needsReview = true
@@ -363,7 +368,7 @@ object TransactionDrafts {
       val transaction = Transaction(
         transactionId,
         recurringTransaction.ownerId,
-        recurringTransaction.walletId,
+        recurringTransaction.budgetAccountId,
         recurringTransaction.txKind,
         amountMinor.getOrElse(recurringTransaction.amountMinor),
         on.getOrElse(due),

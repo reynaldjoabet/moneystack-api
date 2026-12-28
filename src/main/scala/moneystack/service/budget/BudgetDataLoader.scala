@@ -7,61 +7,64 @@ import zio.{Tag as _, *}
 import moneystack.model.budget.*
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.repository.budget.{
+  BudgetAccountRepository,
   CatalogRepository,
   EntryRepository,
-  TransactionRepository,
-  WalletRepository
+  TransactionRepository
 }
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
 /**
-  * Loads what the reading services work on: the wallets a user can see, their categories and rates,
-  * and the sums of their transactions, which the database adds up.
+  * Loads what the reading services work on: the accounts a user can see, their categories and
+  * rates, and the sums of their transactions, which the database adds up.
   */
 final class BudgetDataLoader(
-    wallets: WalletRepository,
+    budgetAccounts: BudgetAccountRepository,
     catalog: CatalogRepository,
     transactions: TransactionRepository,
     reports: EntryRepository
 ) {
 
   /**
-    * The user's own wallets plus those shared with them.
+    * The user's own accounts plus those shared with them.
     */
-  def walletsOf(user: Subject): UIO[List[Wallet]] =
-    wallets.owned(user).zipWith(wallets.sharedWith(user))(_ ++ _)
+  def budgetAccountsOf(user: Subject): UIO[List[BudgetAccount]] =
+    budgetAccounts.owned(user).zipWith(budgetAccounts.sharedWith(user))(_ ++ _)
 
   /**
-    * What the user sees, with the rates between their wallets and `currencies`.
+    * What the user sees, with the rates between their accounts and `currencies`.
     */
   def loadSnapshot(user: Subject, currencies: List[CurrencyCode]): UIO[BudgetSnapshot] =
-    walletsOf(user).flatMap(wallets =>
+    budgetAccountsOf(user).flatMap(budgetAccounts =>
       catalog
-        .categoriesOf(wallets.map(_.ownerId).appended(user).distinct)
-        .zipWithPar(catalog.rates(currencies ++ wallets.map(_.currency)))((categories, fxQuotes) =>
-          BudgetSnapshot(wallets, categories, FxTable(fxQuotes))
+        .categoriesOf(budgetAccounts.map(_.ownerId).appended(user).distinct)
+        .zipWithPar(catalog.rates(currencies ++ budgetAccounts.map(_.currency)))(
+          (categories, fxQuotes) => BudgetSnapshot(budgetAccounts, categories, FxTable(fxQuotes))
         )
     )
 
-  def balanceChanges(wallets: List[Wallet], asOf: LocalDate): UIO[Map[WalletId, Long]] =
-    transactions.balanceChanges(wallets.map(_.id), asOf)
+  def balanceChanges(
+      budgetAccounts: List[BudgetAccount],
+      asOf: LocalDate
+  ): UIO[Map[BudgetAccountId, Long]] =
+    transactions.balanceChanges(budgetAccounts.map(_.id), asOf)
 
   def balanceChangesUntil(
-      wallets: List[Wallet],
+      budgetAccounts: List[BudgetAccount],
       days: List[LocalDate]
-  ): UIO[List[(WalletId, LocalDate, Long)]] =
-    transactions.balanceChangesUntil(wallets.map(_.id), days)
+  ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
+    transactions.balanceChangesUntil(budgetAccounts.map(_.id), days)
 
   def balanceChangesByDay(
-      wallets: List[Wallet],
+      budgetAccounts: List[BudgetAccount],
       from: LocalDate,
       asOf: LocalDate
-  ): UIO[List[(WalletId, LocalDate, Long)]] =
-    transactions.balanceChangesByDay(wallets.map(_.id), from, asOf)
+  ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
+    transactions.balanceChangesByDay(budgetAccounts.map(_.id), from, asOf)
 
   /**
-    * The income and spending of `period` in `currency`, optionally limited to some of the wallets
+    * The income and spending of `period` in `currency`, optionally limited to some of the accounts
     * in `budgetSnapshot`.
     */
   def entries(
@@ -69,7 +72,7 @@ final class BudgetDataLoader(
       period: Period,
       currency: CurrencyCode,
       by: EntryGroups,
-      only: Option[List[WalletId]] = None
+      only: Option[List[BudgetAccountId]] = None
   ): IO[BudgetError, List[Entry]] =
     sums(budgetSnapshot, period, currency, by, only).map(_.map(_._2))
 
@@ -89,10 +92,10 @@ final class BudgetDataLoader(
       period: Period,
       currency: CurrencyCode,
       by: EntryGroups,
-      only: Option[List[WalletId]]
+      only: Option[List[BudgetAccountId]]
   ): IO[BudgetError, List[(Option[TransactionId], Entry)]] =
     reports
-      .sums(chosenWalletIds(budgetSnapshot, only), period, currency, by)
+      .sums(chosenBudgetAccountIds(budgetSnapshot, only), period, currency, by)
       .flatMap(foundEntrySums =>
         ZIO.fromEither(
           foundEntrySums
@@ -100,11 +103,11 @@ final class BudgetDataLoader(
         )
       )
 
-  private def chosenWalletIds(
+  private def chosenBudgetAccountIds(
       budgetSnapshot: BudgetSnapshot,
-      only: Option[List[WalletId]]
-  ): List[WalletId] =
-    budgetSnapshot.wallets.map(_.id).filter(id => only.forall(_.contains(id)))
+      only: Option[List[BudgetAccountId]]
+  ): List[BudgetAccountId] =
+    budgetSnapshot.budgetAccounts.map(_.id).filter(id => only.forall(_.contains(id)))
 
   /**
     * How many transactions are behind the entries of each day.
@@ -112,13 +115,13 @@ final class BudgetDataLoader(
   def transactionCounts(
       budgetSnapshot: BudgetSnapshot,
       period: Period,
-      only: Option[List[WalletId]] = None
+      only: Option[List[BudgetAccountId]] = None
   ): UIO[Map[LocalDate, Int]] =
-    reports.transactionCounts(chosenWalletIds(budgetSnapshot, only), period)
+    reports.transactionCounts(chosenBudgetAccountIds(budgetSnapshot, only), period)
 
   /**
-    * Tagged transfers as spending from the wallet they leave, for a tag analysis that counts money
-    * moved to savings. Only transfers out of a wallet the user sees count, so one between two of
+    * Tagged transfers as spending from the account they leave, for a tag analysis that counts money
+    * moved to savings. Only transfers out of an account the user sees count, so one between two of
     * them counts once.
     */
   def taggedTransfers(
@@ -127,7 +130,7 @@ final class BudgetDataLoader(
       currency: CurrencyCode
   ): IO[BudgetError, List[Entry]] =
     reports
-      .taggedTransfers(chosenWalletIds(budgetSnapshot, None), period, currency)
+      .taggedTransfers(chosenBudgetAccountIds(budgetSnapshot, None), period, currency)
       .flatMap(found => ZIO.fromEither(found.traverse(_.convertedTo(currency, budgetSnapshot.fx))))
 
   def largestExpense(
@@ -136,7 +139,7 @@ final class BudgetDataLoader(
       currency: CurrencyCode
   ): IO[BudgetError, Option[TransactionId]] =
     reports
-      .largestExpenses(chosenWalletIds(budgetSnapshot, None), period, currency)
+      .largestExpenses(chosenBudgetAccountIds(budgetSnapshot, None), period, currency)
       .flatMap(foundLargestExpenses =>
         ZIO.fromEither(
           foundLargestExpenses
@@ -150,13 +153,15 @@ final class BudgetDataLoader(
       )
 
   def objectiveSums(budgetSnapshot: BudgetSnapshot): UIO[Map[ObjectiveId, List[ObjectiveSum]]] =
-    reports.objectiveSums(chosenWalletIds(budgetSnapshot, None)).map(_.groupBy(_.objectiveId))
+    reports
+      .objectiveSums(chosenBudgetAccountIds(budgetSnapshot, None))
+      .map(_.groupBy(_.objectiveId))
 
   def paidOccurrences(
       budgetSnapshot: BudgetSnapshot,
       period: Period
   ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
-    reports.paidOccurrences(chosenWalletIds(budgetSnapshot, None), period)
+    reports.paidOccurrences(chosenBudgetAccountIds(budgetSnapshot, None), period)
 
   /**
     * These transactions, newest first.
@@ -165,10 +170,12 @@ final class BudgetDataLoader(
     transactions.byIds(transactionIds.distinct).map(_.sortBy(t => (t.date, t.createdAt)).reverse)
 
   /**
-    * The days `user` recorded anything in a wallet they can see.
+    * The days `user` recorded anything in an account they can see.
     */
   def loggedDays(user: Subject): UIO[Set[LocalDate]] =
-    walletsOf(user).flatMap(wallets => transactions.loggedDays(wallets.map(_.id), user))
+    budgetAccountsOf(user).flatMap(budgetAccounts =>
+      transactions.loggedDays(budgetAccounts.map(_.id), user)
+    )
 
   /**
     * The tags `user` made.
@@ -180,7 +187,7 @@ final class BudgetDataLoader(
 object BudgetDataLoader {
 
   val layer: URLayer[
-    WalletRepository & CatalogRepository & TransactionRepository & EntryRepository,
+    BudgetAccountRepository & CatalogRepository & TransactionRepository & EntryRepository,
     BudgetDataLoader
   ] =
     ZLayer.derive[BudgetDataLoader]

@@ -20,7 +20,7 @@ object BudgetPlanApi {
       periodLength: Option[Int],
       startDate: LocalDate,
       endDate: Option[LocalDate],
-      walletIds: Option[List[WalletId]],
+      budgetAccountIds: Option[List[BudgetAccountId]],
       categoryIds: Option[List[CategoryId]],
       excludedCategoryIds: Option[List[CategoryId]],
       income: Option[Boolean],
@@ -43,7 +43,7 @@ object BudgetPlanApi {
   final case class NewRecurringTransaction(
       kind: RecurringTransactionKind,
       title: Title,
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       txKind: TransactionKind,
       amountMinor: Long,
       categoryId: Option[CategoryId],
@@ -70,7 +70,7 @@ object BudgetPlanApi {
     * A suggestion that is no recurring transaction, with the fields as they were suggested.
     */
   final case class NewRejectedRecurringTransaction(
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       txKind: TransactionKind,
       payeeId: Option[PayeeId],
       title: Title,

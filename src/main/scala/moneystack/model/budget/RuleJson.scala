@@ -76,16 +76,16 @@ object RuleJson {
       case other => Left(s"unknown condition field: $other")
     }
 
-  private def walletCondition(
-      conditionFields: ConditionFields[WalletId]
+  private def budgetAccountCondition(
+      conditionFields: ConditionFields[BudgetAccountId]
   ): Either[String, RuleCondition] =
     for {
-      in        <- membershipOf(conditionFields.operator)
-      walletIds <- needed("ids", conditionFields.ids)
-    } yield RuleCondition.Wallet(in, walletIds)
+      in               <- membershipOf(conditionFields.operator)
+      budgetAccountIds <- needed("ids", conditionFields.ids)
+    } yield RuleCondition.BudgetAccount(in, budgetAccountIds)
 
-  private val payeeFields  = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
-  private val walletFields = DeriveJsonCodec.gen[ConditionFields[WalletId]]
+  private val payeeFields         = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
+  private val budgetAccountFields = DeriveJsonCodec.gen[ConditionFields[BudgetAccountId]]
 
   given JsonEncoder[RuleCondition] = {
     val others = payeeFields.encoder.contramap[RuleCondition] {
@@ -108,23 +108,24 @@ object RuleJson {
           max = Some(max.toLong)
         )
       // Written below, because its ids are of another type
-      case RuleCondition.Wallet(in, _) => ConditionFields("wallet", Some(membership(in)))
+      case RuleCondition.BudgetAccount(in, _) => ConditionFields("account", Some(membership(in)))
     }
-    val wallet = walletFields.encoder.contramap[RuleCondition.Wallet](walletCondition =>
-      ConditionFields(
-        "wallet",
-        Some(membership(walletCondition.in)),
-        ids = Some(walletCondition.ids)
+    val budgetAccount =
+      budgetAccountFields.encoder.contramap[RuleCondition.BudgetAccount](budgetAccountCondition =>
+        ConditionFields(
+          "account",
+          Some(membership(budgetAccountCondition.in)),
+          ids = Some(budgetAccountCondition.ids)
+        )
       )
-    )
     new JsonEncoder[RuleCondition] {
       def unsafeEncode(
           ruleCondition: RuleCondition,
           indent: Option[Int],
           out: zio.json.internal.Write
       ): Unit = ruleCondition match {
-        case found: RuleCondition.Wallet => wallet.unsafeEncode(found, indent, out)
-        case other                       => others.unsafeEncode(other, indent, out)
+        case found: RuleCondition.BudgetAccount => budgetAccount.unsafeEncode(found, indent, out)
+        case other                              => others.unsafeEncode(other, indent, out)
       }
     }
   }
@@ -132,8 +133,8 @@ object RuleJson {
   given JsonDecoder[RuleCondition] =
     JsonDecoder[ast.Json].mapOrFail(json =>
       json.as[Tagged].map(_.field).flatMap {
-        case "wallet" => json.as(using walletFields.decoder).flatMap(walletCondition)
-        case _        => json.as(using payeeFields.decoder).flatMap(conditionOf)
+        case "account" => json.as(using budgetAccountFields.decoder).flatMap(budgetAccountCondition)
+        case _         => json.as(using payeeFields.decoder).flatMap(conditionOf)
       }
     )
 

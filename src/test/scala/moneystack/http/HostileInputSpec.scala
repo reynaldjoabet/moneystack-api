@@ -181,10 +181,10 @@ object HostileInputSpec extends ZIOSpecDefault {
     )
   )
 
-  private def budget(wallet: String) = List(
+  private def budget(budgetAccount: String) = List(
     Valid(
       "POST",
-      "/budget/wallets",
+      "/budget/accounts",
       List(
         "name"                -> text,
         "kind"                -> "\"checking\"",
@@ -203,12 +203,12 @@ object HostileInputSpec extends ZIOSpecDefault {
       "POST",
       "/budget/transactions",
       List(
-        "walletId"    -> s"\"$wallet\"",
-        "kind"        -> "\"expense\"",
-        "amountMinor" -> "100",
-        "date"        -> day,
-        "title"       -> text,
-        "note"        -> text
+        "budgetAccountId" -> s"\"$budgetAccount\"",
+        "kind"            -> "\"expense\"",
+        "amountMinor"     -> "100",
+        "date"            -> day,
+        "title"           -> text,
+        "note"            -> text
       )
     ),
     Valid(
@@ -231,7 +231,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       List(
         "kind"             -> "\"subscription\"",
         "title"            -> text,
-        "walletId"         -> s"\"$wallet\"",
+        "budgetAccountId"  -> s"\"$budgetAccount\"",
         "txKind"           -> "\"expense\"",
         "amountMinor"      -> "100",
         "frequency"        -> "\"monthly\"",
@@ -246,10 +246,10 @@ object HostileInputSpec extends ZIOSpecDefault {
       "POST",
       "/budget/recurring-transactions/rejected",
       List(
-        "walletId"    -> s"\"$wallet\"",
-        "txKind"      -> "\"expense\"",
-        "title"       -> text,
-        "amountMinor" -> "100"
+        "budgetAccountId" -> s"\"$budgetAccount\"",
+        "txKind"          -> "\"expense\"",
+        "title"           -> text,
+        "amountMinor"     -> "100"
       )
     ),
     Valid(
@@ -339,7 +339,7 @@ object HostileInputSpec extends ZIOSpecDefault {
     "/portfolio/alt-assets",
     "/portfolio/net-worth",
     "/portfolio/net-worth/history",
-    "/budget/wallets",
+    "/budget/accounts",
     "/budget/transactions",
     "/budget/export",
     "/budget/budgets",
@@ -454,7 +454,7 @@ object HostileInputSpec extends ZIOSpecDefault {
         server
           .call(
             "POST",
-            "/budget/wallets",
+            "/budget/accounts",
             Scopes,
             """{"name":"A","kind":"checking","currency":"USD"}"""
           )
@@ -497,15 +497,15 @@ object HostileInputSpec extends ZIOSpecDefault {
                      Scopes,
                      """{"name":"A","kind":"brokerage","currency":"USD"}"""
                    )
-        wallet <- server.call(
-                    "POST",
-                    "/budget/wallets",
-                    Scopes,
-                    """{"name":"A","kind":"checking","currency":"USD"}"""
-                  )
+        budgetAccount <- server.call(
+                           "POST",
+                           "/budget/accounts",
+                           Scopes,
+                           """{"name":"A","kind":"checking","currency":"USD"}"""
+                         )
         paths = List(
                   s"/portfolio/accounts/${id(account.body)}/import",
-                  s"/budget/wallets/${id(wallet.body)}/import"
+                  s"/budget/accounts/${id(budgetAccount.body)}/import"
                 )
         good    = List("2026-01-01,deposit,,,,5,USD,T,", "2026-01-01,income,,,,5,USD,T,")
         honest <- ZIO.foreach(paths.zip(good))((path, row) =>

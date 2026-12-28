@@ -21,8 +21,8 @@ enum EntryDays derives CanEqual {
 }
 
 /**
-  * What the sums of a report are kept apart by, besides wallet, kind, category and the budgets that
-  * don't count them. Without `tags` the entries have none.
+  * What the sums of a report are kept apart by, besides account, kind, category and the budgets
+  * that don't count them. Without `tags` the entries have none.
   */
 final case class EntryGroups(
     days: EntryDays,
@@ -37,7 +37,7 @@ final case class EntryGroups(
 final case class EntrySum(
     transaction: Option[TransactionId],
     day: LocalDate,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     kind: CategoryKind,
     categoryId: Option[CategoryId],
     excludedBudgets: List[BudgetId],
@@ -52,7 +52,7 @@ final case class EntrySum(
   def convertedTo(targetCurrency: CurrencyCode, fxTable: FxTable): Either[BudgetError, Entry] =
     EntrySum
       .converted(fxTable, currency, targetCurrency, rateDay, single, sumMinor, count)
-      .map(Entry(day, walletId, kind, categoryId, _, excludedBudgets, tags))
+      .map(Entry(day, budgetAccountId, kind, categoryId, _, excludedBudgets, tags))
 
 }
 

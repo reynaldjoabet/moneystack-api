@@ -15,7 +15,7 @@ import moneystack.service.budget.BudgetPlanService.{
   NewRecurringTransaction,
   NewRejectedRecurringTransaction
 }
-import moneystack.service.budget.MoneyService.{NewPayee, NewTransaction, NewWallet}
+import moneystack.service.budget.MoneyService.{NewBudgetAccount, NewPayee, NewTransaction}
 import moneystack.testkit.TestServices
 import resourceserver.model.jose.Subject
 
@@ -32,14 +32,17 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
 
   private val module = ZIO.service[TestServices.BudgetServices]
 
-  private def wallet(owner: Subject, name: Title) =
+  private def budgetAccount(owner: Subject, name: Title) =
     module.flatMap(
-      _.money.createWallet(owner, NewWallet(name, WalletKind.Checking, CurrencyCode.USD, None))
+      _.money.createBudgetAccount(
+        owner,
+        NewBudgetAccount(name, BudgetAccountKind.Checking, CurrencyCode.USD, None)
+      )
     )
 
-  private def expense(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
+  private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
     NewTransaction(
-      wallet.id,
+      budgetAccount.id,
       TransactionKind.Expense,
       amount,
       date,
@@ -56,21 +59,21 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       None
     )
 
-  private def income(wallet: Wallet, amount: Long, date: LocalDate, title: Title) =
-    expense(wallet, amount, date, title).copy(kind = TransactionKind.Income)
+  private def income(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
+    expense(budgetAccount, amount, date, title).copy(kind = TransactionKind.Income)
 
   private def all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
 
   private def pay(
       owner: Subject,
-      wallet: Wallet,
+      budgetAccount: BudgetAccount,
       title: Title,
       amount: Long,
       days: List[LocalDate]
   ) =
     module.flatMap(budgetServices =>
       ZIO.foreach(days)(day =>
-        budgetServices.money.addTransaction(owner, expense(wallet, amount, day, title))
+        budgetServices.money.addTransaction(owner, expense(budgetAccount, amount, day, title))
       )
     )
 
@@ -86,7 +89,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
   private def accepted(suggestion: RecurringTransactionSuggestion) = NewRecurringTransaction(
     RecurringTransactionKind.Subscription,
     suggestion.title,
-    suggestion.walletId,
+    suggestion.budgetAccountId,
     suggestion.txKind,
     suggestion.amountMinor,
     suggestion.categoryId,
@@ -104,7 +107,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
 
   private def rejected(suggestion: RecurringTransactionSuggestion) =
     NewRejectedRecurringTransaction(
-      suggestion.walletId,
+      suggestion.budgetAccountId,
       suggestion.txKind,
       suggestion.payeeId,
       suggestion.title,
@@ -118,32 +121,34 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val (me, otherUser) = (newUser, newUser)
       val today           = date(6, 10)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        otherWallet    <- wallet(otherUser, Title("Theirs"))
-        monthly         = (owner: Subject, wallet: Wallet, title: Title, amounts: List[Long]) =>
-                    ZIO.foreachDiscard(amounts.zipWithIndex)((amount, i) =>
-                      budgetServices.money
-                        .addTransaction(owner, expense(wallet, amount, date(3 + i, 5), title))
-                    )
-        _ <- monthly(me, mainWallet, Title("Gym"), List(3_000, 3_000, 3_500, 3_500))
-        _ <- monthly(me, mainWallet, Title("Twice"), List(3_000, 3_000))
-        _ <- monthly(me, mainWallet, Title("Any amount"), List(1_000, 9_000, 2_000, 500))
+        budgetServices     <- module
+        mainBudgetAccount  <- budgetAccount(me, Title("Main"))
+        otherBudgetAccount <- budgetAccount(otherUser, Title("Theirs"))
+        monthly             =
+          (owner: Subject, budgetAccount: BudgetAccount, title: Title, amounts: List[Long]) =>
+            ZIO.foreachDiscard(amounts.zipWithIndex)((amount, i) =>
+              budgetServices.money
+                .addTransaction(owner, expense(budgetAccount, amount, date(3 + i, 5), title))
+            )
+        _ <- monthly(me, mainBudgetAccount, Title("Gym"), List(3_000, 3_000, 3_500, 3_500))
+        _ <- monthly(me, mainBudgetAccount, Title("Twice"), List(3_000, 3_000))
+        _ <- monthly(me, mainBudgetAccount, Title("Any amount"), List(1_000, 9_000, 2_000, 500))
         _ <- monthly(
                otherUser,
-               otherWallet,
+               otherBudgetAccount,
                Title("Somebody else's"),
                List(3_000, 3_000, 3_000, 3_000)
              )
         // Four times too, but on no steady days
         _ <-
           ZIO.foreachDiscard(List(date(5, 1), date(5, 3), date(5, 20), date(6, 1)))(day =>
-            budgetServices.money.addTransaction(me, expense(mainWallet, 2_000, day, Title("Food")))
+            budgetServices.money
+              .addTransaction(me, expense(mainBudgetAccount, 2_000, day, Title("Food")))
           )
         // The titles of a bank differ in case only
         _ <- budgetServices.money.addTransaction(
                me,
-               expense(mainWallet, 3_500, date(2, 5), Title("GYM"))
+               expense(mainBudgetAccount, 3_500, date(2, 5), Title("GYM"))
              )
         suggestions <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
         suggestion   = suggestions.head
@@ -152,7 +157,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
                NewRecurringTransaction(
                  RecurringTransactionKind.Subscription,
                  suggestion.title,
-                 suggestion.walletId,
+                 suggestion.budgetAccountId,
                  suggestion.txKind,
                  suggestion.amountMinor,
                  suggestion.categoryId,
@@ -181,18 +186,22 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        apple          <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
-        addTransaction  = (newTransaction: NewTransaction) =>
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        addTransaction     = (newTransaction: NewTransaction) =>
                            budgetServices.money.addTransaction(me, newTransaction)
         pay =
           (title: Title, amount: Long, days: List[LocalDate]) =>
-            ZIO.foreachDiscard(days)(day => addTransaction(expense(mainWallet, amount, day, title)))
+            ZIO.foreachDiscard(days)(day =>
+              addTransaction(expense(mainBudgetAccount, amount, day, title))
+            )
         payApple =
           (title: Title, amount: Long, days: List[LocalDate]) =>
             ZIO.foreachDiscard(days)(day =>
-              addTransaction(expense(mainWallet, amount, day, title).copy(payeeId = Some(apple.id)))
+              addTransaction(
+                expense(mainBudgetAccount, amount, day, title).copy(payeeId = Some(apple.id))
+              )
             )
         monthly = (day: Int) => (1 to 6).toList.map(month => date(month, day))
         _      <- pay(Title("Missed one"), 1_000, monthly(1).filterNot(_ == date(3, 1)))
@@ -200,7 +209,12 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
         _      <-
           ZIO.foreachDiscard(monthly(3).zipWithIndex)((day, i) =>
             addTransaction(
-              expense(mainWallet, 1_000, day, Title.either(s"Ref ${1234560 + i} $day").toOption.get)
+              expense(
+                mainBudgetAccount,
+                1_000,
+                day,
+                Title.either(s"Ref ${1234560 + i} $day").toOption.get
+              )
             )
           )
         _ <- payApple(Title("Cloud"), 299, monthly(4))
@@ -250,15 +264,16 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        apple          <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
-        pay             =
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        pay                =
           (title: Title, amount: Long, months: List[Int]) =>
             ZIO.foreach(months)(month =>
               budgetServices.money.addTransaction(
                 me,
-                expense(mainWallet, amount, date(month, 4), title).copy(payeeId = Some(apple.id))
+                expense(mainBudgetAccount, amount, date(month, 4), title)
+                  .copy(payeeId = Some(apple.id))
               )
             )
         cloudTransactions    <- pay(Title("Cloud"), 299, List(1, 2, 3, 4, 5, 6))
@@ -286,25 +301,27 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
     test("refused: past payments that aren't the owner's or can't be one of it, and then nothing is made") {
       val (me, otherUser) = (newUser, newUser)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        secondWallet   <- wallet(me, Title("Second"))
-        otherWallet    <- wallet(otherUser, Title("Theirs"))
-        addedId         = (owner: Subject, newTransaction: NewTransaction) =>
+        budgetServices      <- module
+        mainBudgetAccount   <- budgetAccount(me, Title("Main"))
+        secondBudgetAccount <- budgetAccount(me, Title("Second"))
+        otherBudgetAccount  <- budgetAccount(otherUser, Title("Theirs"))
+        addedId              = (owner: Subject, newTransaction: NewTransaction) =>
                     budgetServices.money.addTransaction(owner, newTransaction).map(_.id)
-        gymId          <- addedId(me, expense(mainWallet, 500, date(1, 1), Title("Gym")))
-        sameDayId      <- addedId(me, expense(mainWallet, 500, date(1, 1), Title("Gym")))
-        incomeId       <- addedId(me, income(mainWallet, 500, date(1, 2), Title("Gym")))
-        afterStartId   <- addedId(me, expense(mainWallet, 500, date(3, 1), Title("Gym")))
-        otherWalletsId <- addedId(me, expense(secondWallet, 500, date(1, 3), Title("Gym")))
-        otherUsersId   <- addedId(otherUser, expense(otherWallet, 500, date(1, 4), Title("Gym")))
-        createWith      = (transactionIds: List[TransactionId]) =>
+        gymId                 <- addedId(me, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
+        sameDayId             <- addedId(me, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
+        incomeId              <- addedId(me, income(mainBudgetAccount, 500, date(1, 2), Title("Gym")))
+        afterStartId          <- addedId(me, expense(mainBudgetAccount, 500, date(3, 1), Title("Gym")))
+        otherBudgetAccountsId <-
+          addedId(me, expense(secondBudgetAccount, 500, date(1, 3), Title("Gym")))
+        otherUsersId <-
+          addedId(otherUser, expense(otherBudgetAccount, 500, date(1, 4), Title("Gym")))
+        createWith = (transactionIds: List[TransactionId]) =>
                        budgetServices.plans.createRecurringTransaction(
                          me,
                          NewRecurringTransaction(
                            RecurringTransactionKind.Bill,
                            Title("Gym"),
-                           mainWallet.id,
+                           mainBudgetAccount.id,
                            TransactionKind.Expense,
                            500,
                            None,
@@ -324,7 +341,9 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
                                  createWith(List(gymId, id)).flip
                                )
         notFoundBudgetErrors <-
-          ZIO.foreach(List(otherWalletsId, otherUsersId))(id => createWith(List(gymId, id)).flip)
+          ZIO.foreach(List(otherBudgetAccountsId, otherUsersId))(id =>
+            createWith(List(gymId, id)).flip
+          )
         tooManyBudgetError <-
           createWith(List.fill(121)(TransactionId.assume(UUID.randomUUID()))).flip
         viewsAfterRefusals        <- budgetServices.plans.recurringTransactions(me)
@@ -333,7 +352,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
         transactionsAfterwards    <- budgetServices.money.transactions(me, all)
       } yield assertTrue(
         invalidBudgetErrors.forall { case BudgetError.Invalid(_) => true; case _ => false },
-        notFoundBudgetErrors == List(otherWalletsId, otherUsersId).map(
+        notFoundBudgetErrors == List(otherBudgetAccountsId, otherUsersId).map(
           BudgetError.TransactionNotFound(_)
         ),
         tooManyBudgetError == BudgetError.Invalid("at most 120 past transactions"),
@@ -346,13 +365,13 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val (me, otherUser) = (newUser, newUser)
       val today           = date(6, 10)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        pay             = (amount: Long, days: List[LocalDate]) =>
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        pay                = (amount: Long, days: List[LocalDate]) =>
                 ZIO.foreachDiscard(days)(day =>
                   budgetServices.money.addTransaction(
                     me,
-                    expense(mainWallet, amount, day, Title("Shop"))
+                    expense(mainBudgetAccount, amount, day, Title("Shop"))
                   )
                 )
         _                 <- pay(1_000, List(date(3, 5), date(4, 5), date(5, 5), date(6, 5)))
@@ -367,7 +386,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
         // Something else at the same shop is still suggested
         _                       <- pay(9_000, List(date(3, 9), date(4, 9), date(5, 9), date(6, 9)))
         suggestionsAfterAnother <- currentSuggestions
-        walletBudgetError       <- reject(otherUser, suggestions.head).flip
+        otherUserBudgetError    <- reject(otherUser, suggestions.head).flip
         otherUsersRejected      <- budgetServices.plans.rejectedRecurringTransactions(otherUser)
         restoreBudgetError      <-
           budgetServices.plans
@@ -389,7 +408,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
         suggestionsAfterRejecting.isEmpty,
         ownRejected.map(_.id) == List(rejectedRecurringTransaction.id),
         suggestionsAfterAnother.map(_.amountMinor) == List(9_000L),
-        walletBudgetError == BudgetError.WalletNotFound(mainWallet.id),
+        otherUserBudgetError == BudgetError.BudgetAccountNotFound(mainBudgetAccount.id),
         otherUsersRejected.isEmpty,
         restoreBudgetError == BudgetError.RejectedRecurringTransactionNotFound(
           rejectedRecurringTransaction.id
@@ -419,17 +438,17 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
         ("Yearly", List(365, 365), Frequency.Yearly, 1)
       )
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        _              <- ZIO.foreachDiscard(rhythms) { (title, gaps, _, _) =>
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        _                 <- ZIO.foreachDiscard(rhythms) { (title, gaps, _, _) =>
                val days = gaps.scanLeft(date(6, 15))((day, gap) => day.minusDays(gap.toLong))
-               pay(me, mainWallet, Title.assume(title), 1_000, days)
+               pay(me, mainBudgetAccount, Title.assume(title), 1_000, days)
              }
         _ <- ZIO.foreachDiscard((1 to 5).toList)(month =>
                budgetServices.money.addTransaction(
                  me,
                  income(
-                   mainWallet,
+                   mainBudgetAccount,
                    300_000,
                    date(month, 1).plusMonths(1).minusDays(1),
                    Title("Salary")
@@ -453,59 +472,74 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val today   = date(6, 20)
       val monthly = (1 to 6).toList.map(month => date(month, 10))
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        savingsWallet  <- wallet(me, Title("Savings"))
-        archivedWallet <- wallet(me, Title("Closed"))
-        _              <- pay(me, archivedWallet, Title("Of an archived wallet"), 1_000, monthly)
-        _              <- budgetServices.money.setWalletArchived(me, archivedWallet.id, archived = true)
-        _              <- pay(me, mainWallet, Title("Two times"), 1_000, monthly.takeRight(2))
-        _              <- pay(me, mainWallet, Title("Two in each wallet"), 1_000, monthly.takeRight(2))
-        _              <- pay(me, savingsWallet, Title("Two in each wallet"), 1_000, monthly.takeRight(2))
-        _              <- pay(me, mainWallet, Title("Three on one day"), 1_000, List.fill(3)(date(6, 1)))
+        budgetServices        <- module
+        mainBudgetAccount     <- budgetAccount(me, Title("Main"))
+        savingsBudgetAccount  <- budgetAccount(me, Title("Savings"))
+        archivedBudgetAccount <- budgetAccount(me, Title("Closed"))
+        _                     <- pay(me, archivedBudgetAccount, Title("Of an archived account"), 1_000, monthly)
+        _                     <- budgetServices.money.setBudgetAccountArchived(
+               me,
+               archivedBudgetAccount.id,
+               archived = true
+             )
+        _ <- pay(me, mainBudgetAccount, Title("Two times"), 1_000, monthly.takeRight(2))
+        _ <- pay(me, mainBudgetAccount, Title("Two in each account"), 1_000, monthly.takeRight(2))
+        _ <-
+          pay(me, savingsBudgetAccount, Title("Two in each account"), 1_000, monthly.takeRight(2))
+        _ <- pay(me, mainBudgetAccount, Title("Three on one day"), 1_000, List.fill(3)(date(6, 1)))
         // 3, 45, 7 and 60 days
         _ <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("Irregular"),
                1_000,
                List(0, 3, 48, 55, 115).map(n => date(6, 15).minusDays(n.toLong))
              )
-        _ <- pay(me, mainWallet, Title("Stopped"), 1_000, monthly.take(4).map(_.minusMonths(1)))
+        _ <-
+          pay(me, mainBudgetAccount, Title("Stopped"), 1_000, monthly.take(4).map(_.minusMonths(1)))
         _ <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("In the future"),
                1_000,
                (1 to 4).toList.map(n => today.plusMonths(n.toLong))
              )
         _ <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("Long ago"),
                1_000,
                (1 to 6).toList.map(month => LocalDate.of(2023, month, 1))
              )
         _ <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("Every three days"),
                1_000,
                (0 to 20).toList.map(n => today.minusDays(3L * n))
              )
         // The two only look alike without their amounts
-        _ <- pay(me, mainWallet, Title("Any amount"), 1_000, List(date(2, 1), date(4, 1)))
+        _ <- pay(me, mainBudgetAccount, Title("Any amount"), 1_000, List(date(2, 1), date(4, 1)))
         _ <-
-          pay(me, mainWallet, Title("Any amount"), 2_100, List(date(3, 1), date(5, 1), date(6, 1)))
+          pay(
+            me,
+            mainBudgetAccount,
+            Title("Any amount"),
+            2_100,
+            List(date(3, 1), date(5, 1), date(6, 1))
+          )
         _ <- ZIO.foreachDiscard(monthly)(day =>
                budgetServices.money.addTransaction(
                  me,
-                 expense(mainWallet, 1_000, day, Title("Transfer"))
-                   .copy(kind = TransactionKind.Transfer, toWalletId = Some(savingsWallet.id))
+                 expense(mainBudgetAccount, 1_000, day, Title("Transfer"))
+                   .copy(
+                     kind = TransactionKind.Transfer,
+                     toBudgetAccountId = Some(savingsBudgetAccount.id)
+                   )
                )
              )
         // The third payment is gone
-        deleted     <- pay(me, mainWallet, Title("Deleted"), 1_000, monthly.takeRight(3))
+        deleted     <- pay(me, mainBudgetAccount, Title("Deleted"), 1_000, monthly.takeRight(3))
         _           <- budgetServices.money.deleteTransaction(me, deleted.head.id)
         suggestions <- suggestionsOf(me, today)
         none        <- suggestionsOf(newUser, today)
@@ -517,21 +551,23 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        categories     <- budgetServices.money.categories(me)
-        category        = categories.find(_.kind != CategoryKind.Income).get
-        shop           <- budgetServices.money.createPayee(me, NewPayee(Title("Shop"), None, None))
-        _              <- pay(me, mainWallet, Title("Three"), 1_000, (4 to 6).toList.map(date(_, 1)))
-        _              <- pay(me, mainWallet, Title("Five"), 1_000, (2 to 6).toList.map(date(_, 1)))
-        _              <- pay(me, mainWallet, Title("Four, older"), 1_000, (3 to 6).toList.map(date(_, 1)))
-        _              <- pay(me, mainWallet, Title("Four, newer"), 1_000, (3 to 6).toList.map(date(_, 2)))
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        categories        <- budgetServices.money.categories(me)
+        category           = categories.find(_.kind != CategoryKind.Income).get
+        shop              <- budgetServices.money.createPayee(me, NewPayee(Title("Shop"), None, None))
+        _                 <- pay(me, mainBudgetAccount, Title("Three"), 1_000, (4 to 6).toList.map(date(_, 1)))
+        _                 <- pay(me, mainBudgetAccount, Title("Five"), 1_000, (2 to 6).toList.map(date(_, 1)))
+        _                 <-
+          pay(me, mainBudgetAccount, Title("Four, older"), 1_000, (3 to 6).toList.map(date(_, 1)))
+        _ <-
+          pay(me, mainBudgetAccount, Title("Four, newer"), 1_000, (3 to 6).toList.map(date(_, 2)))
         // One payee, though the titles and the category change
         _ <- ZIO.foreachDiscard((1 to 6).toList)(month =>
                budgetServices.money.addTransaction(
                  me,
                  expense(
-                   mainWallet,
+                   mainBudgetAccount,
                    1_000L + month,
                    date(month, 3),
                    Title.assume(s"Order of month $month")
@@ -558,18 +594,24 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        mainWallet <- wallet(me, Title("Main"))
-        _          <- pay(me, mainWallet, Title("One of four"), 1_000, List(1, 2, 4, 5, 6).map(date(_, 1)))
-        _          <- pay(
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        _                 <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
+               Title("One of four"),
+               1_000,
+               List(1, 2, 4, 5, 6).map(date(_, 1))
+             )
+        _ <- pay(
+               me,
+               mainBudgetAccount,
                Title("One of three"),
                1_000,
                List(date(1, 1), date(3, 1), date(4, 1), date(5, 1)).map(_.plusMonths(1))
              )
         _ <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("Two of five"),
                1_000,
                date(1, 1).minusMonths(2) :: List(1, 3, 4, 5, 6).map(date(_, 1))
@@ -583,16 +625,17 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        mainWallet <- wallet(me, Title("Main"))
-        _          <- pay(
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        _                 <- pay(
                me,
-               mainWallet,
+               mainBudgetAccount,
                Title("Streaming"),
                999,
                (1 to 3).toList.map(date(_, 5).minusMonths(3))
              )
-        _              <- pay(me, mainWallet, Title("Streaming"), 4_999, (3 to 6).toList.map(date(_, 5)))
-        _              <- pay(me, mainWallet, Title("Huge"), Long.MaxValue, (3 to 6).toList.map(date(_, 5)))
+        _ <- pay(me, mainBudgetAccount, Title("Streaming"), 4_999, (3 to 6).toList.map(date(_, 5)))
+        _ <-
+          pay(me, mainBudgetAccount, Title("Huge"), Long.MaxValue, (3 to 6).toList.map(date(_, 5)))
         suggestions    <- suggestionsOf(me, today)
         huge            = suggestions.find(_.title == Title("Huge")).get
         budgetServices <- module
@@ -610,29 +653,29 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val later   = (5 to 9).toList.map(month => date(month, 5))
       for {
         budgetServices       <- module
-        mainWallet           <- wallet(me, Title("Main"))
-        savingsWallet        <- wallet(me, Title("Savings"))
-        _                    <- pay(me, mainWallet, Title("GYM 1234567"), 1_000, monthly)
+        mainBudgetAccount    <- budgetAccount(me, Title("Main"))
+        savingsBudgetAccount <- budgetAccount(me, Title("Savings"))
+        _                    <- pay(me, mainBudgetAccount, Title("GYM 1234567"), 1_000, monthly)
         suggestions          <- suggestionsOf(me, date(4, 10))
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
                                   me,
                                   accepted(suggestions.head).copy(title = Title("Sport"))
                                 )
         // Imported from the bank, not recorded by the recurring transaction
-        _        <- pay(me, mainWallet, Title("Gym 7654321"), 1_100, later)
+        _        <- pay(me, mainBudgetAccount, Title("Gym 7654321"), 1_100, later)
         imported <- suggestionsOf(me, date(9, 10))
         _        <- budgetServices.plans
                .setRecurringTransactionActive(me, recurringTransaction.id, active = false)
         stopped <- suggestionsOf(me, date(9, 10))
-        // Another amount or another wallet is something else
-        _         <- pay(me, mainWallet, Title("Gym"), 1_500, later.map(_.plusDays(9)))
-        _         <- pay(me, savingsWallet, Title("Gym"), 1_000, later)
+        // Another amount or another account is something else
+        _         <- pay(me, mainBudgetAccount, Title("Gym"), 1_500, later.map(_.plusDays(9)))
+        _         <- pay(me, savingsBudgetAccount, Title("Gym"), 1_000, later)
         different <- suggestionsOf(me, date(9, 20))
       } yield assertTrue(
         suggestions.size == 1,
         imported.isEmpty,
         stopped.isEmpty,
-        different.map(s => (s.walletId == mainWallet.id, s.amountMinor)).toSet ==
+        different.map(s => (s.budgetAccountId == mainBudgetAccount.id, s.amountMinor)).toSet ==
           Set((true, 1_500L), (false, 1_000L))
       )
     },
@@ -641,14 +684,14 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val today   = date(6, 20)
       val monthly = (1 to 6).toList.map(month => date(month, 5))
       for {
-        mainWallet <- wallet(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
         // No amount comes twice, and each is less than a quarter above another
         _ <- ZIO.foreachDiscard(monthly.zip(List(4_000L, 4_900L, 4_400L, 5_300L, 4_200L, 4_600L)))(
-               (day, amount) => pay(me, mainWallet, Title("Power"), amount, List(day))
+               (day, amount) => pay(me, mainBudgetAccount, Title("Power"), amount, List(day))
              )
-        _           <- pay(me, mainWallet, Title("Power"), 40_000, List(date(2, 20)))
-        _           <- pay(me, mainWallet, Title("Power"), 90_000, List(date(4, 11)))
-        _           <- pay(me, mainWallet, Title("Two tickets"), 1_000, monthly ++ monthly)
+        _           <- pay(me, mainBudgetAccount, Title("Power"), 40_000, List(date(2, 20)))
+        _           <- pay(me, mainBudgetAccount, Title("Power"), 90_000, List(date(4, 11)))
+        _           <- pay(me, mainBudgetAccount, Title("Two tickets"), 1_000, monthly ++ monthly)
         suggestions <- suggestionsOf(me, today)
       } yield assertTrue(
         suggestions.map(s => (s.title: String, s.amountMinor, s.frequency, s.count)).toSet ==
@@ -661,17 +704,18 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
     test("an accepted expense doesn't hide an income with its title, nor a much higher price") {
       val me = newUser
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        _              <- pay(me, mainWallet, Title("Flat"), 1_000, (1 to 4).toList.map(date(_, 5)))
-        suggestions    <- suggestionsOf(me, date(4, 10))
-        _              <- budgetServices.plans.createRecurringTransaction(me, accepted(suggestions.head))
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        _                 <- pay(me, mainBudgetAccount, Title("Flat"), 1_000, (1 to 4).toList.map(date(_, 5)))
+        suggestions       <- suggestionsOf(me, date(4, 10))
+        _                 <- budgetServices.plans.createRecurringTransaction(me, accepted(suggestions.head))
         // On the days it would have been paid
-        _ <- pay(me, mainWallet, Title("Flat"), 1_500, (5 to 8).toList.map(date(_, 5)))
-        _ <- ZIO.foreachDiscard((5 to 8).toList)(month =>
-               budgetServices.money
-                 .addTransaction(me, income(mainWallet, 1_000, date(month, 5), Title("Flat")))
-             )
+        _ <- pay(me, mainBudgetAccount, Title("Flat"), 1_500, (5 to 8).toList.map(date(_, 5)))
+        _ <-
+          ZIO.foreachDiscard((5 to 8).toList)(month =>
+            budgetServices.money
+              .addTransaction(me, income(mainBudgetAccount, 1_000, date(month, 5), Title("Flat")))
+          )
         suggestionsAfterwards <- suggestionsOf(me, date(8, 10))
       } yield assertTrue(
         suggestionsAfterwards.map(s => (s.txKind, s.amountMinor)).toSet ==
@@ -684,19 +728,21 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       def suggestedAfterRejecting(rejectedAmount: Long) = {
         val me = newUser
         for {
-          budgetServices <- module
-          mainWallet     <- wallet(me, Title("Main"))
-          apple          <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
-          _              <- ZIO.foreachDiscard(monthly)(day =>
+          budgetServices    <- module
+          mainBudgetAccount <- budgetAccount(me, Title("Main"))
+          apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+          _                 <- ZIO.foreachDiscard(monthly)(day =>
                  budgetServices.money.addTransaction(
                    me,
-                   expense(mainWallet, 1_000, day, Title("Cloud")).copy(payeeId = Some(apple.id))
+                   expense(mainBudgetAccount, 1_000, day, Title("Cloud")).copy(payeeId =
+                     Some(apple.id)
+                   )
                  )
                )
           _ <- budgetServices.plans.rejectRecurringTransaction(
                  me,
                  NewRejectedRecurringTransaction(
-                   mainWallet.id,
+                   mainBudgetAccount.id,
                    TransactionKind.Expense,
                    Some(apple.id),
                    Title("Other title"),
@@ -714,12 +760,12 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
     test("refused: rejecting a transfer, nothing, or something with the payee of another user") {
       val (me, otherUser) = (newUser, newUser)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        theirPayee     <-
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        theirPayee        <-
           budgetServices.money.createPayee(otherUser, NewPayee(Title("Doctor"), None, None))
         valid = NewRejectedRecurringTransaction(
-                  mainWallet.id,
+                  mainBudgetAccount.id,
                   TransactionKind.Expense,
                   None,
                   Title("Shop"),
@@ -746,13 +792,13 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
       val me    = newUser
       val today = date(6, 20)
       for {
-        budgetServices <- module
-        mainWallet     <- wallet(me, Title("Main"))
-        _              <- pay(me, mainWallet, Title("Gym"), 1_000, (1 to 6).toList.map(date(_, 5)))
-        pool           <- pay(me, mainWallet, Title("Pool"), 1_000, (1 to 6).toList.map(date(_, 6)))
-        suggestions    <- suggestionsOf(me, today)
-        suggestionOf    = (title: Title) => suggestions.find(_.title == title).get
-        results        <- ZIO.foreachPar(1 to 8)(_ =>
+        budgetServices    <- module
+        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        _                 <- pay(me, mainBudgetAccount, Title("Gym"), 1_000, (1 to 6).toList.map(date(_, 5)))
+        pool              <- pay(me, mainBudgetAccount, Title("Pool"), 1_000, (1 to 6).toList.map(date(_, 6)))
+        suggestions       <- suggestionsOf(me, today)
+        suggestionOf       = (title: Title) => suggestions.find(_.title == title).get
+        results           <- ZIO.foreachPar(1 to 8)(_ =>
                      budgetServices.plans
                        .createRecurringTransaction(me, accepted(suggestionOf(Title("Gym"))))
                        .either

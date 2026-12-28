@@ -8,12 +8,12 @@ import moneystack.model.text.Title
 import cats.syntax.all.*
 
 /**
-  * An unpaid scheduled payment, in its wallet's currency.
+  * An unpaid scheduled payment, in its account's currency.
   */
 final case class CalendarPayment(
     recurringTransactionId: RecurringTransactionId,
     title: Title,
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     txKind: TransactionKind,
     due: LocalDate,
     amountMinor: Long,
@@ -21,7 +21,7 @@ final case class CalendarPayment(
 )
 
 /**
-  * A payment due on one of the loans in the user's portfolio. A loan says nothing about the wallet
+  * A payment due on one of the loans in the user's portfolio. A loan says nothing about the account
   * it is paid from, so it belongs to none.
   */
 final case class CalendarLoanPayment(
@@ -49,7 +49,7 @@ object CalendarLoanPayment {
 }
 
 /**
-  * A day's recorded income and spending, what is planned for it, and the balance of all wallets as
+  * A day's recorded income and spending, what is planned for it, and the balance of all accounts as
   * it ends, less the loan payments due by then.
   */
 final case class CalendarDay(
@@ -63,11 +63,11 @@ final case class CalendarDay(
 )
 
 /**
-  * The first day a cash wallet is expected to end below zero, in its own currency, and the largest
+  * The first day a cash account is expected to end below zero, in its own currency, and the largest
   * payment that day.
   */
 final case class LowBalance(
-    walletId: WalletId,
+    budgetAccountId: BudgetAccountId,
     name: Title,
     currency: CurrencyCode,
     date: LocalDate,
@@ -103,22 +103,23 @@ object Calendars {
   val OverdueDays = 30
 
   /**
-    * Wallets that can't go below zero; credit cards and loans do so normally.
+    * Accounts that can't go below zero; credit cards and loans do so normally.
     */
-  private val CashKinds = Set(WalletKind.Cash, WalletKind.Checking, WalletKind.Savings)
+  private val CashKinds =
+    Set(BudgetAccountKind.Cash, BudgetAccountKind.Checking, BudgetAccountKind.Savings)
 
   /**
-    * `movements` are what transactions moved in or out of each of `wallets` per day until the end
+    * `movements` are what transactions moved in or out of each of `accounts` per day until the end
     * of `period`, where one day can stand for all before `period` and today. `recorded` counts the
     * transactions of each day. Planned payments change balances from tomorrow on: today's balance
     * is what the user has now, so a payment due today or overdue counts tomorrow.
     *
-    * `loanPayments`, due from today on, count in the same way, but only for all wallets together:
+    * `loanPayments`, due from today on, count in the same way, but only for all accounts together:
     * nobody has said which one pays them, so none of them can cause a [[LowBalance]].
     */
   def build(
-      wallets: List[Wallet],
-      movements: List[(WalletId, LocalDate, Long)],
+      budgetAccounts: List[BudgetAccount],
+      movements: List[(BudgetAccountId, LocalDate, Long)],
       recurringTransactions: List[RecurringTransaction],
       entries: List[Entry],
       recorded: Map[LocalDate, Int],
@@ -128,16 +129,24 @@ object Calendars {
       currency: CurrencyCode,
       loanPayments: List[CalendarLoanPayment] = Nil
   ): Either[BudgetError, BudgetCalendar] = {
-    val byId                    = wallets.map(w => w.id -> w).toMap
+    val byId                    = budgetAccounts.map(a => a.id -> a).toMap
     val plannedCalendarPayments = recurringTransactions.flatMap(s =>
       byId
-        .get(s.walletId)
+        .get(s.budgetAccountId)
         .toList
-        .flatMap(w =>
+        .flatMap(budgetAccount =>
           Periods
             .occurrences(s, today.minusDays(OverdueDays.toLong), period.to)
             .map((_, due) =>
-              CalendarPayment(s.id, s.title, s.walletId, s.txKind, due, s.amountMinor, w.currency)
+              CalendarPayment(
+                s.id,
+                s.title,
+                s.budgetAccountId,
+                s.txKind,
+                due,
+                s.amountMinor,
+                budgetAccount.currency
+              )
             )
         )
     )
@@ -148,21 +157,21 @@ object Calendars {
     val expected                 = plannedCalendarPayments.groupBy(payment => countsOn(payment.due))
     val changes                  =
       (movements ++ expected.toList.flatMap((day, xs) =>
-        xs.map(payment => (payment.walletId, day, signed(payment)))
+        xs.map(payment => (payment.budgetAccountId, day, signed(payment)))
       ))
         .groupMapReduce(m => (m._1, m._2))(_._3)(_ + _)
     val changesOf = changes.toList.groupMap(_._1._1) { case ((_, day), delta) => day -> delta }
 
     /**
-      * Each wallet's balance at the end of every day from `from` to the end of the period.
+      * Each account's balance at the end of every day from `from` to the end of the period.
       */
-    def balances(from: LocalDate): Map[WalletId, List[(LocalDate, Long)]] =
-      wallets.map { w =>
-        val mine    = changesOf.getOrElse(w.id, Nil).toMap
-        val opening = w.openingBalanceMinor + mine.collect {
+    def balances(from: LocalDate): Map[BudgetAccountId, List[(LocalDate, Long)]] =
+      budgetAccounts.map { budgetAccount =>
+        val mine    = changesOf.getOrElse(budgetAccount.id, Nil).toMap
+        val opening = budgetAccount.openingBalanceMinor + mine.collect {
           case (day, delta) if day.isBefore(from) => delta
         }.sum
-        w.id -> daysOf(Period(from, period.to))
+        budgetAccount.id -> daysOf(Period(from, period.to))
           .scanLeft((from, opening)) { case ((_, b), day) => (day, b + mine.getOrElse(day, 0L)) }
           .drop(1)
       }.toMap
@@ -171,20 +180,27 @@ object Calendars {
       if (period.to.isBefore(tomorrow)) Nil
       else {
         val ahead = balances(today)
-        wallets
-          .filter(w => CashKinds(w.kind))
-          .flatMap { w =>
-            val days = ahead(w.id)
+        budgetAccounts
+          .filter(a => CashKinds(a.kind))
+          .flatMap { budgetAccount =>
+            val days = ahead(budgetAccount.id)
             Option.when(days.headOption.exists(_._2 >= 0))(days.find(_._2 < 0)).flatten.map {
               (day, balance) =>
                 val cause =
                   expected
                     .getOrElse(day, Nil)
                     .filter(payment =>
-                      payment.walletId == w.id && payment.txKind == TransactionKind.Expense
+                      payment.budgetAccountId == budgetAccount.id && payment.txKind == TransactionKind.Expense
                     )
                     .maxByOption(_.amountMinor)
-                LowBalance(w.id, w.name, w.currency, day, balance, cause)
+                LowBalance(
+                  budgetAccount.id,
+                  budgetAccount.name,
+                  budgetAccount.currency,
+                  day,
+                  balance,
+                  cause
+                )
             }
           }
           .sortBy(_.date)
@@ -194,10 +210,10 @@ object Calendars {
       plannedCalendarPayments.filter(payment => period.contains(payment.due)).groupBy(_.due)
     val loansInPeriod =
       loanPayments.filter(loanPayment => period.contains(loanPayment.due)).groupBy(_.due)
-    val entriesOn       = entries.groupBy(_.date)
-    val perWallet       = balances(period.from)
-    val byCurrency      = wallets.groupBy(_.currency)
-    val loansByCurrency = loanPayments.groupBy(_.currency)
+    val entriesOn        = entries.groupBy(_.date)
+    val perBudgetAccount = balances(period.from)
+    val byCurrency       = budgetAccounts.groupBy(_.currency)
+    val loansByCurrency  = loanPayments.groupBy(_.currency)
     // What the loans have cost by the end of `day`
     def paidOnLoans(ofCurrency: CurrencyCode, day: LocalDate) =
       loansByCurrency
@@ -209,7 +225,7 @@ object Calendars {
     val totals = (byCurrency.keySet ++ loansByCurrency.keySet).toList.map(ccy =>
       ccy -> byCurrency
         .getOrElse(ccy, Nil)
-        .flatMap(w => perWallet(w.id))
+        .flatMap(a => perBudgetAccount(a.id))
         .groupMapReduce(_._1)(_._2)(_ + _)
     )
     for {

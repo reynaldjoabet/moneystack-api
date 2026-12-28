@@ -16,16 +16,16 @@ object Fixtures {
   val owner: Subject                                          = Subject.assume(UUID.randomUUID().toString)
   def date(month: Int, day: Int, year: Int = 2026): LocalDate = LocalDate.of(year, month, day)
 
-  def wallet(
+  def budgetAccount(
       currency: CurrencyCode = CurrencyCode.USD,
       opening: Long = 0L,
-      walletKind: WalletKind = WalletKind.Checking
-  ): Wallet =
-    Wallet(
-      WalletId.assume(UUID.randomUUID()),
+      budgetAccountKind: BudgetAccountKind = BudgetAccountKind.Checking
+  ): BudgetAccount =
+    BudgetAccount(
+      BudgetAccountId.assume(UUID.randomUUID()),
       owner,
-      Title("Wallet"),
-      walletKind,
+      Title("Account"),
+      budgetAccountKind,
       currency,
       opening,
       archived = false,
@@ -48,14 +48,14 @@ object Fixtures {
     )
 
   def transaction(
-      wallet: Wallet,
+      budgetAccount: BudgetAccount,
       transactionKind: TransactionKind,
       amount: Long,
       date: LocalDate,
       category: Option[Category] = None,
       title: String = "tx",
       splits: List[Split] = Nil,
-      toWallet: Option[Wallet] = None,
+      toBudgetAccount: Option[BudgetAccount] = None,
       toAmount: Option[Long] = None,
       refundOf: Option[Transaction] = None,
       objectiveId: Option[ObjectiveId] = None
@@ -63,7 +63,7 @@ object Fixtures {
     Transaction(
       TransactionId.assume(UUID.randomUUID()),
       owner,
-      wallet.id,
+      budgetAccount.id,
       transactionKind,
       amount,
       date,
@@ -74,7 +74,7 @@ object Fixtures {
       None,
       Nil,
       splits,
-      toWallet.map(_.id),
+      toBudgetAccount.map(_.id),
       toAmount,
       refundOf.map(_.id),
       objectiveId,
@@ -126,7 +126,7 @@ object Fixtures {
       owner,
       RecurringTransactionKind.Subscription,
       Title("Netflix"),
-      WalletId.assume(UUID.randomUUID()),
+      BudgetAccountId.assume(UUID.randomUUID()),
       TransactionKind.Expense,
       1599L,
       None,

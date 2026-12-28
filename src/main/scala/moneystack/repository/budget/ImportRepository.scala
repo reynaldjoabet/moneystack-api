@@ -23,7 +23,7 @@ final class ImportRepository(database: CommonDatabase) {
   def record(
       importId: ImportId,
       owner: Subject,
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       rows: Int,
       transactions: List[Transaction],
       at: Instant
@@ -34,19 +34,19 @@ final class ImportRepository(database: CommonDatabase) {
         val duplicates = rows - addedTransactions.size
         val imported   = addedTransactions.size
         val _          =
-          sql"""INSERT INTO budget.imports (id, owner_id, wallet_id, rows, imported, duplicates, created_at)
-                      VALUES ($importId, $owner, $walletId, $rows, $imported, $duplicates, $at)""".update
+          sql"""INSERT INTO budget.imports (id, owner_id, account_id, rows, imported, duplicates, created_at)
+                      VALUES ($importId, $owner, $budgetAccountId, $rows, $imported, $duplicates, $at)""".update
             .run()
         val ids = addedTransactions.map(_.id)
         val _   = sql"""INSERT INTO budget.import_transactions (import_id, transaction_id)
                       SELECT $importId, unnest($ids)""".update.run()
-        ImportRecord(importId, walletId, rows, imported, duplicates, imported, at)
+        ImportRecord(importId, budgetAccountId, rows, imported, duplicates, imported, at)
       }
     }
 
   def list(owner: Subject): UIO[List[ImportRecord]] =
     database.connect(
-      sql"""SELECT i.id, i.wallet_id, i.rows, i.imported, i.duplicates,
+      sql"""SELECT i.id, i.account_id, i.rows, i.imported, i.duplicates,
                    (SELECT count(*) FROM budget.import_transactions x WHERE x.import_id = i.id)::int4, i.created_at
             FROM budget.imports i WHERE i.owner_id = $owner ORDER BY i.created_at DESC, i.id LIMIT ${ImportRepository.ListLimit}"""
         .query[ImportRecord]
@@ -66,10 +66,10 @@ final class ImportRepository(database: CommonDatabase) {
         .run()
         .headOption
         .map { _ =>
-          // The import's wallet is checked too, though its owner is the import's owner already. It is the receiving one
+          // The import's account is checked too, though its owner is the import's owner already. It is the receiving one
           // for an imported income that became a transfer.
           val deleted = sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
-                            WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.wallet_id IN (t.wallet_id, t.to_wallet_id)
+                            WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.account_id IN (t.account_id, t.to_account_id)
                             AND i.id = $importId""".update.run()
           CommonDatabase.expectOneRow(
             sql"DELETE FROM budget.imports WHERE id = $importId".update.run()

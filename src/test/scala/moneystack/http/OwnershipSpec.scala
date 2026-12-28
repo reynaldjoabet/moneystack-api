@@ -66,7 +66,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       altAsset: String,
       liability: String,
       payment: String,
-      wallet: String,
+      budgetAccount: String,
       savings: String,
       category: String,
       payee: String,
@@ -109,8 +109,8 @@ object OwnershipSpec extends ZIOSpecDefault {
 
   private val usd = """"currency":"USD""""
 
-  private def transaction(wallet: String, kind: String, more: String = "") =
-    s"""{"walletId":"$wallet","kind":"$kind","amountMinor":500,"date":"2026-01-05","title":"T"$more}"""
+  private def transaction(budgetAccount: String, kind: String, more: String = "") =
+    s"""{"budgetAccountId":"$budgetAccount","kind":"$kind","amountMinor":500,"date":"2026-01-05","title":"T"$more}"""
 
   private def make(server: TestResourceServer, user: String): Task[Belongings] = {
     def created(path: String, body: String, name: String = "id") =
@@ -145,18 +145,18 @@ object OwnershipSpec extends ZIOSpecDefault {
                    s"/portfolio/liabilities/$liability/payments",
                    """{"date":"2026-02-01","amount":112}"""
                  )
-      wallet   <- created("/budget/wallets", s"""{"name":"Main","kind":"checking",$usd}""")
-      savings  <- created("/budget/wallets", s"""{"name":"Savings","kind":"savings",$usd}""")
-      category <- created("/budget/categories", """{"name":"Secret","kind":"expense"}""")
-      payee    <- created("/budget/payees", """{"name":"Doctor"}""")
-      tag      <- created("/budget/tags", """{"name":"Private"}""")
-      expense  <- created("/budget/transactions", transaction(wallet, "expense"))
-      income   <- created("/budget/transactions", transaction(savings, "income"))
-      trashed  <- created("/budget/transactions", transaction(wallet, "expense"))
-      _        <- server.call("DELETE", s"/budget/transactions/$trashed", Scopes, user = user)
-      rule     <- created("/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}"""))
-      imported <- created(
-                    s"/budget/wallets/$wallet/import",
+      budgetAccount <- created("/budget/accounts", s"""{"name":"Main","kind":"checking",$usd}""")
+      savings       <- created("/budget/accounts", s"""{"name":"Savings","kind":"savings",$usd}""")
+      category      <- created("/budget/categories", """{"name":"Secret","kind":"expense"}""")
+      payee         <- created("/budget/payees", """{"name":"Doctor"}""")
+      tag           <- created("/budget/tags", """{"name":"Private"}""")
+      expense       <- created("/budget/transactions", transaction(budgetAccount, "expense"))
+      income        <- created("/budget/transactions", transaction(savings, "income"))
+      trashed       <- created("/budget/transactions", transaction(budgetAccount, "expense"))
+      _             <- server.call("DELETE", s"/budget/transactions/$trashed", Scopes, user = user)
+      rule          <- created("/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}"""))
+      imported      <- created(
+                    s"/budget/accounts/$budgetAccount/import",
                     "date,title,amount\n2026-01-03,Shop,-5",
                     "importId"
                   )
@@ -166,9 +166,12 @@ object OwnershipSpec extends ZIOSpecDefault {
           s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01"}"""
         )
       recurringTransaction <-
-        created("/budget/recurring-transactions", newRecurringTransaction(wallet))
+        created("/budget/recurring-transactions", newRecurringTransaction(budgetAccount))
       rejectedRecurringTransaction <-
-        created("/budget/recurring-transactions/rejected", newRejectedRecurringTransaction(wallet))
+        created(
+          "/budget/recurring-transactions/rejected",
+          newRejectedRecurringTransaction(budgetAccount)
+        )
       objective <-
         created("/budget/objectives", s"""{"kind":"goal","name":"O","targetMinor":100,$usd}""")
     } yield Belongings(
@@ -180,7 +183,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       altAsset,
       liability,
       payment,
-      wallet,
+      budgetAccount,
       savings,
       category,
       payee,
@@ -203,11 +206,11 @@ object OwnershipSpec extends ZIOSpecDefault {
   private def newRule(action: String) =
     s"""{"name":"R","conditions":[{"field":"title","operator":"contains_any","values":["zzz"]}],"actions":[$action]}"""
 
-  private def newRecurringTransaction(wallet: String, more: String = "") =
-    s"""{"kind":"bill","title":"S","walletId":"$wallet","txKind":"expense","amountMinor":5,"frequency":"monthly","startDate":"2026-01-01"$more}"""
+  private def newRecurringTransaction(budgetAccount: String, more: String = "") =
+    s"""{"kind":"bill","title":"S","budgetAccountId":"$budgetAccount","txKind":"expense","amountMinor":5,"frequency":"monthly","startDate":"2026-01-01"$more}"""
 
-  private def newRejectedRecurringTransaction(wallet: String, more: String = "") =
-    s"""{"walletId":"$wallet","txKind":"expense","title":"R","amountMinor":5$more}"""
+  private def newRejectedRecurringTransaction(budgetAccount: String, more: String = "") =
+    s"""{"budgetAccountId":"$budgetAccount","txKind":"expense","title":"R","amountMinor":5$more}"""
 
   /**
     * Hers in the address.
@@ -272,14 +275,14 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("DELETE", s"/portfolio/liabilities/$liability/payments/$payment"),
       Attack("DELETE", s"/portfolio/liabilities/${bensBelongings.liability}/payments/$payment"),
       Attack("GET", s"/portfolio/liabilities/$liability/schedule"),
-      Attack("POST", s"/budget/wallets/$wallet/archive", shut),
-      Attack("POST", s"/budget/wallets/$wallet/shares", """{"userId":"ben"}"""),
-      Attack("DELETE", s"/budget/wallets/$wallet/shares/ben"),
-      Attack("DELETE", s"/budget/wallets/$wallet/shares/carl"),
-      Attack("POST", s"/budget/invitations/$wallet/accept"),
+      Attack("POST", s"/budget/accounts/$budgetAccount/archive", shut),
+      Attack("POST", s"/budget/accounts/$budgetAccount/shares", """{"userId":"ben"}"""),
+      Attack("DELETE", s"/budget/accounts/$budgetAccount/shares/ben"),
+      Attack("DELETE", s"/budget/accounts/$budgetAccount/shares/carl"),
+      Attack("POST", s"/budget/invitations/$budgetAccount/accept"),
       Attack(
         "POST",
-        s"/budget/wallets/$wallet/import",
+        s"/budget/accounts/$budgetAccount/import",
         "date,title,amount\n2026-01-03,Theirs,-5"
       ),
       Attack("POST", s"/budget/categories/$category/archive", shut),
@@ -288,7 +291,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack(
         "PUT",
         s"/budget/transactions/$expense",
-        transaction(bensBelongings.wallet, "expense")
+        transaction(bensBelongings.budgetAccount, "expense")
       ),
       Attack("DELETE", s"/budget/transactions/$expense"),
       Attack("GET", s"/budget/transactions/$expense/refund-suggestions"),
@@ -329,7 +332,7 @@ object OwnershipSpec extends ZIOSpecDefault {
   private def elsewhere(annasBelongings: Belongings, bensBelongings: Belongings): List[Attack] = {
     import annasBelongings.*
     def transfer(to: String) =
-      transaction(bensBelongings.wallet, "transfer", s""","toWalletId":"$to"""")
+      transaction(bensBelongings.budgetAccount, "transfer", s""","toBudgetAccountId":"$to"""")
     def plan(more: String) =
       s"""{"name":"B","amountMinor":100,$usd,"recurrence":"monthly","startDate":"2026-01-01",$more}"""
     val none = Some("""{"updated":0}""")
@@ -366,27 +369,27 @@ object OwnershipSpec extends ZIOSpecDefault {
       Attack("GET", s"/portfolio/income?account=$account"),
       Attack("GET", s"/portfolio/realized?account=$account"),
       Attack("GET", s"/portfolio/activities?account=$account", expected = Some("[]")),
-      Attack("POST", "/budget/transactions", transaction(wallet, "expense")),
-      Attack("POST", "/budget/transactions", transfer(wallet)),
+      Attack("POST", "/budget/transactions", transaction(budgetAccount, "expense")),
+      Attack("POST", "/budget/transactions", transfer(budgetAccount)),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(bensBelongings.wallet, "expense", s""","categoryId":"$category"""")
+        transaction(bensBelongings.budgetAccount, "expense", s""","categoryId":"$category"""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(bensBelongings.wallet, "expense", s""","payeeId":"$payee"""")
+        transaction(bensBelongings.budgetAccount, "expense", s""","payeeId":"$payee"""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(bensBelongings.wallet, "expense", s""","tags":["$tag"]""")
+        transaction(bensBelongings.budgetAccount, "expense", s""","tags":["$tag"]""")
       ),
       Attack(
         "POST",
         "/budget/transactions",
-        transaction(bensBelongings.wallet, "expense", s""","objectiveId":"$objective"""")
+        transaction(bensBelongings.budgetAccount, "expense", s""","objectiveId":"$objective"""")
       ),
       Attack(
         "POST",
@@ -403,44 +406,47 @@ object OwnershipSpec extends ZIOSpecDefault {
         s"/budget/categories/${bensBelongings.category}/default-tags",
         s"""{"tags":["$tag"]}"""
       ),
-      Attack("POST", "/budget/budgets", plan(s""""walletIds":["$wallet"]""")),
+      Attack("POST", "/budget/budgets", plan(s""""budgetAccountIds":["$budgetAccount"]""")),
       Attack("POST", "/budget/budgets", plan(s""""categoryIds":["$category"]""")),
-      Attack("POST", "/budget/recurring-transactions", newRecurringTransaction(wallet)),
+      Attack("POST", "/budget/recurring-transactions", newRecurringTransaction(budgetAccount)),
       Attack(
         "POST",
         "/budget/recurring-transactions",
-        newRecurringTransaction(bensBelongings.wallet, s""","categoryId":"$category"""")
+        newRecurringTransaction(bensBelongings.budgetAccount, s""","categoryId":"$category"""")
       ),
       Attack(
         "POST",
         "/budget/recurring-transactions",
-        newRecurringTransaction(bensBelongings.wallet, s""","payeeId":"$payee"""")
+        newRecurringTransaction(bensBelongings.budgetAccount, s""","payeeId":"$payee"""")
       ),
       Attack(
         "POST",
         "/budget/recurring-transactions",
-        newRecurringTransaction(bensBelongings.wallet, s""","pastTransactionIds":["$expense"]""")
+        newRecurringTransaction(
+          bensBelongings.budgetAccount,
+          s""","pastTransactionIds":["$expense"]"""
+        )
       ),
       Attack(
         "POST",
         "/budget/recurring-transactions/rejected",
-        newRejectedRecurringTransaction(wallet)
+        newRejectedRecurringTransaction(budgetAccount)
       ),
       Attack(
         "POST",
         "/budget/recurring-transactions/rejected",
-        newRejectedRecurringTransaction(bensBelongings.wallet, s""","payeeId":"$payee"""")
+        newRejectedRecurringTransaction(bensBelongings.budgetAccount, s""","payeeId":"$payee"""")
       ),
       Attack("POST", "/budget/rules", newRule(s"""{"type":"add_tags","tagIds":["$tag"]}""")),
       Attack(
         "POST",
         "/budget/transactions/to-transfers",
-        s"""{"ids":["${bensBelongings.expense}"],"walletId":"$wallet"}"""
+        s"""{"ids":["${bensBelongings.expense}"],"budgetAccountId":"$budgetAccount"}"""
       ),
       Attack(
         "POST",
         "/budget/transactions/to-transfers",
-        s"""{"ids":["$expense"],"walletId":"${bensBelongings.wallet}"}""",
+        s"""{"ids":["$expense"],"budgetAccountId":"${bensBelongings.budgetAccount}"}""",
         Some(""""not_found":1""")
       ),
       Attack(
@@ -470,7 +476,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       ),
       Attack(
         "GET",
-        s"/budget/transactions?wallet=$wallet&from=2026-01-01&to=2026-12-31",
+        s"/budget/transactions?account=$budgetAccount&from=2026-01-01&to=2026-12-31",
         expected = Some("[]")
       )
     )
@@ -647,7 +653,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         "/portfolio/liabilities",
         "/portfolio/liabilities/upcoming?days=366",
         "/portfolio/net-worth?asOf=2026-06-01",
-        "/budget/wallets",
+        "/budget/accounts",
         "/budget/invitations",
         "/budget/categories",
         "/budget/payees",

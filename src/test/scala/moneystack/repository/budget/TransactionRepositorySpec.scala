@@ -5,7 +5,7 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.budget.{TransactionId, WalletId}
+import moneystack.model.budget.{BudgetAccountId, TransactionId}
 import moneystack.model.text.Title
 import moneystack.testkit.TestApiServer
 import resourceserver.infra.CommonDatabase
@@ -27,20 +27,21 @@ object TransactionRepositorySpec extends ZIOSpecDefault {
                        .flatMap(found => Option(found.group(1)))
                        .getOrElse("")
                    )
-        wallet <- call("/budget/wallets", """{"name":"W","kind":"checking","currency":"USD"}""")
-        _      <-
+        budgetAccount <-
+          call("/budget/accounts", """{"name":"W","kind":"checking","currency":"USD"}""")
+        _ <-
           call(
             "/budget/transactions",
-            s"""{"walletId":"$wallet","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"Old"}"""
+            s"""{"budgetAccountId":"$budgetAccount","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"Old"}"""
           )
         repository         <- CommonDatabase.scoped(database.config).map(TransactionRepository(_))
-        ids                 = List(WalletId.assume(UUID.fromString(wallet)))
-        storedTransactions <- repository.forWallets(ids)
+        ids                 = List(BudgetAccountId.assume(UUID.fromString(budgetAccount)))
+        storedTransactions <- repository.forBudgetAccounts(ids)
         changedTransactions = storedTransactions.map(_.copy(title = Title("New")))
         unknownTransactions =
           changedTransactions.map(_.copy(id = TransactionId.assume(new UUID(0L, 0L))))
         _                 <- repository.replaceAll(unknownTransactions ++ changedTransactions)
-        afterTransactions <- repository.forWallets(ids)
+        afterTransactions <- repository.forBudgetAccounts(ids)
       } yield assertTrue(
         afterTransactions.map(t => (t.id, t.title: String)) == storedTransactions.map(t =>
           (t.id, "New")

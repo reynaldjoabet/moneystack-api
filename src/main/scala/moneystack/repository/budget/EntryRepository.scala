@@ -20,17 +20,17 @@ final class EntryRepository(database: CommonDatabase) {
   import EntryRepository.*
 
   /**
-    * The sums for each wallet, kind, category and set of excluded budgets, and for what `by` asks.
+    * The sums for each account, kind, category and set of excluded budgets, and for what `by` asks.
     * An amount that has to be converted to `currency` is not added to others: each is converted and
     * rounded by itself, as it always was.
     */
   def sums(
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode,
       by: EntryGroups
   ): UIO[List[EntrySum]] =
-    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else {
       val day = by.days match {
         case EntryDays.Each         => sql"e.tx_date"
@@ -39,15 +39,15 @@ final class EntryRepository(database: CommonDatabase) {
       val tags        = if (by.tags) SqlLiteral("e.tags") else SqlLiteral("'{}'::uuid[]")
       val transaction = if (by.transactions) SqlLiteral("e.id") else SqlLiteral("NULL::uuid")
       database.connect(
-        sql"""SELECT transaction, day, wallet_id, kind, category_id, excluded_budgets, tags, currency,
+        sql"""SELECT transaction, day, account_id, kind, category_id, excluded_budgets, tags, currency,
                      rate_day, single, sum(amount)::int8, count(*)::int8
-              FROM (SELECT $transaction AS transaction, $day AS day, e.wallet_id, e.kind, e.category_id,
+              FROM (SELECT $transaction AS transaction, $day AS day, e.account_id, e.kind, e.category_id,
                            e.excluded_budgets, $tags AS tags, e.currency, e.amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day,
                            CASE WHEN e.currency <> $currency THEN e.amount END AS single
-                    FROM (${entries(walletIds, period)}) AS e) AS grouped
-              GROUP BY transaction, day, wallet_id, kind, category_id, excluded_budgets, tags, currency, rate_day, single
-              ORDER BY day, wallet_id, kind, category_id, single"""
+                    FROM (${entries(budgetAccountIds, period)}) AS e) AS grouped
+              GROUP BY transaction, day, account_id, kind, category_id, excluded_budgets, tags, currency, rate_day, single
+              ORDER BY day, account_id, kind, category_id, single"""
           .query[EntrySum]
           .run()
           .toList
@@ -57,11 +57,17 @@ final class EntryRepository(database: CommonDatabase) {
   /**
     * How many transactions are behind the entries of each day.
     */
-  def transactionCounts(walletIds: List[WalletId], period: Period): UIO[Map[LocalDate, Int]] =
-    if (walletIds.isEmpty) ZIO.succeed(Map.empty)
+  def transactionCounts(
+      budgetAccountIds: List[BudgetAccountId],
+      period: Period
+  ): UIO[Map[LocalDate, Int]] =
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Map.empty)
     else
       database.connect(
-        sql"""SELECT e.tx_date, count(DISTINCT e.id)::int4 FROM (${entries(walletIds, period)}) AS e
+        sql"""SELECT e.tx_date, count(DISTINCT e.id)::int4 FROM (${entries(
+            budgetAccountIds,
+            period
+          )}) AS e
               GROUP BY e.tx_date""".query[(LocalDate, Int)].run().toMap
       )
 
@@ -70,60 +76,60 @@ final class EntryRepository(database: CommonDatabase) {
     * `currency`: one of them is the largest after the conversion.
     */
   def largestExpenses(
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode
   ): UIO[List[LargestExpense]] =
-    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.connect(
         sql"""SELECT DISTINCT ON (currency, rate_day) id, currency, tx_date, amount
               FROM (SELECT e.id, e.currency, e.tx_date, sum(e.amount)::int8 AS amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day
-                    FROM (${entries(walletIds, period)}) AS e WHERE e.kind = 'expense'
+                    FROM (${entries(budgetAccountIds, period)}) AS e WHERE e.kind = 'expense'
                     GROUP BY e.id, e.currency, e.tx_date) AS expenses
               ORDER BY currency, rate_day, amount DESC, id""".query[LargestExpense].run().toList
       )
 
   /**
-    * Tagged transfers out of `walletIds` as spending, in the form of [[sums]].
+    * Tagged transfers out of `budgetAccountIds` as spending, in the form of [[sums]].
     */
   def taggedTransfers(
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode
   ): UIO[List[EntrySum]] =
-    if (walletIds.isEmpty) ZIO.succeed(Nil)
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.connect(
-        sql"""SELECT NULL::uuid, ${period.from}::date, wallet_id, 'expense', NULL::uuid, '{}'::uuid[], tags, currency,
+        sql"""SELECT NULL::uuid, ${period.from}::date, account_id, 'expense', NULL::uuid, '{}'::uuid[], tags, currency,
                      rate_day, single, sum(amount_minor)::int8, count(*)::int8
-              FROM (SELECT t.wallet_id, t.tags, w.currency, t.amount_minor,
-                           CASE WHEN w.currency <> $currency THEN t.tx_date END AS rate_day,
-                           CASE WHEN w.currency <> $currency THEN t.amount_minor END AS single
-                    FROM budget.transactions t JOIN budget.wallets w ON w.id = t.wallet_id
-                    WHERE t.wallet_id = ANY($walletIds) AND t.tx_date BETWEEN ${period.from} AND ${period.to}
+              FROM (SELECT t.account_id, t.tags, a.currency, t.amount_minor,
+                           CASE WHEN a.currency <> $currency THEN t.tx_date END AS rate_day,
+                           CASE WHEN a.currency <> $currency THEN t.amount_minor END AS single
+                    FROM budget.transactions t JOIN budget.accounts a ON a.id = t.account_id
+                    WHERE t.account_id = ANY($budgetAccountIds) AND t.tx_date BETWEEN ${period.from} AND ${period.to}
                       AND t.kind = 'transfer' AND t.tags <> '{}' AND NOT t.exclude_from_stats) AS transfers
-              GROUP BY wallet_id, tags, currency, rate_day, single
-              ORDER BY wallet_id, currency, rate_day, single""".query[EntrySum].run().toList
+              GROUP BY account_id, tags, currency, rate_day, single
+              ORDER BY account_id, currency, rate_day, single""".query[EntrySum].run().toList
       )
 
   /**
-    * What was moved for each objective out of or into `walletIds`. An amount in another currency
-    * than the objective's is not added to others, as in [[sums]].
+    * What was moved for each objective out of or into `budgetAccountIds`. An amount in another
+    * currency than the objective's is not added to others, as in [[sums]].
     */
-  def objectiveSums(walletIds: List[WalletId]): UIO[List[ObjectiveSum]] =
-    if (walletIds.isEmpty) ZIO.succeed(Nil)
+  def objectiveSums(budgetAccountIds: List[BudgetAccountId]): UIO[List[ObjectiveSum]] =
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.connect(
         sql"""SELECT objective_id, kind, currency, rate_day, single, sum(amount_minor)::int8, count(*)::int8
-              FROM (SELECT t.objective_id, t.kind, w.currency, t.amount_minor,
-                           CASE WHEN w.currency <> o.currency THEN t.tx_date END AS rate_day,
-                           CASE WHEN w.currency <> o.currency THEN t.amount_minor END AS single
+              FROM (SELECT t.objective_id, t.kind, a.currency, t.amount_minor,
+                           CASE WHEN a.currency <> o.currency THEN t.tx_date END AS rate_day,
+                           CASE WHEN a.currency <> o.currency THEN t.amount_minor END AS single
                     FROM budget.transactions t
-                    JOIN budget.wallets w ON w.id = t.wallet_id
+                    JOIN budget.accounts a ON a.id = t.account_id
                     JOIN budget.objectives o ON o.id = t.objective_id
-                    WHERE t.wallet_id = ANY($walletIds)) AS moved
+                    WHERE t.account_id = ANY($budgetAccountIds)) AS moved
               GROUP BY objective_id, kind, currency, rate_day, single
               ORDER BY objective_id, kind, currency, rate_day, single"""
           .query[ObjectiveSum]
@@ -135,13 +141,13 @@ final class EntryRepository(database: CommonDatabase) {
     * The scheduled payments recorded in `period`, by recurring transaction and due date.
     */
   def paidOccurrences(
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       period: Period
   ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
-    if (walletIds.isEmpty) ZIO.succeed(Set.empty)
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Set.empty)
     else
       database.connect(
-        sql"""SELECT recurring_transaction_id, due_date FROM budget.transactions WHERE wallet_id = ANY($walletIds)
+        sql"""SELECT recurring_transaction_id, due_date FROM budget.transactions WHERE account_id = ANY($budgetAccountIds)
                 AND tx_date BETWEEN ${period.from} AND ${period.to} AND recurring_transaction_id IS NOT NULL"""
           .query[(RecurringTransactionId, LocalDate)]
           .run()
@@ -155,23 +161,24 @@ object EntryRepository {
   /**
     * One row for each entry: a transaction, or each split of one. Income that gives a purchase back
     * is negative spending in the purchase's category. A purchase left out of the reports takes its
-    * refunds with it. Only purchases in `walletIds` are looked at, which are those the user sees.
+    * refunds with it. Only purchases in `budgetAccountIds` are looked at, which are those the user
+    * sees.
     */
-  private def entries(walletIds: List[WalletId], period: Period): Frag =
-    sql"""SELECT t.id, t.tx_date, t.wallet_id, t.excluded_budgets, w.currency,
+  private def entries(budgetAccountIds: List[BudgetAccountId], period: Period): Frag =
+    sql"""SELECT t.id, t.tx_date, t.account_id, t.excluded_budgets, a.currency,
                  CASE WHEN t.refund_of IS NOT NULL OR s.refund_of IS NOT NULL THEN 'expense' ELSE t.kind END AS kind,
                  coalesce(s.category_id, t.category_id, purchase.category_id) AS category_id,
                  CASE WHEN t.refund_of IS NOT NULL OR s.refund_of IS NOT NULL THEN -1 ELSE 1 END
                    * coalesce(s.amount_minor, t.amount_minor) AS amount,
                  t.tags || coalesce(s.tags, '{}') AS tags
           FROM budget.transactions t
-          JOIN budget.wallets w ON w.id = t.wallet_id
+          JOIN budget.accounts a ON a.id = t.account_id
           LEFT JOIN budget.transactions purchase
-            ON purchase.id = t.refund_of AND purchase.wallet_id = ANY($walletIds)
+            ON purchase.id = t.refund_of AND purchase.account_id = ANY($budgetAccountIds)
           LEFT JOIN budget.transaction_splits s ON s.transaction_id = t.id AND t.refund_of IS NULL
           LEFT JOIN budget.transactions split_purchase
-            ON split_purchase.id = s.refund_of AND split_purchase.wallet_id = ANY($walletIds)
-          WHERE t.wallet_id = ANY($walletIds) AND t.tx_date BETWEEN ${period.from} AND ${period.to}
+            ON split_purchase.id = s.refund_of AND split_purchase.account_id = ANY($budgetAccountIds)
+          WHERE t.account_id = ANY($budgetAccountIds) AND t.tx_date BETWEEN ${period.from} AND ${period.to}
             AND t.kind <> 'transfer' AND NOT t.exclude_from_stats
             AND purchase.exclude_from_stats IS NOT TRUE AND split_purchase.exclude_from_stats IS NOT TRUE"""
 

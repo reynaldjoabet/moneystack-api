@@ -23,7 +23,9 @@ object BudgetColumnCodecs {
   export ColumnCodecs.given
   export com.augustnagro.magnum.pg.PgCodec.given
 
-  given walletId: DbCodec[WalletId]           = ColumnCodecs.uuidOf(WalletId.assume, _.value)
+  given budgetAccountId: DbCodec[BudgetAccountId] =
+    ColumnCodecs.uuidOf(BudgetAccountId.assume, _.value)
+
   given categoryId: DbCodec[CategoryId]       = ColumnCodecs.uuidOf(CategoryId.assume, _.value)
   given payeeId: DbCodec[PayeeId]             = ColumnCodecs.uuidOf(PayeeId.assume, _.value)
   given payeeIds: SqlArrayCodec[PayeeId]      = ColumnCodecs.uuidArrayOf(PayeeId.assume, _.value)
@@ -37,10 +39,12 @@ object BudgetColumnCodecs {
   given rejectedRecurringTransactionId: DbCodec[RejectedRecurringTransactionId] =
     ColumnCodecs.uuidOf(RejectedRecurringTransactionId.assume, _.value)
 
-  given objectiveId: DbCodec[ObjectiveId]  = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
-  given ruleId: DbCodec[RuleId]            = ColumnCodecs.uuidOf(RuleId.assume, _.value)
-  given importId: DbCodec[ImportId]        = ColumnCodecs.uuidOf(ImportId.assume, _.value)
-  given walletIds: SqlArrayCodec[WalletId] = ColumnCodecs.uuidArrayOf(WalletId.assume, _.value)
+  given objectiveId: DbCodec[ObjectiveId] = ColumnCodecs.uuidOf(ObjectiveId.assume, _.value)
+  given ruleId: DbCodec[RuleId]           = ColumnCodecs.uuidOf(RuleId.assume, _.value)
+  given importId: DbCodec[ImportId]       = ColumnCodecs.uuidOf(ImportId.assume, _.value)
+
+  given budgetAccountIds: SqlArrayCodec[BudgetAccountId] =
+    ColumnCodecs.uuidArrayOf(BudgetAccountId.assume, _.value)
 
   given categoryIds: SqlArrayCodec[CategoryId] =
     ColumnCodecs.uuidArrayOf(CategoryId.assume, _.value)
@@ -54,7 +58,8 @@ object BudgetColumnCodecs {
   given transactionIds: SqlArrayCodec[TransactionId] =
     ColumnCodecs.uuidArrayOf(TransactionId.assume, _.value)
 
-  given walletKind: DbCodec[WalletKind] = ColumnCodecs.enumOf(WalletKind.parse, WalletKind.render)
+  given budgetAccountKind: DbCodec[BudgetAccountKind] =
+    ColumnCodecs.enumOf(BudgetAccountKind.parse, BudgetAccountKind.render)
 
   given categoryKind: DbCodec[CategoryKind] =
     ColumnCodecs.enumOf(CategoryKind.parse, CategoryKind.render)
@@ -80,9 +85,9 @@ object BudgetColumnCodecs {
   given repeatedTransactionGroup: DbCodec[RepeatedTransactionGroup] = DbCodec.derived
   given largestExpense: DbCodec[LargestExpense]                     = DbCodec.derived
 
-  given wallet: DbCodec[Wallet]                                             = DbCodec.derived
-  given share: DbCodec[WalletShare]                                         = DbCodec.derived
-  given invitation: DbCodec[WalletInvitation]                               = DbCodec.derived
+  given budgetAccount: DbCodec[BudgetAccount]                               = DbCodec.derived
+  given share: DbCodec[BudgetAccountShare]                                  = DbCodec.derived
+  given invitation: DbCodec[BudgetAccountInvitation]                        = DbCodec.derived
   given category: DbCodec[Category]                                         = DbCodec.derived
   given payee: DbCodec[Payee]                                               = DbCodec.derived
   given tag: DbCodec[Tag]                                                   = DbCodec.derived
@@ -132,7 +137,7 @@ object BudgetColumnCodecs {
   final case class TransactionRow(
       id: TransactionId,
       ownerId: Subject,
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       kind: TransactionKind,
       amountMinor: Long,
       date: LocalDate,
@@ -142,7 +147,7 @@ object BudgetColumnCodecs {
       categorySource: CategorySource,
       payeeId: Option[PayeeId],
       tags: List[TagId],
-      toWalletId: Option[WalletId],
+      toBudgetAccountId: Option[BudgetAccountId],
       toAmountMinor: Option[Long],
       refundOf: Option[TransactionId],
       objectiveId: Option[ObjectiveId],
@@ -161,7 +166,7 @@ object BudgetColumnCodecs {
       Transaction(
         id,
         ownerId,
-        walletId,
+        budgetAccountId,
         kind,
         amountMinor,
         date,
@@ -172,7 +177,7 @@ object BudgetColumnCodecs {
         payeeId,
         tags,
         splits,
-        toWalletId,
+        toBudgetAccountId,
         toAmountMinor,
         refundOf,
         objectiveId,
@@ -195,7 +200,7 @@ object BudgetColumnCodecs {
       TransactionRow(
         transaction.id,
         transaction.ownerId,
-        transaction.walletId,
+        transaction.budgetAccountId,
         transaction.kind,
         transaction.amountMinor,
         transaction.date,
@@ -205,7 +210,7 @@ object BudgetColumnCodecs {
         transaction.categorySource,
         transaction.payeeId,
         transaction.tags,
-        transaction.toWalletId,
+        transaction.toBudgetAccountId,
         transaction.toAmountMinor,
         transaction.refundOf,
         transaction.objectiveId,
@@ -235,7 +240,7 @@ object BudgetColumnCodecs {
       periodLength: Int,
       startDate: LocalDate,
       endDate: Option[LocalDate],
-      walletIds: List[WalletId],
+      budgetAccountIds: List[BudgetAccountId],
       categoryIds: List[CategoryId],
       excludedCategoryIds: List[CategoryId],
       income: Boolean,
@@ -256,7 +261,7 @@ object BudgetColumnCodecs {
         periodLength,
         startDate,
         endDate,
-        walletIds,
+        budgetAccountIds,
         categoryIds,
         excludedCategoryIds,
         income,
@@ -282,7 +287,7 @@ object BudgetColumnCodecs {
         budget.periodLength,
         budget.startDate,
         budget.endDate,
-        budget.walletIds,
+        budget.budgetAccountIds,
         budget.categoryIds,
         budget.excludedCategoryIds,
         budget.income,

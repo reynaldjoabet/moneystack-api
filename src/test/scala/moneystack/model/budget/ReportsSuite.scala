@@ -11,9 +11,9 @@ class ReportsSuite extends munit.FunSuite {
 
   private val usd      = CurrencyCode.USD
   private val eur      = CurrencyCode.EUR
-  private val checking = wallet(opening = 100_000)
-  private val euros    = wallet(eur)
-  private val card     = wallet(walletKind = WalletKind.CreditCard)
+  private val checking = budgetAccount(opening = 100_000)
+  private val euros    = budgetAccount(eur)
+  private val card     = budgetAccount(budgetAccountKind = BudgetAccountKind.CreditCard)
 
   private val food       = category("Food")
   private val groceries  = category("Groceries", parentCategory = Some(food))
@@ -22,8 +22,8 @@ class ReportsSuite extends munit.FunSuite {
   private val salary     = category("Salary", CategoryKind.Income)
   private val categories = List(food, groceries, dining, rent, salary)
 
-  private val fx      = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal("1.10"))))
-  private val wallets = List(checking, euros, card).map(w => w.id -> w).toMap
+  private val fx             = FxTable(List(FxQuote(eur, usd, date(1, 1), BigDecimal("1.10"))))
+  private val budgetAccounts = List(checking, euros, card).map(a => a.id -> a).toMap
 
   private val shop =
     transaction(checking, TransactionKind.Expense, 10_000, date(3, 3), Some(groceries))
@@ -41,16 +41,22 @@ class ReportsSuite extends munit.FunSuite {
       splits = List(Split(groceries.id, 6_000, None), Split(dining.id, 2_000, None))
     ),
     transaction(checking, TransactionKind.Income, 2_500, date(3, 8), refundOf = Some(shop)), // refund lowers groceries
-    transaction(checking, TransactionKind.Transfer, 50_000, date(3, 9), toWallet = Some(card)),
+    transaction(
+      checking,
+      TransactionKind.Transfer,
+      50_000,
+      date(3, 9),
+      toBudgetAccount = Some(card)
+    ),
     transaction(checking, TransactionKind.Expense, 9_000, date(2, 10), Some(groceries))
   )
 
   private val march   = Period(date(3, 1), date(3, 31))
-  private val pairs   = InMemoryReports.entries(transactions, wallets, fx, usd).toOption.get
+  private val pairs   = InMemoryReports.entries(transactions, budgetAccounts, fx, usd).toOption.get
   private val entries = pairs.map(_._2)
 
   test(
-    "entries: splits, refunds as negative spending, foreign wallets converted, transfers left out"
+    "entries: splits, refunds as negative spending, foreign accounts converted, transfers left out"
   ) {
     assertEquals(
       entries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
@@ -102,7 +108,7 @@ class ReportsSuite extends munit.FunSuite {
       .balances(List(checking, euros, card), transactions, date(3, 31), fx, usd)
       .toOption
       .get
-      .map(b => b.walletId -> b)
+      .map(b => b.budgetAccountId -> b)
       .toMap
     assertEquals(
       balances(checking.id).balanceMinor,
@@ -132,7 +138,7 @@ class ReportsSuite extends munit.FunSuite {
       List(("Food", Some(25_000L), 21_000L))
     )
     val excludedRent = budget(Recurrence.Monthly, date(1, 1))
-      .copy(excludedCategoryIds = List(rent.id), walletIds = List(checking.id))
+      .copy(excludedCategoryIds = List(rent.id), budgetAccountIds = List(checking.id))
     assertEquals(
       Reports.status(excludedRent, entries, categories, date(3, 16)).get.spentMinor,
       10_000L + 8_000 - 2_500

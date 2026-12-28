@@ -7,16 +7,16 @@ import moneystack.model.text.{FreeText, Title}
 import moneystack.model.usage.StorageUnits
 
 /**
-  * The request and response shapes of the money routes (wallets, catalogue, transactions, rules,
+  * The request and response shapes of the money routes (accounts, catalogue, transactions, rules,
   * CSV).
   */
 object MoneyApi {
 
-  final case class WalletView(wallet: Wallet, shared: Boolean)
+  final case class BudgetAccountView(budgetAccount: BudgetAccount, shared: Boolean)
 
-  final case class NewWallet(
+  final case class NewBudgetAccount(
       name: Title,
-      kind: WalletKind,
+      kind: BudgetAccountKind,
       currency: CurrencyCode,
       openingBalanceMinor: Option[Long]
   )
@@ -50,7 +50,7 @@ object MoneyApi {
     * income and give each split the purchase it refunds.
     */
   final case class NewTransaction(
-      walletId: WalletId,
+      budgetAccountId: BudgetAccountId,
       kind: TransactionKind,
       amountMinor: Long,
       date: LocalDate,
@@ -60,7 +60,7 @@ object MoneyApi {
       payeeId: Option[PayeeId],
       tags: Option[List[TagId]],
       splits: Option[List[Split]],
-      toWalletId: Option[WalletId],
+      toBudgetAccountId: Option[BudgetAccountId],
       toAmountMinor: Option[Long],
       refundOf: Option[TransactionId],
       objectiveId: Option[ObjectiveId],
@@ -82,7 +82,7 @@ object MoneyApi {
   val MaxPairs = 200
 
   /**
-    * The most that one CSV export may hold. The wallets that others share count too, so without it
+    * The most that one CSV export may hold. The accounts that others share count too, so without it
     * someone with many accounts could have the server load more than its memory holds. It is as
     * much as one user can store by default, so one's own transactions fit.
     */
@@ -90,12 +90,12 @@ object MoneyApi {
 
   /**
     * `search` finds text in the title or note, or an exact amount (`12.50`, `$1,234.56`).
-    * `minAmountMinor` and `maxAmountMinor` are compared in `currency`, or in each wallet's own when
-    * it is absent. A transaction needs one of `tags`, if there are any, and none of `excludedTags`;
-    * tags on its splits count.
+    * `minAmountMinor` and `maxAmountMinor` are compared in `currency`, or in each account's own
+    * when it is absent. A transaction needs one of `tags`, if there are any, and none of
+    * `excludedTags`; tags on its splits count.
     */
   final case class Filter(
-      wallet: Option[WalletId],
+      budgetAccount: Option[BudgetAccountId],
       category: Option[CategoryId],
       search: Option[String],
       from: LocalDate,

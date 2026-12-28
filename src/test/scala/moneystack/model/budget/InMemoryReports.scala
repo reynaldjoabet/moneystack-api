@@ -12,7 +12,7 @@ object InMemoryReports {
 
   def entries(
       transactions: List[Transaction],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] = {
@@ -26,16 +26,17 @@ object InMemoryReports {
       .filter(t => t.kind != TransactionKind.Transfer && !excluded(t))
       .foldLeft[Either[BudgetError, List[(TransactionId, Entry)]]](Right(Nil)) {
         (collected, transaction) =>
-          val walletCurrency         = wallets.get(transaction.walletId).map(_.currency).getOrElse(currency)
+          val budgetAccountCurrency =
+            budgetAccounts.get(transaction.budgetAccountId).map(_.currency).getOrElse(currency)
           def converted(minor: Long) =
-            Reports.convert(fxTable, minor, walletCurrency, currency, transaction.date)
+            Reports.convert(fxTable, minor, budgetAccountCurrency, currency, transaction.date)
           collected.flatMap { list =>
             (transaction.kind, transaction.refundOf) match {
               case (TransactionKind.Income, Some(original)) =>
                 converted(-transaction.amountMinor).map(a =>
                   transaction.id -> Entry(
                     transaction.date,
-                    transaction.walletId,
+                    transaction.budgetAccountId,
                     CategoryKind.Expense,
                     transaction.categoryId.orElse(byId.get(original).flatMap(_.categoryId)),
                     a,
@@ -57,7 +58,7 @@ object InMemoryReports {
                     .map(a =>
                       transaction.id -> Entry(
                         transaction.date,
-                        transaction.walletId,
+                        transaction.budgetAccountId,
                         categoryKind,
                         categoryId,
                         a,
@@ -95,26 +96,32 @@ object InMemoryReports {
   }
 
   /**
-    * Tagged transfers as spending from the wallet they leave, for a tag analysis that counts money
-    * moved to savings. Only transfers out of one of `wallets` count, so a transfer between two of
+    * Tagged transfers as spending from the account they leave, for a tag analysis that counts money
+    * moved to savings. Only transfers out of one of `accounts` count, so a transfer between two of
     * them counts once.
     */
   def transferEntries(
       transactions: List[Transaction],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable,
       currency: CurrencyCode
   ): Either[BudgetError, List[(TransactionId, Entry)]] =
     transactions
       .filter(t => t.kind == TransactionKind.Transfer && t.tags.nonEmpty && !t.excludeFromStats)
-      .flatMap(t => wallets.get(t.walletId).map(t -> _))
-      .traverse { case (transaction, wallet) =>
+      .flatMap(t => budgetAccounts.get(t.budgetAccountId).map(t -> _))
+      .traverse { case (transaction, budgetAccount) =>
         Reports
-          .convert(fxTable, transaction.amountMinor, wallet.currency, currency, transaction.date)
+          .convert(
+            fxTable,
+            transaction.amountMinor,
+            budgetAccount.currency,
+            currency,
+            transaction.date
+          )
           .map(a =>
             transaction.id -> Entry(
               transaction.date,
-              transaction.walletId,
+              transaction.budgetAccountId,
               CategoryKind.Expense,
               None,
               a,
@@ -130,7 +137,7 @@ object InMemoryReports {
   def select(
       filter: Filter,
       transactions: List[Transaction],
-      wallets: Map[WalletId, Wallet],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable
   ): Either[BudgetError, List[Transaction]] = {
     import filter.*
@@ -156,7 +163,7 @@ object InMemoryReports {
     def inRange(transaction: Transaction): Either[BudgetError, Boolean] =
       if (minAmountMinor.isEmpty && maxAmountMinor.isEmpty) Right(true)
       else {
-        val own = wallets.get(transaction.walletId).map(_.currency)
+        val own = budgetAccounts.get(transaction.budgetAccountId).map(_.currency)
         (own, currency)
           .mapN((from, to) =>
             Reports.convert(fxTable, transaction.amountMinor, from, to, transaction.date)
