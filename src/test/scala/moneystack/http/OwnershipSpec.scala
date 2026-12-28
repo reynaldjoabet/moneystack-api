@@ -505,8 +505,8 @@ object OwnershipSpec extends ZIOSpecDefault {
               )
     } yield rows.flatten
 
-  private def idsOf(ownedBelongings: Belongings): List[String] =
-    ownedBelongings.productIterator.collect { case id: String => id }.toList
+  private def idsOf(belongings: Belongings): List[String] =
+    belongings.productIterator.collect { case id: String => id }.toList
 
   /**
     * The routes of the features as the server has them, with this verifier.

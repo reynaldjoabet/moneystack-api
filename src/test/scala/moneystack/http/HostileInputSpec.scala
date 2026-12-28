@@ -181,7 +181,7 @@ object HostileInputSpec extends ZIOSpecDefault {
     )
   )
 
-  private def budget(budgetAccount: String) = List(
+  private def budget(budgetAccountId: String) = List(
     Valid(
       "POST",
       "/budget/accounts",
@@ -203,7 +203,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       "POST",
       "/budget/transactions",
       List(
-        "budgetAccountId" -> s"\"$budgetAccount\"",
+        "budgetAccountId" -> s"\"$budgetAccountId\"",
         "kind"            -> "\"expense\"",
         "amountMinor"     -> "100",
         "date"            -> day,
@@ -231,7 +231,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       List(
         "kind"             -> "\"subscription\"",
         "title"            -> text,
-        "budgetAccountId"  -> s"\"$budgetAccount\"",
+        "budgetAccountId"  -> s"\"$budgetAccountId\"",
         "txKind"           -> "\"expense\"",
         "amountMinor"      -> "100",
         "frequency"        -> "\"monthly\"",
@@ -246,7 +246,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       "POST",
       "/budget/recurring-transactions/rejected",
       List(
-        "budgetAccountId" -> s"\"$budgetAccount\"",
+        "budgetAccountId" -> s"\"$budgetAccountId\"",
         "txKind"          -> "\"expense\"",
         "title"           -> text,
         "amountMinor"     -> "100"
@@ -497,15 +497,15 @@ object HostileInputSpec extends ZIOSpecDefault {
                      Scopes,
                      """{"name":"A","kind":"brokerage","currency":"USD"}"""
                    )
-        budgetAccount <- server.call(
-                           "POST",
-                           "/budget/accounts",
-                           Scopes,
-                           """{"name":"A","kind":"checking","currency":"USD"}"""
-                         )
+        createdBudgetAccount <- server.call(
+                                  "POST",
+                                  "/budget/accounts",
+                                  Scopes,
+                                  """{"name":"A","kind":"checking","currency":"USD"}"""
+                                )
         paths = List(
                   s"/portfolio/accounts/${id(account.body)}/import",
-                  s"/budget/accounts/${id(budgetAccount.body)}/import"
+                  s"/budget/accounts/${id(createdBudgetAccount.body)}/import"
                 )
         good    = List("2026-01-01,deposit,,,,5,USD,T,", "2026-01-01,income,,,,5,USD,T,")
         honest <- ZIO.foreach(paths.zip(good))((path, row) =>

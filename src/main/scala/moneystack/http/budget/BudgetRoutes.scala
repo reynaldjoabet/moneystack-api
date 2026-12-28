@@ -56,10 +56,10 @@ final class BudgetRoutes(
     */
   private def reportFilters(
       req: Request,
-      budgetAccounts: Boolean
+      withAccountFilter: Boolean
   ): IO[Response, (Period, CurrencyCode, Option[List[BudgetAccountId]])] =
     for {
-      budgetAccountIds <- if (budgetAccounts) budgetAccountFilter(req) else ZIO.none
+      budgetAccountIds <- if (withAccountFilter) budgetAccountFilter(req) else ZIO.none
       (from, to)       <- QueryReader.period(req)
       _                <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
       ccy              <- currency(req)
@@ -574,11 +574,11 @@ final class BudgetRoutes(
   /**
     * An insight over the [[reportFilters]], answered as JSON.
     */
-  private def insight[A: JsonEncoder](req: Request, budgetAccounts: Boolean = true)(
+  private def insight[A: JsonEncoder](req: Request, withAccountFilter: Boolean = true)(
       report: (Subject, Period, CurrencyCode, Option[List[BudgetAccountId]]) => IO[BudgetError, A]
   ): Handled =
     withUser(user =>
-      reportFilters(req, budgetAccounts).flatMap((period, ccy, budgetAccountIds) =>
+      reportFilters(req, withAccountFilter).flatMap((period, ccy, budgetAccountIds) =>
         report(user, period, ccy, budgetAccountIds).mapBoth(errorResponse, JsonBody.ok(_))
       )
     )
@@ -609,12 +609,12 @@ final class BudgetRoutes(
     ),
     // These take no account filter; they ignore an `account` parameter.
     Method.GET / "budget" / "insights" / "compare" -> handler((req: Request) =>
-      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
         insights.compare(user, period, ccy)
       )
     ),
     Method.GET / "budget" / "insights" / "cashflow" -> handler((req: Request) =>
-      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
         insights.cashflow(user, period, ccy)
       )
     ),
@@ -626,7 +626,7 @@ final class BudgetRoutes(
       )
     ),
     Method.GET / "budget" / "insights" / "balance-history" -> handler((req: Request) =>
-      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
         insights.balanceHistory(user, period, ccy)
       )
     ),
@@ -640,13 +640,13 @@ final class BudgetRoutes(
         req,
         "transfers"
       )).flatMap((tags, tr) =>
-        insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+        insight(req, withAccountFilter = false)((user, period, ccy, _) =>
           insights.tags(user, period, tags, ccy, tr)
         )
       )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" -> handler((req: Request) =>
-      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
         plans.unbudgeted(user, period, ccy)
       )
     ),
@@ -737,7 +737,7 @@ final class BudgetRoutes(
         )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
-      insight(req, budgetAccounts = false)((user, period, ccy, _) =>
+      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
         plans.unbudgetedTransactions(user, period, ccy)
       )
     )

@@ -74,15 +74,20 @@ object MigrationsSpec extends ZIOSpecDefault {
         invalid  <- database.transact {
                      sql"SELECT count(*) FROM pg_index WHERE NOT indisvalid".query[Long].run().sum
                    }
-        server        <- TestApiServer.start(Some(database))
-        budgetAccount <- server.call(
-                           "POST",
-                           "/budget/accounts",
-                           "budget:write",
-                           """{"name":"Cash","kind":"checking","currency":"USD"}""",
-                           "anna"
-                         )
-      } yield assertTrue(before.isFailure, count >= 27L, invalid == 0L, budgetAccount.status == 201)
+        server               <- TestApiServer.start(Some(database))
+        createdBudgetAccount <- server.call(
+                                  "POST",
+                                  "/budget/accounts",
+                                  "budget:write",
+                                  """{"name":"Cash","kind":"checking","currency":"USD"}""",
+                                  "anna"
+                                )
+      } yield assertTrue(
+        before.isFailure,
+        count >= 27L,
+        invalid == 0L,
+        createdBudgetAccount.status == 201
+      )
     },
     test("changes nothing the second time") {
       for {

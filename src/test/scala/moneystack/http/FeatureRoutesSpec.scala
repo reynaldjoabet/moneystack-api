@@ -19,8 +19,8 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
   private val AccountingAll = "accounting:read accounting:write"
   private val Everything    = s"$PortfolioAll $BudgetAll $AccountingAll market-data:write"
 
-  private val budgetAccount = """{"name":"Main","kind":"checking","currency":"USD"}"""
-  private val customer      = """{"kind":"customer","name":"Acme","currency":"USD"}"""
+  private val newBudgetAccount = """{"name":"Main","kind":"checking","currency":"USD"}"""
+  private val customer         = """{"kind":"customer","name":"Acme","currency":"USD"}"""
 
   private val loan =
     """{"kind":"personal","name":"Loan","currency":"USD","principal":1200,"annualRate":0.12,"termMonths":12,"startDate":"2026-01-01","repayment":"fixed_principal"}"""
@@ -62,7 +62,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
       )
       val changes = List(
         ("POST", "/portfolio/liabilities", loan, "portfolio:write"),
-        ("POST", "/budget/accounts", budgetAccount, "budget:write"),
+        ("POST", "/budget/accounts", newBudgetAccount, "budget:write"),
         ("POST", "/accountant/contacts", customer, "accounting:write")
       )
       for {
@@ -160,7 +160,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     test("another user's rows are not found, and stay as they are") {
       for {
         server <- TestApiServer.start()
-        mine   <- server.call("POST", "/budget/accounts", BudgetAll, budgetAccount, "anna")
+        mine   <- server.call("POST", "/budget/accounts", BudgetAll, newBudgetAccount, "anna")
         id      = field(mine, "id")
         theirs <- server.call("GET", "/budget/accounts", BudgetAll, user = "ben")
         close  <- server.call(
@@ -439,7 +439,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
             "POST",
             "/budget/accounts",
             BudgetAll,
-            budgetAccount.replace("checking", "<script>")
+            newBudgetAccount.replace("checking", "<script>")
           )
       } yield assertTrue(
         broken.status == 400,

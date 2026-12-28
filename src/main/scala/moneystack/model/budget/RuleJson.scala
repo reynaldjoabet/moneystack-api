@@ -88,7 +88,7 @@ object RuleJson {
   private val budgetAccountFields = DeriveJsonCodec.gen[ConditionFields[BudgetAccountId]]
 
   given JsonEncoder[RuleCondition] = {
-    val others = payeeFields.encoder.contramap[RuleCondition] {
+    val otherEncoder = payeeFields.encoder.contramap[RuleCondition] {
       case RuleCondition.Text(textField, textOperator, values) =>
         ConditionFields(
           TextField.render(textField),
@@ -110,7 +110,7 @@ object RuleJson {
       // Written below, because its ids are of another type
       case RuleCondition.BudgetAccount(in, _) => ConditionFields("account", Some(membership(in)))
     }
-    val budgetAccount =
+    val budgetAccountEncoder =
       budgetAccountFields.encoder.contramap[RuleCondition.BudgetAccount](budgetAccountCondition =>
         ConditionFields(
           "account",
@@ -124,8 +124,9 @@ object RuleJson {
           indent: Option[Int],
           out: zio.json.internal.Write
       ): Unit = ruleCondition match {
-        case found: RuleCondition.BudgetAccount => budgetAccount.unsafeEncode(found, indent, out)
-        case other                              => others.unsafeEncode(other, indent, out)
+        case found: RuleCondition.BudgetAccount =>
+          budgetAccountEncoder.unsafeEncode(found, indent, out)
+        case other => otherEncoder.unsafeEncode(other, indent, out)
       }
     }
   }

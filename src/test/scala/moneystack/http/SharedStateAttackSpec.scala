@@ -32,7 +32,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
   private def encoded(text: String): String =
     Base64.getUrlEncoder.withoutPadding.encodeToString(text.getBytes("UTF-8"))
 
-  private def budgetAccount(name: String, currency: String = "USD") =
+  private def newBudgetAccount(name: String, currency: String = "USD") =
     s"""{"name":"$name","kind":"checking","currency":"$currency"}"""
 
   private val year = "from=2026-01-01&to=2026-12-31"
@@ -49,9 +49,9 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        _          <- anna("POST", "/budget/accounts", budgetAccount("Mine"))
+        _          <- anna("POST", "/budget/accounts", newBudgetAccount("Mine"))
         // There is no rate for this currency, so a report with this account in it fails
-        trap <- eve("POST", "/budget/accounts", budgetAccount("Trap", "XAF")).map(id)
+        trap <- eve("POST", "/budget/accounts", newBudgetAccount("Trap", "XAF")).map(id)
         _    <-
           eve(
             "POST",
@@ -94,7 +94,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        offered    <- eve("POST", "/budget/accounts", budgetAccount("W")).map(id)
+        offered    <- eve("POST", "/budget/accounts", newBudgetAccount("W")).map(id)
         offer       = eve("POST", s"/budget/accounts/$offered/shares", """{"userId":"anna"}""")
         _          <- offer
         no         <- anna("DELETE", s"/budget/accounts/$offered/shares/anna")
@@ -111,7 +111,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, ben) = (users.as("anna"), users.as("ben"))
-        shared     <- anna("POST", "/budget/accounts", budgetAccount("Joint")).map(id)
+        shared     <- anna("POST", "/budget/accounts", newBudgetAccount("Joint")).map(id)
         spent      <-
           anna(
             "POST",
@@ -147,7 +147,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         users      <- TestApiServer.start().map(Users(_))
         (anna, eve) = (users.as("anna"), users.as("eve"))
-        shared     <- eve("POST", "/budget/accounts", budgetAccount("@SUM(A1)")).map(id)
+        shared     <- eve("POST", "/budget/accounts", newBudgetAccount("@SUM(A1)")).map(id)
         _          <-
           ZIO.foreachDiscard(List("=HYPERLINK(A1)", "+1", "-1", "@x"))(text =>
             eve(
@@ -381,7 +381,7 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
       for {
         database <- TestDatabase.scoped()
         anna     <- TestApiServer.start(database = Some(database)).map(Users(_).as("anna"))
-        main     <- anna("POST", "/budget/accounts", budgetAccount("Main")).map(id)
+        main     <- anna("POST", "/budget/accounts", newBudgetAccount("Main")).map(id)
         _        <-
           anna(
             "POST",
