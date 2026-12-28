@@ -57,8 +57,13 @@ If the keys, the authorization server or the database cannot be reached, request
 - One user can keep 6 requests running on each server (`MAX_REQUESTS_PER_USER`). One more gets 503
   with `Retry-After`.
 - All users together can keep 8 requests running on each server that load much of a user's data
-  (`MAX_HEAVY_REQUESTS`): the portfolio reports, everything about activities, and the export,
+  (`MAX_HEAVY_REQUESTS`): the portfolio reports, changes and imports of activities, and the export,
   transfer suggestions and rule runs of the budget. One more gets the same 503.
+- `GET /portfolio/activities` answers the newest 100, or up to 500 with `limit`, like
+  `GET /budget/transactions`. For older ones, ask again with an earlier `to`.
+- An answer over 64 KB is sent in pieces, and until the client has taken it, it counts as one of the
+  user's requests. All of them together take at most 64 MB (`MAX_UNSENT_BYTES`), and one more gets
+  503. One that takes longer than 30 seconds to send is cut off.
 - A position can be split at most 100 times while it is open.
 - Once a user has stored as much as `MAX_STORED_PER_USER` allows, everything but `GET` and `DELETE`
   gets 409 in the portfolio and the budget. Deleted transactions count until the trash is emptied.
@@ -274,11 +279,26 @@ mistake by name, and stops with status 1.
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
 | `MAX_REQUESTS_PER_USER` | `6` | Requests of one user that each server works on at once. One more gets 503. Keep it below `DATABASE_POOL_SIZE`, or one user can take every connection |
-| `MAX_STORED_PER_USER` | `50000` | What one user can store. A transaction is 1, a wallet 100 (`UsageRepository`). With 50,000 transactions of a user, the list took 45 ms, the budget reports at most 0.2 s and the export 0.3 s on a laptop |
-| `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. Measured with 460 MB of heap, 10 users with 6 requests each, and 50,000 transactions and 50,000 activities per user: with 8 the heap was enough, without the limit it was not. Only the heap was limited in that test: in a Pod with 768 MB, a few large answers at once still use up the memory outside the heap |
+| `MAX_STORED_PER_USER` | `25000` | What one user can store. A transaction is 1, a wallet 100 (`UsageRepository`). Together with `MAX_HEAVY_REQUESTS` it decides how much memory reports need, see below |
+| `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. See below |
+| `MAX_UNSENT_BYTES` | `67108864` | How much of large answers can wait in memory for slow clients, all together. An answer that is larger by itself is never sent |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |
 | `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` |
 | `PROOF_STORE` | `postgres` | `memory` needs no database, but is only safe with a single server that never restarts |
+
+Reports load what a user has stored into memory, so `MAX_STORED_PER_USER` times `MAX_HEAVY_REQUESTS` has to fit.
+Measured in a container with the memory (768 MB) and Java options of the Pod, with 10 users who each sent 6 requests at a
+time for reports over 100 years, and whose transactions and activities were each as many as the limit:
+
+| Stored | Heavy requests | Result |
+|---|---|---|
+| 50,000 | 8 | Ran out of memory once, and once answered nobody |
+| 50,000 | 4 | Went on |
+| 25,000 | 8 | Went on |
+| 50,000 | 8, and no client read its answers | Went on |
+| 25,000 | 6, and no client read its answers | Went on |
+
+For more stored data, allow fewer heavy requests or give the Pod more memory.
 
 Changing the nonce key takes three deployments: the new key as the previous one, then the two swapped,
 then the old one removed.

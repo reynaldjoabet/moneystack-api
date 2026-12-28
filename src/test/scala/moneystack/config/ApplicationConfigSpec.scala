@@ -65,7 +65,7 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
         found   <- load(valid ++ names.map(_ -> "7"))
         wrong   <- ZIO.foreach(List("", "x", "-1"))(value => refused(valid ++ names.map(_ -> value)))
       } yield assertTrue(
-        default.usage == UsageConfig(RequestLimit(6), StorageUnits(50000L), RequestLimit(8)),
+        default.usage == UsageConfig(RequestLimit(6), StorageUnits(25000L), RequestLimit(8)),
         found.usage == UsageConfig(RequestLimit(7), StorageUnits(7L), RequestLimit(7)),
         wrong.forall(_.toSet == names.toSet)
       )

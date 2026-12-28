@@ -31,7 +31,7 @@ object UsageConfig {
       .withDefault(RequestLimit(6)) ++
       SettingReader
         .number("MAX_STORED_PER_USER")(number => StorageUnits.either(number.toLong))
-        .withDefault(StorageUnits(50000L)) ++
+        .withDefault(StorageUnits(25000L)) ++
       SettingReader
         .number("MAX_HEAVY_REQUESTS")(RequestLimit.either)
         .withDefault(RequestLimit(8))).map(UsageConfig(_, _, _))
