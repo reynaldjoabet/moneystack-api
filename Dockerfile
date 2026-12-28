@@ -34,6 +34,11 @@ ARG TARGETARCH
 ENV JAVA_HOME=/opt/java PATH=/opt/java/bin:$PATH LANG=C.UTF-8
 COPY --from=java /java /opt/java
 
+# For the C library, which else keeps the memory of large buffers after they are freed, so that a few large answers at
+# once went over the memory limit of 768 MB. Two pools of memory and not eight for each core, and what is larger than
+# 128 KB goes back to the system at once
+ENV MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072
+
 # Everything belongs to root, so the server cannot change its own code. What changes least comes first, so that a new
 # version of the server is a small download
 WORKDIR /opt/docker
