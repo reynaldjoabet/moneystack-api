@@ -212,19 +212,22 @@ final class NetWorthService(
   /**
     * Leaves out assets of the kinds in `without`.
     */
-  private def parts(owner: Subject, without: Set[AltAssetKind]): UIO[Parts] =
+  private def parts(owner: Subject, base: CurrencyCode, without: Set[AltAssetKind]): UIO[Parts] =
     (balanceSheet.assets(owner) <&> balanceSheet.valuations(owner) <&> balanceSheet.liabilities(
       owner
     ) <&>
-      balanceSheet.statements(owner) <&> balanceSheet.payments(owner) <&> market.fxRates).map(
-      (a, v, l, s, ps, r) =>
-        Parts(
-          a.filter(a => a.active && !without(a.kind)),
-          v.groupBy(_.assetId),
-          l.filter(_.active),
-          s.groupBy(_.liabilityId),
-          ps.groupBy(_.liabilityId),
-          FxTable(r)
+      balanceSheet.statements(owner) <&> balanceSheet.payments(owner)).flatMap((a, v, l, s, ps) =>
+      market
+        .fxRates(base, a.map(_.currency) ++ l.map(_.currency))
+        .map(r =>
+          Parts(
+            a.filter(a => a.active && !without(a.kind)),
+            v.groupBy(_.assetId),
+            l.filter(_.active),
+            s.groupBy(_.liabilityId),
+            ps.groupBy(_.liabilityId),
+            FxTable(r)
+          )
         )
     )
 
@@ -274,7 +277,7 @@ final class NetWorthService(
     for {
       values         <- portfolio.accountValues(owner, asOf, base)
       accts          <- accounts.list(owner)
-      p              <- parts(owner, without)
+      p              <- parts(owner, base, without)
       (owned, owing) <- otherLines(p, base, asOf)
     } yield {
       val acctLines = accts
@@ -314,7 +317,7 @@ final class NetWorthService(
           .filter(d => !d.isAfter(to))
           .toList :+ to).distinct
       totals <- portfolio.totalsOn(owner, SortedSet.from(dates), base)
-      p      <- parts(owner, without)
+      p      <- parts(owner, base, without)
       points <- ZIO.foreach(dates) { d =>
                   otherLines(p, base, d).map { (owned, owing) =>
                     val inv = totals.getOrElse(d, BigDecimal(0))

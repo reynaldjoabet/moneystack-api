@@ -122,8 +122,14 @@ final class PortfolioRoutes(
   )
 
   private val catalogue = Routes(
-    Method.GET / "portfolio" / "assets" -> handler((_: Request) =>
-      authed(u => portfolio.assets(u).map(JsonBody.ok(_)))
+    Method.GET / "portfolio" / "assets" -> handler((req: Request) =>
+      authed(u =>
+        for {
+          after <- QueryReader.optional(req, "after")(Symbol.either)
+          limit <- QueryReader.limit(req)
+          found <- portfolio.assets(u, after, limit)
+        } yield JsonBody.ok(found)
+      )
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
       withBody[PortfolioService.NewAsset, Asset](req, Status.Created)((u, b) =>

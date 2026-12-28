@@ -272,6 +272,36 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
         annas.body.contains(own),
         !annas.body.contains(id(shared))
       )
+    },
+    test("the list comes in pages, and none is left out between two of them") {
+      def body(symbol: String) =
+        s"""{"symbol":"$symbol","name":"A","kind":"equity","currency":"USD"}"""
+      def symbols(reply: Reply) =
+        "\"symbol\":\"([^\"]+)\"".r
+          .findAllMatchIn(reply.body)
+          .flatMap(m => Option(m.group(1)))
+          .toList
+      for {
+        server <- TestApiServer.start()
+        anna    = Users(server).as("anna")
+        _      <- ZIO.foreachDiscard(List("B", "D"))(s => anna("POST", "/portfolio/assets", body(s)))
+        _      <-
+          ZIO.foreachDiscard(List("A", "B", "C"))(s =>
+            server.call("POST", "/portfolio/shared-assets", "market-data:write", body(s), "loader")
+          )
+        all    <- anna("GET", "/portfolio/assets")
+        first  <- anna("GET", "/portfolio/assets?limit=2")
+        second <- anna("GET", "/portfolio/assets?limit=2&after=B")
+        last   <- anna("GET", "/portfolio/assets?limit=2&after=D")
+        bad    <- anna("GET", "/portfolio/assets?after=%20")
+      } yield assertTrue(
+        symbols(all) == List("A", "B", "B", "C", "D"),
+        // Both that are called B
+        symbols(first) == List("A", "B", "B"),
+        symbols(second) == List("C", "D"),
+        last.body == "[]",
+        bad.status == 400
+      )
     }
   )
 

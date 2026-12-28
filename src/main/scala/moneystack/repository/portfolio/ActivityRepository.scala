@@ -21,7 +21,7 @@ final class ActivityRepository(database: CommonDatabase) {
     * refuses, nothing of it stays.
     */
   def change[A](account: InvestmentAccountId)(
-      check: List[Activity] => Either[PortfolioError, Unit]
+      check: List[Activity] => DbTx ?=> Either[PortfolioError, Unit]
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     database.runOrRollback {
       val _ = sql"SELECT id FROM portfolio.accounts WHERE id = $account FOR NO KEY UPDATE"

@@ -4,6 +4,7 @@ import java.time.{Instant, LocalDate}
 
 import zio.*
 
+import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.PortfolioColumnCodecs.given
 import resourceserver.infra.CommonDatabase
@@ -16,7 +17,7 @@ import com.augustnagro.magnum.*
   */
 final class MarketRepository(database: CommonDatabase) {
 
-  import MarketRepository.{AssetCols, AssetTables}
+  import MarketRepository.{AssetCols, AssetTables, IsShared}
 
   /**
     * See [[MarketRepository.addOwn]].
@@ -35,30 +36,53 @@ final class MarketRepository(database: CommonDatabase) {
     )
 
   /**
-    * What `owner` can use: the shared assets and their own, by symbol. Both may have the same
-    * symbol, when the shared one came later; then their own is the last.
+    * What `owner` can use, the shared assets and their own: the first `limit` with a symbol after
+    * `after`. One more when the last symbol is that of a shared asset and of their own.
     */
-  def assets(owner: Subject): UIO[List[Asset]] =
+  def assets(owner: Subject, after: Option[Symbol], limit: Int): UIO[List[Asset]] = {
+    def later(symbol: SqlLiteral): Frag = after.fold(sql"")(s => sql"AND $symbol > $s")
     database.run(
-      sql"""SELECT $AssetCols FROM $AssetTables WHERE o.asset_id IS NULL OR o.owner_id = $owner
-            ORDER BY coalesce(o.symbol, a.symbol), o.asset_id NULLS FIRST"""
+      // Each half is in the order of its index, so it reads no more than `limit` rows
+      sql"""SELECT id, symbol, name, kind, currency, created_at, shared FROM (
+              (SELECT id, symbol, name, kind, currency, created_at, true AS shared FROM portfolio.assets
+               WHERE $IsShared ${later(SqlLiteral("symbol"))} ORDER BY symbol LIMIT $limit)
+              UNION ALL
+              (SELECT a.id, o.symbol, a.name, a.kind, a.currency, a.created_at, false
+               FROM portfolio.own_assets o JOIN portfolio.assets a ON a.id = o.asset_id
+               WHERE o.owner_id = $owner ${later(
+          SqlLiteral("o.symbol")
+        )} ORDER BY o.symbol LIMIT $limit)
+            ) AS usable ORDER BY symbol FETCH FIRST $limit ROWS WITH TIES"""
         .query[Asset]
         .run()
         .toList
     )
+  }
 
   /**
-    * The one that `owner` means with this symbol: their own before the shared one.
+    * The ones that `owner` means with these symbols: their own before a shared one.
     */
-  def assetBySymbol(owner: Subject, s: Symbol): UIO[Option[Asset]] =
-    database.run(
-      // The last condition matters: the symbol of somebody else's asset in portfolio.assets is its id
-      sql"""SELECT $AssetCols FROM $AssetTables
-            WHERE a.id IN (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = $s
-                           UNION ALL SELECT id FROM portfolio.assets WHERE symbol = $s)
-              AND (o.asset_id IS NULL OR o.owner_id = $owner)
-            ORDER BY o.asset_id NULLS LAST LIMIT 1""".query[Asset].run().headOption
-    )
+  def assetsBySymbol(owner: Subject, symbols: List[Symbol]): UIO[List[Asset]] =
+    if (symbols.isEmpty) ZIO.succeed(Nil)
+    else {
+      val asked = symbols.map(s => s: String)
+      database
+        .run(
+          // The last condition matters: the symbol of somebody else's asset in portfolio.assets is its id
+          sql"""SELECT $AssetCols FROM $AssetTables
+                WHERE a.id IN (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = ANY($asked)
+                               UNION ALL SELECT id FROM portfolio.assets WHERE symbol = ANY($asked))
+                  AND (o.asset_id IS NULL OR o.owner_id = $owner)""".query[Asset].run().toList
+        )
+        .map(_.sortBy(_.shared).distinctBy(a => a.symbol: String))
+    }
+
+  /**
+    * Those of `ids` that `owner` can use.
+    */
+  def assetsById(owner: Subject, ids: List[AssetId]): UIO[List[Asset]] =
+    if (ids.isEmpty) ZIO.succeed(Nil)
+    else database.run(MarketRepository.usable(owner, ids))
 
   /**
     * Those of `ids` that all users share.
@@ -199,13 +223,21 @@ final class MarketRepository(database: CommonDatabase) {
       )
     }
 
-  def fxRates: UIO[List[FxRate]] =
-    database.run(
-      sql"SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates ORDER BY rate_date"
-        .query[FxRate]
-        .run()
-        .toList
-    )
+  /**
+    * The rates between `base` and each of `others`, in both directions.
+    */
+  def fxRates(base: CurrencyCode, others: List[CurrencyCode]): UIO[List[FxRate]] = {
+    val foreign = others.distinct.map(c => c: String).filterNot(_ == (base: String))
+    if (foreign.isEmpty) ZIO.succeed(Nil)
+    else
+      database.run(
+        sql"""SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
+              WHERE from_ccy = $base AND to_ccy = ANY($foreign)
+              UNION ALL
+              SELECT from_ccy, to_ccy, rate_date, rate FROM portfolio.fx_rates
+              WHERE from_ccy = ANY($foreign) AND to_ccy = $base""".query[FxRate].run().toList
+      )
+  }
 
 }
 
@@ -221,10 +253,23 @@ object MarketRepository {
     "portfolio.assets a LEFT JOIN portfolio.own_assets o ON o.asset_id = a.id"
   )
 
+  // Written as in the index assets_shared_symbol_idx, which is only used for exactly this
+  private val IsShared = SqlLiteral("symbol::text <> replace(id::text, '-', '')")
+
   // In the order of the fields of Asset
   private val AssetCols = SqlLiteral(
     "a.id, coalesce(o.symbol, a.symbol), a.name, a.kind, a.currency, a.created_at, o.asset_id IS NULL"
   )
+
+  /**
+    * Those of `ids` that `owner` can use.
+    */
+  def usable(owner: Subject, ids: List[AssetId])(using DbCon): List[Asset] =
+    sql"""SELECT $AssetCols FROM $AssetTables
+          WHERE a.id = ANY($ids) AND (o.asset_id IS NULL OR o.owner_id = $owner)"""
+      .query[Asset]
+      .run()
+      .toList
 
   /**
     * Adds all of them for `owner` alone, or refuses them; the transaction must then be rolled back.

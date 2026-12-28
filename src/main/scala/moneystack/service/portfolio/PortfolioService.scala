@@ -82,9 +82,10 @@ final class PortfolioService(
   // ---- market data ----
 
   /**
-    * What all users share, and what `owner` added.
+    * What all users share and what `owner` added, by symbol: `limit` of those after `after`.
     */
-  def assets(owner: Subject): UIO[List[Asset]] = market.assets(owner)
+  def assets(owner: Subject, after: Option[Symbol], limit: Int): UIO[List[Asset]] =
+    market.assets(owner, after, limit)
 
   // ---- watchlist ----
 
@@ -202,13 +203,18 @@ final class PortfolioService(
   /**
     * The owner's accounts (optionally a subset), their data, and the pricing context in `base`.
     * `valuedOn` is the one date a caller values positions on, if it only needs one: its latest
-    * prices are then enough.
+    * prices are then enough. Only the assets and exchange rates that are used are loaded, however
+    * many there are.
+    *
+    * @param alsoIn
+    *   currencies to convert to and from `base`, besides those of the data
     */
   private def load(
       owner: Subject,
       subset: Option[List[InvestmentAccountId]],
       base: CurrencyCode,
-      valuedOn: Option[LocalDate] = None
+      valuedOn: Option[LocalDate] = None,
+      alsoIn: List[CurrencyCode] = Nil
   ): IO[PortfolioError, (Scope, Engine.Context)] =
     for {
       all    <- accountsRepo.list(owner)
@@ -216,17 +222,19 @@ final class PortfolioService(
         subset.fold(ZIO.succeed(all))(ids =>
           ZIO.foreach(ids)(id => found(all.find(_.id == id), PortfolioError.AccountNotFound(id)))
         )
-      ids                              = chosen.map(_.id)
-      (acts, snaps, catalogue, rates) <- activityRepo.forAccounts(ids) <&> accountsRepo.snapshots(
-                                           ids
-                                         ) <&> market.assets(owner) <&> market.fxRates
-      held    = acts.flatMap(_.assetId).distinct
-      quotes <- valuedOn
-                  .filterNot(_ => acts.exists(Engine.needsQuoteHistory))
-                  .fold(market.quotes(held))(market.latestQuotes(held, _))
+      ids            = chosen.map(_.id)
+      (acts, snaps) <- activityRepo.forAccounts(ids) <&> accountsRepo.snapshots(ids)
+      held           = acts.flatMap(_.assetId).distinct
+      prices         = valuedOn
+                 .filterNot(_ => acts.exists(Engine.needsQuoteHistory))
+                 .fold(market.quotes(held))(market.latestQuotes(held, _))
+      (assets, quotes) <- market.assetsById(owner, held) <&> prices
+      currencies        =
+        chosen.map(_.currency) ++ acts.map(_.currency) ++ assets.map(_.currency) ++ alsoIn
+      rates <- market.fxRates(base, currencies)
     } yield (
       Scope(chosen, acts.groupBy(_.accountId), snaps.groupBy(_.accountId)),
-      Engine.Context(catalogue.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(rates), base)
+      Engine.Context(assets.map(a => a.id -> a).toMap, PriceTable(quotes), FxTable(rates), base)
     )
 
   private def books(
@@ -276,8 +284,10 @@ final class PortfolioService(
                  case (Some(a), _)    => ZIO.some(a)
                  case (None, Some(s)) =>
                    market
-                     .assetBySymbol(owner, s)
-                     .flatMap(a => found(a, PortfolioError.InvalidActivity(s"unknown symbol $s")))
+                     .assetsBySymbol(owner, List(s))
+                     .flatMap(as =>
+                       found(as.headOption, PortfolioError.InvalidActivity(s"unknown symbol $s"))
+                     )
                      .map(a => Some(a.id))
                  case (None, None) => ZIO.none
                }
@@ -313,16 +323,16 @@ final class PortfolioService(
       created: List[Asset] = Nil
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     load(owner, Some(List(account)), CurrencyCode.USD).flatMap { (_, ctx) =>
-      activityRepo.change(account)(current =>
+      activityRepo.change(account) { current =>
+        val changed = change(current)
+        // Read again: `change` can bring new ones, and so can a request at the same moment
+        val used   = MarketRepository.usable(owner, changed.flatMap(_.assetId).distinct)
+        val assets = (used ++ created).map(a => a.id -> a).toMap
         // Validation is about quantities, not values, so missing FX rates must not block it.
         Engine
-          .replay(
-            account,
-            change(current),
-            ctx.copy(assets = ctx.assets ++ created.map(a => a.id -> a), fx = FxTable.unity)
-          )
+          .replay(account, changed, ctx.copy(assets = assets, fx = FxTable.unity))
           .map(_ => ())
-      )(write)
+      }(write)
     }
 
   def addActivity(owner: Subject, b: NewActivity): IO[PortfolioError, Activity] =
@@ -376,8 +386,8 @@ final class PortfolioService(
              PortfolioError.WrongTracking(acct.id, "activities")
            )
       _       <- check(parsed.errors.isEmpty, PortfolioError.ImportFailed(parsed.errors))
-      known   <- market.assets(owner)
       symbols  = parsed.rows.flatMap(r => r.symbol.map(_ -> r.currency)).distinctBy(_._1)
+      known   <- market.assetsBySymbol(owner, symbols.map(_._1))
       missing  = symbols.filterNot(s => known.exists(_.symbol == s._1))
       now     <- Clock.instant
       created <-
@@ -395,9 +405,8 @@ final class PortfolioService(
           )
         )
       catalogue = known ++ created
-      // Their own before a shared one with the same symbol, as in assetBySymbol: the last one stays
-      bySymbol = catalogue.map(a => (a.symbol: String) -> a.id).toMap
-      rows    <- ZIO.foreach(parsed.rows)(r =>
+      bySymbol  = catalogue.map(a => (a.symbol: String) -> a.id).toMap
+      rows     <- ZIO.foreach(parsed.rows)(r =>
                 uuid.map(id =>
                   Activity(
                     ActivityId.assume(id),
@@ -671,7 +680,7 @@ final class PortfolioService(
   def limits(owner: Subject, base: CurrencyCode): IO[PortfolioError, List[LimitProgress]] =
     for {
       ls           <- plans.limits(owner)
-      (scope, ctx) <- load(owner, None, base)
+      (scope, ctx) <- load(owner, None, base, alsoIn = ls.map(_.currency))
       bs           <- books(scope, ctx, LocalDate.MAX)
       out          <- ZIO.foreach(ls)(l => from(Analytics.limitProgress(l, bs, ctx.fx, base)))
     } yield out
