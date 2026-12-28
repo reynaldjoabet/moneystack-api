@@ -87,10 +87,21 @@ object Performance {
       )
     }
 
+  /**
+    * None when a `Double` cannot hold it: a price that jumps far in a short time gives a yearly
+    * figure without end, and `BigDecimal` throws for one.
+    */
+  private def finite(x: Double): Option[BigDecimal] = Option.when(x.isFinite)(BigDecimal(x))
+
+  /**
+    * None for a period that is too short, and for a return that is too large to tell.
+    */
   def annualize(total: BigDecimal, days: Long): Option[BigDecimal] =
-    Option.when(days >= MinAnnualizationDays && total > -1)(
-      BigDecimal(math.pow((1 + total).toDouble, DaysPerYear / days.toDouble) - 1)
-    )
+    Option
+      .when(days >= MinAnnualizationDays && total > -1)(
+        math.pow((1 + total).toDouble, DaysPerYear / days.toDouble) - 1
+      )
+      .flatMap(finite)
 
   /**
     * The investor's view: paying in is negative, the closing value is a final inflow.
@@ -149,12 +160,14 @@ object Performance {
   }
 
   def volatility(daily: List[BigDecimal]): Option[BigDecimal] =
-    Option.when(daily.size >= 2) {
-      val xs   = daily.map(_.toDouble)
-      val mean = xs.sum / xs.size
-      val varS = xs.map(x => (x - mean) * (x - mean)).sum / (xs.size - 1)
-      BigDecimal(math.sqrt(varS) * math.sqrt(DaysPerYear))
-    }
+    Option
+      .when(daily.size >= 2) {
+        val xs   = daily.map(_.toDouble)
+        val mean = xs.sum / xs.size
+        val varS = xs.map(x => (x - mean) * (x - mean)).sum / (xs.size - 1)
+        math.sqrt(varS) * math.sqrt(DaysPerYear)
+      }
+      .flatMap(finite)
 
   /**
     * Largest peak-to-trough fall of the growth index, as a non-positive fraction.

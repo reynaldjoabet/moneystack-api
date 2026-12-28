@@ -67,4 +67,25 @@ class PerformanceSuite extends munit.FunSuite {
     assertEquals(flows.map(_._2), List(BigDecimal(-100), BigDecimal(-100), BigDecimal(220)))
   }
 
+  test("a yearly return that is too large for a number is left out") {
+    // Four times 1 becomes 2 billion, and all but 1 is taken out again
+    val high   = 2000000000
+    val series = day(0, 1) :: (1 to 32).toList.map(i =>
+      if (i > 8) day(i, 1) else if (i % 2 == 1) day(i, high) else day(i, 1, flow = 1 - high)
+    )
+    val r = Performance.measure(series).get
+    assertEquals(r.twr, BigDecimal(high).pow(4) - 1)
+    assertEquals(r.twrAnnualized, None)
+    assert(r.volatility.isDefined)
+    assertEquals(Performance.annualize(BigDecimal("1e30"), 30), None)
+    assert(Performance.annualize(BigDecimal("1e30"), 3650).isDefined)
+    assertEquals(Performance.annualize(BigDecimal("1e400"), 3650), None)
+  }
+
+  test("a volatility that is too large for a number is left out") {
+    assertEquals(Performance.volatility(List(BigDecimal("1e200"), BigDecimal(0))), None)
+    assertEquals(Performance.volatility(List(BigDecimal("1e400"), BigDecimal(0))), None)
+    close(Performance.volatility(List(BigDecimal("0.01"), BigDecimal("-0.01"))).get, 0.2703, 1e-3)
+  }
+
 }
