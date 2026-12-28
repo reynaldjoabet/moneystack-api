@@ -1,5 +1,8 @@
 package moneystack.http
 
+import java.net.{InetSocketAddress, Socket}
+import java.nio.charset.StandardCharsets.US_ASCII
+
 import zio.*
 import zio.test.*
 
@@ -25,6 +28,49 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
     def apply(method: String, path: String, body: String = ""): Task[Reply] =
       server.call(method, path, Scopes, body, name)
 
+  }
+
+  /**
+    * Asks, and reads only the first line of the answer.
+    */
+  private def stalled(
+      server: TestResourceServer,
+      user: String,
+      path: String,
+      query: String
+  ): RIO[Scope, String] = {
+    def ask(token: String, nonce: Option[String]) = for {
+      proof <- server.newProof(
+                 token,
+                 nonce,
+                 _ ++ Map("htm" -> "\"GET\"", "htu" -> s"\"https://api.example/v1$path\"")
+               )
+      socket <- ZIO.fromAutoCloseable(ZIO.attemptBlocking(Socket()))
+      head   <- ZIO.attemptBlocking {
+                socket.setReceiveBufferSize(4096)
+                socket.setSoTimeout(20000)
+                socket.connect(InetSocketAddress("127.0.0.1", server.port), 5000)
+                val request =
+                  s"GET $path?$query HTTP/1.1\r\nHost: x\r\nAuthorization: DPoP $token\r\nDPoP: $proof\r\n\r\n"
+                Option(socket.getOutputStream).foreach(_.write(request.getBytes(US_ASCII)))
+                val in   = Option(socket.getInputStream).get
+                val head = StringBuilder()
+                while (!head.endsWith("\r\n\r\n")) {
+                  val byte = in.read()
+                  if (byte < 0) throw IllegalStateException("The connection was closed")
+                  head.append(byte.toChar)
+                }
+                head.toString.linesIterator.toList
+              }
+    } yield head
+    for {
+      token <- server.newToken(_ ++ Map("scope" -> s"\"$Scopes\"", "sub" -> s"\"$user\""))
+      first <- ask(token, None)
+      nonce  = first.collectFirst {
+                case s"$name: $value" if name.equalsIgnoreCase("dpop-nonce") => value
+              }
+      head <- ask(token, nonce)
+    } yield head.headOption.getOrElse("")
   }
 
   private def id(reply: Reply): String =
@@ -121,7 +167,6 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                      "/portfolio/net-worth",
                      "/portfolio/net-worth/history",
                      "/portfolio/performance",
-                     "/portfolio/activities",
                      "/portfolio/goals",
                      "/portfolio/limits",
                      "/budget/export",
@@ -130,7 +175,7 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                    )
                  )(anna("GET", _))
         small <-
-          ZIO.foreach(List("/budget/wallets", "/budget/transactions", "/portfolio/accounts"))(
+          ZIO.foreach(List("/budget/wallets", "/budget/transactions", "/portfolio/activities"))(
             anna("GET", _)
           )
         _     <- finish.succeed(())
@@ -142,6 +187,38 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
         heavy.forall(_.headers.contains("retry-after")),
         small.map(_.status).distinct == List(200),
         (done._1.status, done._2.status) == (200, 200),
+        after.status == 200
+      )
+    },
+    test("one user cannot collect large answers without reading them") {
+      for {
+        database <- TestDatabase.scoped()
+        server   <- TestApiServer.start(
+                    Some(database),
+                    UsageConfig(RequestLimit(1), StorageUnits(50000L), RequestLimit(50))
+                  )
+        (eve, anna) = (User(server, "eve"), User(server, "anna"))
+        main       <- eve("POST", "/budget/wallets", wallet("W")).map(id)
+        // About 12 MB, more than the network holds by itself
+        _ <- database.transact {
+               val _ =
+                 sql"""INSERT INTO budget.transactions
+                         (id, owner_id, wallet_id, kind, amount_minor, tx_date, title, note, created_by)
+                       SELECT gen_random_uuid(), 'eve', $main::uuid, 'expense', 1, date '2026-01-01', repeat('t', 100),
+                              repeat('n', 150), 'eve' FROM generate_series(1, 40000)""".update.run()
+             }
+        hangUp <- Scope.make
+        status <-
+          hangUp.extend(stalled(server, "eve", "/budget/export", "from=2026-01-01&to=2026-01-01"))
+        refused <- eve("GET", "/budget/wallets")
+        other   <- anna("GET", "/budget/wallets")
+        _       <- hangUp.close(Exit.unit)
+        // The server hears of it a moment later
+        after <- eve("GET", "/budget/wallets").repeatUntil(_.status == 200)
+      } yield assertTrue(
+        status.contains("200"),
+        refused.status == 503,
+        other.status == 200,
         after.status == 200
       )
     },

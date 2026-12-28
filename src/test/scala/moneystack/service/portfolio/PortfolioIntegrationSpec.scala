@@ -192,13 +192,16 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         dry    <- p.importCsv(me, acct.id, csv, dryRun = true)
         first  <- p.importCsv(me, acct.id, csv, dryRun = false)
         second <- p.importCsv(me, acct.id, csv, dryRun = false)
-        acts   <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31))
+        acts   <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31), 100)
+        newest <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31), 2)
         bad    <- p.importCsv(me, acct.id, "date,type\n2026-01-01,buy", dryRun = false).flip
       } yield assertTrue(
         (dry.imported, dry.createdAssets.map(s => s: String)) == (3, List("NVDA")),
         first.imported == 3,
         (second.imported, second.duplicates) == (0, 3),
         acts.size == 3,
+        newest.map(_.id.value.toString) == acts.take(2).map(_.id.value.toString),
+        acts.map(_.date.toString) == acts.map(_.date.toString).sorted.reverse,
         bad match {
           case PortfolioError.ImportFailed(_) => true
           case _                              => false
@@ -211,7 +214,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         p       <- pf
         acct    <- account(me, Title("Raced import"))
         reports <- ZIO.foreachPar(1 to 4)(_ => p.importCsv(me, acct.id, csv, dryRun = false).either)
-        acts    <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31))
+        acts    <- p.activities(me, Some(acct.id), d(1, 1), d(12, 31), 100)
       } yield assertTrue(acts.size == 3, reports.collect { case Right(r) => r.imported }.sum == 3)
     },
     test("refused: another owner's account, in a write, a read and a toggle") {

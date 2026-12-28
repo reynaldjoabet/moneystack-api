@@ -31,19 +31,23 @@ final class ActivityRepository(database: CommonDatabase) {
     }
 
   /**
-    * Those dated `from` to `to`, newest first.
+    * The newest `limit` of those dated `from` to `to`, newest first.
     */
   def between(
       ids: List[InvestmentAccountId],
       from: LocalDate,
-      to: LocalDate
+      to: LocalDate,
+      limit: Int
   ): UIO[List[Activity]] =
     if (ids.isEmpty) ZIO.succeed(Nil)
     else
       database.run(
         sql"""SELECT ${ActivityRepository.Cols} FROM portfolio.activities
               WHERE account_id = ANY($ids) AND activity_date BETWEEN $from AND $to
-              ORDER BY activity_date DESC, created_at DESC, id DESC""".query[Activity].run().toList
+              ORDER BY activity_date DESC, created_at DESC, id DESC LIMIT $limit"""
+          .query[Activity]
+          .run()
+          .toList
       )
 
   /**

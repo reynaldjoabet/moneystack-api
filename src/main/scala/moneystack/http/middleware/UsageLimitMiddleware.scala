@@ -6,6 +6,7 @@ import zio.http.{Handler, Method, Request, Response, Routes}
 import moneystack.config.usage.UsageConfig
 import moneystack.repository.usage.UsageRepository
 import resourceserver.http.error.ApiError
+import resourceserver.http.middleware.LargeAnswerMiddleware
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
 
@@ -66,18 +67,28 @@ final class UsageLimitMiddleware private (
     )
 
   /**
-    * The place is given back when the work ends in any way.
+    * The place is given back when the work ends in any way, but after a large answer only when it
+    * is sent or can't be sent any more. Otherwise one user could ask for many of them, read none,
+    * and take all the room for unsent answers.
     */
   private def withPlace[R](user: Subject)(
       work: ZIO[R, Response, Response]
-  ): ZIO[R, Response, Response] =
-    ZIO.acquireReleaseWith(enter(user))(entered => leave(user).when(entered)) { entered =>
-      if (entered) work
-      else
-        // Not counted as `Busy`, or one user could set off the alert for a server that is too small
-        ZIO.logInfo("Request refused, the user has too many at once") *>
-          ZIO.fail(ApiError.Busy.response)
-    }
+  ): ZIO[R & Scope, Response, Response] =
+    ZIO.uninterruptibleMask(restore =>
+      enter(user).flatMap { entered =>
+        if (entered)
+          restore(work).onExit {
+            // The scope of the request. If it is closed already, the place is given back at once
+            case Exit.Success(answer) if LargeAnswerMiddleware.isLarge(answer) =>
+              ZIO.addFinalizer(leave(user))
+            case _ => leave(user)
+          }
+        else
+          // Not counted as `Busy`, or one user could set off the alert for a server that is too small
+          ZIO.logInfo("Request refused, the user has too many at once") *>
+            ZIO.fail(ApiError.Busy.response)
+      }
+    )
 
   private def enter(user: Subject): UIO[Boolean] = active.modify { users =>
     val count = users.getOrElse(user, 0)

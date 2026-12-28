@@ -205,11 +205,12 @@ final class PortfolioService(
       owner: Subject,
       account: Option[InvestmentAccountId],
       from: LocalDate,
-      to: LocalDate
+      to: LocalDate,
+      limit: Int
   ): UIO[List[Activity]] =
     accountsRepo.list(owner).flatMap { all =>
       val ids = account.fold(all.map(_.id))(id => all.filter(_.id == id).map(_.id))
-      activityRepo.between(ids, from, to)
+      activityRepo.between(ids, from, to, limit)
     }
 
   private def build(

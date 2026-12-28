@@ -165,16 +165,20 @@ final class PortfolioRoutes(
     )
   )
 
-  private val activities = Routes(
+  private val activityList = Routes(
     Method.GET / "portfolio" / "activities" -> handler((req: Request) =>
       authed(u =>
         for {
           ids    <- accountFilter(req)
           (f, t) <- QueryReader.period(req)
-          as     <- portfolio.activities(u, ids.flatMap(_.headOption), f, t)
+          l      <- QueryReader.limit(req)
+          as     <- portfolio.activities(u, ids.flatMap(_.headOption), f, t, l)
         } yield JsonBody.ok(as)
       )
-    ),
+    )
+  )
+
+  private val activityChanges = Routes(
     Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
       withBody[PortfolioService.NewActivity, Activity](req, Status.Created)((u, b) =>
         portfolio.addActivity(u, b)
@@ -348,7 +352,7 @@ final class PortfolioRoutes(
     * What loads all activities of an account or of the user into memory, also to check a change, so
     * the server works on only a few of these at once for all users together.
     */
-  val heavyRoutes: Routes[AccessTokenClaims, Response] = activities ++ readModels ++ Routes(
+  val heavyRoutes: Routes[AccessTokenClaims, Response] = activityChanges ++ readModels ++ Routes(
     Method.POST / "portfolio" / "accounts" / uuid("id") / "import" -> handler(
       (id: UUID, req: Request) =>
         authed(u =>
@@ -421,7 +425,7 @@ final class PortfolioRoutes(
     * The others, without `heavyRoutes` and `sharedRoutes`.
     */
   val routes: Routes[AccessTokenClaims, Response] =
-    accounts ++ catalogue ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes
+    accounts ++ catalogue ++ activityList ++ targets ++ limits ++ planningRoutes ++ netWorthRoutes
 
 }
 
