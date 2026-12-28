@@ -6,11 +6,11 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
 
 /**
-  * Transactions of one wallet with the same payee, or without one the same title. The title,
-  * category and amount are those of the last one, and the gaps are the fewest and the most days
-  * from one to the next.
+  * Past transactions of one wallet that may be a recurring one: with the same payee, or without one
+  * the same title. The title, category and amount are those of the last one, and the gaps are the
+  * fewest and the most days from one to the next.
   */
-final case class RepeatedTransactions(
+final case class RecurringTransactionCandidate(
     walletId: WalletId,
     txKind: TransactionKind,
     payeeId: Option[PayeeId],
@@ -43,7 +43,7 @@ final case class RecurringTransactionSuggestion(
 )
 
 /**
-  * Finds how often repeated transactions come back.
+  * Finds how often a candidate comes back.
   */
 object RecurringTransactionSuggestions {
 
@@ -86,30 +86,33 @@ object RecurringTransactionSuggestions {
     * gap.
     */
   def from(
-      repeatedTransactions: List[RepeatedTransactions],
+      recurringTransactionCandidates: List[RecurringTransactionCandidate],
       currencies: Map[WalletId, CurrencyCode],
       today: LocalDate
   ): List[RecurringTransactionSuggestion] =
     for {
-      repeated <- repeatedTransactions
-      currency <- currencies.get(repeated.walletId).toList
-      rhythm   <- Rhythms
-                  .find(r => repeated.shortestGap >= r.shortest && repeated.longestGap <= r.longest)
-                  .toList
-      if !after(repeated.lastDate, rhythm, 2).isBefore(today)
+      recurringTransactionCandidate <- recurringTransactionCandidates
+      currency                      <- currencies.get(recurringTransactionCandidate.walletId).toList
+      rhythm                        <-
+        Rhythms
+          .find(r =>
+            recurringTransactionCandidate.shortestGap >= r.shortest && recurringTransactionCandidate.longestGap <= r.longest
+          )
+          .toList
+      if !after(recurringTransactionCandidate.lastDate, rhythm, 2).isBefore(today)
     } yield RecurringTransactionSuggestion(
-      repeated.walletId,
-      repeated.txKind,
-      repeated.payeeId,
-      repeated.title,
-      repeated.categoryId,
-      repeated.amountMinor,
+      recurringTransactionCandidate.walletId,
+      recurringTransactionCandidate.txKind,
+      recurringTransactionCandidate.payeeId,
+      recurringTransactionCandidate.title,
+      recurringTransactionCandidate.categoryId,
+      recurringTransactionCandidate.amountMinor,
       currency,
       rhythm.frequency,
       rhythm.interval,
-      repeated.lastDate,
-      after(repeated.lastDate, rhythm, 1),
-      repeated.count
+      recurringTransactionCandidate.lastDate,
+      after(recurringTransactionCandidate.lastDate, rhythm, 1),
+      recurringTransactionCandidate.count
     )
 
   private def after(date: LocalDate, rhythm: Rhythm, times: Int): LocalDate =

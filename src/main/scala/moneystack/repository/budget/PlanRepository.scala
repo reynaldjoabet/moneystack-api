@@ -24,12 +24,12 @@ final class PlanRepository(database: CommonDatabase) {
     * amount, the most frequent first. Without those that a recurring transaction recorded, or that
     * are one already, stopped or not: the user knows about it.
     */
-  def repeatedTransactions(
+  def recurringTransactionCandidates(
       owner: Subject,
       walletIds: List[WalletId],
       from: LocalDate,
       to: LocalDate
-  ): UIO[List[RepeatedTransactions]] =
+  ): UIO[List[RecurringTransactionCandidate]] =
     if (walletIds.isEmpty) ZIO.succeed(Nil)
     else
       database.connect(
@@ -64,7 +64,7 @@ final class PlanRepository(database: CommonDatabase) {
                   AND (p.payee_id = r.payee_id OR lower(p.title) = lower(r.title))
               )
               ORDER BY r.times DESC, r.last_date DESC, r.title, r.wallet_id, r.kind LIMIT $MaxRepeated"""
-          .query[RepeatedTransactions]
+          .query[RecurringTransactionCandidate]
           .run()
           .toList
       )

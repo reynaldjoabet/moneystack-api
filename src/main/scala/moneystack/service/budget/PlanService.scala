@@ -556,15 +556,17 @@ final class PlanService(
       limit: Int
   ): UIO[List[RecurringTransactionSuggestion]] =
     for {
-      ownWallets           <- wallets.owned(owner).map(_.filterNot(_.archived))
-      repeatedTransactions <- plans.repeatedTransactions(
-                                owner,
-                                ownWallets.map(_.id),
-                                today.minusMonths(RecurringTransactionSuggestions.MonthsBack),
-                                today
-                              )
+      ownWallets                     <- wallets.owned(owner).map(_.filterNot(_.archived))
+      recurringTransactionCandidates <- plans.recurringTransactionCandidates(
+                                          owner,
+                                          ownWallets.map(_.id),
+                                          today.minusMonths(
+                                            RecurringTransactionSuggestions.MonthsBack
+                                          ),
+                                          today
+                                        )
     } yield RecurringTransactionSuggestions
-      .from(repeatedTransactions, ownWallets.map(w => w.id -> w.currency).toMap, today)
+      .from(recurringTransactionCandidates, ownWallets.map(w => w.id -> w.currency).toMap, today)
       .take(limit)
 
   private def ownedRecurringTransaction(
