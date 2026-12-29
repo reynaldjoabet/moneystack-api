@@ -35,7 +35,7 @@ abstract class JobApp[C](settings: Config[C]) extends ZIOAppDefault {
           ) *> exit(ExitCode.failure),
         config =>
           ZIO
-            .scoped(work(config))
+            .scoped(MicrosecondClock.scoped *> work(config))
             .catchAllCause(cause =>
               ZIO.logErrorCause("The job failed", cause) *> exit(ExitCode.failure)
             )

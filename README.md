@@ -348,7 +348,7 @@ what it is about, such as `http/budget`, `service/budget` and `repository/budget
 
 | Package | What is in it | Uses |
 |---|---|---|
-| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications, each in a process of its own (`JobApp`). `FeatureLayers` puts the parts of the features together | all |
+| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications, each in a process of its own (`JobApp`). `FeatureLayers` puts the parts of the features together. `MicrosecondClock` gives all of them times as PostgreSQL keeps them | all |
 | `http` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects. `PublicHttpClient` is the client for addresses that users choose | `service` |
 | `service` | The rules of the features | `repository`, and the packages of other systems below |
 | `repository` | The data of the features, in PostgreSQL | `model` |
