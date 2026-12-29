@@ -6,7 +6,7 @@ import java.util.UUID
 
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.portfolio.*
-import moneystack.model.text.Title
+import moneystack.model.Title
 import org.openjdk.jmh.annotations.*
 import resourceserver.model.jose.Subject
 
@@ -87,7 +87,7 @@ class PortfolioBench {
     Map.empty
   )
 
-  private val replayContext = ActivityReplay.ReplayContext(
+  private val replayContext = ReplayContext(
     assets.map(asset => asset.id -> asset).toMap,
     PriceTable(quotes),
     FxTable(fxQuotes),

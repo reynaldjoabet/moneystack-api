@@ -217,8 +217,8 @@ token, write `ApiRoutes.public(Routes(...))` and say why.
 `protect` checks who sends the request and the scope. It does not check whose data is asked for: each route
 does that itself, see [Whose data is it](#whose-data-is-it).
 
-`BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/routes/budget` for its routes, `http/request/budget` and `http/response/budget` for their JSON, `service/budget`, `repository/budget` and
-`model/budget`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
+`BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/routes/budget` for its routes, `http/request/budget` and `http/response/budget` for their JSON, `service/budget`, `repository/budget`, `repository/codecs/budget` and
+`model/budget`. Its errors go in `model/error`, and what a caller is told about them in `http/error`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
 on its tables in `src/main/resources/db/migration/afterMigrate.sql`.
 
 ### Whose data is it
