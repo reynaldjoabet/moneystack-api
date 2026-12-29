@@ -31,14 +31,15 @@ final class AttachmentRepository(database: CommonDatabase) {
     )
 
   /**
-    * Keeps a place for a file before it is stored. False when there is none.
+    * Keeps a place for a file before it is stored, and answers it as it was saved. None when there
+    * is no place.
     */
   def reserve(
       owner: Subject,
       attachment: Attachment,
       maxPerTransaction: Int,
       maxBytes: Long
-  ): UIO[Boolean] =
+  ): UIO[Option[Attachment]] =
     database.transact {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
@@ -50,8 +51,8 @@ final class AttachmentRepository(database: CommonDatabase) {
             WHERE (SELECT count(*) FROM budget.attachments
                    WHERE transaction_id = ${attachment.transactionId} AND deleted_at IS NULL) < $maxPerTransaction
               AND (SELECT coalesce(sum(size_bytes), 0) FROM budget.attachments
-                   WHERE owner_id = $owner) + ${attachment.sizeBytes} <= $maxBytes""".update
-        .run() == 1
+                   WHERE owner_id = $owner) + ${attachment.sizeBytes} <= $maxBytes
+            RETURNING $Columns""".returning[Attachment].run().headOption
     }
 
   /**

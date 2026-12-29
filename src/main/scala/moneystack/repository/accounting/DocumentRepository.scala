@@ -33,11 +33,19 @@ object DocumentRepository {
       .run()
       .head
 
-  def insert(document: Document, documentLines: List[DocumentLine])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.documents ($Columns) VALUES ($document)".update.run()
+  /**
+    * Answers the header as it was saved.
+    */
+  def insert(document: Document, documentLines: List[DocumentLine])(using DbTx): Document = {
+    val savedDocument =
+      sql"INSERT INTO accounting.documents ($Columns) VALUES ($document) RETURNING $Columns"
+        .returning[Document]
+        .run()
+        .head
     val _ = batchUpdate(documentLines)(l =>
       sql"INSERT INTO accounting.document_lines (document_id, $LineColumns) VALUES (${document.id}, $l)".update
     )
+    savedDocument
   }
 
   def find(documentId: DocumentId)(using DbCon): Option[Document] =

@@ -128,14 +128,14 @@ final class PortfolioService(
     * Adds an asset that only `owner` sees and uses.
     */
   def createOwnAsset(owner: Subject, requestedAsset: NewAsset): IO[PortfolioError, Asset] =
-    newAsset(requestedAsset, shared = false).tap(market.createOwn(owner, _))
+    newAsset(requestedAsset, shared = false).flatMap(market.createOwn(owner, _))
 
   /**
     * Adds an asset for all users. Whoever has one of their own with this symbol keeps it.
     */
   def createSharedAsset(requestedAsset: NewAsset): IO[PortfolioError, Asset] =
-    newAsset(requestedAsset, shared = true).tap(asset =>
-      market.createShared(asset).flatMap(check(_, PortfolioError.DuplicateSymbol(asset.symbol)))
+    newAsset(requestedAsset, shared = true).flatMap(asset =>
+      market.createShared(asset).someOrFail(PortfolioError.DuplicateSymbol(asset.symbol))
     )
 
   private def newAsset(requestedAsset: NewAsset, shared: Boolean): UIO[Asset] =

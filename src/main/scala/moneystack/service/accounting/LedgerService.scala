@@ -152,7 +152,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
 
   def lock: UIO[Option[LedgerLock]] = database.connect(JournalRepository.lock)
 
-  def setLock(lock: LedgerLock): UIO[Unit] =
+  def setLock(lock: LedgerLock): UIO[LedgerLock] =
     database.transact(JournalRepository.setLock(lock))
 
   def clearLock: UIO[Unit] = database.transact(JournalRepository.clearLock)

@@ -13,7 +13,8 @@ import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 
 /**
-  * The whole server with our API, running, and a client of it.
+  * The whole server with our API, running, and a client of it. See [[NanosecondCheck]] for its
+  * clock.
   */
 object TestApiServer {
 
@@ -30,15 +31,19 @@ object TestApiServer {
       attachmentStorage: Option[AttachmentStorage] = None,
       bankAccess: Option[BankConnectionService.BankAccess] = None
   ): RIO[Scope, TestResourceServer] =
-    TestResourceServer.start(
-      testDatabase = database,
-      api = FeatureLayers.api(
-        MoneyConfig(CurrencyCode.USD),
-        usageConfig,
-        vapidPublicKey,
-        attachmentStorage,
-        bankAccess,
-        _
+    ZIO.withClock(NanosecondCheck.clock)(
+      TestResourceServer.start(
+        testDatabase = database,
+        api = FeatureLayers
+          .api(
+            MoneyConfig(CurrencyCode.USD),
+            usageConfig,
+            vapidPublicKey,
+            attachmentStorage,
+            bankAccess,
+            _
+          )
+          .map(NanosecondCheck.refusing)
       )
     )
 

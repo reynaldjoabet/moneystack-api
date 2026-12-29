@@ -10,6 +10,8 @@ import zio.*
   * nanoseconds: without this, the answer to a request that makes something would have another time
   * than the same thing when it is read later.
   *
+  * Not used now: what answers a request comes from `RETURNING`, so it has the time that was stored.
+  *
   * Waiting, and measuring how long something takes, are those of `clock`.
   */
 final class MicrosecondClock(clock: Clock) extends Clock {

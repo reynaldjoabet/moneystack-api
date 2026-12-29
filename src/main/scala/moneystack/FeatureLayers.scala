@@ -99,8 +99,7 @@ private[moneystack] object FeatureLayers {
       )
 
   /**
-    * `/me`, and the features when there is a database. Until the scope closes, everything that is
-    * started after this, such as the server and its requests, has the [[MicrosecondClock]].
+    * `/me`, and the features when there is a database.
     */
   def api(
       moneyConfig: MoneyConfig,
@@ -109,7 +108,7 @@ private[moneystack] object FeatureLayers {
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankConnectionService.BankAccess],
       database: Option[CommonDatabase]
-  ): ZIO[Scope, Throwable, ApiDefinition] = MicrosecondClock.scoped *> (database match {
+  ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
       layer(moneyConfig, usageConfig, vapidPublicKey, attachmentStorage, bankAccess).build
         .provideSomeEnvironment[Scope](_.add(found))
@@ -127,7 +126,7 @@ private[moneystack] object FeatureLayers {
           "Portfolio, budget and accounting are not served, because they need the database (PROOF_STORE=postgres)"
         )
         .as(ProfileRoutes.api)
-  })
+  }
 
   private val portfolio: URLayer[CommonDatabase & CurrencyCode, PortfolioRoutes] =
     ZLayer.makeSome[CommonDatabase & CurrencyCode, PortfolioRoutes](

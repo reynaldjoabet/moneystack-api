@@ -162,9 +162,14 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                    Some(by),
                    now
                  )
-      _  = DocumentRepository.insert(document, documentLines)
-      _ <- moveStock(document, documentLines, journalEntry, itemMap, chart, by, now)
-    } yield DocumentDetails(document, documentLines, AmountMinor.assume(0L), DocumentStatus.Open)
+      savedDocument = DocumentRepository.insert(document, documentLines)
+      _            <- moveStock(document, documentLines, journalEntry, itemMap, chart, by, now)
+    } yield DocumentDetails(
+      savedDocument,
+      documentLines,
+      AmountMinor.assume(0L),
+      DocumentStatus.Open
+    )
   }
 
   /**
@@ -536,8 +541,8 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                      Some(by),
                      now
                    )
-      _ = SettlementRepository.insert(settlement, bookedAllocations)
-    } yield SettlementDetails(settlement, bookedAllocations)
+      savedSettlement = SettlementRepository.insert(settlement, bookedAllocations)
+    } yield SettlementDetails(savedSettlement, bookedAllocations)
 
   /**
     * Locks the document and checks the allocation fits; the base at settlement rate is filled in
@@ -712,8 +717,8 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                      Some(by),
                      now
                    )
-      _ = ItemRepository.insertAdjustment(adjustment)
-    } yield adjustment
+      savedAdjustment = ItemRepository.insertAdjustment(adjustment)
+    } yield savedAdjustment
   }
 
   def adjustments(limit: Int): UIO[List[InventoryAdjustment]] =

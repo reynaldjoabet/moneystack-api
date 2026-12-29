@@ -21,10 +21,14 @@ final class TransactionRepository(database: CommonDatabase) {
 
   def insert(transaction: Transaction): UIO[Transaction] =
     database.transact {
-      val transactionRow = TransactionRow.of(transaction)
-      val _              = sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow)".update.run()
+      val transactionRow      = TransactionRow.of(transaction)
+      val savedTransactionRow =
+        sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) RETURNING $Columns"
+          .returning[TransactionRow]
+          .run()
+          .head
       writeSplits(transaction)
-      transaction
+      savedTransactionRow.toTransaction(transaction.splits)
     }
 
   /**
@@ -676,13 +680,13 @@ object TransactionRepository {
     */
   def insertIfNew(transaction: Transaction)(using DbTx): Option[Transaction] = {
     val transactionRow = TransactionRow.of(transaction)
-    sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) ON CONFLICT DO NOTHING RETURNING id"
-      .returning[TransactionId]
+    sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) ON CONFLICT DO NOTHING RETURNING $Columns"
+      .returning[TransactionRow]
       .run()
       .headOption
-      .map { _ =>
+      .map { savedTransactionRow =>
         writeSplits(transaction)
-        transaction
+        savedTransactionRow.toTransaction(transaction.splits)
       }
   }
 

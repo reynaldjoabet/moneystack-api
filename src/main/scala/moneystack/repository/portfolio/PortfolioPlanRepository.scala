@@ -80,12 +80,16 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
 
   def createGoal(goal: Goal): UIO[Goal] =
     database.transact {
-      val goalRow = GoalRow.of(goal)
-      val _       = sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow)".update.run()
-      val _       = batchUpdate(goal.funding)(f =>
+      val goalRow      = GoalRow.of(goal)
+      val savedGoalRow =
+        sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow) RETURNING $GoalColumns"
+          .returning[GoalRow]
+          .run()
+          .head
+      val _ = batchUpdate(goal.funding)(f =>
         sql"INSERT INTO portfolio.goal_funding (goal_id, account_id, share_bps) VALUES (${goal.id}, ${f.accountId}, ${f.shareBps})".update
       )
-      goal
+      savedGoalRow.toGoal(goal.funding)
     }
 
   def goals(owner: Subject): UIO[List[Goal]] =

@@ -109,8 +109,9 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
           document <-
             DocumentRepository.find(documentId).toRight(LedgerError.DocumentNotFound(documentId))
           _                 <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
-          addedDocumentEvent = DocumentEvent(documentId, documentEventKind, note, Some(by), now)
-          _                  = WorkflowRepository.addEvent(addedDocumentEvent)
+          addedDocumentEvent = WorkflowRepository.addEvent(
+                                 DocumentEvent(documentId, documentEventKind, note, Some(by), now)
+                               )
         } yield addedDocumentEvent
       }
     }

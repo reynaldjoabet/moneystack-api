@@ -125,10 +125,11 @@ final class LedgerRoutes(ledger: LedgerService) {
               ZIO.fail(QueryReader.badRequest("unlockFrom and unlockTo must be given together"))
             case _ =>
               for {
-                now       <- Clock.instant
-                ledgerLock =
-                  LedgerLock(b.lockThrough, b.unlockFrom, b.unlockTo, b.reason, user, now)
-                _ <- ledger.setLock(ledgerLock)
+                now        <- Clock.instant
+                ledgerLock <-
+                  ledger.setLock(
+                    LedgerLock(b.lockThrough, b.unlockFrom, b.unlockTo, b.reason, user, now)
+                  )
               } yield JsonBody.ok(ledgerLock)
           }
         }

@@ -383,6 +383,112 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         shop.body.contains("Shop")
       )
     },
+    test("what is posted in the books is answered as it is stored") {
+      for {
+        (database, server) <- withBooks
+        call                = server.call(_, _, AccountingAll, _, "accountant-1")
+        ids                <- database.transact(
+                 sql"SELECT code, id::text FROM accounting.ledger_accounts"
+                   .query[(String, String)]
+                   .run()
+                   .toMap
+               )
+        bank     = ids("1010")
+        cash     = ids("1000")
+        sales    = ids("4200")
+        contact <- call("POST", "/accountant/contacts", customer).map(field(_, "id"))
+        item    <- call(
+                  "POST",
+                  "/accountant/items",
+                  """{"sku":"S-1","name":"Stock","kind":"inventory","costPriceMinor":100}"""
+                ).map(field(_, "id"))
+        entry <-
+          call(
+            "POST",
+            "/accountant/ledger/entries",
+            s"""{"date":"2026-01-10","currency":"USD","lines":[{"accountId":"$bank","side":"debit","amountMinor":500},{"accountId":"$sales","side":"credit","amountMinor":500}]}"""
+          )
+        reversal <- call(
+                      "POST",
+                      s"/accountant/ledger/entries/${field(entry, "id")}/reverse",
+                      """{"date":"2026-01-11"}"""
+                    )
+        storedEntry <- call("GET", s"/accountant/ledger/entries/${field(entry, "id")}", "")
+        invoice     <-
+          call(
+            "POST",
+            "/accountant/invoices",
+            s"""{"contactId":"$contact","date":"2026-01-10","lines":[{"description":"Work","quantity":1,"unitPriceMinor":5000,"accountId":"$sales"}]}"""
+          )
+        storedInvoice <- call("GET", s"/accountant/invoices/${field(invoice, "id")}", "")
+        sent          <- call("POST", s"/accountant/invoices/${field(invoice, "id")}/sent", "{}")
+        receipt       <-
+          call(
+            "POST",
+            "/accountant/receipts",
+            s"""{"contactId":"$contact","date":"2026-01-12","accountId":"$bank","allocations":[{"documentId":"${field(
+                invoice,
+                "id"
+              )}","amountMinor":5000}]}"""
+          )
+        storedReceipt <- call("GET", s"/accountant/receipts/${field(receipt, "id")}", "")
+        adjustment    <-
+          call(
+            "POST",
+            "/accountant/inventory/adjustments",
+            s"""{"itemId":"$item","date":"2026-01-10","quantity":2,"reason":"Found"}"""
+          )
+        rule <-
+          call(
+            "POST",
+            "/accountant/banking/rules",
+            s"""{"name":"R","applyTo":"both","conjunction":"all","conditions":[{"field":"description","operator":"contains","value":"x"}],"accountId":"$sales","autoCategorize":false}"""
+          )
+        transfer <-
+          call(
+            "POST",
+            "/accountant/banking/transfers",
+            s"""{"fromAccountId":"$bank","toAccountId":"$cash","amountMinor":100,"date":"2026-01-13"}"""
+          )
+        reconciliation <-
+          call(
+            "POST",
+            "/accountant/reconciliations",
+            s"""{"accountId":"$cash","periodStart":"2026-01-01","periodEnd":"2026-01-12","closingMinor":0}"""
+          )
+        closed <- call(
+                    "POST",
+                    s"/accountant/reconciliations/${field(reconciliation, "id")}/close",
+                    ""
+                  )
+        lock <- call(
+                  "PUT",
+                  "/accountant/ledger/lock",
+                  """{"lockThrough":"2025-12-31","reason":"Year"}"""
+                )
+        // See NanosecondCheck: an answer that was not read back from the database is an error 500
+        answers = List(
+                    entry,
+                    reversal,
+                    invoice,
+                    sent,
+                    receipt,
+                    adjustment,
+                    rule,
+                    transfer,
+                    reconciliation,
+                    closed,
+                    lock
+                  )
+      } yield assertTrue(
+        answers.filter(_.status >= 300) == Nil,
+        entry.body == storedEntry.body,
+        field(invoice, "createdAt") == field(storedInvoice, "createdAt"),
+        field(receipt, "createdAt") == field(storedReceipt, "createdAt"),
+        field(closed, "status") == "closed",
+        field(closed, "closedAt").nonEmpty
+      )
+    },
     test("an invoice, and the quantities, rates and entries that are refused") {
       def invoice(contact: String, account: String, quantity: String, rate: String = "") =
         s"""{"contactId":"$contact","date":"2026-01-10"$rate,"lines":[{"description":"Work","quantity":$quantity,"unitPriceMinor":5000,"accountId":"$account"}]}"""

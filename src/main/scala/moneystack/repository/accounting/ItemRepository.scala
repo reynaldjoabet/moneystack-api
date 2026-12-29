@@ -76,11 +76,14 @@ object ItemRepository {
   private val AdjustmentColumns =
     SqlLiteral("id, item_id, adjust_date, quantity, value_minor, account_id, reason, entry_id, created_by, created_at")
 
-  def insertAdjustment(adjustment: InventoryAdjustment)(using DbTx): Unit = {
-    val _ =
-      sql"INSERT INTO accounting.inventory_adjustments ($AdjustmentColumns) VALUES ($adjustment)".update
-        .run()
-  }
+  /**
+    * Answers the adjustment as it was saved.
+    */
+  def insertAdjustment(adjustment: InventoryAdjustment)(using DbTx): InventoryAdjustment =
+    sql"INSERT INTO accounting.inventory_adjustments ($AdjustmentColumns) VALUES ($adjustment) RETURNING $AdjustmentColumns"
+      .returning[InventoryAdjustment]
+      .run()
+      .head
 
   def adjustments(limit: Int)(using DbCon): List[InventoryAdjustment] =
     sql"SELECT $AdjustmentColumns FROM accounting.inventory_adjustments ORDER BY adjust_date DESC, created_at DESC LIMIT $limit"

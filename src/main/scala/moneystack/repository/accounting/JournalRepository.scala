@@ -47,19 +47,19 @@ object JournalRepository {
       case Some(l) if l.locks(journalEntry.header.date) => Outcome.Locked(l)
       case _                                            =>
         val header = journalEntry.header
-        // One statement answers both cases: our new id, or the id already posted for this source (PostgreSQL 19).
+        // One statement answers both cases: our new entry, or the one already posted for this source (PostgreSQL 19).
         sql"""INSERT INTO accounting.journal_entries ($HeaderColumns) VALUES ($header)
               ON CONFLICT (source, source_id) DO SELECT
-              RETURNING id, old.id IS NULL"""
-          .returning[(JournalEntryId, Boolean)]
+              RETURNING $HeaderColumns, old.id IS NULL"""
+          .returning[(JournalHeader, Boolean)]
           .run()
           .head match {
-          case (_, true) =>
+          case (savedJournalHeader, true) =>
             val _ = batchUpdate(journalEntry.lines)(l =>
               sql"INSERT INTO accounting.journal_lines (entry_id, $LineColumns) VALUES (${header.id}, $l)".update
             )
-            Outcome.Posted(journalEntry)
-          case (existing, false) => Outcome.Duplicate(existing)
+            Outcome.Posted(journalEntry.copy(header = savedJournalHeader))
+          case (existingJournalHeader, false) => Outcome.Duplicate(existingJournalHeader.id)
         }
     }
 
@@ -140,10 +140,17 @@ object JournalRepository {
       .headOption
       .flatMap(_.toLock)
 
-  def setLock(lock: LedgerLock)(using DbCon): Unit =
-    CommonDatabase.expectOneRow(
-      sql"UPDATE accounting.ledger_lock SET ($LockColumns) = ($lock) WHERE id".update.run()
-    )
+  /**
+    * Answers the lock as it was saved.
+    */
+  def setLock(lock: LedgerLock)(using DbCon): LedgerLock = {
+    val savedLedgerLocks =
+      sql"UPDATE accounting.ledger_lock SET ($LockColumns) = ($lock) WHERE id RETURNING $LockColumns"
+        .returning[LedgerLock]
+        .run()
+    CommonDatabase.expectOneRow(savedLedgerLocks.size)
+    savedLedgerLocks.head
+  }
 
   def clearLock(using DbCon): Unit =
     CommonDatabase.expectOneRow(

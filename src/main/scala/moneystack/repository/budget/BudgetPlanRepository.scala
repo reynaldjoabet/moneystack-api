@@ -198,13 +198,17 @@ final class BudgetPlanRepository(database: CommonDatabase) {
 
   def createBudget(budget: Budget): UIO[Budget] =
     database.transact {
-      val budgetRow = BudgetRow.of(budget)
-      val _         = sql"INSERT INTO budget.budgets ($BudgetColumns) VALUES ($budgetRow)".update.run()
+      val budgetRow      = BudgetRow.of(budget)
+      val savedBudgetRow =
+        sql"INSERT INTO budget.budgets ($BudgetColumns) VALUES ($budgetRow) RETURNING $BudgetColumns"
+          .returning[BudgetRow]
+          .run()
+          .head
       budget.categoryLimits.foreach(l =>
         sql"INSERT INTO budget.category_limits (budget_id, category_id, amount_minor) VALUES (${budget.id}, $l)".update
           .run()
       )
-      budget
+      savedBudgetRow.toBudget(budget.categoryLimits)
     }
 
   def budgets(owner: Subject): UIO[List[Budget]] =

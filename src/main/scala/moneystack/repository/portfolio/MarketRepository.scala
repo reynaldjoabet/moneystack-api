@@ -24,19 +24,29 @@ final class MarketRepository(database: CommonDatabase) {
   import MarketRepository.{AssetColumns, AssetTables, IsShared}
 
   /**
-    * See [[MarketRepository.addOwn]].
+    * See [[MarketRepository.addOwn]]. Answers the asset as it was saved.
     */
-  def createOwn(owner: Subject, asset: Asset): IO[PortfolioError, Unit] =
-    database.transactOrRollback(MarketRepository.addOwn(owner, List(asset)))
+  def createOwn(owner: Subject, asset: Asset): IO[PortfolioError, Asset] =
+    database.transactOrRollback(
+      MarketRepository
+        .addOwn(owner, List(asset))
+        // Two tables hold it, so it is read back instead of taken from RETURNING
+        .map(_ => MarketRepository.usableAssets(owner, List(asset.id)).head)
+    )
 
   /**
-    * Adds an asset for all users. False if they share one with this symbol already.
+    * Adds an asset for all users, and answers it as it was saved. None if they share one with this
+    * symbol already.
     */
-  def createShared(asset: Asset): UIO[Boolean] =
+  def createShared(asset: Asset): UIO[Option[Asset]] =
     database.connect(
       sql"""INSERT INTO portfolio.assets (id, symbol, name, kind, currency, created_at)
             VALUES (${asset.id}, ${asset.symbol}, ${asset.name}, ${asset.kind}, ${asset.currency}, ${asset.createdAt})
-            ON CONFLICT (symbol) DO NOTHING""".update.run() == 1
+            ON CONFLICT (symbol) DO NOTHING
+            RETURNING id, symbol, name, kind, currency, created_at, true"""
+        .returning[Asset]
+        .run()
+        .headOption
     )
 
   /**

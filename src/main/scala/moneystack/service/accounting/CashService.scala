@@ -251,11 +251,11 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
               shown.differenceMinor == 0L,
               LedgerError.ReconciliationUnbalanced(shown.differenceMinor)
             )
-          _ <-
-            check(WorkflowRepository.close(reconciliationId, now), LedgerError.ReconciliationClosed) // closed at the same moment by another request
-        } yield shown.copy(reconciliation =
-          foundReconciliation.copy(status = ReconciliationStatus.Closed, closedAt = Some(now))
-        )
+          closedReconciliation <-
+            WorkflowRepository
+              .close(reconciliationId, now)
+              .toRight(LedgerError.ReconciliationClosed) // closed at the same moment by another request
+        } yield shown.copy(reconciliation = closedReconciliation)
       }
     }
 

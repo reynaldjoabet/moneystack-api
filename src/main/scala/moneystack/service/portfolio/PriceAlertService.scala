@@ -25,22 +25,23 @@ final class PriceAlertService(
              newPriceAlert.price > 0 && newPriceAlert.price.bigDecimal.stripTrailingZeros.scale <= 10,
              PortfolioError.InvalidInput("price should be positive, with 10 decimals at most")
            )
-      assets    <- marketRepository.assetsById(owner, List(newPriceAlert.assetId))
-      _         <- check(assets.nonEmpty, PortfolioError.AssetNotFound(newPriceAlert.assetId))
-      now       <- Clock.instant
-      id        <- ZIO.succeed(PriceAlertId.assume(UUID.randomUUID()))
-      priceAlert =
-        PriceAlert(
-          id,
-          newPriceAlert.assetId,
-          newPriceAlert.direction,
-          newPriceAlert.price,
-          now,
-          None
-        )
-      _ <- priceAlertRepository
-             .create(owner, priceAlert)
-             .flatMap(check(_, PortfolioError.TooManyPriceAlerts))
+      assets     <- marketRepository.assetsById(owner, List(newPriceAlert.assetId))
+      _          <- check(assets.nonEmpty, PortfolioError.AssetNotFound(newPriceAlert.assetId))
+      now        <- Clock.instant
+      id         <- ZIO.succeed(PriceAlertId.assume(UUID.randomUUID()))
+      priceAlert <- priceAlertRepository
+                      .create(
+                        owner,
+                        PriceAlert(
+                          id,
+                          newPriceAlert.assetId,
+                          newPriceAlert.direction,
+                          newPriceAlert.price,
+                          now,
+                          None
+                        )
+                      )
+                      .someOrFail(PortfolioError.TooManyPriceAlerts)
     } yield priceAlert
 
   def delete(owner: Subject, priceAlertId: PriceAlertId): IO[PortfolioError, Unit] =

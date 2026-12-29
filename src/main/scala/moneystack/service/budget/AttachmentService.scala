@@ -42,12 +42,16 @@ final class AttachmentService(
       mediaType <- ZIO
                      .fromOption(AttachmentMediaType.of(content.take(16).toArray))
                      .orElseFail(AttachmentError.WrongMediaType)
-      now       <- Clock.instant
-      id        <- ZIO.succeed(AttachmentId(UUID.randomUUID()))
-      attachment = Attachment(id, transactionId, fileName, mediaType, content.size, now)
-      _         <- attachmentRepository
-             .reserve(owner, attachment, MaxPerTransaction, MaxBytesPerUser)
-             .flatMap(check(_, AttachmentError.TooManyAttachments))
+      now        <- Clock.instant
+      id         <- ZIO.succeed(AttachmentId(UUID.randomUUID()))
+      attachment <- attachmentRepository
+                      .reserve(
+                        owner,
+                        Attachment(id, transactionId, fileName, mediaType, content.size, now),
+                        MaxPerTransaction,
+                        MaxBytesPerUser
+                      )
+                      .someOrFail(AttachmentError.TooManyAttachments)
       // It can be there although we got no answer, so its row stays until `removeAbandoned`
       _ <- unlessUnavailable("store", id)(storage.store(id, content, mediaType.key))
              .tapError(_ => attachmentRepository.markDeleted(owner, id, now))

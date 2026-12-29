@@ -24,9 +24,9 @@ final class PriceAlertRepository(database: CommonDatabase) {
     )
 
   /**
-    * False when the owner has as many as one may.
+    * The alert as it was saved. None when the owner has as many as one may.
     */
-  def create(owner: Subject, priceAlert: PriceAlert): UIO[Boolean] =
+  def create(owner: Subject, priceAlert: PriceAlert): UIO[Option[PriceAlert]] =
     database.transact {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
@@ -35,8 +35,8 @@ final class PriceAlertRepository(database: CommonDatabase) {
           .run()
       sql"""INSERT INTO portfolio.price_alerts (owner_id, $Columns)
             SELECT $owner, $priceAlert
-            WHERE (SELECT count(*) FROM portfolio.price_alerts WHERE owner_id = $owner) < $MaxPerUser""".update
-        .run() == 1
+            WHERE (SELECT count(*) FROM portfolio.price_alerts WHERE owner_id = $owner) < $MaxPerUser
+            RETURNING $Columns""".returning[PriceAlert].run().headOption
     }
 
   def delete(owner: Subject, priceAlertId: PriceAlertId): UIO[Boolean] =

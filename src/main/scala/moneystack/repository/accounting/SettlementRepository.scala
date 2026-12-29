@@ -21,11 +21,19 @@ object SettlementRepository {
     "document_id, amount_minor, base_minor, document_base_minor"
   )
 
-  def insert(settlement: Settlement, allocations: List[Allocation])(using DbTx): Unit = {
-    val _ = sql"INSERT INTO accounting.settlements ($Columns) VALUES ($settlement)".update.run()
+  /**
+    * Answers the settlement as it was saved.
+    */
+  def insert(settlement: Settlement, allocations: List[Allocation])(using DbTx): Settlement = {
+    val savedSettlement =
+      sql"INSERT INTO accounting.settlements ($Columns) VALUES ($settlement) RETURNING $Columns"
+        .returning[Settlement]
+        .run()
+        .head
     val _ = batchUpdate(allocations)(a =>
       sql"INSERT INTO accounting.settlement_allocations (settlement_id, $AllocationColumns) VALUES (${settlement.id}, $a)".update
     )
+    savedSettlement
   }
 
   def find(settlementId: SettlementId)(using DbCon): Option[SettlementDetails] =

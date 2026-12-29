@@ -65,11 +65,12 @@ object WorkflowRepository {
       .run()
       .headOption
 
-  def addEvent(event: DocumentEvent)(using DbCon): Unit = {
-    val _ =
-      sql"INSERT INTO accounting.document_events (document_id, kind, note, by_user, at) VALUES ($event)".update
-        .run()
-  }
+  /**
+    * Answers the event as it was saved.
+    */
+  def addEvent(event: DocumentEvent)(using DbCon): DocumentEvent =
+    sql"""INSERT INTO accounting.document_events (document_id, kind, note, by_user, at) VALUES ($event)
+          RETURNING document_id, kind, note, by_user, at""".returning[DocumentEvent].run().head
 
   def events(documentId: DocumentId)(using DbCon): List[DocumentEvent] =
     sql"SELECT document_id, kind, note, by_user, at FROM accounting.document_events WHERE document_id = $documentId ORDER BY at, id"
@@ -208,10 +209,15 @@ object WorkflowRepository {
   }
 
   /**
-    * Closes an open reconciliation; `false` when it isn't open any more.
+    * Closes an open reconciliation, and answers it closed; `None` when it isn't open any more.
     */
-  def close(reconciliationId: ReconciliationId, at: Instant)(using DbCon): Boolean =
-    sql"UPDATE accounting.reconciliations SET status = 'closed', closed_at = $at WHERE id = $reconciliationId AND status = 'open'".update
-      .run() > 0
+  def close(reconciliationId: ReconciliationId, at: Instant)(using
+      DbCon
+  ): Option[Reconciliation] =
+    sql"""UPDATE accounting.reconciliations SET status = 'closed', closed_at = $at
+          WHERE id = $reconciliationId AND status = 'open' RETURNING $ReconciliationColumns"""
+      .returning[Reconciliation]
+      .run()
+      .headOption
 
 }
