@@ -43,7 +43,7 @@ spec:
                 - --sun-misc-unsafe-memory-access=allow
                 - -cp
                 - /opt/docker/lib/*
-                - moneystack.PriceJob
+                - moneystack.job.PriceJob
               env:
                 - name: DATABASE_HOST
                   value: db.internal.example.com

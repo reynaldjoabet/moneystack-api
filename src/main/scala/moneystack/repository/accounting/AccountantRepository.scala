@@ -2,8 +2,8 @@ package moneystack.repository.accounting
 
 import zio.*
 
+import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
-import moneystack.repository.ColumnCodecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 

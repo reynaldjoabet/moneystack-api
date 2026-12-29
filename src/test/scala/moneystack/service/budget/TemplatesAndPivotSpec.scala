@@ -6,12 +6,20 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.http.request.budget.{
+  Filter,
+  NewBudgetAccount,
+  NewCategory,
+  NewPayee,
+  NewTransaction,
+  NewTransactionTemplate,
+  TemplateUse
+}
+import moneystack.model.{Period, Title}
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxQuote}
-import moneystack.model.text.Title
-import moneystack.model.Period
-import moneystack.testkit.{JavaTimeEquality, TestServices}
+import moneystack.testkit.{BudgetServices, JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -26,7 +34,7 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
   private val quarter                    = Period(date(1, 1), date(3, 31))
   private val nothingElse                = TemplateUse(None, None, None)
 
-  private val module = ZIO.service[TestServices.BudgetServices]
+  private val module = ZIO.service[BudgetServices]
 
   private def account(owner: Subject, name: Title, currency: CurrencyCode = usd) =
     module.flatMap(

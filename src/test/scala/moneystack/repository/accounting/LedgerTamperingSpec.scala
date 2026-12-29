@@ -7,14 +7,14 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import com.augustnagro.magnum.*
+import moneystack.http.request.accounting.{NewLedgerAccount, NewMovement, NewReconciliation}
 import moneystack.model.accounting.*
+import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
-import moneystack.model.text.Title
-import moneystack.repository.accounting.AccountingColumnCodecs.given
-import moneystack.service.accounting.{CashService, LedgerService}
-import moneystack.service.accounting.LedgerService.SystemAccounts
-import moneystack.testkit.TestServices
+import moneystack.model.Title
+import moneystack.repository.codecs.accounting.given
+import moneystack.testkit.{AccountingServices, TestServices}
+import com.augustnagro.magnum.*
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 
@@ -27,7 +27,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private val eve = Subject.assume("eve")
   private val day = LocalDate.of(2026, 1, 1)
 
-  private val books = ZIO.service[TestServices.AccountingServices]
+  private val books = ZIO.service[AccountingServices]
 
   /**
     * What PostgreSQL says about the work of the server's user; empty when it lets it through.
@@ -47,7 +47,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private def received(ledgerAccountId: LedgerAccountId, amount: Long) =
     books.flatMap(
       _.cash.moneyIn(
-        CashService.NewMovement(
+        NewMovement(
           ledgerAccountId,
           SystemAccounts.Sales.id,
           PriceMinor.assume(amount),
@@ -64,7 +64,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
 
   private def bank = books.flatMap(
     _.ledger.createLedgerAccount(
-      LedgerService.NewLedgerAccount(
+      NewLedgerAccount(
         AccountCode("1050"),
         Title("Bank"),
         AccountType.Bank,
@@ -147,7 +147,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
         line           = List(journalEntry.header.id -> 1)
         database      <- ZIO.service[CommonDatabase]
         opened        <- accounting.cash.startReconciliation(
-                    CashService.NewReconciliation(ledgerAccount.id, day, day, 100L),
+                    NewReconciliation(ledgerAccount.id, day, day, 100L),
                     eve
                   )
         reconciliationId = opened.reconciliation.id

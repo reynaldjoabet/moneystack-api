@@ -4,7 +4,6 @@ import java.time.temporal.ChronoUnit
 import java.time.LocalDate
 
 import moneystack.model.money.Bps
-import moneystack.model.portfolio.PortfolioApi.money
 import moneystack.model.portfolio.VentureEventKind.*
 
 /**

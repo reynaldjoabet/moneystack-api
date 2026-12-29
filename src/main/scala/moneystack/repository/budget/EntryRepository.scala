@@ -7,7 +7,8 @@ import zio.*
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
-import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 

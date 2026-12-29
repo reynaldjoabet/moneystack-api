@@ -4,18 +4,26 @@ import java.time.Instant
 
 import zio.*
 
-import moneystack.banks.{BankClient, BankTokenCipher, BankTokens}
+import moneystack.client.banks.{
+  AccountStatement,
+  BankClient,
+  BankStatements,
+  BankTokens,
+  ConnectedProvider,
+  WantedAccount
+}
+import moneystack.config.BankTokenKey
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.service.budget.BankConnectionService.BankAccess
+import moneystack.model.Title
+import moneystack.service.budget.{BankAccess, BankTokenCipher}
 
 /**
   * Providers that answer what a test says, and remember what they were asked.
   */
 final class TestBankAccess private (
     answer: Ref[TestBankAccess.Answer],
-    askedFor: Ref[List[List[BankClient.WantedAccount]]]
+    askedFor: Ref[List[List[WantedAccount]]]
 ) {
 
   import TestBankAccess.*
@@ -25,7 +33,7 @@ final class TestBankAccess private (
   /**
     * The accounts of each request, the last one last.
     */
-  val asked: UIO[List[List[BankClient.WantedAccount]]] = askedFor.get.map(_.reverse)
+  val asked: UIO[List[List[WantedAccount]]] = askedFor.get.map(_.reverse)
 
   val bankAccess: BankAccess = BankAccess(
     cipher,
@@ -38,7 +46,7 @@ final class TestBankAccess private (
           if (bankTokens.token == "wrong") ZIO.fail(BankClient.Failure.TokensRefused)
           else
             ZIO.succeed(
-              BankClient.Connected(
+              ConnectedProvider(
                 BankTokens.either(s"kept-${bankTokens.token}", None).getOrElse(bankTokens),
                 None
               )
@@ -48,7 +56,7 @@ final class TestBankAccess private (
 
         def transactions(
             bankTokens: BankTokens,
-            wanted: List[BankClient.WantedAccount],
+            wanted: List[WantedAccount],
             now: Instant
         ) = askedFor.update(wanted :: _) *> answer.get.flatMap(_(bankTokens, wanted, now))
       },
@@ -62,9 +70,9 @@ object TestBankAccess {
 
   type Answer = (
       BankTokens,
-      List[BankClient.WantedAccount],
+      List[WantedAccount],
       Instant
-  ) => IO[BankClient.Failure, BankClient.Statements]
+  ) => IO[BankClient.Failure, BankStatements]
 
   val providerAccounts: List[ProviderAccount] = List(
     ProviderAccount(
@@ -79,22 +87,22 @@ object TestBankAccess {
   )
 
   val cipher: BankTokenCipher =
-    BankTokenCipher
+    BankTokenKey
       .either(java.util.Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 7).toByte)))
-      .fold(problem => throw IllegalStateException(problem), identity)
+      .fold(problem => throw IllegalStateException(problem), BankTokenCipher(_))
 
   /**
     * The same transactions for every account, and everything until now.
     */
   def all(transactions: ProviderTransaction*): Answer = (_, wanted, now) =>
     ZIO.succeed(
-      BankClient.Statements(
-        wanted.map(account => BankClient.AccountStatement(account.id, transactions.toList, now))
+      BankStatements(
+        wanted.map(account => AccountStatement(account.id, transactions.toList, now))
       )
     )
 
   val make: UIO[TestBankAccess] =
-    (Ref.make(all()) <*> Ref.make(List.empty[List[BankClient.WantedAccount]]))
+    (Ref.make(all()) <*> Ref.make(List.empty[List[WantedAccount]]))
       .map(new TestBankAccess(_, _))
 
 }

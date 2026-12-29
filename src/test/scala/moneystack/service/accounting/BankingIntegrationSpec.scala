@@ -6,11 +6,11 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.http.request.accounting.{NewBankRule, NewBankTransaction}
+import moneystack.model.{FreeText, Title}
 import moneystack.model.accounting.*
-import moneystack.model.text.{FreeText, Title}
-import moneystack.service.accounting.BankingService.{NewBankRule, NewBankTransaction}
-import moneystack.service.accounting.LedgerService.SystemAccounts
-import moneystack.testkit.TestServices
+import moneystack.model.error.LedgerError
+import moneystack.testkit.{AccountingServices, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -23,7 +23,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
   private val farFuture                  = LocalDate.of(2030, 1, 1)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.AccountingServices]
+  private val books = ZIO.service[AccountingServices]
 
   private def row(day: Int, description: Title, amount: Long, externalId: String) =
     NewBankTransaction(date(7, day), description, amount, Some(externalId))

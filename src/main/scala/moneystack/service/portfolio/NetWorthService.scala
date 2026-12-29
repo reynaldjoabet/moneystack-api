@@ -6,9 +6,16 @@ import scala.collection.immutable.{SortedSet, TreeMap}
 
 import zio.*
 
+import moneystack.http.request.portfolio.{
+  NetWorthExclusions,
+  NewAltAsset,
+  NewLiability,
+  NewLoanPayment
+}
+import moneystack.http.response.portfolio.{LoanSchedule, NetWorth, NetWorthLine, NetWorthPoint}
+import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.PortfolioApi.money
 import moneystack.model.Period
 import moneystack.repository.portfolio.{
   BalanceSheetRepository,
@@ -30,8 +37,6 @@ final class NetWorthService(
     balanceSheet: BalanceSheetRepository,
     ventureRepository: VentureRepository
 ) {
-
-  import NetWorthService.*
 
   def altAssets(owner: Subject): UIO[List[AltAsset]] = balanceSheet.assets(owner)
 
@@ -356,7 +361,11 @@ final class NetWorthService(
       ownedLines <- ZIO.foreach(parts.altAssets)(altAsset =>
                       fromEither(
                         parts.fx.convert(
-                          assetValue(altAsset, parts.valuations.getOrElse(altAsset.id, Nil), date),
+                          Depreciation.assetValue(
+                            altAsset,
+                            parts.valuations.getOrElse(altAsset.id, Nil),
+                            date
+                          ),
                           altAsset.currency,
                           base,
                           date
@@ -483,8 +492,6 @@ final class NetWorthService(
 }
 
 object NetWorthService {
-
-  export moneystack.model.portfolio.NetWorthApi.*
 
   val layer: URLayer[
     PortfolioService & InvestmentAccountRepository & MarketRepository & BalanceSheetRepository &

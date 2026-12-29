@@ -5,7 +5,7 @@ import java.util.UUID
 
 import moneystack.model.money.{Bps, CurrencyCode}
 import moneystack.model.portfolio.VentureEventKind.*
-import moneystack.model.text.Title
+import moneystack.model.Title
 import munit.FunSuite
 import resourceserver.model.jose.Subject
 
@@ -62,14 +62,14 @@ class VentureSuite extends FunSuite {
   private def valued(date: LocalDate, value: Int) = event(Valuation, date, valueAfter = Some(value))
 
   private def carries(ventureDeal: VentureDeal, ventureEvents: VentureEvent*) =
-    VentureApi
+    VentureReports
       .details(ventureDeal, ventureEvents.toList, twoYears)
       .events
       .flatMap(_.carry)
       .map(_.toInt)
 
   private def current(ventureDeal: VentureDeal, ventureEvents: VentureEvent*) =
-    VentureApi.overview(ventureDeal, ventureEvents.toList, twoYears)
+    VentureReports.overview(ventureDeal, ventureEvents.toList, twoYears)
 
   test("a new deal is worth what was paid for it, with the entry fee") {
     val overview = current(deal(entryFee = 500))
@@ -120,7 +120,7 @@ class VentureSuite extends FunSuite {
   }
 
   test("calls and fees add to the cost, refunds lower it, and none of them has carry") {
-    val details = VentureApi.details(
+    val details = VentureReports.details(
       deal(),
       List(
         event(CapitalCall, invested.plusDays(1), amount = Some(3_000)),
@@ -167,7 +167,7 @@ class VentureSuite extends FunSuite {
 
   test("later events do not count yet, and nothing does before the investment") {
     val ventureEvents       = List(valued(aYear, 14_000), exit(twoYears, 20_000))
-    def on(date: LocalDate) = VentureApi.overview(deal(), ventureEvents, date)
+    def on(date: LocalDate) = VentureReports.overview(deal(), ventureEvents, date)
     assertEquals(on(invested.minusDays(1)).metrics.costBasis, BigDecimal(0))
     assertEquals(on(invested.minusDays(1)).metrics.tvpi, None)
     assertEquals(on(aYear.minusDays(1)).metrics.currentValue, BigDecimal(10_000))
@@ -175,7 +175,7 @@ class VentureSuite extends FunSuite {
     assertEquals(on(aYear).status, VentureStatus.Outstanding)
     assertEquals(on(twoYears).status, VentureStatus.FullyExited)
     // They are listed all the same
-    assertEquals(VentureApi.details(deal(), ventureEvents, invested).events.size, 2)
+    assertEquals(VentureReports.details(deal(), ventureEvents, invested).events.size, 2)
   }
 
   test("events of one day count in the order in which they were recorded") {
@@ -186,7 +186,7 @@ class VentureSuite extends FunSuite {
 
   test("the yearly return counts what is left as if it were paid out on that day") {
     def irr(date: LocalDate, ventureEvents: VentureEvent*) =
-      VentureApi
+      VentureReports
         .overview(deal(carry = Bps(0)), ventureEvents.toList, date)
         .metrics
         .irr

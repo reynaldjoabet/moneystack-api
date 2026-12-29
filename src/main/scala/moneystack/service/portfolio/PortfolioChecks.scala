@@ -4,7 +4,7 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.model.portfolio.PortfolioError
+import moneystack.model.error.PortfolioError
 
 /**
   * The small checks the portfolio services are written in.

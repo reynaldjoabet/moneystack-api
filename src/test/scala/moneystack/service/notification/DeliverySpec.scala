@@ -10,16 +10,16 @@ import zio.http.*
 import zio.http.ZClient.Driver
 import zio.test.*
 
+import moneystack.client.resend.ResendClient
+import moneystack.client.webpush.WebPushClient
+import moneystack.model.{Email, Title}
 import moneystack.model.notification.*
-import moneystack.model.text.{Email, Title}
 import moneystack.repository.notification.{
   DeliveryRepository,
   NotificationRepository,
   ReminderRepository
 }
-import moneystack.resend.ResendClient
 import moneystack.testkit.{TestJobDatabase, TestPushKeys}
-import moneystack.webpush.WebPushClient
 import resourceserver.infra.{CommonDatabase, CommonHttpClient}
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.model.database.PoolSize
@@ -89,7 +89,7 @@ object DeliverySpec extends ZIOSpecDefault {
         PushDevice(PushSubscriptionId(UUID.randomUUID()), Title("Browser"), start),
         NewPushSubscription(
           PushEndpoint.assume(endpoint),
-          NewPushSubscription.Keys(TestPushKeys.browserKey, TestPushKeys.authSecret),
+          PushSubscriptionKeys(TestPushKeys.browserKey, TestPushKeys.authSecret),
           None
         ),
         TestPushKeys.vapidPublicKey

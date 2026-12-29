@@ -5,22 +5,7 @@ import java.security.MessageDigest
 import java.time.LocalDate
 import java.util.HexFormat
 
-import moneystack.model.{InputLimits, KeyedEnum}
-import moneystack.model.text.{FreeText, Title}
-
-enum StatementFormat(val key: String) derives CanEqual {
-
-  case Csv extends StatementFormat("csv")
-
-  /**
-    * Also what some banks call QFX.
-    */
-  case Ofx extends StatementFormat("ofx")
-  case Qif extends StatementFormat("qif")
-
-}
-
-object StatementFormat extends KeyedEnum[StatementFormat] { def key(a: StatementFormat) = a.key }
+import moneystack.model.{FreeText, InputLimits, Title}
 
 /**
   * A transaction in a file of a bank; `category` and `payee` are names, resolved by the service.
@@ -92,16 +77,5 @@ object StatementRow {
       bankTransactionId
     )
   }
-
-}
-
-final case class ParsedStatement(rows: List[StatementRow], errors: List[String])
-
-object ParsedStatement {
-
-  def refused(error: String): ParsedStatement = ParsedStatement(Nil, List(error))
-
-  def of(results: List[Either[String, StatementRow]]): ParsedStatement =
-    ParsedStatement(results.collect { case Right(r) => r }, results.collect { case Left(e) => e })
 
 }

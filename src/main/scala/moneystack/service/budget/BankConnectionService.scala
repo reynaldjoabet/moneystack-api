@@ -5,13 +5,21 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.banks.{BankClient, BankTokenCipher, BankTokens}
-import moneystack.banks.BankClient.{AccountStatement, Failure, WantedAccount}
-import moneystack.config.ApplicationConfig.UsageConfig
+import moneystack.client.banks.{
+  AccountStatement,
+  BankClient,
+  BankStatements,
+  BankTokens,
+  ConnectedProvider,
+  WantedAccount
+}
+import moneystack.client.banks.BankClient.Failure
+import moneystack.config.UsageConfig
 import moneystack.model.budget.*
-import moneystack.model.text.Title
+import moneystack.model.error.BankConnectionError
+import moneystack.model.Title
 import moneystack.repository.budget.BankConnectionRepository
-import moneystack.repository.usage.UsageRepository
+import moneystack.repository.UsageRepository
 import resourceserver.infra.{CommonHttpClient, LogContext}
 import resourceserver.model.jose.Subject
 
@@ -25,7 +33,7 @@ final class BankConnectionService(
     moneyService: MoneyService,
     usageRepository: UsageRepository,
     usageConfig: UsageConfig,
-    bankAccess: Option[BankConnectionService.BankAccess]
+    bankAccess: Option[BankAccess]
 ) {
 
   import BankConnectionService.*
@@ -48,30 +56,32 @@ final class BankConnectionService(
       client  = access.clients(provider)
       id     <- ZIO.succeed(BankConnectionId(UUID.randomUUID()))
       // From the answer of the provider until it is stored nothing can interrupt it
-      connected <- ZIO.uninterruptibleMask(restore =>
-                     for {
-                       connected <-
-                         restore(client.connect(bankTokens)).mapError(refusal(provider, _))
-                       now       <- Clock.instant
-                       encrypted <- access.cipher.encrypt(id, connected.bankTokens)
-                       created   <- bankConnectionRepository.create(
-                                    owner,
-                                    BankConnection(
-                                      id,
-                                      provider,
-                                      name.getOrElse(defaultName(provider)),
-                                      now,
-                                      None,
-                                      now.plus(client.pause),
-                                      None,
-                                      None
-                                    ),
-                                    encrypted
-                                  )
-                       _ <- ZIO.fail(BankConnectionError.TooManyBankConnections).unless(created)
-                     } yield connected
-                   )
-      _                  <- saveAccounts(id, provider, client, connected)
+      connectedProvider <- ZIO.uninterruptibleMask(restore =>
+                             for {
+                               connectedProvider <-
+                                 restore(client.connect(bankTokens)).mapError(refusal(provider, _))
+                               now       <- Clock.instant
+                               encrypted <- access.cipher.encrypt(id, connectedProvider.bankTokens)
+                               created   <- bankConnectionRepository.create(
+                                            owner,
+                                            BankConnection(
+                                              id,
+                                              provider,
+                                              name.getOrElse(defaultName(provider)),
+                                              now,
+                                              None,
+                                              now.plus(client.pause),
+                                              None,
+                                              None
+                                            ),
+                                            encrypted
+                                          )
+                               _ <- ZIO
+                                      .fail(BankConnectionError.TooManyBankConnections)
+                                      .unless(created)
+                             } yield connectedProvider
+                           )
+      _                  <- saveAccounts(id, provider, client, connectedProvider)
       bankConnectionView <- found(owner, id)
     } yield bankConnectionView
 
@@ -84,21 +94,21 @@ final class BankConnectionService(
       bankTokens: BankTokens
   ): IO[BankConnectionError, BankConnectionView] =
     for {
-      access        <- accessOrFail
-      (provider, _) <- storedTokens(owner, bankConnectionId)
-      client         = access.clients(provider)
-      connected     <-
+      access            <- accessOrFail
+      (provider, _)     <- storedTokens(owner, bankConnectionId)
+      client             = access.clients(provider)
+      connectedProvider <-
         ZIO.uninterruptibleMask(restore =>
           for {
-            connected <- restore(client.connect(bankTokens)).mapError(refusal(provider, _))
-            encrypted <- access.cipher.encrypt(bankConnectionId, connected.bankTokens)
-            now       <- Clock.instant
-            replaced  <- bankConnectionRepository
+            connectedProvider <- restore(client.connect(bankTokens)).mapError(refusal(provider, _))
+            encrypted         <- access.cipher.encrypt(bankConnectionId, connectedProvider.bankTokens)
+            now               <- Clock.instant
+            replaced          <- bankConnectionRepository
                           .replaceTokens(owner, bankConnectionId, encrypted, now.plus(client.pause))
             _ <- notFound(bankConnectionId).unless(replaced)
-          } yield connected
+          } yield connectedProvider
         )
-      _                  <- saveAccounts(bankConnectionId, provider, client, connected)
+      _                  <- saveAccounts(bankConnectionId, provider, client, connectedProvider)
       bankConnectionView <- found(owner, bankConnectionId)
     } yield bankConnectionView
 
@@ -107,11 +117,11 @@ final class BankConnectionService(
       bankConnectionId: BankConnectionId,
       provider: BankProvider,
       client: BankClient,
-      connected: BankClient.Connected
+      connectedProvider: ConnectedProvider
   ): UIO[Unit] =
     ZIO
-      .fromOption(connected.accounts)
-      .orElse(client.accounts(connected.bankTokens))
+      .fromOption(connectedProvider.accounts)
+      .orElse(client.accounts(connectedProvider.bankTokens))
       .foldZIO(
         failure => logFailure("The accounts of a bank connection are missing", provider, failure),
         providerAccounts =>
@@ -241,7 +251,7 @@ final class BankConnectionService(
                 )
                 .foldZIO(
                   failed(dueBankConnection, _),
-                  statements => loaded(dueBankConnection, client, statements, now)
+                  bankStatements => loaded(dueBankConnection, client, bankStatements, now)
                 )
           }
     } yield ()
@@ -250,21 +260,21 @@ final class BankConnectionService(
   private def loaded(
       dueBankConnection: DueBankConnection,
       client: BankClient,
-      statements: BankClient.Statements,
+      bankStatements: BankStatements,
       startedAt: Instant
   ): UIO[Unit] = {
     val statementsOfAccounts = for {
-      accountStatement <- statements.accountStatements
+      accountStatement <- bankStatements.accountStatements
       dueBankAccount   <-
         dueBankConnection.accounts.find(_.providerAccountId == accountStatement.id)
     } yield (dueBankAccount, accountStatement)
     val failedAccounts = dueBankConnection.accounts.filter(dueBankAccount =>
-      statements.failedAccountIds.contains(dueBankAccount.providerAccountId)
+      bankStatements.failedAccountIds.contains(dueBankAccount.providerAccountId)
     )
     val problem =
-      if (statements.bankLoginNeeded) Some(BankConnectionProblem.BankLoginNeeded)
+      if (bankStatements.bankLoginNeeded) Some(BankConnectionProblem.BankLoginNeeded)
       else
-        Option.when(statements.detail.isDefined || failedAccounts.nonEmpty)(
+        Option.when(bankStatements.detail.isDefined || failedAccounts.nonEmpty)(
           BankConnectionProblem.Unavailable
         )
     for {
@@ -282,13 +292,13 @@ final class BankConnectionService(
           bankConnectionRepository.postpone(
             dueBankConnection,
             problem.getOrElse(BankConnectionProblem.Unavailable),
-            statements.detail,
+            bankStatements.detail,
             now.plus(BankConnectionRepository.Interval),
             now
           )
         else
           bankConnectionRepository
-            .endStep(dueBankConnection, problem, statements.detail, client.pause, now)
+            .endStep(dueBankConnection, problem, bankStatements.detail, client.pause, now)
     } yield ()
   }
 
@@ -461,18 +471,6 @@ final class BankConnectionService(
 }
 
 object BankConnectionService {
-
-  /**
-    * What is needed to talk to the providers.
-    *
-    * @param pause
-    *   between two looks for connections whose turn it is
-    */
-  final case class BankAccess(
-      cipher: BankTokenCipher,
-      clients: BankProvider => BankClient,
-      pause: Duration = 15.seconds
-  )
 
   // How far back the first time goes, and how far a user may choose
   private val FirstDays  = 180L

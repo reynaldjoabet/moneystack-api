@@ -5,7 +5,9 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.response.budget.Balances
 import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
 import resourceserver.model.jose.Subject
@@ -19,8 +21,6 @@ import BudgetChecks.check
   * class loads what they read.
   */
 final class InsightService(loader: BudgetDataLoader) {
-
-  import InsightService.*
 
   /**
     * What the user sees, with the entries of `period`, added up from each of `starts` until the
@@ -251,8 +251,6 @@ final class InsightService(loader: BudgetDataLoader) {
 }
 
 object InsightService {
-
-  export moneystack.model.budget.InsightApi.*
 
   val layer: URLayer[BudgetDataLoader, InsightService] = ZLayer.derive[InsightService]
 

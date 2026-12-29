@@ -6,9 +6,11 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{DocumentPayload, NewDocument, NewRecurringDocument}
+import moneystack.http.response.accounting.{DraftView, RecurringDocumentView, RunReport}
 import moneystack.model.accounting.*
-import moneystack.model.accounting.{TradeApi, WorkflowApi}
-import moneystack.model.text.FreeText
+import moneystack.model.error.LedgerError
+import moneystack.model.FreeText
 import moneystack.repository.accounting.{ContactRepository, DocumentRepository, WorkflowRepository}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -21,8 +23,6 @@ import AccountingChecks.*
   */
 final class WorkflowService(database: CommonDatabase, trade: TradeService) {
 
-  import WorkflowService.*
-
   private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using
       DbCon
   ): LedgerResult[Unit] =
@@ -34,12 +34,12 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     }
 
   private def view(draft: Draft): LedgerResult[DraftView] =
-    Payload.read(draft.payload).map(DraftView(draft, _))
+    DocumentPayload.read(draft.payload).map(DraftView(draft, _))
 
   def saveDraft(
       documentKind: DocumentKind,
       draftId: Option[DraftId],
-      newDocument: TradeApi.NewDocument,
+      newDocument: NewDocument,
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
@@ -59,7 +59,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                            existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
                            documentKind,
                            newDocument.contactId,
-                           Payload.write(newDocument),
+                           DocumentPayload.write(newDocument),
                            existingDraft.fold(by)(_.createdBy),
                            existingDraft.fold(now)(_.createdAt),
                            now
@@ -91,7 +91,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       database.transactOrRollback {
         for {
           draft       <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
-          newDocument <- Payload.read(draft.payload)
+          newDocument <- DocumentPayload.read(draft.payload)
           issued      <- trade.createDocumentInTransaction(draft.kind, newDocument, by, now)
         } yield issued
       }
@@ -141,7 +141,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
   private def recurringDocumentView(
       recurringDocument: RecurringDocument
   ): Option[RecurringDocumentView] =
-    Payload
+    DocumentPayload
       .read(recurringDocument.payload)
       .toOption
       .map(
@@ -183,7 +183,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
                                   RecurringDocumentId.assume(UUID.randomUUID()),
                                   documentKind,
                                   newRecurringDocument.document.contactId,
-                                  Payload.write(newRecurringDocument.document),
+                                  DocumentPayload.write(newRecurringDocument.document),
                                   newRecurringDocument.every,
                                   newRecurringDocument.interval.getOrElse(1),
                                   newRecurringDocument.document.date,
@@ -223,7 +223,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
   def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RunReport] =
     database.connect(WorkflowRepository.recurringDocuments).flatMap { allRecurringDocuments =>
       ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
-        Payload.read(r.payload) match {
+        DocumentPayload.read(r.payload) match {
           case Left(ledgerError) =>
             ZIO.succeed(runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString)))
           case Right(template) =>
@@ -272,9 +272,4 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
       }
     }
 
-}
-
-object WorkflowService {
-
-  export WorkflowApi.*
 }

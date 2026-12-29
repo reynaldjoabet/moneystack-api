@@ -6,14 +6,21 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.http.request.accounting.{
+  NewContact,
+  NewDocument,
+  NewLedgerAccount,
+  NewLine,
+  NewMovement,
+  NewReconciliation,
+  NewRecurringDocument,
+  NewTransfer
+}
+import moneystack.model.{FreeText, Frequency, Title}
 import moneystack.model.accounting.*
+import moneystack.model.error.LedgerError
 import moneystack.model.money.{CurrencyCode, PriceMinor, Quantity}
-import moneystack.model.text.{FreeText, Title}
-import moneystack.model.Frequency
-import moneystack.service.accounting.{CashService, CatalogService, LedgerService, WorkflowService}
-import moneystack.service.accounting.LedgerService.SystemAccounts
-import moneystack.service.accounting.TradeService.{NewDocument, NewLine}
-import moneystack.testkit.{JavaTimeEquality, TestServices}
+import moneystack.testkit.{AccountingServices, JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -24,12 +31,12 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.AccountingServices]
+  private val books = ZIO.service[AccountingServices]
 
   private def customer(name: Title) =
     books.flatMap(
       _.catalog.createContact(
-        CatalogService.NewContact(ContactKind.Customer, name, None, Some(CurrencyCode.USD))
+        NewContact(ContactKind.Customer, name, None, Some(CurrencyCode.USD))
       )
     )
 
@@ -62,7 +69,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     books.flatMap(_.workflow.history(documentId)).map(_.map(_.kind))
 
   private def retainer(contact: Contact) =
-    WorkflowService.NewRecurringDocument(
+    NewRecurringDocument(
       Frequency.Monthly,
       None,
       None,
@@ -76,7 +83,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         accountingServices <- books
         acme               <- customer(Title("Acme Drafts"))
         vendor             <- accountingServices.catalog.createContact(
-                    CatalogService.NewContact(ContactKind.Vendor, Title("Wrong side"), None, None)
+                    NewContact(ContactKind.Vendor, Title("Wrong side"), None, None)
                   )
         beforeTrialBalance <- accountingServices.ledger.trialBalance(date(12, 31))
         savedDraftView     <-
@@ -186,7 +193,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         accountingServices <- books
         bank               <-
           accountingServices.ledger.createLedgerAccount(
-            LedgerService.NewLedgerAccount(
+            NewLedgerAccount(
               AccountCode("1050"),
               Title("Reconciled bank"),
               AccountType.Bank,
@@ -195,7 +202,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
             )
           )
         move = (amount: Long, date: LocalDate, inbound: Boolean) => {
-                 val newMovement = CashService.NewMovement(
+                 val newMovement = NewMovement(
                    bank.id,
                    if (inbound) SystemAccounts.Sales.id else SystemAccounts.GeneralExpenses.id,
                    PriceMinor.assume(amount),
@@ -213,12 +220,12 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         mayExpense <- move(12_000, date(5, 10), false)
         juneIncome <- move(3_000, date(6, 2), true)
         may        <- accountingServices.cash.startReconciliation(
-                 CashService.NewReconciliation(bank.id, date(5, 1), date(5, 31), 38_000),
+                 NewReconciliation(bank.id, date(5, 1), date(5, 31), 38_000),
                  accountant
                )
         stillOpen <- accountingServices.cash
                        .startReconciliation(
-                         CashService.NewReconciliation(bank.id, date(6, 1), date(6, 30), 0),
+                         NewReconciliation(bank.id, date(6, 1), date(6, 30), 0),
                          accountant
                        )
                        .flip
@@ -245,12 +252,12 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
             .flip
         overlap <- accountingServices.cash
                      .startReconciliation(
-                       CashService.NewReconciliation(bank.id, date(5, 20), date(6, 30), 0),
+                       NewReconciliation(bank.id, date(5, 20), date(6, 30), 0),
                        accountant
                      )
                      .flip
         june <- accountingServices.cash.startReconciliation(
-                  CashService.NewReconciliation(bank.id, date(6, 1), date(6, 30), 41_000),
+                  NewReconciliation(bank.id, date(6, 1), date(6, 30), 41_000),
                   accountant
                 )
         finished <- accountingServices.cash.setCleared(
@@ -282,7 +289,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         accountingServices     <- books
         sameAccountLedgerError <- accountingServices.cash
                                     .transfer(
-                                      CashService.NewTransfer(
+                                      NewTransfer(
                                         SystemAccounts.Cash.id,
                                         SystemAccounts.Cash.id,
                                         PriceMinor(100L),
@@ -296,7 +303,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
                                     .flip
         notMoney <- accountingServices.cash
                       .moneyIn(
-                        CashService.NewMovement(
+                        NewMovement(
                           SystemAccounts.Sales.id,
                           SystemAccounts.OwnersEquity.id,
                           PriceMinor(100L),

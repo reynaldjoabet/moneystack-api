@@ -8,12 +8,12 @@ import zio.*
 import zio.http.Client
 import zio.test.*
 
-import moneystack.config.ApplicationConfig.MigrationConfig
-import moneystack.europeancentralbank.EuropeanCentralBankClient
+import moneystack.client.europeancentralbank.EuropeanCentralBankClient
+import moneystack.config.MigrationConfig
 import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.model.Period
-import moneystack.repository.budget.BudgetColumnCodecs.fxQuote
 import moneystack.repository.budget.CatalogRepository
+import moneystack.repository.codecs.fxQuote
 import moneystack.repository.money.ReferenceRateRepository
 import moneystack.repository.portfolio.MarketRepository
 import moneystack.Migrations

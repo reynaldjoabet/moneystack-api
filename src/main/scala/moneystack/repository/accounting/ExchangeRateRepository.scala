@@ -4,7 +4,8 @@ import java.time.LocalDate
 
 import moneystack.model.accounting.*
 import moneystack.model.money.CurrencyCode
-import moneystack.repository.accounting.AccountingColumnCodecs.given
+import moneystack.repository.codecs.accounting.given
+import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
 
 /**

@@ -4,10 +4,30 @@ import java.time.{Instant, LocalDate}
 
 import zio.{Tag as _, *}
 
+import moneystack.http.request.budget.{
+  Filter,
+  NewBudgetAccount,
+  NewCategory,
+  NewPayee,
+  NewRule,
+  NewTransaction,
+  TransferPair
+}
+import moneystack.http.response.budget.{
+  BudgetAccountView,
+  BulkTransfer,
+  DefaultTags,
+  LinkedTransfers,
+  RejectedTransfer,
+  Review,
+  ReviewItem,
+  RuleRun,
+  TransactionImportReport
+}
+import moneystack.model.{Period, StorageUnits, Title}
 import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.FxQuote
-import moneystack.model.text.Title
-import moneystack.model.Period
 import moneystack.repository.budget.{
   BudgetAccountRepository,
   BudgetPlanRepository,
@@ -374,7 +394,7 @@ final class MoneyService(
   private def ownedBy(
       owner: Subject,
       newTransaction: Option[NewTransaction]
-  ): UIO[TransactionDrafts.OwnedEntities] =
+  ): UIO[OwnedEntities] =
     for {
       budgetAccounts       <- budgetAccountRepository.owned(owner)
       categories           <- catalog.categories(owner)
@@ -388,7 +408,7 @@ final class MoneyService(
       budgets <- if (newTransaction.exists(_.excludedBudgets.exists(_.nonEmpty)))
                    plans.budgets(owner)
                  else ZIO.succeed(Nil)
-    } yield TransactionDrafts.OwnedEntities(
+    } yield OwnedEntities(
       budgetAccounts,
       categories,
       payees,
@@ -981,7 +1001,53 @@ object MoneyService {
     */
   private val RefundMonths = 6L
 
-  export moneystack.model.budget.MoneyApi.*
+  /**
+    * How many transactions one bulk change may touch.
+    */
+  val MaxBulk = 1000
+
+  /**
+    * How many pairs may be linked or rejected at once.
+    */
+  val MaxPairs = 200
+
+  /**
+    * The most that one CSV export may hold. The accounts that others share count too, so without it
+    * someone with many accounts could have the server load more than its memory holds. It is as
+    * much as one user can store by default, so one's own transactions fit.
+    */
+  val MaxExport: StorageUnits = StorageUnits(25000L)
+
+  /**
+    * The most rejected pairs listed, and taken into account when suggesting.
+    */
+  val MaxRejectedListed = 500
+
+  val MaxRejectedKept = 10000
+
+  /**
+    * Starter categories, after Cashew's and Expense Manager's defaults.
+    */
+  val DefaultCategories: List[(String, CategoryKind)] =
+    List(
+      "Groceries",
+      "Dining",
+      "Transport",
+      "Shopping",
+      "Bills & Utilities",
+      "Housing",
+      "Entertainment",
+      "Health",
+      "Travel",
+      "Education",
+      "Gifts",
+      "Subscriptions",
+      "Personal care",
+      "Fees"
+    ).map(_ -> CategoryKind.Expense) ++
+      List("Salary", "Business", "Investments", "Gifts received", "Refunds", "Other income").map(
+        _ -> CategoryKind.Income
+      )
 
   private val ImportedAtOnce = 100
 

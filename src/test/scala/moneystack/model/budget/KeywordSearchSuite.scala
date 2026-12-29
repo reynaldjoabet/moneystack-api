@@ -5,7 +5,7 @@ import java.util.UUID
 
 import scala.util.Random
 
-import moneystack.model.text.{FreeText, Title}
+import moneystack.model.{FreeText, Title}
 import Fixtures.*
 
 class KeywordSearchSuite extends munit.FunSuite {

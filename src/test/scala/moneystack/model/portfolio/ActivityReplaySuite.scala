@@ -3,9 +3,9 @@ package moneystack.model.portfolio
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.money.FxQuote
-import moneystack.model.text.Title
+import moneystack.model.error.PortfolioError
+import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
+import moneystack.model.Title
 
 class ActivityReplaySuite extends munit.FunSuite {
 
@@ -29,7 +29,7 @@ class ActivityReplaySuite extends munit.FunSuite {
   private val sap  = asset("SAP.DE", eur)
 
   private def context(fxQuotes: List[FxQuote] = Nil, quotes: List[Quote] = Nil) =
-    ActivityReplay.ReplayContext(
+    ReplayContext(
       List(aapl, sap).map(a => a.id -> a).toMap,
       PriceTable(quotes),
       FxTable(fxQuotes),
@@ -71,7 +71,7 @@ class ActivityReplaySuite extends munit.FunSuite {
   }
 
   private def replay(activities: Activity*)(using
-      replayContext: ActivityReplay.ReplayContext = context()
+      replayContext: ReplayContext = context()
   ) =
     ActivityReplay.replay(accountId, activities.toList, replayContext)
 
@@ -117,7 +117,7 @@ class ActivityReplaySuite extends munit.FunSuite {
   }
 
   test("foreign lots carry base cost at the acquisition-date rate") {
-    given ActivityReplay.ReplayContext = context(fxQuotes =
+    given ReplayContext = context(fxQuotes =
       List(
         FxQuote(eur, usd, LocalDate.of(2026, 1, 1), BigDecimal("1.10")),
         FxQuote(eur, usd, LocalDate.of(2026, 1, 10), BigDecimal("1.20"))

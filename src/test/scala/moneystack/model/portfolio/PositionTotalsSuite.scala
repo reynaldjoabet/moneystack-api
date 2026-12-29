@@ -7,9 +7,8 @@ import scala.collection.immutable.SortedSet
 import scala.util.chaining.scalaUtilChainingOps
 import scala.util.Random
 
-import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.money.FxQuote
-import moneystack.model.text.Title
+import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
+import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 /**
@@ -25,7 +24,7 @@ class PositionTotalsSuite extends munit.FunSuite {
 
   private def uuid(random: Random) = UUID(random.nextLong(), random.nextLong())
 
-  private def generate(seed: Int): (ValuationScope, ActivityReplay.ReplayContext) = {
+  private def generate(seed: Int): (ValuationScope, ReplayContext) = {
     val random = Random(seed)
     val assets = List(usd, usd, eur, eur).zipWithIndex.map((currency, i) =>
       Asset(
@@ -148,7 +147,7 @@ class PositionTotalsSuite extends munit.FunSuite {
       )
     (
       ValuationScope(investmentAccounts, activities, snapshots),
-      ActivityReplay.ReplayContext(
+      ReplayContext(
         assets.map(a => a.id -> a).toMap,
         PriceTable(quotes),
         FxTable(fxQuotes),

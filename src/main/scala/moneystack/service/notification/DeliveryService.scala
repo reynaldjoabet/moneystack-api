@@ -7,10 +7,10 @@ import java.util.UUID
 import zio.*
 import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
 
+import moneystack.client.resend.ResendClient
+import moneystack.client.webpush.{VapidKeys, WebPushClient}
 import moneystack.model.notification.*
 import moneystack.repository.notification.DeliveryRepository
-import moneystack.resend.ResendClient
-import moneystack.webpush.{VapidKeys, WebPushClient}
 import resourceserver.infra.LogContext
 
 /**

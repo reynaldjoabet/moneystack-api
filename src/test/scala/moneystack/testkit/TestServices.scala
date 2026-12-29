@@ -23,29 +23,6 @@ import resourceserver.testkit.TestDatabase
   */
 object TestServices {
 
-  final case class PortfolioServices(
-      portfolio: PortfolioService,
-      netWorth: NetWorthService,
-      ventures: VentureService
-  )
-
-  final case class BudgetServices(
-      money: MoneyService,
-      plans: BudgetPlanService,
-      insights: InsightService,
-      merges: MergeService,
-      templates: TransactionTemplateService
-  )
-
-  final case class AccountingServices(
-      ledger: LedgerService,
-      catalog: CatalogService,
-      trade: TradeService,
-      banking: BankingService,
-      workflow: WorkflowService,
-      cash: CashService
-  )
-
   private val database: TaskLayer[CommonDatabase] = ZLayer.scoped(
     TestDatabase
       .scoped()

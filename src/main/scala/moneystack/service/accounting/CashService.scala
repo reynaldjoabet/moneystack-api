@@ -4,8 +4,9 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{NewMovement, NewReconciliation, NewTransfer}
 import moneystack.model.accounting.*
-import moneystack.model.accounting.CashApi
+import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, WorkflowRepository}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -17,8 +18,6 @@ import AccountingChecks.*
   * Money in, money out and transfers between money accounts, and bank reconciliations.
   */
 final class CashService(database: CommonDatabase, posting: PostingService) {
-
-  import CashService.*
 
   private def ledgerAccount(
       chart: Map[LedgerAccountId, LedgerAccount],
@@ -269,9 +268,4 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
         check(r.status == ReconciliationStatus.Open, LedgerError.ReconciliationClosed).as(r)
       )
 
-}
-
-object CashService {
-
-  export CashApi.*
 }

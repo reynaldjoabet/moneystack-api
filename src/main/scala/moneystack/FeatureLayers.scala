@@ -3,23 +3,24 @@ package moneystack
 import zio.*
 
 import moneystack.attachments.AttachmentStorage
-import moneystack.config.ApplicationConfig.{MoneyConfig, UsageConfig}
-import moneystack.http.accounting.AccountingRoutes
-import moneystack.http.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
+import moneystack.config.{MoneyConfig, UsageConfig}
 import moneystack.http.middleware.UsageLimitMiddleware
-import moneystack.http.notification.NotificationRoutes
-import moneystack.http.portfolio.PortfolioRoutes
-import moneystack.http.FeatureRoutes
+import moneystack.http.routes.accounting.AccountingRoutes
+import moneystack.http.routes.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
+import moneystack.http.routes.notification.NotificationRoutes
+import moneystack.http.routes.portfolio.PortfolioRoutes
+import moneystack.http.routes.FeatureRoutes
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.VapidPublicKey
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
 import moneystack.repository.notification.NotificationRepository
 import moneystack.repository.portfolio as portfolioRepository
-import moneystack.repository.usage.UsageRepository
+import moneystack.repository.UsageRepository
 import moneystack.service.accounting.*
 import moneystack.service.budget.{
   AttachmentService,
+  BankAccess,
   BankConnectionService,
   BudgetDataLoader,
   BudgetPlanService,
@@ -73,7 +74,7 @@ private[moneystack] object FeatureLayers {
       usageConfig: UsageConfig,
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
-      bankAccess: Option[BankConnectionService.BankAccess]
+      bankAccess: Option[BankAccess]
   ): RLayer[CommonDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[CommonDatabase, FeatureRoutes](
@@ -106,7 +107,7 @@ private[moneystack] object FeatureLayers {
       usageConfig: UsageConfig,
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
-      bankAccess: Option[BankConnectionService.BankAccess],
+      bankAccess: Option[BankAccess],
       database: Option[CommonDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>

@@ -1,5 +1,7 @@
 package moneystack.model.budget
 
+import moneystack.model.error.BudgetError
+
 /**
   * What refers to one category, payee, tag or account, made to refer to another. These are the
   * places that the database can't follow by itself: rules and the trash hold ids in JSON.

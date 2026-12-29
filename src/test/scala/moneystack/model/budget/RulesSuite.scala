@@ -5,7 +5,7 @@ import java.util.UUID
 
 import zio.json.*
 
-import moneystack.model.text.Title
+import moneystack.model.Title
 import Fixtures.*
 
 class RulesSuite extends munit.FunSuite {

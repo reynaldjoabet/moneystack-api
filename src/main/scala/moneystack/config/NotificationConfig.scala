@@ -4,9 +4,9 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 import zio.Config
 
+import moneystack.client.webpush.VapidKeys
 import moneystack.model.notification.VapidPublicKey
-import moneystack.model.text.Email
-import moneystack.webpush.VapidKeys
+import moneystack.model.Email
 import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.database.PoolSize
@@ -24,17 +24,11 @@ import resourceserver.model.PositiveDuration
   */
 final case class NotificationConfig(
     database: DatabaseConfig,
-    resend: Option[NotificationConfig.ResendConfig],
+    resend: Option[ResendConfig],
     vapidKeys: Option[VapidKeys]
 )
 
 object NotificationConfig {
-
-  /**
-    * @param from
-    *   an address of a domain that was verified at Resend
-    */
-  final case class ResendConfig(apiKey: Config.Secret, from: Email)
 
   // What a header can hold
   private val Key = "[A-Za-z0-9_-]{8,200}".r

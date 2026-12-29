@@ -5,11 +5,12 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{NewAdjustment, NewAllocation, NewDocument, NewSettlement}
+import moneystack.http.response.accounting.DocumentSummary
 import moneystack.model.accounting.*
-import moneystack.model.accounting.LedgerApi.SystemAccounts
-import moneystack.model.accounting.TradeApi
+import moneystack.model.error.LedgerError
 import moneystack.model.money.{AmountMinor, PriceMinor}
-import moneystack.model.text.FreeText
+import moneystack.model.FreeText
 import moneystack.repository.accounting.{
   ContactRepository,
   DocumentRepository,
@@ -31,8 +32,6 @@ import AccountingChecks.*
   * written together or not at all.
   */
 final class TradeService(database: CommonDatabase, posting: PostingService) {
-
-  import TradeService.*
 
   private val base = posting.baseCurrency
 
@@ -62,7 +61,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     val due     = newDocument.dueDate.getOrElse(newDocument.date.plusDays(30))
     for {
       contact <-
-        contactFor(
+        Trade.contactFor(
           ContactRepository.find(newDocument.contactId),
           newDocument.contactId,
           documentKind.contactKind
@@ -70,7 +69,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       _             <- check(newDocument.lines.nonEmpty, LedgerError.NoLines)
       _             <- check(!due.isBefore(newDocument.date), LedgerError.DueBeforeIssue(newDocument.date, due))
       documentLines <-
-        resolveLines(
+        DocumentLines.resolve(
           documentKind,
           newDocument.lines,
           itemMap,
@@ -137,8 +136,8 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
             documentKind,
             contact.id,
             documentLines,
-            controlAccount(documentKind),
-            taxAccount(documentKind)
+            Trade.controlAccount(documentKind),
+            Trade.taxAccount(documentKind)
           ),
           chart
         )
@@ -399,7 +398,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
         val chart = posting.chart
         val ids   = newSettlement.allocations.map(_.documentId)
         for {
-          contact <- contactFor(
+          contact <- Trade.contactFor(
                        ContactRepository.find(newSettlement.contactId),
                        newSettlement.contactId,
                        documentKind.contactKind
@@ -462,7 +461,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                   .sortBy(_.documentId.value)
                   .traverse(a => allocate(documentKind, contact, newSettlement.date, a))
       number =
-        f"${documentKind.settlementPrefix}-${DocumentRepository.nextNumber(settlementSeries(documentKind))}%06d"
+        f"${documentKind.settlementPrefix}-${DocumentRepository.nextNumber(Trade.settlementSeries(documentKind))}%06d"
       total  = allocs.map(_.amountMinor.value: Long).sum
       header =
         posting.header(
@@ -485,7 +484,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
         ) ::
           allocs.map(a =>
             JournalLine(
-              controlAccount(documentKind),
+              Trade.controlAccount(documentKind),
               documentKind.controlSide.opposite,
               a.amountMinor,
               Some(contact.id)
@@ -516,7 +515,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                 documentKind,
                 contact.id,
                 diff.value,
-                controlAccount(documentKind),
+                Trade.controlAccount(documentKind),
                 SystemAccounts.ExchangeGainLoss.id
               ),
               chart
@@ -726,7 +725,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
 
   // ---- reports ----
 
-  def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[TradeReports.Aging] =
+  def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[Aging] =
     database.transact(
       TradeReports.aging(
         documentKind,
@@ -737,7 +736,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       )
     )
 
-  def salesTax(from: LocalDate, to: LocalDate): IO[LedgerError, TradeReports.SalesTax] =
+  def salesTax(from: LocalDate, to: LocalDate): IO[LedgerError, SalesTax] =
     ZIO.fromEither(checkPeriod(from, to)) *>
       database.transact(
         TradeReports.salesTax(
@@ -749,7 +748,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
         )
       )
 
-  def inventoryValuation(asOf: LocalDate): UIO[TradeReports.InventoryValuation] =
+  def inventoryValuation(asOf: LocalDate): UIO[InventoryValuation] =
     database.transact(
       TradeReports.inventoryValuation(
         asOf,
@@ -759,9 +758,4 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       )
     )
 
-}
-
-object TradeService {
-
-  export TradeApi.*
 }

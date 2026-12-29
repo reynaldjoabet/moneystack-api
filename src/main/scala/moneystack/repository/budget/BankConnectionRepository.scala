@@ -6,9 +6,11 @@ import java.util.UUID
 import zio.*
 
 import moneystack.model.budget.*
+import moneystack.model.error.BankConnectionError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.{NewNotification, NotificationKind}
-import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import moneystack.repository.notification.NotificationRepository
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject

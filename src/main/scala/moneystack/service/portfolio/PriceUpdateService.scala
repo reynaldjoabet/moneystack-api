@@ -2,9 +2,10 @@ package moneystack.service.portfolio
 
 import zio.*
 
+import moneystack.client.prices.PriceClient
+import moneystack.client.prices.PriceClient.Failure
+import moneystack.model.error.ProviderFailed
 import moneystack.model.portfolio.*
-import moneystack.prices.PriceClient
-import moneystack.prices.PriceClient.Failure
 import moneystack.repository.portfolio.PriceSourceRepository
 import resourceserver.infra.LogContext
 
@@ -90,8 +91,6 @@ final class PriceUpdateService(
 }
 
 object PriceUpdateService {
-
-  final case class ProviderFailed(priceProvider: PriceProvider) derives CanEqual
 
   // The newest price is from the middle of a day, and a holiday can last a week
   private val OverlapDays = 10

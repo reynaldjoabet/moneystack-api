@@ -6,15 +6,13 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.client.prices.PriceClient
+import moneystack.client.prices.PriceClient.Failure
+import moneystack.model.{Period, Title}
+import moneystack.model.error.ProviderFailed
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.PortfolioApi.ClosePrice
-import moneystack.model.text.Title
-import moneystack.model.Period
-import moneystack.prices.PriceClient
-import moneystack.prices.PriceClient.Failure
 import moneystack.repository.portfolio.{MarketRepository, PriceSourceRepository}
-import moneystack.service.portfolio.PriceUpdateService.ProviderFailed
 import moneystack.testkit.TestJobDatabase
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject

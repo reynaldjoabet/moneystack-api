@@ -2,7 +2,7 @@ package moneystack.service.accounting
 
 import java.time.LocalDate
 
-import moneystack.model.accounting.LedgerError
+import moneystack.model.error.LedgerError
 
 /**
   * The small checks the accounting services are written in, over plain `Either` inside a

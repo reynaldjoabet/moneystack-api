@@ -4,6 +4,9 @@ import java.time.LocalDate
 
 import zio.*
 
+import moneystack.http.request.portfolio.NewGoal
+import moneystack.http.response.portfolio.GoalProgress
+import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{InvestmentAccountRepository, PortfolioPlanRepository}
 import resourceserver.model.jose.Subject
@@ -17,8 +20,6 @@ final class GoalService(
     accounts: InvestmentAccountRepository,
     portfolioPlanRepository: PortfolioPlanRepository
 ) {
-
-  import GoalService.*
 
   def createGoal(owner: Subject, newGoal: NewGoal): IO[PortfolioError, Goal] =
     for {
@@ -127,8 +128,6 @@ final class GoalService(
 }
 
 object GoalService {
-
-  export moneystack.model.portfolio.GoalApi.*
 
   val layer: URLayer[
     PortfolioService & InvestmentAccountRepository & PortfolioPlanRepository,

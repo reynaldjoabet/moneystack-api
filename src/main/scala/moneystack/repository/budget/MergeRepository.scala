@@ -5,8 +5,9 @@ import java.time.Instant
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.MergeReport
-import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.model.error.BudgetError
+import moneystack.repository.codecs.budget.{transactionJson, given}
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -322,7 +323,7 @@ object MergeRepository {
   private def rewriteTrash(owner: Subject)(change: Transaction => Option[Transaction])(using
       DbTx
   ): Unit = {
-    given DbCodec[Transaction] = BudgetColumnCodecs.transactionJson
+    given DbCodec[Transaction] = transactionJson
     val trashedTransactions    =
       sql"SELECT data::text FROM budget.transaction_trash WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
         .query[Transaction]

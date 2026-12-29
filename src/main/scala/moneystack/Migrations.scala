@@ -4,7 +4,7 @@ import scala.jdk.CollectionConverters.*
 
 import zio.{Task, ZIO}
 
-import moneystack.config.ApplicationConfig.MigrationConfig
+import moneystack.config.MigrationConfig
 import org.flywaydb.core.api.MigrationVersion
 import org.flywaydb.core.Flyway
 import org.flywaydb.database.postgresql.PostgreSQLConfigurationExtension

@@ -3,7 +3,7 @@ package moneystack.repository.accounting
 import java.time.LocalDate
 
 import moneystack.model.accounting.*
-import moneystack.repository.accounting.AccountingColumnCodecs.given
+import moneystack.repository.codecs.accounting.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 

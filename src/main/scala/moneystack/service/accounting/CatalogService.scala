@@ -4,9 +4,9 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{NewContact, NewItem, NewTaxRate}
 import moneystack.model.accounting.*
-import moneystack.model.accounting.CatalogApi
-import moneystack.model.accounting.LedgerApi.SystemAccounts
+import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
 import resourceserver.infra.CommonDatabase
 import AccountingChecks.*
@@ -15,8 +15,6 @@ import AccountingChecks.*
   * Contacts, tax rates and the item catalogue.
   */
 final class CatalogService(database: CommonDatabase, posting: PostingService) {
-
-  import CatalogService.*
 
   def contacts(contactKind: Option[ContactKind]): UIO[List[Contact]] =
     database.connect(ContactRepository.list(contactKind))
@@ -128,9 +126,4 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
   def setItemActive(itemId: ItemId, active: Boolean): UIO[Option[Item]] =
     database.connect(ItemRepository.setActive(itemId, active))
 
-}
-
-object CatalogService {
-
-  export CatalogApi.*
 }

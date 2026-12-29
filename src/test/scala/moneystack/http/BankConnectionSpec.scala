@@ -5,13 +5,14 @@ import java.time.LocalDate
 import zio.*
 import zio.test.*
 
-import moneystack.banks.BankClient.{AccountStatement, Failure, Statements}
-import moneystack.config.ApplicationConfig.UsageConfig
+import moneystack.client.banks.{AccountStatement, BankStatements}
+import moneystack.client.banks.BankClient.Failure
+import moneystack.config.UsageConfig
 import moneystack.model.budget.*
-import moneystack.model.usage.StorageUnits
+import moneystack.model.StorageUnits
 import moneystack.repository.budget.BankConnectionRepository
-import moneystack.repository.budget.BudgetColumnCodecs.bytes
-import moneystack.repository.usage.UsageRepository
+import moneystack.repository.codecs.budget.bytes
+import moneystack.repository.UsageRepository
 import moneystack.service.budget.{BankConnectionService, MoneyService}
 import moneystack.testkit.{TestApiServer, TestBankAccess, TestUser}
 import moneystack.FeatureLayers
@@ -342,7 +343,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
         half       = Clock.instant.map(_.minus(30.days))
         _         <- found.banks.answerWith((_, wanted, _) =>
                half.map(until =>
-                 Statements(wanted.map(account => AccountStatement(account.id, Nil, until)))
+                 BankStatements(wanted.map(account => AccountStatement(account.id, Nil, until)))
                )
              )
         _    <- found.sync
@@ -381,24 +382,25 @@ object BankConnectionSpec extends ZIOSpecDefault {
         second    <- found.budgetAccount()
         _         <- found.link(connected, "Checking", first)
         _         <- found.link(connected, "Savings", second)
-        _         <- found.banks.answerWith((_, wanted, now) =>
-               ZIO.succeed(
-                 Statements(
-                   wanted
-                     .filter(_.id == ProviderAccountId("checking"))
-                     .map(account =>
-                       AccountStatement(
-                         account.id,
-                         List(transaction(now.toEpochMilli.toString, day)),
-                         now
-                       )
-                     ),
-                   failedAccountIds = List(ProviderAccountId("savings")),
-                   bankLoginNeeded = true,
-                   detail = Some("Log in")
-                 )
-               )
-             )
+        _         <-
+          found.banks.answerWith((_, wanted, now) =>
+            ZIO.succeed(
+              BankStatements(
+                wanted
+                  .filter(_.id == ProviderAccountId("checking"))
+                  .map(account =>
+                    AccountStatement(
+                      account.id,
+                      List(transaction(now.toEpochMilli.toString, day)),
+                      now
+                    )
+                  ),
+                failedAccountIds = List(ProviderAccountId("savings")),
+                bankLoginNeeded = true,
+                detail = Some("Log in")
+              )
+            )
+          )
         _             <- found.sync.repeatN(3)
         titles        <- found.titles
         asked         <- found.banks.asked.map(_.map(_.size))

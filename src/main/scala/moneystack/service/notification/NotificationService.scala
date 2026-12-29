@@ -5,8 +5,9 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.model.{Email, Title}
+import moneystack.model.error.NotificationError
 import moneystack.model.notification.*
-import moneystack.model.text.{Email, Title}
 import moneystack.repository.notification.NotificationRepository
 import resourceserver.model.jose.Subject
 

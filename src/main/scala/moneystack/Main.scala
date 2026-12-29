@@ -3,17 +3,16 @@ package moneystack
 import zio.*
 import zio.http.Client
 
-import moneystack.akahu.AkahuClient
 import moneystack.attachments.{AttachmentStorage, DirectoryAttachmentStorage}
-import moneystack.banks.BankTokenCipher
-import moneystack.config.{ApplicationConfig, AttachmentConfig}
-import moneystack.http.PublicHttpClient
-import moneystack.lunchflow.LunchFlowClient
+import moneystack.client.akahu.AkahuClient
+import moneystack.client.lunchflow.LunchFlowClient
+import moneystack.client.monobank.MonobankClient
+import moneystack.client.s3.S3AttachmentStorage
+import moneystack.client.simplefin.SimpleFinClient
+import moneystack.config.{ApplicationConfig, AttachmentConfig, BankTokenKey}
+import moneystack.infra.PublicHttpClient
 import moneystack.model.budget.BankProvider
-import moneystack.monobank.MonobankClient
-import moneystack.s3.S3AttachmentStorage
-import moneystack.service.budget.{AttachmentService, BankConnectionService}
-import moneystack.simplefin.SimpleFinClient
+import moneystack.service.budget.{AttachmentService, BankAccess, BankTokenCipher}
 import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.{CommonDatabase, CommonHttpClient}
@@ -27,7 +26,7 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
   ): ZIO[Scope, Throwable, ApiDefinition] =
     for {
       attachmentStorage <- ZIO.foreach(applicationConfig.attachments)(attachmentStorage)
-      bankAccess        <- ZIO.foreach(applicationConfig.bankTokenCipher)(bankAccess)
+      bankAccess        <- ZIO.foreach(applicationConfig.bankTokenKey)(bankAccess)
       apiDefinition     <- FeatureLayers.api(
                          applicationConfig.money,
                          applicationConfig.usage,
@@ -50,15 +49,15 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
           )
     }
 
-  private def bankAccess(cipher: BankTokenCipher): RIO[Scope, BankConnectionService.BankAccess] =
+  private def bankAccess(bankTokenKey: BankTokenKey): RIO[Scope, BankAccess] =
     PublicHttpClient
       // Users say where their SimpleFIN server is
       .verifying()
       .build
       .map(_.get[Client])
       .map(client =>
-        BankConnectionService.BankAccess(
-          cipher,
+        BankAccess(
+          BankTokenCipher(bankTokenKey),
           {
             case BankProvider.SimpleFin => SimpleFinClient.withLimits(client)
             case BankProvider.LunchFlow => LunchFlowClient.withLimits(client)

@@ -6,17 +6,19 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.Filter
-import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.model.Frequency
-import moneystack.service.budget.BudgetPlanService.{
+import moneystack.http.request.budget.{
+  Filter,
+  NewBudgetAccount,
+  NewPayee,
   NewRecurringTransaction,
-  NewRejectedRecurringTransaction
+  NewRejectedRecurringTransaction,
+  NewTransaction
 }
-import moneystack.service.budget.MoneyService.{NewBudgetAccount, NewPayee, NewTransaction}
-import moneystack.testkit.{JavaTimeEquality, TestServices}
+import moneystack.model.{Frequency, Title}
+import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
+import moneystack.model.money.CurrencyCode
+import moneystack.testkit.{BudgetServices, JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -28,7 +30,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val module = ZIO.service[TestServices.BudgetServices]
+  private val module = ZIO.service[BudgetServices]
 
   private def budgetAccount(owner: Subject, name: Title) =
     module.flatMap(

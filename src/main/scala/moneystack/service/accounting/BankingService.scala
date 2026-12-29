@@ -4,10 +4,12 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{NewBankRule, NewBankTransaction}
+import moneystack.http.response.accounting.ImportResult
 import moneystack.model.accounting.*
-import moneystack.model.accounting.BankingApi
+import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
-import moneystack.model.text.FreeText
+import moneystack.model.FreeText
 import moneystack.repository.accounting.{BankingRepository, ContactRepository}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
@@ -19,8 +21,6 @@ import AccountingChecks.*
   * ledger.
   */
 final class BankingService(database: CommonDatabase, posting: PostingService) {
-
-  import BankingService.*
 
   def rules: UIO[List[BankRule]] = database.connect(BankingRepository.rules)
 
@@ -288,9 +288,4 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
       .findForUpdate(bankTransactionId)
       .toRight(LedgerError.BankTransactionNotFound(bankTransactionId))
 
-}
-
-object BankingService {
-
-  export BankingApi.*
 }

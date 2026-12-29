@@ -3,11 +3,11 @@ package moneystack.testkit
 import zio.*
 
 import moneystack.attachments.AttachmentStorage
-import moneystack.config.ApplicationConfig.{MoneyConfig, UsageConfig}
+import moneystack.config.{MoneyConfig, UsageConfig}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.VapidPublicKey
-import moneystack.model.usage.StorageUnits
-import moneystack.service.budget.BankConnectionService
+import moneystack.model.StorageUnits
+import moneystack.service.budget.BankAccess
 import moneystack.FeatureLayers
 import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
@@ -29,7 +29,7 @@ object TestApiServer {
       usageConfig: UsageConfig = Usage,
       vapidPublicKey: Option[VapidPublicKey] = Some(TestPushKeys.vapidPublicKey),
       attachmentStorage: Option[AttachmentStorage] = None,
-      bankAccess: Option[BankConnectionService.BankAccess] = None
+      bankAccess: Option[BankAccess] = None
   ): RIO[Scope, TestResourceServer] =
     ZIO.withClock(NanosecondCheck.clock)(
       TestResourceServer.start(

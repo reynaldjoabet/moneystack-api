@@ -1,97 +1,10 @@
 package moneystack.model.budget
 
-import java.time.{LocalDate, YearMonth}
+import java.time.YearMonth
 
-import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.KeyedEnum
+import moneystack.model.error.BudgetError
+import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
-
-/**
-  * What the lines or the columns of a pivot table are.
-  */
-enum PivotDimension(val key: String) derives CanEqual {
-
-  case Category extends PivotDimension("category")
-
-  /**
-    * With the subcategories in it.
-    */
-  case ParentCategory extends PivotDimension("parent_category")
-  case Payee          extends PivotDimension("payee")
-
-  /**
-    * What has several tags is under each of them.
-    */
-  case Tag           extends PivotDimension("tag")
-  case BudgetAccount extends PivotDimension("account")
-  case Month         extends PivotDimension("month")
-
-}
-
-object PivotDimension extends KeyedEnum[PivotDimension] { def key(a: PivotDimension) = a.key }
-
-/**
-  * Entries of one line and one column, added up by the database as in [[EntrySum]]. A key is an id
-  * or a month; there is none when the entry has no payee, for example.
-  */
-final case class PivotSum(
-    lineKey: Option[String],
-    columnKey: Option[String],
-    currency: CurrencyCode,
-    rateDay: Option[LocalDate],
-    single: Option[Long],
-    sumMinor: Long,
-    count: Long
-) {
-
-  def convertedTo(
-      targetCurrency: CurrencyCode,
-      fxTable: FxTable
-  ): Either[BudgetError, PivotAmount] =
-    EntrySum
-      .converted(fxTable, currency, targetCurrency, rateDay, single, sumMinor, count)
-      .map(PivotAmount(lineKey, columnKey, _))
-
-}
-
-final case class PivotAmount(
-    lineKey: Option[String],
-    columnKey: Option[String],
-    amountMinor: Long
-)
-
-final case class PivotColumn(key: Option[String], name: String, totalMinor: Long)
-
-/**
-  * `amountsMinor` has one amount for each column, in their order.
-  */
-final case class PivotLine(
-    key: Option[String],
-    name: String,
-    totalMinor: Long,
-    amountsMinor: List[Long]
-)
-
-final case class PivotTable(
-    lineDimension: PivotDimension,
-    columnDimension: PivotDimension,
-    period: Period,
-    currency: CurrencyCode,
-    columns: List[PivotColumn],
-    lines: List[PivotLine],
-    totalMinor: Long
-)
-
-/**
-  * The amounts of a table: those inside, and the totals at its sides. They are added up separately,
-  * because what has two tags is in two lines but only once in the total.
-  */
-final case class PivotAmounts(
-    inside: List[PivotAmount],
-    ofLines: List[PivotAmount],
-    ofColumns: List[PivotAmount],
-    ofAll: List[PivotAmount]
-)
 
 object Pivots {
 

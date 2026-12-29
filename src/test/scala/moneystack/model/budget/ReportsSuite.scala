@@ -3,9 +3,8 @@ package moneystack.model.budget
 import java.time.{Instant, YearMonth}
 import java.util.UUID
 
+import moneystack.model.{Period, Title}
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
-import moneystack.model.text.Title
-import moneystack.model.Period
 import Fixtures.*
 
 class ReportsSuite extends munit.FunSuite {

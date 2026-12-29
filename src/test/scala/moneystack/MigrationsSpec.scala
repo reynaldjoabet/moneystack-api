@@ -4,7 +4,7 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.config.ApplicationConfig.MigrationConfig
+import moneystack.config.MigrationConfig
 import moneystack.testkit.TestApiServer
 import org.flywaydb.core.api.MigrationVersion
 import resourceserver.model.database.DatabaseUser

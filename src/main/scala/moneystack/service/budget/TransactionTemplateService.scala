@@ -4,8 +4,9 @@ import java.time.LocalDate
 
 import zio.*
 
+import moneystack.http.request.budget.{NewTransaction, NewTransactionTemplate, TemplateUse}
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.{NewTransaction, NewTransactionTemplate, TemplateUse}
+import moneystack.model.error.BudgetError
 import moneystack.repository.budget.TransactionTemplateRepository
 import resourceserver.model.jose.Subject
 import BudgetChecks.*

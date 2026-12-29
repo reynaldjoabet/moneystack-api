@@ -4,9 +4,10 @@ import java.time.LocalDate
 
 import zio.*
 
+import moneystack.http.request.portfolio.{NewVentureDeal, NewVentureEvent, NewVenturePlatform}
+import moneystack.model.error.PortfolioError
 import moneystack.model.money.Bps
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.PortfolioApi.money
 import moneystack.repository.portfolio.VentureRepository
 import resourceserver.model.jose.Subject
 import PortfolioChecks.*
@@ -68,7 +69,7 @@ final class VentureService(ventureRepository: VentureRepository) {
       (ventureDeals, ventureEvents) =>
         val eventsOf = ventureEvents.groupBy(_.dealId)
         ventureDeals.map(ventureDeal =>
-          VentureApi.overview(ventureDeal, eventsOf.getOrElse(ventureDeal.id, Nil), asOf)
+          VentureReports.overview(ventureDeal, eventsOf.getOrElse(ventureDeal.id, Nil), asOf)
         )
     }
 
@@ -82,7 +83,7 @@ final class VentureService(ventureRepository: VentureRepository) {
                        .deal(owner, ventureDealId)
                        .someOrFail(PortfolioError.VentureDealNotFound(ventureDealId))
       ventureEvents <- ventureRepository.eventsOf(ventureDealId)
-    } yield VentureApi.details(ventureDeal, ventureEvents, asOf)
+    } yield VentureReports.details(ventureDeal, ventureEvents, asOf)
 
   def createDeal(owner: Subject, newVentureDeal: NewVentureDeal): IO[PortfolioError, VentureDeal] =
     for {
@@ -215,8 +216,6 @@ final class VentureService(ventureRepository: VentureRepository) {
 }
 
 object VentureService {
-
-  export moneystack.model.portfolio.VentureApi.*
 
   private val NoFee = Bps(0)
 

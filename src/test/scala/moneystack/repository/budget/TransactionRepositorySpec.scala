@@ -6,7 +6,7 @@ import zio.*
 import zio.test.*
 
 import moneystack.model.budget.{BudgetAccountId, TransactionId}
-import moneystack.model.text.Title
+import moneystack.model.Title
 import moneystack.testkit.TestApiServer
 import resourceserver.infra.CommonDatabase
 import resourceserver.testkit.TestDatabase

@@ -3,7 +3,7 @@ package moneystack.service.budget
 import zio.*
 
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.MergeReport
+import moneystack.model.error.BudgetError
 import moneystack.repository.budget.MergeRepository
 import resourceserver.model.jose.Subject
 import BudgetChecks.check

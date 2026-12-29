@@ -4,7 +4,8 @@ import java.time.LocalDate
 import java.util.UUID
 
 import moneystack.model.accounting.*
-import moneystack.repository.accounting.AccountingColumnCodecs.{given, *}
+import moneystack.repository.codecs.accounting.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 
@@ -13,14 +14,6 @@ import com.augustnagro.magnum.*
   * every entry balances in base currency.
   */
 object JournalRepository {
-
-  enum Outcome derives CanEqual {
-
-    case Posted(entry: JournalEntry)
-    case Locked(lock: LedgerLock)
-    case Duplicate(existing: JournalEntryId)
-
-  }
 
   private val HeaderColumns =
     SqlLiteral("id, entry_date, reference, memo, currency, exchange_rate, source, source_id, created_by, created_at")
@@ -37,14 +30,14 @@ object JournalRepository {
     * Posts in the caller's transaction, honouring the period lock and `(source, sourceId)`
     * idempotency.
     */
-  def post(journalEntry: JournalEntry)(using DbTx): Outcome =
+  def post(journalEntry: JournalEntry)(using DbTx): PostingOutcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id FOR SHARE"
       .query[LedgerLockRow]
       .run()
       .headOption
       .flatMap(_.toLock) match {
-      case Some(l) if l.locks(journalEntry.header.date) => Outcome.Locked(l)
+      case Some(l) if l.locks(journalEntry.header.date) => PostingOutcome.Locked(l)
       case _                                            =>
         val header = journalEntry.header
         // One statement answers both cases: our new entry, or the one already posted for this source (PostgreSQL 19).
@@ -58,8 +51,8 @@ object JournalRepository {
             val _ = batchUpdate(journalEntry.lines)(l =>
               sql"INSERT INTO accounting.journal_lines (entry_id, $LineColumns) VALUES (${header.id}, $l)".update
             )
-            Outcome.Posted(journalEntry.copy(header = savedJournalHeader))
-          case (existingJournalHeader, false) => Outcome.Duplicate(existingJournalHeader.id)
+            PostingOutcome.Posted(journalEntry.copy(header = savedJournalHeader))
+          case (existingJournalHeader, false) => PostingOutcome.Duplicate(existingJournalHeader.id)
         }
     }
 

@@ -5,15 +5,15 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.accounting.{NewJournalEntry, NewLedgerAccount}
 import moneystack.model.accounting.*
-import moneystack.model.accounting.LedgerApi
+import moneystack.model.error.LedgerError
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.accounting.{
   ExchangeRateRepository,
   JournalRepository,
   LedgerAccountRepository
 }
-import moneystack.service.accounting.FinancialReports
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import AccountingChecks.*
@@ -23,8 +23,6 @@ import AccountingChecks.*
   * in the base currency at a recorded rate), reversals, period locking, and the core statements.
   */
 final class LedgerService(database: CommonDatabase, posting: PostingService) {
-
-  import LedgerService.*
 
   private val base = posting.baseCurrency
 
@@ -105,7 +103,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
   def setActive(ledgerAccountId: LedgerAccountId, active: Boolean): UIO[Option[LedgerAccount]] =
     database.connect(LedgerAccountRepository.setActive(ledgerAccountId, active))
 
-  def post(newJournalEntry: LedgerApi.NewJournalEntry, by: Subject): IO[LedgerError, JournalEntry] =
+  def post(newJournalEntry: NewJournalEntry, by: Subject): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
       database.transactOrRollback {
         posting
@@ -157,7 +155,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
 
   def clearLock: UIO[Unit] = database.transact(JournalRepository.clearLock)
 
-  def trialBalance(asOf: LocalDate): UIO[FinancialReports.TrialBalance] =
+  def trialBalance(asOf: LocalDate): UIO[TrialBalance] =
     database.transact(
       FinancialReports.trialBalance(
         asOf,
@@ -170,7 +168,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
   def profitAndLoss(
       from: LocalDate,
       to: LocalDate
-  ): IO[LedgerError, FinancialReports.ProfitAndLoss] =
+  ): IO[LedgerError, ProfitAndLoss] =
     ZIO.fromEither(checkPeriod(from, to)) *>
       database.transact(
         FinancialReports.profitAndLoss(
@@ -182,7 +180,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
         )
       )
 
-  def balanceSheet(asOf: LocalDate): UIO[FinancialReports.BalanceSheet] =
+  def balanceSheet(asOf: LocalDate): UIO[BalanceSheet] =
     database.transact(
       FinancialReports.balanceSheet(
         asOf,
@@ -196,7 +194,7 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
       from: LocalDate,
       to: LocalDate,
       ledgerAccountId: Option[LedgerAccountId]
-  ): IO[LedgerError, FinancialReports.GeneralLedger] =
+  ): IO[LedgerError, GeneralLedger] =
     ZIO.fromEither(checkPeriod(from, to)) *>
       database.transact {
         val ledgerAccounts = LedgerAccountRepository.list
@@ -213,9 +211,4 @@ final class LedgerService(database: CommonDatabase, posting: PostingService) {
         )
       }
 
-}
-
-object LedgerService {
-
-  export LedgerApi.*
 }

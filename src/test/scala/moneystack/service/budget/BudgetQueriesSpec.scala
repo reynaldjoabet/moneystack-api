@@ -8,11 +8,11 @@ import scala.util.Random as Draw
 import zio.{Tag as _, *}
 import zio.test.*
 
+import moneystack.http.request.budget.Filter
+import moneystack.model.{FreeText, Period, Title}
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.Filter
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
-import moneystack.model.text.{FreeText, Title}
-import moneystack.model.Period
 import moneystack.repository.budget.*
 import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.CommonDatabase

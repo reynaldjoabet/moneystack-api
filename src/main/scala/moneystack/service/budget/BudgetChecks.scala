@@ -4,7 +4,7 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.model.budget.BudgetError
+import moneystack.model.error.BudgetError
 
 /**
   * The small checks the budget services are written in.

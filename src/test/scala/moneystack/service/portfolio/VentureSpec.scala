@@ -6,11 +6,17 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.http.request.portfolio.{
+  NetWorthExclusions,
+  NewVentureDeal,
+  NewVentureEvent,
+  NewVenturePlatform
+}
+import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxQuote}
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.VentureApi.*
-import moneystack.model.text.Title
-import moneystack.testkit.TestServices
+import moneystack.model.Title
+import moneystack.testkit.{PortfolioServices, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -25,7 +31,7 @@ object VentureSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val module = ZIO.service[TestServices.PortfolioServices]
+  private val module = ZIO.service[PortfolioServices]
 
   private def newDeal(currency: CurrencyCode = usd) = NewVentureDeal(
     None,
@@ -187,7 +193,7 @@ object VentureSpec extends ZIOSpecDefault {
     test("a deal counts in the net worth of its owner, in their currency, unless it is left out") {
       val (me, you) = (newUser, newUser)
       val chf       = CurrencyCode("CHF")
-      val without   = NetWorthApi.NetWorthExclusions.none.copy(ventures = true)
+      val without   = NetWorthExclusions.none.copy(ventures = true)
       for {
         services    <- module
         _           <- services.portfolio.addFxRates(List(FxQuote(chf, usd, date(1, 1), BigDecimal(2))))

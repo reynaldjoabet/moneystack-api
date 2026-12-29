@@ -7,8 +7,8 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
-import moneystack.config.ApplicationConfig.UsageConfig
-import moneystack.model.usage.StorageUnits
+import moneystack.config.UsageConfig
+import moneystack.model.StorageUnits
 import moneystack.repository.portfolio.MarketRepository
 import moneystack.testkit.{HeavySuite, TestApiServer, TestUser}
 import resourceserver.model.ConcurrentRequestLimit

@@ -6,6 +6,7 @@ import zio.*
 
 import moneystack.attachments.AttachmentStorage
 import moneystack.model.budget.*
+import moneystack.model.error.AttachmentError
 import moneystack.repository.budget.AttachmentRepository
 import resourceserver.infra.LogContext
 import resourceserver.model.jose.Subject

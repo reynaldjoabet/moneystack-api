@@ -2,8 +2,8 @@ package moneystack.testkit
 
 import java.util.UUID
 
+import moneystack.client.webpush.VapidKeys
 import moneystack.model.notification.*
-import moneystack.webpush.VapidKeys
 
 /**
   * The keys of the example in RFC 8291 section 5: public, so for tests only.

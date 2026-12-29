@@ -3,9 +3,8 @@ package moneystack.model.budget
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
+import moneystack.model.{Frequency, Title}
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.model.Frequency
 import resourceserver.model.jose.Subject
 
 /**

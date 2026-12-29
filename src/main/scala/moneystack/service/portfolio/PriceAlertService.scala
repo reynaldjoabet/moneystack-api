@@ -4,8 +4,9 @@ import java.util.UUID
 
 import zio.*
 
+import moneystack.http.request.portfolio.NewPriceAlert
+import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.PortfolioApi.NewPriceAlert
 import moneystack.repository.portfolio.{MarketRepository, PriceAlertRepository}
 import resourceserver.model.jose.Subject
 

@@ -2,10 +2,9 @@ package moneystack.model.budget
 
 import java.time.LocalDate
 
+import moneystack.model.{Frequency, Title}
 import moneystack.model.budget.Fixtures.*
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.model.Frequency
 
 /**
   * How often a group of repeated transactions comes back.

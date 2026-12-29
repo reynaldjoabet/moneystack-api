@@ -4,8 +4,8 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.europeancentralbank.EuropeanCentralBankClient
-import moneystack.europeancentralbank.EuropeanCentralBankClient.Failure
+import moneystack.client.europeancentralbank.EuropeanCentralBankClient
+import moneystack.client.europeancentralbank.EuropeanCentralBankClient.Failure
 import moneystack.repository.money.ReferenceRateRepository
 import resourceserver.infra.{CommonRetry, LogContext}
 

@@ -1,27 +1,11 @@
 package moneystack.repository.accounting
 
-import java.time.{Instant, LocalDate}
+import java.time.Instant
 
 import moneystack.model.accounting.*
-import moneystack.model.text.FreeText
-import moneystack.repository.accounting.AccountingColumnCodecs.given
+import moneystack.repository.codecs.accounting.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
-
-/**
-  * A ledger line on an account, raw, for reconciliation.
-  */
-final case class AccountLine(
-    entryId: JournalEntryId,
-    lineNo: Int,
-    date: LocalDate,
-    reference: Option[JournalRef],
-    memo: Option[FreeText],
-    side: Side,
-    amountMinor: Long,
-    baseAmountMinor: Long,
-    cleared: Boolean
-) derives DbCodec
 
 /**
   * Document drafts, history and recurring templates, and bank reconciliations.

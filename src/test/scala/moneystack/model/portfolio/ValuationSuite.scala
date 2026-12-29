@@ -4,7 +4,7 @@ import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.text.Title
+import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 class ValuationSuite extends munit.FunSuite {
@@ -87,7 +87,7 @@ class ValuationSuite extends munit.FunSuite {
     )
   )
 
-  private val context = ActivityReplay.ReplayContext(
+  private val context = ReplayContext(
     Map(aapl.id -> aapl),
     PriceTable((0 to 40 by 3).toList.map(i => Quote(aapl.id, day(i), BigDecimal(100 + i)))),
     FxTable.empty,

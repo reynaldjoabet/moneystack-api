@@ -2,8 +2,9 @@ package moneystack.service.budget
 
 import java.time.{Instant, LocalDate}
 
+import moneystack.http.request.budget.NewTransaction
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.NewTransaction
+import moneystack.model.error.BudgetError
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
@@ -12,26 +13,6 @@ import cats.syntax.all.*
   * against the owner's data. Pure.
   */
 object TransactionDrafts {
-
-  /**
-    * What the owner has. `purchases` need only hold the transactions a new refund names, and
-    * `budgets` is only needed for a request that leaves some out.
-    */
-  final case class OwnedEntities(
-      budgetAccounts: List[BudgetAccount],
-      categories: List[Category],
-      payees: List[Payee],
-      tags: List[Tag],
-      objectives: List[Objective],
-      rules: List[Rule],
-      purchases: List[Transaction] = Nil,
-      budgets: Set[BudgetId] = Set.empty
-  ) {
-
-    lazy val payeeOf: String => Option[Payee] = Payees.finder(payees)
-    lazy val usableRules: List[Rule]          = Rules.usable(rules, categories)
-
-  }
 
   /**
     * Most splits of one transaction.

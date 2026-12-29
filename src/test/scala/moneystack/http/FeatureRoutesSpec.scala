@@ -4,6 +4,7 @@ import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
+import moneystack.http.routes.FeatureRoutes
 import moneystack.testkit.TestApiServer
 import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply

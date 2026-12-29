@@ -2,9 +2,8 @@ package moneystack.repository.money
 
 import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.model.Period
-import moneystack.repository.ColumnCodecs.given
+import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
-import com.augustnagro.magnum.pg.PgCodec.given
 
 /**
   * Reads the exchange rates of the budget and of the portfolio, which have a table each.

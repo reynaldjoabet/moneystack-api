@@ -5,9 +5,8 @@ import java.util.Base64
 import zio.*
 import zio.test.*
 
-import moneystack.config.ApplicationConfig.UsageConfig
 import moneystack.model.money.CurrencyCode
-import moneystack.model.usage.StorageUnits
+import moneystack.model.StorageUnits
 import resourceserver.config.SettingReader
 import resourceserver.model.ConcurrentRequestLimit
 import resourceserver.testkit.TestCredentials.serverKey
@@ -163,8 +162,8 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
                    refused(valid + ("BANK_TOKENS_KEY" -> value))
                  )
       } yield assertTrue(
-        none.bankTokenCipher.isEmpty,
-        some.bankTokenCipher.isDefined,
+        none.bankTokenKey.isEmpty,
+        some.bankTokenKey.isDefined,
         !some.toString.contains(key),
         wrong.forall(_ == List("BANK_TOKENS_KEY"))
       )

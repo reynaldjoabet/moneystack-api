@@ -217,7 +217,7 @@ token, write `ApiRoutes.public(Routes(...))` and say why.
 `protect` checks who sends the request and the scope. It does not check whose data is asked for: each route
 does that itself, see [Whose data is it](#whose-data-is-it).
 
-`BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/budget` for its routes, `service/budget`, `repository/budget` and
+`BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/routes/budget` for its routes, `http/request/budget` and `http/response/budget` for their JSON, `service/budget`, `repository/budget` and
 `model/budget`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
 on its tables in `src/main/resources/db/migration/afterMigrate.sql`.
 
@@ -344,25 +344,36 @@ checks access tokens and DPoP proofs, and starts, limits, measures and stops eve
 those that attack it, are in that project. See [The server library](#the-server-library).
 
 Our own code has the package `moneystack`. The first folder says what a class does, and the one inside it
-what it is about, such as `http/budget`, `service/budget` and `repository/budget`.
+what it is about, such as `http/routes/budget`, `service/budget` and `repository/budget`.
 
 | Package | What is in it | Uses |
 |---|---|---|
-| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications, each in a process of its own (`JobApp`). `FeatureLayers` puts the parts of the features together | all |
-| `http` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects. `PublicHttpClient` is the client for addresses that users choose | `service` |
-| `service` | The rules of the features | `repository`, and the packages of other systems below |
-| `repository` | The data of the features, in PostgreSQL | `model` |
-| `europeancentralbank` | Loads the exchange rates of the European Central Bank | `model` |
-| `yahoofinance`, `coingecko` | Load prices. Both are a `PriceClient` of `prices` | `prices`, `model` |
-| `simplefin`, `lunchflow`, `monobank`, `akahu` | Load transactions of banks. All are a `BankClient` of `banks`, which also encrypts the tokens | `banks`, `model` |
-| `attachments`, `s3` | Keep files, in a folder or in a bucket | `model` |
-| `resend`, `webpush` | Send emails, and encrypted messages to browsers | `model` |
-| `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of those programs. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig` and `MigrationConfig`, inside it, `AttachmentConfig` and `BankConfig`), read and checked at startup | `model` |
-| `model` | The values, documents and errors of the features, without any effects | |
+| `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `FeatureLayers` puts the parts of the features together | all |
+| `job` | Programs with a process of their own (`JobApp`): `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications | `Main`, for the format of the logs, `service`, `repository`, `config`, `client`, `model` |
+| `http/routes` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects | `service`, and the rest of `http` |
+| `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep | `repository`, `config` |
+| `http/error` | What a caller is told for each error in `model/error`, with its HTTP status | `model` |
+| `service` | The rules of the features. `BankTokenCipher` encrypts the tokens of users' banks | `http/request`, `http/response`, `repository`, `client`, `attachments`, `config` |
+| `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. The services take and give these types too | `client/banks`, `model` |
+| `repository` | The data of the features, in PostgreSQL. How a type is stored is in `repository/codecs`: in the folder of its topic, such as `repository/codecs/budget`, or in the `package.scala` of `codecs` for the types that topics share | `model` |
+| `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of the programs in `job`. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`, `MigrationConfig`, `AttachmentConfig` and `BankConfig`), read and checked at startup | `client`, `model` |
+| `client` | Calls other systems, each in a folder of its own | `infra` |
+| `client/europeancentralbank` | Loads the exchange rates of the European Central Bank | `model` |
+| `client/yahoofinance`, `client/coingecko` | Load prices. Both are a `PriceClient` of `client/prices` | `client/prices`, `model` |
+| `client/simplefin`, `client/lunchflow`, `client/monobank`, `client/akahu` | Load transactions of banks. All are a `BankClient` of `client/banks` | `client/banks`, `model` |
+| `client/s3` | Keeps files in a bucket | `attachments`, `model` |
+| `client/resend`, `client/webpush` | Send emails, and encrypted messages to browsers | `model` |
+| `attachments` | `AttachmentStorage`, which keeps files, and the one that keeps them in a folder | `model` |
+| `infra` | Technical code that is not about a feature. `PublicHttpClient` is the client for addresses that users choose, and only calls `PublicAddresses`. `MicrosecondClock` is not used now | |
+| `model` | The values and documents of the features, without any effects. Their errors are in `model/error`, and small types that every feature uses, such as `Title`, in its `package.scala` | |
 
 A package can also use what is below it in the table, but never what is above it.
 
-A type in `model` is in the folder of the topic that uses it, such as `model/budget`. A new setting goes in
+Every type that others use has a file of its own, named after it. Only ids and other small types with a rule are together, in the
+`package.scala` of their topic.
+
+A type in `model` is in the folder of the topic that uses it, such as `model/budget`. A type that only a request or an
+answer needs is not in `model`, but in `http/request` or `http/response`. A new setting goes in
 `ApplicationConfig`, in the class of its topic.
 
 ### The server library
@@ -608,7 +619,7 @@ kubectl rollout status -n moneystack-api deployment/moneystack-api
 
 ### Exchange rates
 
-`moneystack.ReferenceRateJob` copies the reference rates of the
+`moneystack.job.ReferenceRateJob` copies the reference rates of the
 [European Central Bank](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html)
 to the budget and the portfolio. They are free and need no account. After `setup.sql` and the migrations:
 
@@ -643,7 +654,7 @@ kubectl create job first-run -n moneystack-api-reference-rates --from=cronjob/mo
 
 ### Prices
 
-`moneystack.PriceJob` loads the prices of all assets that have a source, from Yahoo Finance (shares, funds, metals,
+`moneystack.job.PriceJob` loads the prices of all assets that have a source, from Yahoo Finance (shares, funds, metals,
 indexes) and CoinGecko (crypto currencies). Neither needs an account. It is set up like the job with the
 [exchange rates](#exchange-rates): the folder is `deploy/prices`, the namespace and its secret are
 `moneystack-api-prices`, and the database user is `moneystack_api_prices`.
@@ -661,7 +672,7 @@ indexes) and CoinGecko (crypto currencies). Neither needs an account. It is set 
 
 ### Notifications
 
-`moneystack.NotificationWorker` runs all the time. Every 10 seconds it sends what is waiting, and every 15 minutes it looks
+`moneystack.job.NotificationWorker` runs all the time. Every 10 seconds it sends what is waiting, and every 15 minutes it looks
 for payments that are due soon and prices that were reached. Emails go through [Resend](https://resend.com), which needs
 an account and a domain that was verified there. Push messages go directly to the push services of Apple, Google,
 Microsoft and Mozilla, and need a pair of keys, but no account:

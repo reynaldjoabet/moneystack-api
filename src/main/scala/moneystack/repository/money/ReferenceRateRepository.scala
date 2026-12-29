@@ -3,10 +3,9 @@ package moneystack.repository.money
 import zio.UIO
 
 import moneystack.model.money.FxQuote
-import moneystack.repository.ColumnCodecs.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
-import com.augustnagro.magnum.pg.PgCodec.given
 
 /**
   * Stores exchange rates for the budget and for the portfolio, which have a table each.

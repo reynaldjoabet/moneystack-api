@@ -3,10 +3,10 @@ package moneystack.repository.budget
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
-import moneystack.model.money.{CurrencyCode, FxQuote}
-import moneystack.model.money.FxTable
+import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.Period
-import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import moneystack.repository.money.FxRateQuery
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject

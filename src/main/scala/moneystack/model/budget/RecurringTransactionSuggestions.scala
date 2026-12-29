@@ -3,49 +3,7 @@ package moneystack.model.budget
 import java.time.LocalDate
 
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
 import moneystack.model.Frequency
-
-/**
-  * Past transactions of one account that may be a recurring one: with the same payee, or without
-  * one the same title, and for about the same amount. The title, category and amount are those of
-  * the last one. The gaps are the fewest and the most days from one to the next, without the few
-  * that are out of step, as after a payment that was missed. `transactionIds` has the newest ones
-  * first, and one for each day.
-  */
-final case class RepeatedTransactionGroup(
-    budgetAccountId: BudgetAccountId,
-    txKind: TransactionKind,
-    payeeId: Option[PayeeId],
-    title: Title,
-    categoryId: Option[CategoryId],
-    amountMinor: Long,
-    lastDate: LocalDate,
-    count: Int,
-    shortestGap: Int,
-    longestGap: Int,
-    transactionIds: List[TransactionId]
-)
-
-/**
-  * A recurring transaction the user may want to make: it has what `NewRecurringTransaction` asks
-  * for, and starts on `nextDue`. `transactionIds` can be its `pastTransactionIds`.
-  */
-final case class RecurringTransactionSuggestion(
-    budgetAccountId: BudgetAccountId,
-    txKind: TransactionKind,
-    payeeId: Option[PayeeId],
-    title: Title,
-    categoryId: Option[CategoryId],
-    amountMinor: Long,
-    currency: CurrencyCode,
-    frequency: Frequency,
-    interval: Int,
-    lastDate: LocalDate,
-    nextDue: LocalDate,
-    count: Int,
-    transactionIds: List[TransactionId]
-)
 
 /**
   * Finds how often a group of repeated transactions comes back.

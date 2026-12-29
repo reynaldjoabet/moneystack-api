@@ -1,0 +1,14 @@
+package moneystack.model.budget
+
+import java.time.LocalDate
+
+/**
+  * @param budgetAccountId
+  *   None stops loading its transactions, and keeps those that are there
+  * @param since
+  *   None is 180 days ago
+  */
+final case class BankAccountLink(
+    budgetAccountId: Option[BudgetAccountId],
+    since: Option[LocalDate]
+)

@@ -5,8 +5,9 @@ import java.time.{Instant, LocalDate}
 import zio.*
 
 import moneystack.model.budget.*
-import moneystack.model.usage.StorageUnits
-import moneystack.repository.budget.BudgetColumnCodecs.{given, *}
+import moneystack.model.StorageUnits
+import moneystack.repository.codecs.budget.{transactionJson, given}
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -569,7 +570,7 @@ object TransactionRepository {
   val TrashLimit = 500
 
   /**
-    * In the order of [[BudgetColumnCodecs.TransactionRow]]'s fields.
+    * In the order of [[TransactionRow]]'s fields.
     */
   private val Columns = SqlLiteral(
     """id, owner_id, account_id, kind, amount_minor, tx_date, title, note, category_id, category_source, payee_id, tags,

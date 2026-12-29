@@ -5,7 +5,8 @@ import java.time.Instant
 import zio.*
 
 import moneystack.model.portfolio.*
-import moneystack.repository.portfolio.PortfolioColumnCodecs.given
+import moneystack.repository.codecs.given
+import moneystack.repository.codecs.portfolio.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*

@@ -5,8 +5,9 @@ import java.time.{Instant, ZoneOffset}
 import zio.*
 
 import moneystack.model.notification.*
-import moneystack.model.text.Email
-import moneystack.repository.notification.NotificationColumnCodecs.given
+import moneystack.model.Email
+import moneystack.repository.codecs.given
+import moneystack.repository.codecs.notification.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*

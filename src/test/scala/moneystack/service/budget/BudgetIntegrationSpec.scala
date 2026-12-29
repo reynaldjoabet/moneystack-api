@@ -6,14 +6,18 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.{Frequency, Period}
+import moneystack.http.request.budget.{
+  Filter,
+  NewBudgetAccount,
+  NewRecurringTransaction,
+  NewTransaction,
+  TransferPair
+}
+import moneystack.model.{Frequency, Period, Title}
 import moneystack.model.budget.*
-import moneystack.model.budget.MoneyApi.{Filter, TransferPair}
+import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.service.budget.BudgetPlanService.NewRecurringTransaction
-import moneystack.service.budget.MoneyService.{NewBudgetAccount, NewTransaction}
-import moneystack.testkit.{JavaTimeEquality, TestServices}
+import moneystack.testkit.{BudgetServices, JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -26,7 +30,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val module = ZIO.service[TestServices.BudgetServices]
+  private val module = ZIO.service[BudgetServices]
 
   private def budgetAccount(owner: Subject, name: Title, opening: Long = 0L) =
     module.flatMap(
@@ -203,11 +207,11 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         trash               <- budgetServices.money.trash(me)
         back                <- budgetServices.money.restoreTransaction(me, transaction.id)
         repeatedBudgetError <- budgetServices.money.restoreTransaction(me, transaction.id).flip
-        listedTransactions  <- budgetServices.money.transactions(
-                                me,
-                                moneystack.service.budget.MoneyService
-                                  .Filter(None, None, None, date(1, 1), date(12, 31), 100)
-                              )
+        listedTransactions  <-
+          budgetServices.money.transactions(
+            me,
+            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+          )
       } yield assertTrue(
         trash.map(_.transaction.id) == List(transaction.id),
         back.id == transaction.id,
@@ -246,11 +250,11 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
           ZIO.foreachPar(1 to 8)(_ =>
             budgetServices.plans.pay(me, recurringTransaction.id, None, None).either
           )
-        transactions <- budgetServices.money.transactions(
-                          me,
-                          moneystack.service.budget.MoneyService
-                            .Filter(None, None, None, date(1, 1), date(12, 31), 100)
-                        )
+        transactions <-
+          budgetServices.money.transactions(
+            me,
+            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+          )
         paid = transactions
                  .filter(_.recurringTransactionId.contains(recurringTransaction.id))
                  .flatMap(_.dueDate)
@@ -277,11 +281,11 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         secondTransactionReport <-
           budgetServices.money.importStatement(me, mainBudgetAccount.id, csv, dryRun = false)
         undone                <- budgetServices.money.undoImport(me, firstTransactionReport.importId.get)
-        remainingTransactions <- budgetServices.money.transactions(
-                                   me,
-                                   moneystack.service.budget.MoneyService
-                                     .Filter(None, None, None, date(1, 1), date(12, 31), 100)
-                                 )
+        remainingTransactions <-
+          budgetServices.money.transactions(
+            me,
+            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+          )
       } yield assertTrue(
         firstTransactionReport.imported == 2,
         secondTransactionReport.imported == 0,

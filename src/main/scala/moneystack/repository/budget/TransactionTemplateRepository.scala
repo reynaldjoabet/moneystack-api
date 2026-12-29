@@ -3,7 +3,8 @@ package moneystack.repository.budget
 import zio.*
 
 import moneystack.model.budget.*
-import moneystack.repository.budget.BudgetColumnCodecs.given
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*

@@ -4,62 +4,8 @@ import java.time.{LocalDate, YearMonth}
 
 import scala.math.BigDecimal.RoundingMode
 
+import moneystack.model.error.PortfolioError
 import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.KeyedEnum
-
-final case class Slice(category: String, value: BigDecimal, pct: BigDecimal)
-
-final case class CategoryDrift(
-    category: String,
-    value: BigDecimal,
-    actualPct: BigDecimal,
-    targetPct: BigDecimal,
-    driftPct: BigDecimal
-)
-
-/**
-  * `trade` is what to buy (positive) or sell (negative) to reach the target.
-  */
-final case class RebalanceTrade(
-    category: String,
-    current: BigDecimal,
-    target: BigDecimal,
-    trade: BigDecimal
-)
-
-enum RebalanceMode(val key: String) derives CanEqual {
-
-  /**
-    * Only new cash is placed, into underweight categories in proportion to their shortfall.
-    */
-  case BuyOnly extends RebalanceMode("buy_only")
-
-  /**
-    * Buys and sells to land exactly on target.
-    */
-  case Full extends RebalanceMode("full")
-
-}
-
-object RebalanceMode extends KeyedEnum[RebalanceMode] { def key(a: RebalanceMode) = a.key }
-
-final case class IncomeSummary(
-    total: BigDecimal,
-    dividends: BigDecimal,
-    interest: BigDecimal,
-    byMonth: List[(YearMonth, BigDecimal)],
-    byAsset: List[(AssetId, BigDecimal)],
-    trailingTwelveMonths: BigDecimal
-)
-
-final case class LimitProgress(
-    limit: ContributionLimit,
-    from: LocalDate,
-    to: LocalDate,
-    contributed: BigDecimal,
-    remaining: BigDecimal,
-    usedPct: BigDecimal
-)
 
 object Analytics {
 

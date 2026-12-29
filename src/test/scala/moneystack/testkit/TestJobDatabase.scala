@@ -4,7 +4,7 @@ import java.sql.SQLException
 
 import zio.*
 
-import moneystack.config.ApplicationConfig.MigrationConfig
+import moneystack.config.MigrationConfig
 import moneystack.Migrations
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.database.{DatabaseUser, PoolSize}

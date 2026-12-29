@@ -4,8 +4,23 @@ import java.time.LocalDate
 
 import zio.*
 
+import moneystack.http.request.budget.{
+  NewBudget,
+  NewObjective,
+  NewRecurringTransaction,
+  NewRejectedRecurringTransaction
+}
+import moneystack.http.response.budget.{
+  BudgetView,
+  PeriodSpend,
+  PeriodTransactions,
+  RecurringTransactionView,
+  SubscriptionCost,
+  UpcomingTransaction
+}
 import moneystack.model.{Frequency, Period}
 import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.budget.{
   BudgetAccountRepository,
@@ -893,7 +908,15 @@ final class BudgetPlanService(
 
 object BudgetPlanService {
 
-  export moneystack.model.budget.BudgetPlanApi.*
+  /**
+    * Most periods [[BudgetPlanService.budgetAverages]] looks back over.
+    */
+  val MaxAveragePeriods = 12
+
+  /**
+    * The most rejected suggestions listed.
+    */
+  val MaxRejectedRecurringTransactions = 500
 
   /**
     * Most payments that one call records; another call records the next ones. Each is a transaction

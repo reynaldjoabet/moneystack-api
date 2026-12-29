@@ -5,6 +5,7 @@ import java.time.LocalDate
 import zio.{Tag as _, *}
 
 import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxTable}
 import moneystack.model.Period
 import moneystack.repository.budget.{

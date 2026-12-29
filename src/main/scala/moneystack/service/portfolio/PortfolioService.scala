@@ -6,11 +6,24 @@ import scala.collection.immutable.SortedSet
 
 import zio.*
 
-import moneystack.model.money.{Bps, CurrencyCode, FxTable}
-import moneystack.model.money.FxQuote
+import moneystack.http.request.portfolio.{
+  NewActivity,
+  NewAsset,
+  NewInvestmentAccount,
+  NewLimit,
+  NewPriceSource
+}
+import moneystack.http.response.portfolio.{
+  ActivityImportReport,
+  Holdings,
+  PerformanceReport,
+  RealizedReport,
+  WatchedAsset
+}
+import moneystack.model.{Period, Title}
+import moneystack.model.error.PortfolioError
+import moneystack.model.money.{Bps, CurrencyCode, FxQuote, FxTable}
 import moneystack.model.portfolio.*
-import moneystack.model.text.Title
-import moneystack.model.Period
 import moneystack.repository.portfolio.{
   ActivityRepository,
   InvestmentAccountRepository,
@@ -317,7 +330,7 @@ final class PortfolioService(
       base: CurrencyCode,
       valuedIn: Option[Period],
       alsoIn: List[CurrencyCode] = Nil
-  ): IO[PortfolioError, (ValuationScope, ActivityReplay.ReplayContext)] =
+  ): IO[PortfolioError, (ValuationScope, ReplayContext)] =
     for {
       allInvestmentAccounts    <- accountRepository.list(owner)
       chosenInvestmentAccounts <-
@@ -349,7 +362,7 @@ final class PortfolioService(
         activities.groupBy(_.accountId),
         snapshots.groupBy(_.accountId)
       ),
-      ActivityReplay.ReplayContext(
+      ReplayContext(
         assets.map(a => a.id -> a).toMap,
         PriceTable(quotes),
         fxTable,
@@ -359,7 +372,7 @@ final class PortfolioService(
 
   private def books(
       valuationScope: ValuationScope,
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       asOf: LocalDate
   ): IO[PortfolioError, List[Book]] =
     ZIO.foreach(valuationScope.accounts.filter(_.tracking == Tracking.Activities))(
@@ -877,7 +890,27 @@ final class PortfolioService(
 
 object PortfolioService {
 
-  export moneystack.model.portfolio.PortfolioApi.*
+  /**
+    * `quotes` may hold those of other assets; the two latest of each are enough.
+    */
+  def watched(asset: Asset, addedAt: Instant, quotes: List[Quote]): WatchedAsset = {
+    val ownQuotes = quotes.filter(_.assetId == asset.id).sortBy(_.date).reverse
+    val change    = ownQuotes match {
+      case lastQuote :: previousQuote :: _ if previousQuote.close > 0 =>
+        Some(
+          ((lastQuote.close - previousQuote.close) / previousQuote.close * 100)
+            .setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
+        )
+      case _ => None
+    }
+    WatchedAsset(
+      asset,
+      addedAt,
+      ownQuotes.headOption.map(_.close),
+      ownQuotes.headOption.map(_.date),
+      change
+    )
+  }
 
   /**
     * Most assets of their own that one user has the prices loaded for. Each has a request to a

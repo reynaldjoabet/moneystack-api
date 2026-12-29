@@ -2,93 +2,10 @@ package moneystack.model.budget
 
 import java.time.LocalDate
 
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxTable}
-import moneystack.model.portfolio.{LiabilityId, UpcomingLoanPayment}
-import moneystack.model.text.Title
 import moneystack.model.Period
 import cats.syntax.all.*
-
-/**
-  * An unpaid scheduled payment, in its account's currency.
-  */
-final case class CalendarPayment(
-    recurringTransactionId: RecurringTransactionId,
-    title: Title,
-    budgetAccountId: BudgetAccountId,
-    txKind: TransactionKind,
-    due: LocalDate,
-    amountMinor: Long,
-    currency: CurrencyCode
-)
-
-/**
-  * A payment due on one of the loans in the user's portfolio. A loan says nothing about the account
-  * it is paid from, so it belongs to none.
-  */
-final case class CalendarLoanPayment(
-    liabilityId: LiabilityId,
-    title: Title,
-    due: LocalDate,
-    amountMinor: Long,
-    currency: CurrencyCode
-)
-
-object CalendarLoanPayment {
-
-  /**
-    * The portfolio counts in whole units with decimals, the budget in hundredths.
-    */
-  def of(upcomingLoanPayment: UpcomingLoanPayment): CalendarLoanPayment =
-    CalendarLoanPayment(
-      upcomingLoanPayment.liabilityId,
-      upcomingLoanPayment.name,
-      upcomingLoanPayment.due,
-      (upcomingLoanPayment.amount * 100).toLongExact,
-      upcomingLoanPayment.currency
-    )
-
-}
-
-/**
-  * A day's recorded income and spending, what is planned for it, and the balance of all accounts as
-  * it ends, less the loan payments due by then.
-  */
-final case class CalendarDay(
-    date: LocalDate,
-    incomeMinor: Long,
-    expenseMinor: Long,
-    transactions: Int,
-    planned: List[CalendarPayment],
-    balanceMinor: Long,
-    loanPayments: List[CalendarLoanPayment] = Nil
-)
-
-/**
-  * The first day a cash account is expected to end below zero, in its own currency, and the largest
-  * payment that day.
-  */
-final case class LowBalance(
-    budgetAccountId: BudgetAccountId,
-    name: Title,
-    currency: CurrencyCode,
-    date: LocalDate,
-    balanceMinor: Long,
-    causedBy: Option[CalendarPayment]
-)
-
-/**
-  * `expected...` add up the planned payments, and those of loans, in the period;
-  * `closingBalanceMinor` is the balance as it ends.
-  */
-final case class BudgetCalendar(
-    period: Period,
-    currency: CurrencyCode,
-    days: List[CalendarDay],
-    lowBalances: List[LowBalance],
-    expectedIncomeMinor: Long,
-    expectedExpenseMinor: Long,
-    closingBalanceMinor: Long
-) derives CanEqual
 
 object Calendars {
 

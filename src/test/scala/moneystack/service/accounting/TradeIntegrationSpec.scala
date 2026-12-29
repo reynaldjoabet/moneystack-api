@@ -6,19 +6,22 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.accounting.*
-import moneystack.model.money.{Bps, CurrencyCode, PriceMinor, Quantity}
-import moneystack.model.text.{FreeText, Title}
-import moneystack.repository.accounting.AccountingColumnCodecs.given
-import moneystack.service.accounting.{CatalogService, TradeService}
-import moneystack.service.accounting.LedgerService.SystemAccounts
-import moneystack.service.accounting.TradeService.{
+import moneystack.http.request.accounting.{
+  NewAdjustment,
   NewAllocation,
+  NewContact,
   NewDocument,
+  NewItem,
   NewLine,
-  NewSettlement
+  NewSettlement,
+  NewTaxRate
 }
-import moneystack.testkit.TestServices
+import moneystack.model.{FreeText, Title}
+import moneystack.model.accounting.*
+import moneystack.model.error.LedgerError
+import moneystack.model.money.{Bps, CurrencyCode, PriceMinor, Quantity}
+import moneystack.repository.codecs.accounting.given
+import moneystack.testkit.{AccountingServices, TestServices}
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -35,7 +38,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   private val farFuture                  = LocalDate.of(2030, 1, 1)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)
 
-  private val books = ZIO.service[TestServices.AccountingServices]
+  private val books = ZIO.service[AccountingServices]
 
   private def contact(
       contactKind: ContactKind,
@@ -43,13 +46,13 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       currency: CurrencyCode = CurrencyCode.USD
   ) =
     books.flatMap(
-      _.catalog.createContact(CatalogService.NewContact(contactKind, name, None, Some(currency)))
+      _.catalog.createContact(NewContact(contactKind, name, None, Some(currency)))
     )
 
   private def stockItem(sku: Sku, sell: Long, cost: Long) =
     books.flatMap(
       _.catalog.createItem(
-        CatalogService.NewItem(
+        NewItem(
           sku,
           Title("Stock item"),
           ItemKind.Inventory,
@@ -65,7 +68,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   private def serviceItem(sku: Sku, sell: Long) =
     books.flatMap(
       _.catalog.createItem(
-        CatalogService.NewItem(
+        NewItem(
           sku,
           Title("Service"),
           ItemKind.Service,
@@ -161,7 +164,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         customer           <- contact(ContactKind.Customer, Title("Acme"))
         widget             <- stockItem(Sku("W-1"), sell = 2_500, cost = 1_000)
         vat                <- accountingServices.catalog.createTaxRate(
-                 CatalogService.NewTaxRate(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
+                 NewTaxRate(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
                )
         bill1 <-
           createDocument(
@@ -344,7 +347,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       def adjust(item: Item, quantity: String, value: Option[Long]) =
         books.flatMap(
           _.trade.adjustStock(
-            TradeService.NewAdjustment(
+            NewAdjustment(
               item.id,
               date(5, 1),
               BigDecimal(quantity),

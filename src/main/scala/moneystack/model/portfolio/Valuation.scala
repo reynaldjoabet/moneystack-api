@@ -4,63 +4,7 @@ import java.time.LocalDate
 
 import scala.collection.immutable.{SortedSet, TreeMap}
 
-import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-
-/**
-  * Value of a scope at the end of `date`, in base currency. `flow` is that day's external flow.
-  */
-final case class DailyValue(
-    date: LocalDate,
-    investments: BigDecimal,
-    cash: BigDecimal,
-    total: BigDecimal,
-    costBasis: BigDecimal,
-    netContribution: BigDecimal,
-    flow: BigDecimal
-)
-
-/**
-  * A position as of a date. Market values fall back to the last trade price, then to cost (`priced =
-  * false`).
-  */
-final case class HoldingView(
-    assetId: AssetId,
-    symbol: Symbol,
-    name: Title,
-    kind: AssetKind,
-    currency: CurrencyCode,
-    quantity: BigDecimal,
-    averageCost: BigDecimal,
-    price: BigDecimal,
-    priced: Boolean,
-    marketValue: BigDecimal,
-    marketValueBase: BigDecimal,
-    costBase: BigDecimal,
-    unrealizedBase: BigDecimal,
-    unrealizedPct: Option[BigDecimal],
-    weightPct: BigDecimal,
-    accounts: List[InvestmentAccountId]
-)
-
-/**
-  * What a valuation covers: accounts plus their activities or balance snapshots.
-  */
-final case class ValuationScope(
-    accounts: List[InvestmentAccount],
-    activities: Map[InvestmentAccountId, List[Activity]],
-    snapshots: Map[InvestmentAccountId, List[BalanceSnapshot]]
-) {
-
-  val ids: Set[InvestmentAccountId] = accounts.map(_.id).toSet
-
-  /**
-    * A transfer is a flow unless its other side is inside the scope.
-    */
-  def isExternal(cashFlow: CashFlow): Boolean =
-    !(cashFlow.transfer && cashFlow.counterAccount.exists(ids.contains))
-
-}
+import moneystack.model.error.PortfolioError
 
 object Valuation {
 
@@ -71,7 +15,7 @@ object Valuation {
     */
   def priceOf(
       position: Position,
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       date: LocalDate
   ): (BigDecimal, Boolean) =
     replayContext.prices.close(position.assetId, date) match {
@@ -86,7 +30,7 @@ object Valuation {
     */
   def dailyValues(
       valuationScope: ValuationScope,
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       from: LocalDate,
       to: LocalDate
   ): Either[PortfolioError, List[DailyValue]] =
@@ -102,7 +46,7 @@ object Valuation {
     */
   def dailyValuesOn(
       valuationScope: ValuationScope,
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       dates: SortedSet[LocalDate]
   ): Either[PortfolioError, List[DailyValue]] = {
     val tracked  = valuationScope.accounts.filter(_.tracking == Tracking.Activities)
@@ -187,7 +131,7 @@ object Valuation {
 
   private def positionsValue(
       books: List[Book],
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] = {
     val positions = books.flatMap(_.openPositions)
@@ -202,7 +146,7 @@ object Valuation {
 
   private def cashValue(
       books: List[Book],
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, BigDecimal] =
     books
@@ -220,7 +164,7 @@ object Valuation {
   private def balancedValue(
       investmentAccounts: List[InvestmentAccount],
       snapshotsByAccount: Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]],
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, (BigDecimal, BigDecimal)] =
     investmentAccounts.foldLeft[Either[PortfolioError, (BigDecimal, BigDecimal)]](
@@ -252,7 +196,7 @@ object Valuation {
     */
   def holdings(
       books: List[Book],
-      replayContext: ActivityReplay.ReplayContext,
+      replayContext: ReplayContext,
       asOf: LocalDate
   ): Either[PortfolioError, List[HoldingView]] = {
     val byAsset = books.flatMap(b => b.openPositions.map(b.accountId -> _)).groupBy(_._2.assetId)

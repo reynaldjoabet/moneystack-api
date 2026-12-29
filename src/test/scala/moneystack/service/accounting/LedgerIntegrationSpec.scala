@@ -6,12 +6,12 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.http.request.accounting.{NewJournalEntry, NewLedgerAccount}
+import moneystack.model.{FreeText, Title}
 import moneystack.model.accounting.*
+import moneystack.model.error.LedgerError
 import moneystack.model.money.{CurrencyCode, PriceMinor}
-import moneystack.model.text.{FreeText, Title}
-import moneystack.service.accounting.LedgerService
-import moneystack.service.accounting.LedgerService.SystemAccounts
-import moneystack.testkit.TestServices
+import moneystack.testkit.{AccountingServices, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -22,21 +22,21 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def price(value: Long)         = PriceMinor.assume(value)
 
-  private def debit(systemAccount: LedgerService.SystemAccount, amount: Long) =
+  private def debit(systemAccount: SystemAccount, amount: Long) =
     JournalLine(systemAccount.id, Side.Debit, price(amount), None)
 
-  private def credit(systemAccount: LedgerService.SystemAccount, amount: Long) =
+  private def credit(systemAccount: SystemAccount, amount: Long) =
     JournalLine(systemAccount.id, Side.Credit, price(amount), None)
 
   private def draft(date: LocalDate, journalLine: JournalLine*) =
-    LedgerService.NewJournalEntry(date, None, None, CurrencyCode.USD, None, journalLine.toList)
+    NewJournalEntry(date, None, None, CurrencyCode.USD, None, journalLine.toList)
 
   /**
     * The acting accountant.
     */
   private val accountant = Subject.assume(UUID.randomUUID().toString)
 
-  private val ledger = ZIO.serviceWith[TestServices.AccountingServices](_.ledger)
+  private val ledger = ZIO.serviceWith[AccountingServices](_.ledger)
 
   private def capital(on: LocalDate, minor: Long) =
     draft(on, debit(SystemAccounts.Cash, minor), credit(SystemAccounts.OwnersEquity, minor))
@@ -153,7 +153,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       } yield assertTrue(locked == LedgerError.PeriodLocked(date(4, 15), date(5, 31)))
     },
     test("refused: an account code taken, also by requests at the same moment") {
-      val newLedgerAccount = LedgerService.NewLedgerAccount(
+      val newLedgerAccount = NewLedgerAccount(
         AccountCode("1990"),
         Title("Petty cash"),
         AccountType.Cash,

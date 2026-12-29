@@ -6,11 +6,12 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.model.{Frequency, Title}
+import moneystack.model.error.BudgetError
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
 import moneystack.model.budget.*
-import moneystack.model.text.Title
-import moneystack.model.Frequency
-import moneystack.repository.budget.BudgetColumnCodecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import resourceserver.testkit.TestDatabase

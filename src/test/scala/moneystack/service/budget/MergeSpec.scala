@@ -6,18 +6,24 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.budget.*
-import moneystack.model.budget.BudgetPlanApi.{
+import moneystack.http.request.budget.{
+  Filter,
   NewBudget,
+  NewBudgetAccount,
+  NewCategory,
+  NewPayee,
   NewRecurringTransaction,
-  NewRejectedRecurringTransaction
+  NewRejectedRecurringTransaction,
+  NewRule,
+  NewTransaction
 }
-import moneystack.model.budget.MoneyApi.*
+import moneystack.http.response.budget.Balances
+import moneystack.model.{Frequency, Title}
+import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
-import moneystack.model.text.Title
-import moneystack.model.Frequency
 import moneystack.repository.budget.MergeRepository
-import moneystack.testkit.TestServices
+import moneystack.testkit.{BudgetServices, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -26,17 +32,17 @@ import resourceserver.model.jose.Subject
   */
 object MergeSpec extends ZIOSpecDefault {
 
-  given CanEqual[MergeReport, MergeReport]                 = CanEqual.derived
-  given CanEqual[CategoryLimit, CategoryLimit]             = CanEqual.derived
-  given CanEqual[Category, Category]                       = CanEqual.derived
-  given CanEqual[InsightApi.Balances, InsightApi.Balances] = CanEqual.derived
+  given CanEqual[MergeReport, MergeReport]     = CanEqual.derived
+  given CanEqual[CategoryLimit, CategoryLimit] = CanEqual.derived
+  given CanEqual[Category, Category]           = CanEqual.derived
+  given CanEqual[Balances, Balances]           = CanEqual.derived
 
   private val usd            = CurrencyCode.USD
   private def date(day: Int) = LocalDate.of(2026, 1, day)
   private def newUser        = Subject.assume(UUID.randomUUID().toString)
   private val everything     = Filter(None, None, None, date(1), LocalDate.of(2026, 12, 31), 100)
 
-  private val module = ZIO.service[TestServices.BudgetServices]
+  private val module = ZIO.service[BudgetServices]
 
   private def account(
       owner: Subject,

@@ -6,13 +6,20 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.model.money.{Bps, CurrencyCode}
-import moneystack.model.money.FxQuote
+import moneystack.http.request.portfolio.{
+  NetWorthExclusions,
+  NewActivity,
+  NewAltAsset,
+  NewAsset,
+  NewInvestmentAccount,
+  NewLiability,
+  NewLoanPayment
+}
+import moneystack.model.error.PortfolioError
+import moneystack.model.money.{Bps, CurrencyCode, FxQuote}
 import moneystack.model.portfolio.*
-import moneystack.model.portfolio.NetWorthApi
-import moneystack.model.text.Title
-import moneystack.service.portfolio.PortfolioService.{NewActivity, NewAsset, NewInvestmentAccount}
-import moneystack.testkit.TestServices
+import moneystack.model.Title
+import moneystack.testkit.{PortfolioServices, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
@@ -26,7 +33,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
 
-  private val portfolio = ZIO.serviceWith[TestServices.PortfolioServices](_.portfolio)
+  private val portfolio = ZIO.serviceWith[PortfolioServices](_.portfolio)
 
   private def account(owner: Subject, name: Title) =
     portfolio.flatMap(
@@ -321,12 +328,12 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     test("recorded loan payments lower the balance by their principal; another user can't add or delete them") {
       val (me, you)                         = (newUser, newUser)
       def pay(date: LocalDate, amount: Int) =
-        NetWorthApi.NewLoanPayment(date, BigDecimal(amount), None, None, None)
+        NewLoanPayment(date, BigDecimal(amount), None, None, None)
       for {
-        netWorth <- ZIO.serviceWith[TestServices.PortfolioServices](_.netWorth)
+        netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         loan     <- netWorth.createLiability(
                   me,
-                  NetWorthApi.NewLiability(
+                  NewLiability(
                     LiabilityKind.Personal,
                     Title("Loan"),
                     usd,
@@ -391,10 +398,10 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     test("net worth can leave out kinds of assets") {
       val me = newUser
       for {
-        netWorth <- ZIO.serviceWith[TestServices.PortfolioServices](_.netWorth)
+        netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         _        <- netWorth.createAltAsset(
                me,
-               NetWorthApi.NewAltAsset(
+               NewAltAsset(
                  AltAssetKind.RealEstate,
                  Title("Flat"),
                  usd,
@@ -413,7 +420,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
             me,
             date(2, 1),
             usd,
-            NetWorthApi.NetWorthExclusions(Set(AltAssetKind.RealEstate), ventures = false)
+            NetWorthExclusions(Set(AltAssetKind.RealEstate), ventures = false)
           )
       } yield assertTrue(
         totalNetWorth.totalAssets == BigDecimal(1_000),

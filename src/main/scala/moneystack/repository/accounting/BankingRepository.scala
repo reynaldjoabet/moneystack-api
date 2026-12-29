@@ -1,7 +1,8 @@
 package moneystack.repository.accounting
 
 import moneystack.model.accounting.*
-import moneystack.repository.accounting.AccountingColumnCodecs.{given, *}
+import moneystack.repository.codecs.accounting.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import com.augustnagro.magnum.*
 

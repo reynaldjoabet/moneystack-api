@@ -3,8 +3,9 @@ package moneystack.model.accounting
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
+import moneystack.model.{FreeText, Title}
+import moneystack.model.error.LedgerError
 import moneystack.model.money.{CurrencyCode, PriceMinor}
-import moneystack.model.text.{FreeText, Title}
 import resourceserver.model.jose.Subject
 
 class LedgerSuite extends munit.FunSuite {

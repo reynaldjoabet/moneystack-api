@@ -5,8 +5,10 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.model.budget.*
+import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
-import moneystack.repository.budget.BudgetColumnCodecs.{given, *}
+import moneystack.repository.codecs.budget.given
+import moneystack.repository.codecs.given
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -428,7 +430,7 @@ object BudgetPlanRepository {
   private val MaxGroups = 1_000
 
   /**
-    * In the order of [[BudgetColumnCodecs.BudgetRow]]'s fields.
+    * In the order of [[BudgetRow]]'s fields.
     */
   private val BudgetColumns = SqlLiteral(
     """id, owner_id, name, amount_minor, currency, recurrence, period_length, start_date, end_date, account_ids, category_ids,

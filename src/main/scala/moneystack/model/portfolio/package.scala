@@ -122,3 +122,8 @@ object Taxonomy extends RefinedType[String, TaxonomyConstraint] {
   val Region: Taxonomy     = Taxonomy("region")
 
 }
+
+/**
+  * Amounts in answers are rounded to cents, half to even.
+  */
+def money(x: BigDecimal): BigDecimal = x.setScale(2, BigDecimal.RoundingMode.HALF_EVEN)

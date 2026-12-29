@@ -2,9 +2,8 @@ package moneystack.model.budget
 
 import java.time.LocalDate
 
-import moneystack.model.{Csv, InputLimits}
+import moneystack.model.{Csv, FreeText, InputLimits, Title}
 import moneystack.model.money.DecimalText
-import moneystack.model.text.{FreeText, Title}
 
 /**
   * Transaction CSV. Import needs `date`, `amount` and `title` (or `description`); `type` is

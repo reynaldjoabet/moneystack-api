@@ -6,13 +6,13 @@ import java.util.UUID
 import zio.json.*
 import zio.json.ast.Json
 
-import moneystack.model.{Frequency, Period}
-import moneystack.model.budget.MoneyApi.{Filter, NewTransaction}
+import moneystack.http.request.budget.{Filter, NewTransaction}
+import moneystack.model.{Frequency, Period, Title}
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.portfolio.LiabilityId
-import moneystack.model.text.Title
-import moneystack.repository.budget.TrashJson
-import moneystack.service.budget.TransactionDrafts
+import moneystack.repository.codecs.budget.TrashJson
+import moneystack.service.budget.{OwnedEntities, TransactionDrafts}
 import Fixtures.*
 
 /**
@@ -115,7 +115,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       purchases: List[Transaction] = Nil,
       categories: List[Category] = List(food, fun, salary)
   ) =
-    TransactionDrafts.OwnedEntities(
+    OwnedEntities(
       List(checking, savings, euros),
       categories,
       Nil,
@@ -146,7 +146,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
 
   private def draft(
       newTransaction: NewTransaction,
-      ownedEntities: TransactionDrafts.OwnedEntities = owned(),
+      ownedEntities: OwnedEntities = owned(),
       old: Option[Transaction] = None
   ) =
     TransactionDrafts.transaction(owner, id, newTransaction, ownedEntities, Instant.EPOCH, old)

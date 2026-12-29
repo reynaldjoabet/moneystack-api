@@ -4,7 +4,7 @@ import java.nio.file.{InvalidPathException, Path}
 
 import zio.Config
 
-import moneystack.s3.{BucketName, S3AccessKeyId, S3Config, S3Region}
+import moneystack.client.s3.{BucketName, S3AccessKeyId, S3Config, S3Region}
 import resourceserver.config.SettingReader
 import resourceserver.model.HttpsUrl
 

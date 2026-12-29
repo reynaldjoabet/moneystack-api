@@ -3,7 +3,7 @@ package moneystack.model.accounting
 import java.time.{Instant, LocalDate}
 import java.util.UUID
 
-import moneystack.model.text.Title
+import moneystack.model.Title
 
 class BankRulesSuite extends munit.FunSuite {
 

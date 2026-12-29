@@ -4,7 +4,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
-import moneystack.model.text.Title
+import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 class AnalyticsSuite extends munit.FunSuite {

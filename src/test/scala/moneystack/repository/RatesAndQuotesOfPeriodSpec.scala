@@ -6,10 +6,9 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
+import moneystack.model.{Period, Title}
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.portfolio.{Asset, AssetId, AssetKind, PriceTable, Quote, Symbol}
-import moneystack.model.text.Title
-import moneystack.model.Period
 import moneystack.repository.budget.CatalogRepository
 import moneystack.repository.money.FxRateQuery
 import moneystack.repository.portfolio.MarketRepository

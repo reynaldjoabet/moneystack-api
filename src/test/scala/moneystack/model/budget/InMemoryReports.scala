@@ -1,6 +1,7 @@
 package moneystack.model.budget
 
-import moneystack.model.budget.MoneyApi.Filter
+import moneystack.http.request.budget.Filter
+import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxTable}
 import cats.syntax.all.*
 

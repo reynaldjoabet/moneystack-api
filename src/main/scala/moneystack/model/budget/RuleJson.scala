@@ -3,19 +3,12 @@ package moneystack.model.budget
 import zio.json.*
 
 import io.github.iltotore.iron.zioJson.given
-import moneystack.model.EnumCodec
 
 /**
   * JSON for rule conditions and actions, used both on the wire and in the `conditions` and
   * `actions` columns. Conditions are tagged by `field`, actions by `type`.
   */
 object RuleJson {
-
-  given JsonCodec[TransactionKind] = EnumCodec(TransactionKind.render, TransactionKind.parse)
-  given JsonCodec[TextField]       = EnumCodec(TextField.render, TextField.parse)
-  given JsonCodec[TextOperator]    = EnumCodec(TextOperator.render, TextOperator.parse)
-  given JsonCodec[AmountOperator]  = EnumCodec(AmountOperator.render, AmountOperator.parse)
-  given JsonCodec[NoteMode]        = EnumCodec(NoteMode.render, NoteMode.parse)
 
   /**
     * The fields of all conditions together. Which ones are there depends on `field`.

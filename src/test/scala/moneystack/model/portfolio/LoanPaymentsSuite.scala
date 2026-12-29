@@ -4,8 +4,7 @@ import java.time.{Instant, LocalDate}
 import java.util.UUID
 
 import moneystack.model.money.CurrencyCode
-import moneystack.model.portfolio.PortfolioApi
-import moneystack.model.text.Title
+import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 /**
@@ -138,25 +137,6 @@ class LoanPaymentsSuite extends munit.FunSuite {
     assertEquals(split(10, fees = Some(20)), None)
     assertEquals(split(0), None)
     assertEquals(split(13_000, interest = Some(0)), None)
-  }
-
-  test("a watched asset shows its latest price and the change since the quote before") {
-    val asset = Asset(
-      AssetId.assume(UUID.randomUUID()),
-      Symbol("ACME"),
-      Title("Acme"),
-      AssetKind.Equity,
-      CurrencyCode.USD,
-      Instant.EPOCH,
-      shared = true
-    )
-    def quote(day: Int, price: Int) = Quote(asset.id, date(1, day), BigDecimal(price))
-    val watched                     = PortfolioApi.watched(asset, Instant.EPOCH, List(quote(2, 100), quote(5, 110)))
-    assertEquals(
-      (watched.price, watched.priceDate, watched.changePct),
-      (Some(BigDecimal(110)), Some(date(1, 5)), Some(BigDecimal("10.00")))
-    )
-    assertEquals(PortfolioApi.watched(asset, Instant.EPOCH, Nil).price, None)
   }
 
   // ---- upcoming ----
