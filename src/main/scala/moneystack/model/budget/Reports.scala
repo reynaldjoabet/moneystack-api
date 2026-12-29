@@ -37,7 +37,7 @@ final case class Summary(
     savingsRatePct: Option[BigDecimal],
     averageDailyExpenseMinor: Long,
     transactions: Int
-)
+) derives CanEqual
 
 final case class CategoryTotal(
     categoryId: Option[CategoryId],
@@ -45,7 +45,7 @@ final case class CategoryTotal(
     amountMinor: Long,
     pct: BigDecimal,
     subcategories: List[CategoryTotal]
-)
+) derives CanEqual
 
 enum Bucket(val key: String) derives CanEqual {
 
@@ -58,6 +58,7 @@ enum Bucket(val key: String) derives CanEqual {
 object Bucket extends KeyedEnum[Bucket] { def key(a: Bucket) = a.key }
 
 final case class TrendPoint(start: LocalDate, incomeMinor: Long, expenseMinor: Long, netMinor: Long)
+    derives CanEqual
 
 final case class CategoryChange(
     categoryId: Option[CategoryId],
@@ -66,9 +67,9 @@ final case class CategoryChange(
     previousMinor: Long,
     changeMinor: Long,
     changePct: Option[BigDecimal]
-)
+) derives CanEqual
 
-final case class FlowLink(source: String, target: String, valueMinor: Long)
+final case class FlowLink(source: String, target: String, valueMinor: Long) derives CanEqual
 
 final case class BudgetAccountBalance(
     budgetAccountId: BudgetAccountId,
@@ -88,7 +89,7 @@ final case class Recap(
     largestExpense: Option[TransactionId],
     previousExpenseMinor: Long,
     expenseChangePct: Option[BigDecimal]
-)
+) derives CanEqual
 
 final case class LimitStatus(
     categoryId: CategoryId,
@@ -122,7 +123,7 @@ final case class BudgetStatus(
     pace: Option[Pace] = None,
     bills: List[ScheduledBill] = Nil,
     uncoveredMinor: Long = 0L
-)
+) derives CanEqual
 
 /**
   * A scheduled payment due in a budget's period, in the budget's currency. Unpaid bills are
@@ -147,7 +148,7 @@ final case class BudgetAverages(
     periods: Int,
     lastSpentMinor: Option[Long],
     averageSpentMinor: Option[Long]
-)
+) derives CanEqual
 
 /**
   * Where spending would usually be by today in the current period, as a share of the available
@@ -179,7 +180,7 @@ final case class TagTotal(
     pctOfIncome: Option[BigDecimal],
     targetPct: Option[BigDecimal] = None,
     overTarget: Option[Boolean] = None
-)
+) derives CanEqual
 
 /**
   * For goals `amountMinor` is saved; for loans it is outstanding.
@@ -192,7 +193,7 @@ final case class ObjectiveProgress(
     remainingMinor: Long,
     pct: BigDecimal,
     linked: Int
-)
+) derives CanEqual
 
 object Reports {
 

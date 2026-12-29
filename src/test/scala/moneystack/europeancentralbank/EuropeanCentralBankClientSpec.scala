@@ -8,14 +8,13 @@ import zio.http.{Client, ClientSSLConfig}
 import zio.test.*
 
 import moneystack.europeancentralbank.EuropeanCentralBankClient.Failure
+import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.CommonHttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
-object EuropeanCentralBankClientSpec extends ZIOSpecDefault {
-
-  given CanEqual[LocalDate, LocalDate] = CanEqual.derived
+object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   /**
     * A file with a rate of the dollar for each of these days.

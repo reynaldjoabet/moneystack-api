@@ -14,6 +14,7 @@ import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.model.text.{FreeText, Title}
 import moneystack.model.Period
 import moneystack.repository.budget.*
+import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.CommonDatabase
 import resourceserver.model.database.PoolSize
 import resourceserver.model.jose.Subject
@@ -24,10 +25,7 @@ import resourceserver.testkit.TestDatabase
   * drawn transactions of a user who shares some accounts, in three currencies, with splits,
   * refunds, transfers and all that is left out of reports. The same ones in every run.
   */
-object BudgetQueriesSpec extends ZIOSpecDefault {
-
-  // Whole reports are compared, of many types
-  given CanEqual[Any, Any] = CanEqual.derived
+object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private val usd    = CurrencyCode.USD
   private val eur    = CurrencyCode.EUR

@@ -16,16 +16,14 @@ import moneystack.service.budget.BudgetPlanService.{
   NewRejectedRecurringTransaction
 }
 import moneystack.service.budget.MoneyService.{NewBudgetAccount, NewPayee, NewTransaction}
-import moneystack.testkit.TestServices
+import moneystack.testkit.{JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
   * What is suggested as a recurring transaction, over Postgres, and what happens when a suggestion
   * is accepted or rejected.
   */
-object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault {
-
-  given CanEqual[LocalDate, LocalDate] = CanEqual.derived
+object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)

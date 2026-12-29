@@ -6,7 +6,7 @@ import java.time.LocalDate
 /**
   * An inclusive date range.
   */
-final case class Period(from: LocalDate, to: LocalDate) {
+final case class Period(from: LocalDate, to: LocalDate) derives CanEqual {
 
   def contains(date: LocalDate): Boolean = !date.isBefore(from) && !date.isAfter(to)
   def days: Long                         = ChronoUnit.DAYS.between(from, to) + 1

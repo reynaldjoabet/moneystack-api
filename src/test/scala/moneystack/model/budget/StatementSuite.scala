@@ -1,6 +1,5 @@
 package moneystack.model.budget
 
-import java.time.LocalDate
 import java.util.UUID
 
 import moneystack.model.money.CurrencyCode
@@ -10,7 +9,6 @@ import moneystack.model.money.CurrencyCode
   */
 final class StatementSuite extends munit.FunSuite {
 
-  given CanEqual[LocalDate, LocalDate]             = CanEqual.derived
   given CanEqual[ParsedStatement, ParsedStatement] = CanEqual.derived
 
   private val usd = CurrencyCode.USD

@@ -11,15 +11,13 @@ import moneystack.model.budget.MoneyApi.*
 import moneystack.model.money.{CurrencyCode, FxQuote}
 import moneystack.model.text.Title
 import moneystack.model.Period
-import moneystack.testkit.TestServices
+import moneystack.testkit.{JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
   * Templates, pivot tables, and files of banks, over Postgres.
   */
-object TemplatesAndPivotSpec extends ZIOSpecDefault {
-
-  given CanEqual[LocalDate, LocalDate] = CanEqual.derived
+object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private val usd                        = CurrencyCode.USD
   private val eur                        = CurrencyCode.EUR

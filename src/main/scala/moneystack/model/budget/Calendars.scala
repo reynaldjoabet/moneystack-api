@@ -88,7 +88,7 @@ final case class BudgetCalendar(
     expectedIncomeMinor: Long,
     expectedExpenseMinor: Long,
     closingBalanceMinor: Long
-)
+) derives CanEqual
 
 object Calendars {
 

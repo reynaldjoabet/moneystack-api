@@ -146,7 +146,7 @@ final case class ProviderTransaction(
     description: String,
     merchant: Option[String],
     note: Option[String] = None
-)
+) derives CanEqual
 
 /**
   * A connection whose turn it is, reserved for one server.

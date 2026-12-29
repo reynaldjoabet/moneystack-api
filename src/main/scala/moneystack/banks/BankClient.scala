@@ -66,7 +66,7 @@ object BankClient {
       id: ProviderAccountId,
       transactions: List[ProviderTransaction],
       until: Instant
-  )
+  ) derives CanEqual
 
   /**
     * @param failedAccountIds

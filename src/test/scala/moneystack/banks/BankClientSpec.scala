@@ -16,6 +16,7 @@ import moneystack.lunchflow.LunchFlowClient
 import moneystack.model.budget.*
 import moneystack.monobank.MonobankClient
 import moneystack.simplefin.SimpleFinClient
+import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.CommonHttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
@@ -25,10 +26,7 @@ import resourceserver.testkit.TestHttpsServer.{Answer, Received}
   * What the providers are asked, and what is made of their answers. The answers have the form that
   * the documentation of each provider shows.
   */
-object BankClientSpec extends ZIOSpecDefault {
-
-  // Days and moments have none
-  private given CanEqual[Any, Any] = CanEqual.derived
+object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private final case class Fixture(
       address: String,

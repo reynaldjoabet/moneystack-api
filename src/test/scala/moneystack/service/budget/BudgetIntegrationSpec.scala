@@ -13,16 +13,14 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.text.Title
 import moneystack.service.budget.BudgetPlanService.NewRecurringTransaction
 import moneystack.service.budget.MoneyService.{NewBudgetAccount, NewTransaction}
-import moneystack.testkit.TestServices
+import moneystack.testkit.{JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
   * The budget module over Postgres: who may see and change what, and the writes that must happen
   * once.
   */
-object BudgetIntegrationSpec extends ZIOSpecDefault {
-
-  given CanEqual[LocalDate, LocalDate] = CanEqual.derived
+object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private val usd                        = CurrencyCode.USD
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)

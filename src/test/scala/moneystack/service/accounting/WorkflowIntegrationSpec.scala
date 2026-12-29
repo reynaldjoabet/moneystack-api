@@ -13,15 +13,13 @@ import moneystack.model.Frequency
 import moneystack.service.accounting.{CashService, CatalogService, LedgerService, WorkflowService}
 import moneystack.service.accounting.LedgerService.SystemAccounts
 import moneystack.service.accounting.TradeService.{NewDocument, NewLine}
-import moneystack.testkit.TestServices
+import moneystack.testkit.{JavaTimeEquality, TestServices}
 import resourceserver.model.jose.Subject
 
 /**
   * Drafts, recurring documents, cash movements and reconciliation over Postgres.
   */
-object WorkflowIntegrationSpec extends ZIOSpecDefault {
-
-  given CanEqual[LocalDate, LocalDate] = CanEqual.derived
+object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private val accountant                 = Subject.assume(UUID.randomUUID().toString)

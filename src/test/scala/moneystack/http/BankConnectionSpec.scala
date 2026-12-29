@@ -26,8 +26,6 @@ import com.augustnagro.magnum.*
   */
 object BankConnectionSpec extends ZIOSpecDefault {
 
-  private given CanEqual[Any, Any] = CanEqual.derived
-
   private def ids(reply: Reply): List[String] =
     """"id":"([^"]+)"""".r
       .findAllMatchIn(reply.body)
