@@ -377,7 +377,9 @@ sbt --client publishLocal
 It brings its own libraries, such as ZIO and zio-http, and its test kit (`resourceserver.testkit`). Only the
 native crypto library is listed here, because its jar is a different one for each platform.
 
-- After a change there, raise `version` in its `build.sbt`, publish it again, and use the new version in ours.
+- After a change there, publish it again. The version stays the same, and sbt finds the new code.
+- After a change to the libraries it uses, also stop sbt here (`sbt --client shutdown`) and delete `target` and
+  `project/target`. sbt remembers the old list of libraries for a version, also after `clean`.
 - CI publishes it from the `main` branch on GitHub, so push the library before the change here that needs it.
   Do that above all after a security fix.
 - GitHub cannot find it, so the workflow fails until it is published somewhere that GitHub can reach.
