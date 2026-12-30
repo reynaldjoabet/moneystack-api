@@ -61,7 +61,7 @@ final class InvestmentAccountRepository(database: CommonDatabase) {
     else
       database.connect(
         sql"""SELECT account_id, snapshot_date, balance, invested FROM portfolio.balance_snapshots
-              WHERE account_id = ANY($investmentAccountIds) ORDER BY snapshot_date"""
+              WHERE account_id = ANY($investmentAccountIds)"""
           .query[BalanceSnapshot]
           .run()
           .toList

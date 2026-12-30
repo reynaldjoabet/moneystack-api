@@ -94,6 +94,18 @@ class PortfolioBench {
     CurrencyCode.USD
   )
 
+  private val balanceScope = ValuationScope(
+    List(investmentAccount.copy(tracking = Tracking.Balances)),
+    Map.empty,
+    Map(investmentAccount.id -> List.tabulate(dayCount / 7) { n =>
+      BalanceSnapshot(investmentAccount.id, day(n * 7), BigDecimal(n * 11), BigDecimal(n * 10))
+    })
+  )
+
+  @Benchmark
+  def valueWeeklyBalances(): Any =
+    Valuation.dailyValues(balanceScope, replayContext, from, day(dayCount))
+
   private val dailyValues =
     Valuation.dailyValues(valuationScope, replayContext, from, day(dayCount)).getOrElse(Nil)
 

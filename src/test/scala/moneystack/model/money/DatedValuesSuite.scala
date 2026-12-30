@@ -16,9 +16,12 @@ class DatedValuesSuite extends FunSuite {
       val treeMap     = TreeMap.from(values)
       val datedValues = DatedValues(values.reverse)
       for (date <- (-1 to 90).map(day)) {
-        val expected = treeMap.rangeTo(date).lastOption.map(_._2)
+        val expected = treeMap.rangeTo(date).lastOption.map((_, value) => value)
         assertEquals(datedValues.on(date), expected)
-        assertEquals(datedValues.onOrFirst(date), expected.orElse(treeMap.headOption.map(_._2)))
+        assertEquals(
+          datedValues.onOrFirst(date),
+          expected.orElse(treeMap.headOption.map((_, value) => value))
+        )
       }
       assertEquals(datedValues.days, treeMap.keys.toList)
     }
