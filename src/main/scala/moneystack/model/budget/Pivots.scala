@@ -37,7 +37,7 @@ object Pivots {
       name: Option[String] => String
   ): List[Option[String]] = pivotDimension match {
     case PivotDimension.Month => monthsOf(period)
-    case _                    => totals.toList.sortBy((key, total) => (-total, name(key))).map(_._1)
+    case _                    => totals.toList.sortBy((key, total) => (-total, name(key))).map((key, _) => key)
   }
 
   private def added(

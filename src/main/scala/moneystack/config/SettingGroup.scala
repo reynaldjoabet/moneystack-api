@@ -16,11 +16,14 @@ private[config] object SettingGroup {
     *   the name of each, and whether it is there
     */
   def incomplete(settings: (String, Boolean)*): Config.Error = {
-    val (present, absent) = settings.partition(_._2)
+    val (present, absent) = settings.partition((_, isPresent) => isPresent)
     absent
       .map((name, _) =>
         SettingReader
-          .refused(name, s"Should be set together with ${present.map(_._1).mkString(" and ")}")
+          .refused(
+            name,
+            s"Should be set together with ${present.map((settingName, _) => settingName).mkString(" and ")}"
+          )
       )
       .reduce(Config.Error.And(_, _))
   }

@@ -628,15 +628,16 @@ object TransactionRepository {
     * has some for that account, in the one asked for.
     */
   private def amounts(transactionQuery: TransactionQuery): Frag = {
-    val own =
-      sql"""(t.account_id <> ALL(${transactionQuery.converted.flatMap(_._1)})
-             AND t.amount_minor BETWEEN ${transactionQuery.min.getOrElse(
-          0L
-        )} AND ${transactionQuery.max.getOrElse(
-          Long.MaxValue
-        )})"""
-    transactionQuery.converted.foldLeft(own) { case (either, (budgetAccountIds, amountLimits)) =>
-      sql"""$either OR (t.account_id = ANY($budgetAccountIds) AND t.amount_minor
+    val convertedAccountIds =
+      transactionQuery.converted.flatMap((budgetAccountIds, _) => budgetAccountIds)
+    val minimumMinor          = transactionQuery.min.getOrElse(0L)
+    val maximumMinor          = transactionQuery.max.getOrElse(Long.MaxValue)
+    val accountCurrencyFilter =
+      sql"""(t.account_id <> ALL($convertedAccountIds)
+             AND t.amount_minor BETWEEN $minimumMinor AND $maximumMinor)"""
+    transactionQuery.converted.foldLeft(accountCurrencyFilter) {
+      case (either, (budgetAccountIds, amountLimits)) =>
+        sql"""$either OR (t.account_id = ANY($budgetAccountIds) AND t.amount_minor
               BETWEEN (${amountLimits.lowest})[width_bucket(t.tx_date, ${amountLimits.starts})]
                   AND (${amountLimits.highest})[width_bucket(t.tx_date, ${amountLimits.starts})])"""
     } match {
@@ -648,8 +649,11 @@ object TransactionRepository {
       transactionRows: Vector[TransactionRow],
       splits: Vector[(TransactionId, Split)]
   ): List[Transaction] = {
-    val byTx = splits.groupMap(_._1)(_._2)
-    transactionRows.toList.map(r => r.toTransaction(byTx.get(r.id).fold(Nil)(_.toList)))
+    val splitsByTransaction =
+      splits.groupMap((transactionId, _) => transactionId)((_, split) => split)
+    transactionRows.toList.map(r =>
+      r.toTransaction(splitsByTransaction.get(r.id).fold(Nil)(_.toList))
+    )
   }
 
   private def withSplitsOf(

@@ -13,7 +13,7 @@ import moneystack.model.money.DecimalText
 object BudgetCsv {
 
   def parse(csv: String): ParsedStatement =
-    csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList match {
+    csv.linesIterator.zipWithIndex.filter((line, _) => line.trim.nonEmpty).toList match {
       case Nil                 => ParsedStatement(Nil, List("the file is empty"))
       case (header, _) :: body =>
         val columns  = Csv.splitLine(header).map(_.trim.toLowerCase.replace(' ', '_'))
@@ -98,7 +98,10 @@ object BudgetCsv {
       titleCol: String
   ): Either[String, StatementRow] = {
     val cellOf =
-      columns.zip(cells.map(cell => Csv.unescapeFormula(cell.trim))).toMap.filter(_._2.nonEmpty)
+      columns
+        .zip(cells.map(cell => Csv.unescapeFormula(cell.trim)))
+        .toMap
+        .filter((_, cell) => cell.nonEmpty)
     for {
       date <- cellOf
                 .get("date")

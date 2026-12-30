@@ -6,23 +6,24 @@ package moneystack.model
 object Csv {
 
   def splitLine(line: String): List[String] = {
-    val out    = List.newBuilder[String]
+    val cells  = List.newBuilder[String]
     val cell   = new StringBuilder
     var quoted = false
-    var i      = 0
-    while (i < line.length) {
-      val c = line.charAt(i)
+    var index  = 0
+    while (index < line.length) {
+      val character = line.charAt(index)
       if (quoted) {
-        if (c == '"' && i + 1 < line.length && line.charAt(i + 1) == '"') { cell += '"'; i += 1 }
-        else if (c == '"') quoted = false
-        else cell += c
-      } else if (c == '"') quoted = true
-      else if (c == ',') { out += cell.result(); cell.clear() }
-      else cell += c
-      i += 1
+        if (character == '"' && index + 1 < line.length && line.charAt(index + 1) == '"') {
+          cell += '"'; index += 1
+        } else if (character == '"') quoted = false
+        else cell += character
+      } else if (character == '"') quoted = true
+      else if (character == ',') { cells += cell.result(); cell.clear() }
+      else cell += character
+      index += 1
     }
-    out += cell.result()
-    out.result()
+    cells += cell.result()
+    cells.result()
   }
 
   /**

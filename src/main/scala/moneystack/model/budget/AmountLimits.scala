@@ -32,7 +32,7 @@ object AmountLimits {
     val steps = fxTable.steps(fromCurrency, toCurrency, period.from, period.to)
     Option.when(steps.nonEmpty)(
       AmountLimits(
-        steps.map(_._1),
+        steps.map((date, _) => date),
         steps.map((_, rate) => min.fold(0L)(m => reaching(BigDecimal(m), rate).toLong)),
         steps.map((_, rate) =>
           max.fold(Long.MaxValue)(m => (reaching(BigDecimal(m) + 1, rate) - 1).toLong)

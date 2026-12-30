@@ -97,10 +97,11 @@ object CoinGeckoClient {
       .left
       .map(PriceClient.Failure.Malformed(_))
       .map(_.prices.collect { case (millis, Some(price)) =>
-        val at   = java.time.Instant.ofEpochMilli(millis.toLong).atZone(ZoneOffset.UTC)
-        val date =
-          if (at.toLocalTime.equals(LocalTime.MIDNIGHT)) at.toLocalDate.minusDays(1)
-          else at.toLocalDate
+        val quoteTimeUtc = java.time.Instant.ofEpochMilli(millis.toLong).atZone(ZoneOffset.UTC)
+        val date         =
+          if (quoteTimeUtc.toLocalTime.equals(LocalTime.MIDNIGHT))
+            quoteTimeUtc.toLocalDate.minusDays(1)
+          else quoteTimeUtc.toLocalDate
         ClosePrice(date, price.setScale(Decimals, BigDecimal.RoundingMode.HALF_EVEN))
       })
 

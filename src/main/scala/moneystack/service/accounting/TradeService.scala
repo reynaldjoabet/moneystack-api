@@ -189,66 +189,75 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     )
     if (stocked.isEmpty) unit
     else {
-      val stocks = ItemRepository.lockStock(stocked.map(_._2.id))
+      val stocks = ItemRepository.lockStock(stocked.map((_, item) => item.id))
       document.kind match {
         case DocumentKind.Bill =>
-          val bases = Trade.lineBases(journalEntry.lines, documentLines)
-          val _     = stocked.foldLeft(stocks) { case (st, (l, item)) =>
-            val value      = bases.getOrElse(l.lineNo, 0L)
-            val afterStock = st(item.id).add(l.quantity.value, value)
+          val baseAmountsByLine = Trade.lineBases(journalEntry.lines, documentLines)
+          val _                 = stocked.foldLeft(stocks) { case (stockByItem, (documentLine, item)) =>
+            val lineValueBase = baseAmountsByLine.getOrElse(documentLine.lineNo, 0L)
+            val afterStock    = stockByItem(item.id).add(documentLine.quantity.value, lineValueBase)
             ItemRepository.move(
               InventoryMove(
                 item.id,
                 document.date,
-                l.quantity.value,
-                value,
+                documentLine.quantity.value,
+                lineValueBase,
                 JournalSource.Bill,
                 document.id.value
               ),
               afterStock
             )
-            st.updated(item.id, afterStock)
+            stockByItem.updated(item.id, afterStock)
           }
           unit
 
         case DocumentKind.Invoice =>
           for {
-            issued <- stocked.foldLeftM((stocks, List.empty[(Item, Long)])) {
-                        case ((st, acc), (l, item)) =>
-                          val stock    = st(item.id)
-                          val quantity = l.quantity.value
-                          if (stock.quantity < quantity)
-                            Left(LedgerError.InsufficientStock(item.sku, stock.quantity, quantity))
-                          else {
-                            val cost       = stock.costOf(quantity)
-                            val afterStock = stock.add(-quantity, -cost)
-                            ItemRepository.move(
-                              InventoryMove(
-                                item.id,
-                                document.date,
-                                -quantity,
-                                -cost,
-                                JournalSource.InventoryIssue,
-                                document.id.value
-                              ),
-                              afterStock
-                            )
-                            Right((st.updated(item.id, afterStock), acc :+ (item -> cost)))
-                          }
-                      }
-            cogs = issued._2.flatMap { (item, cost) =>
-                     Ledger.line(item.expenseAccountId, Side.Debit, cost, None).toList ++
-                       Ledger
-                         .line(
-                           item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
-                           Side.Credit,
-                           cost,
-                           None
-                         )
-                         .toList
-                   }
+            (_, issuedCosts) <- stocked.foldLeftM((stocks, List.empty[(Item, Long)])) {
+                                  case ((stockByItem, costsSoFar), (documentLine, item)) =>
+                                    val stock    = stockByItem(item.id)
+                                    val quantity = documentLine.quantity.value
+                                    if (stock.quantity < quantity)
+                                      Left(
+                                        LedgerError
+                                          .InsufficientStock(item.sku, stock.quantity, quantity)
+                                      )
+                                    else {
+                                      val cost       = stock.costOf(quantity)
+                                      val afterStock = stock.add(-quantity, -cost)
+                                      ItemRepository.move(
+                                        InventoryMove(
+                                          item.id,
+                                          document.date,
+                                          -quantity,
+                                          -cost,
+                                          JournalSource.InventoryIssue,
+                                          document.id.value
+                                        ),
+                                        afterStock
+                                      )
+                                      Right(
+                                        (
+                                          stockByItem.updated(item.id, afterStock),
+                                          costsSoFar :+ (item -> cost)
+                                        )
+                                      )
+                                    }
+                                }
+            costOfGoodsSoldLines =
+              issuedCosts.flatMap { (item, cost) =>
+                Ledger.line(item.expenseAccountId, Side.Debit, cost, None).toList ++
+                  Ledger
+                    .line(
+                      item.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
+                      Side.Credit,
+                      cost,
+                      None
+                    )
+                    .toList
+              }
             _ <-
-              if (cogs.isEmpty) unit
+              if (costOfGoodsSoldLines.isEmpty) unit
               else {
                 val header = posting.header(
                   document.date,
@@ -261,7 +270,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
                   Some(by),
                   now
                 )
-                posting.post(header, cogs, chart).void
+                posting.post(header, costOfGoodsSoldLines, chart).void
               }
           } yield ()
       }
@@ -309,7 +318,10 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
           _ <- document.voidedOn.fold(unit)(on => Left(LedgerError.AlreadyVoided(on)))
           _ <-
             check(!date.isBefore(document.date), LedgerError.VoidBeforeIssue(document.date, date))
-          _ <- check(DocumentRepository.paid(documentId)._1 == 0L, LedgerError.DocumentHasPayments)
+          _ <- check(
+                 DocumentRepository.paid(documentId).amountMinor == 0L,
+                 LedgerError.DocumentHasPayments
+               )
           _ <- posting.reverse(document.entryId, date, Some(by), chart, now)
           _ <- document.kind match {
                  case DocumentKind.Invoice =>

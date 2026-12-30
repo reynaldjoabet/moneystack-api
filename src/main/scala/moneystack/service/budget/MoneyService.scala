@@ -249,10 +249,10 @@ final class MoneyService(
         ZIO.foreachDiscard(tagIds)(t =>
           check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
         )
-      out <- catalog
-               .setDefaultTags(owner, categoryId, tagIds.distinct, apply)
-               .someOrFail(BudgetError.CategoryNotFound(categoryId))
-    } yield DefaultTags(out._1, out._2)
+      (category, updatedCount) <- catalog
+                                    .setDefaultTags(owner, categoryId, tagIds.distinct, apply)
+                                    .someOrFail(BudgetError.CategoryNotFound(categoryId))
+    } yield DefaultTags(category, updatedCount)
 
   private def checkTagCount(tagIds: List[TagId]): IO[BudgetError, Unit] = check(
     tagIds.sizeIs <= Tag.MaxPerItem,
@@ -354,7 +354,8 @@ final class MoneyService(
         targetCurrency.fold(Nil)(to =>
           budgetAccounts.filter(_.currency != to).groupMap(_.currency)(_.id).toList
         )
-      fxTable  <- catalog.rates(targetCurrency.toList ++ foreign.map(_._1), period)
+      fxTable <-
+        catalog.rates(targetCurrency.toList ++ foreign.map((currency, _) => currency), period)
       converted = targetCurrency.toList.flatMap(toCurrency =>
                     foreign.map((from, ids) =>
                       (
@@ -916,7 +917,7 @@ final class MoneyService(
       parsedStatement.rows.size,
       inserted,
       parsedStatement.rows.size - inserted,
-      missing.map(_._1),
+      missing.map((categoryName, _) => categoryName),
       Nil,
       recordedImportRecord.map(_.id)
     )

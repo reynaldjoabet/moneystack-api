@@ -48,13 +48,13 @@ object VentureReports {
       ventureEvents: List[VentureEvent],
       asOf: LocalDate
   ): VentureDetails = {
-    val current = overview(ventureDeal, ventureEvents, asOf)
-    val after   = VenturePosition.afterEach(ventureDeal, ventureEvents)
-    val before  = VenturePosition.opening(ventureDeal) :: after.map(_.position)
+    val dealOverview = overview(ventureDeal, ventureEvents, asOf)
+    val after        = VenturePosition.afterEach(ventureDeal, ventureEvents)
+    val before       = VenturePosition.opening(ventureDeal) :: after.map(_.position)
     VentureDetails(
       ventureDeal,
-      current.status,
-      current.metrics,
+      dealOverview.status,
+      dealOverview.metrics,
       after.zip(before).map { (step, previousPosition) =>
         def ofPayout(amount: BigDecimal) = Option.when(step.event.kind.hasCarry)(money(amount))
         VentureEventOutcome(
@@ -88,7 +88,13 @@ object VentureReports {
     val cashFlows = (ventureDeal.investmentDate -> -opening.costBasis) ::
       movements ::: List(asOf -> position.value)
     // On one day there is no yearly return, and the calculation would answer its first guess
-    if (cashFlows.filter(_._2.signum != 0).map(_._1).distinctBy(_.toEpochDay).sizeIs < 2) None
+    if (
+      cashFlows
+        .filter((_, amount) => amount.signum != 0)
+        .map((date, _) => date)
+        .distinctBy(_.toEpochDay)
+        .sizeIs < 2
+    ) None
     else Performance.xirr(cashFlows).map(rounded(_, 6))
   }
 

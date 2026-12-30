@@ -33,12 +33,15 @@ object BankingRepository {
       sql"SELECT $RuleColumns FROM accounting.bank_rules ORDER BY priority, created_at"
         .query[BankRuleRow]
         .run()
-    val cs =
+    val ruleConditions =
       sql"SELECT rule_id, field, operator, value FROM accounting.bank_rule_conditions ORDER BY rule_id, position"
         .query[(BankRuleId, BankRuleCondition)]
         .run()
-    val byRule = cs.groupMap(_._1)(_._2)
-    foundBankRuleRows.map(r => r.toRule(byRule.getOrElse(r.id, Vector.empty).toList)).toList
+    val conditionsByRule =
+      ruleConditions.groupMap((bankRuleId, _) => bankRuleId)((_, condition) => condition)
+    foundBankRuleRows
+      .map(r => r.toRule(conditionsByRule.getOrElse(r.id, Vector.empty).toList))
+      .toList
   }
 
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean)(using DbCon): Boolean =

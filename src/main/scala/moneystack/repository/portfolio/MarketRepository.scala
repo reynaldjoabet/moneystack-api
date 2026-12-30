@@ -243,9 +243,13 @@ final class MarketRepository(database: CommonDatabase) {
     val foreign = others.distinct.filterNot(_ == base)
     if (foreign.isEmpty) ZIO.succeed(FxTable(Nil, period))
     else {
-      val all   = (base :: CurrencyCode.EUR :: foreign).distinct
-      val pairs = List(base, CurrencyCode.EUR).distinct
-        .flatMap(one => all.flatMap(other => List(one -> other, other -> one)))
+      val currencies = (base :: CurrencyCode.EUR :: foreign).distinct
+      val pairs      = List(base, CurrencyCode.EUR).distinct
+        .flatMap(sourceCurrency =>
+          currencies.flatMap(targetCurrency =>
+            List(sourceCurrency -> targetCurrency, targetCurrency -> sourceCurrency)
+          )
+        )
       database
         .connect(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
         .map(FxTable(_, period))

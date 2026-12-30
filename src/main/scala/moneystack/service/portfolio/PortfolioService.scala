@@ -126,7 +126,7 @@ final class PortfolioService(
   def watchlist(owner: Subject, today: LocalDate): UIO[List[WatchedAsset]] =
     for {
       followed <- market.watchlist(owner)
-      quotes   <- market.recentQuotes(followed.map(_._1.id), today, 2)
+      quotes   <- market.recentQuotes(followed.map((asset, _) => asset.id), today, 2)
     } yield followed.map((a, since) => watched(a, since, quotes))
 
   def watch(owner: Subject, assetId: AssetId): IO[PortfolioError, Unit] =
@@ -201,13 +201,15 @@ final class PortfolioService(
   ): IO[PortfolioError, List[Classification]] =
     for {
       _ <- check(
-             categories.map(_._2.value).sum <= 10_000 && !categories.exists(_._2.value == 0),
+             categories.map((_, weightBps) => weightBps.value).sum <= 10_000 && !categories.exists(
+               (_, weightBps) => weightBps.value == 0
+             ),
              PortfolioError.InvalidTargets(
                "category weights must be positive and total at most 10000 bps"
              )
            )
       _ <- check(
-             categories.map(_._1).distinct.size == categories.size,
+             categories.map((category, _) => category).distinct.size == categories.size,
              PortfolioError.InvalidTargets("each category may appear once")
            )
       classifications =
@@ -548,8 +550,10 @@ final class PortfolioService(
              PortfolioError.ImportFailed(parsedActivityCsv.errors)
            )
       symbols =
-        parsedActivityCsv.rows.flatMap(row => row.symbol.map(_ -> row.currency)).distinctBy(_._1)
-      knownAssets   <- market.assetsBySymbol(owner, symbols.map(_._1))
+        parsedActivityCsv.rows
+          .flatMap(row => row.symbol.map(_ -> row.currency))
+          .distinctBy((symbol, _) => symbol)
+      knownAssets   <- market.assetsBySymbol(owner, symbols.map((symbol, _) => symbol))
       missing        = symbols.filterNot((symbol, _) => knownAssets.exists(_.symbol == symbol))
       now           <- Clock.instant
       createdAssets <-
@@ -620,7 +624,7 @@ final class PortfolioService(
       parsedActivityCsv.rows.size,
       inserted.size,
       parsedActivityCsv.rows.size - inserted.size,
-      missing.map(_._1),
+      missing.map((symbol, _) => symbol),
       Nil
     )
   }

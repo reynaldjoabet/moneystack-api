@@ -80,13 +80,16 @@ object Ledger {
     val indexed = journalLines.zipWithIndex
 
     val base: Map[Int, Long] = Side.values.toList.flatMap { side =>
-      val ofSide = indexed.filter(_._1.side == side)
-      if (ofSide.isEmpty) Nil
+      val linesOnSide = indexed.filter((journalLine, _) => journalLine.side == side)
+      if (linesOnSide.isEmpty) Nil
       else {
-        val rounded = ofSide.map { case (l, i) => i -> convert(minor(l), exchangeRate) }
-        val drift   = convert(ofSide.map(p => minor(p._1)).sum, exchangeRate) - rounded.map(_._2).sum
-        val largest = ofSide.maxBy(p => minor(p._1))._2
-        rounded.map { case (i, b) => i -> (if (i == largest) b + drift else b) }
+        val rounded = linesOnSide.map { case (l, i) => i -> convert(minor(l), exchangeRate) }
+        val drift   = convert(
+          linesOnSide.map((journalLine, _) => minor(journalLine)).sum,
+          exchangeRate
+        ) - rounded.map((_, amountMinor) => amountMinor).sum
+        val (_, largestLineIndex) = linesOnSide.maxBy((journalLine, _) => minor(journalLine))
+        rounded.map { case (i, b) => i -> (if (i == largestLineIndex) b + drift else b) }
       }
     }.toMap
 

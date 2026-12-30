@@ -149,23 +149,32 @@ object Reports {
       period: Period,
       categories: List[Category]
   ): List[CategoryChange] = {
-    val now = byCategory(entries, period, CategoryKind.Expense, categories)
+    val currentByCategory = byCategory(entries, period, CategoryKind.Expense, categories)
       .map(c => c.categoryId -> c)
       .toMap
-    val before = byCategory(entries, previousPeriod(period), CategoryKind.Expense, categories)
-      .map(c => c.categoryId -> c)
-      .toMap
-    (now.keySet ++ before.keySet).toList
+    val previousByCategory =
+      byCategory(entries, previousPeriod(period), CategoryKind.Expense, categories)
+        .map(c => c.categoryId -> c)
+        .toMap
+    (currentByCategory.keySet ++ previousByCategory.keySet).toList
       .map { categoryId =>
-        val current = now.get(categoryId).fold(0L)(_.amountMinor)
-        val earlier = before.get(categoryId).fold(0L)(_.amountMinor)
+        val currentAmountMinor  = currentByCategory.get(categoryId).fold(0L)(_.amountMinor)
+        val previousAmountMinor = previousByCategory.get(categoryId).fold(0L)(_.amountMinor)
         CategoryChange(
           categoryId,
-          now.get(categoryId).orElse(before.get(categoryId)).fold("Uncategorized")(_.name),
-          current,
-          earlier,
-          current - earlier,
-          Option.when(earlier != 0)(pct(BigDecimal(current - earlier), BigDecimal(earlier)))
+          currentByCategory
+            .get(categoryId)
+            .orElse(previousByCategory.get(categoryId))
+            .fold("Uncategorized")(_.name),
+          currentAmountMinor,
+          previousAmountMinor,
+          currentAmountMinor - previousAmountMinor,
+          Option.when(previousAmountMinor != 0)(
+            pct(
+              BigDecimal(currentAmountMinor - previousAmountMinor),
+              BigDecimal(previousAmountMinor)
+            )
+          )
         )
       }
       .sortBy(c => -c.changeMinor)
@@ -178,16 +187,24 @@ object Reports {
   def cashflow(entries: List[Entry], period: Period, categories: List[Category]): List[FlowLink] = {
     val incomeCategoryTotals  = byCategory(entries, period, CategoryKind.Income, categories)
     val expenseCategoryTotals = byCategory(entries, period, CategoryKind.Expense, categories)
-    val in                    = incomeCategoryTotals.map(_.amountMinor).sum
-    val out                   = expenseCategoryTotals.map(_.amountMinor).sum
+    val incomeMinor           = incomeCategoryTotals.map(_.amountMinor).sum
+    val expensesMinor         = expenseCategoryTotals.map(_.amountMinor).sum
     incomeCategoryTotals
       .filter(_.amountMinor > 0)
       .map(c => FlowLink(c.name, "Income", c.amountMinor)) ++
-      Option.when(out > in)(FlowLink("Deficit", "Income", out - in)).toList ++
+      Option
+        .when(expensesMinor > incomeMinor)(
+          FlowLink("Deficit", "Income", expensesMinor - incomeMinor)
+        )
+        .toList ++
       expenseCategoryTotals
         .filter(_.amountMinor > 0)
         .map(c => FlowLink("Income", c.name, c.amountMinor)) ++
-      Option.when(in > out)(FlowLink("Income", "Savings", in - out)).toList
+      Option
+        .when(incomeMinor > expensesMinor)(
+          FlowLink("Income", "Savings", incomeMinor - expensesMinor)
+        )
+        .toList
   }
 
   /**
@@ -211,7 +228,12 @@ object Reports {
   ): Either[BudgetError, List[BudgetAccountBalance]] =
     balances(
       budgetAccounts,
-      transactions.filter(!_.date.isAfter(asOf)).flatMap(effects).groupMapReduce(_._1)(_._2)(_ + _),
+      transactions
+        .filter(!_.date.isAfter(asOf))
+        .flatMap(effects)
+        .groupMapReduce((budgetAccountId, _) => budgetAccountId)((_, deltaMinor) => deltaMinor)(
+          _ + _
+        ),
       asOf,
       fxTable,
       currency
@@ -252,15 +274,15 @@ object Reports {
     * nothing yet today).
     */
   def streak(dates: Set[LocalDate], today: LocalDate): Streak = {
-    val start   = if (dates(today)) today else today.minusDays(1)
-    val current = Iterator.iterate(start)(_.minusDays(1)).takeWhile(dates).size
-    val longest = dates.toList.sorted
-      .foldLeft((0, 0, Option.empty[LocalDate])) { case ((best, run, prev), d) =>
-        val length = if (prev.contains(d.minusDays(1))) run + 1 else 1
-        (best.max(length), length, Some(d))
+    val streakEndDate         = if (dates(today)) today else today.minusDays(1)
+    val currentStreak         = Iterator.iterate(streakEndDate)(_.minusDays(1)).takeWhile(dates).size
+    val (longestStreak, _, _) = dates.toList.sorted
+      .foldLeft((0, 0, Option.empty[LocalDate])) {
+        case ((longestSoFar, streakLength, previousDate), date) =>
+          val length = if (previousDate.contains(date.minusDays(1))) streakLength + 1 else 1
+          (longestSoFar.max(length), length, Some(date))
       }
-      ._1
-    Streak(current, longest, dates(today))
+    Streak(currentStreak, longestStreak, dates(today))
   }
 
   def recap(
@@ -407,27 +429,27 @@ object Reports {
                 .map(_.amountMinor)
                 .sum).max(0L)
             )
-      val available      = budget.amountMinor + rollover
-      val remaining      = available - spent
-      val elapsed        = ChronoUnit.DAYS.between(p.from, asOf) + 1
-      val daysLeft       = p.days - elapsed + 1
-      val categoriesById = categories.map(c => c.id -> c).toMap
-      val spentBy        =
+      val available          = budget.amountMinor + rollover
+      val remaining          = available - spent
+      val elapsed            = ChronoUnit.DAYS.between(p.from, asOf) + 1
+      val daysLeft           = p.days - elapsed + 1
+      val categoriesById     = categories.map(c => c.id -> c).toMap
+      val spendingByCategory =
         counted(budget, entries, p, categories)
           .flatMap(e =>
             e.categoryId
               .map(id => categoriesById.get(id).flatMap(_.parentId).getOrElse(id) -> e.amountMinor)
           )
-          .groupMapReduce(_._1)(_._2)(_ + _)
+          .groupMapReduce((categoryId, _) => categoryId)((_, amountMinor) => amountMinor)(_ + _)
       val limits             = budget.categoryLimits.map(l => l.categoryId -> l.amountMinor).toMap
       val (bills, uncovered) = coverage(planned.filter(x => p.contains(x.due)), remaining)
-      val catRows            = (spentBy.keySet ++ limits.keySet).toList
+      val categoryRows       = (spendingByCategory.keySet ++ limits.keySet).toList
         .map { id =>
           LimitStatus(
             id,
             categoriesById.get(id).fold("Uncategorized")(_.name),
             limits.get(id),
-            spentBy.getOrElse(id, 0L)
+            spendingByCategory.getOrElse(id, 0L)
           )
         }
         .sortBy(-_.spentMinor)
@@ -446,7 +468,7 @@ object Reports {
         if (daysLeft > 0) (remaining.max(0L)) / daysLeft else 0L,
         minor(BigDecimal(spent) / elapsed * p.days),
         spent > available,
-        catRows,
+        categoryRows,
         mark.flatMap(_.note),
         reset,
         pace(budget, entries, categories, p, asOf, available, spent, planned),
@@ -601,20 +623,20 @@ object Reports {
     val periodEntries   = within(entries, period)
     val income          = periodEntries.filter(_.kind == CategoryKind.Income).map(_.amountMinor).sum
     val spendingEntries = periodEntries.filter(_.kind == CategoryKind.Expense)
-    val totals          =
-      tags.map(t => t -> spendingEntries.filter(_.tags.contains(t.id)).map(_.amountMinor).sum)
-    val all = totals.map(_._2).sum
-    totals
-      .map { case (t, amt) =>
-        val ofIncome = Option.when(income > 0)(pct(BigDecimal(amt), BigDecimal(income)))
+    val spendingByTag   =
+      tags.map(tag => tag -> spendingEntries.filter(_.tags.contains(tag.id)).map(_.amountMinor).sum)
+    val totalTaggedSpending = spendingByTag.map((_, amountMinor) => amountMinor).sum
+    spendingByTag
+      .map { case (tag, amountMinor) =>
+        val ofIncome = Option.when(income > 0)(pct(BigDecimal(amountMinor), BigDecimal(income)))
         TagTotal(
-          t.id,
-          t.name,
-          amt,
-          pct(BigDecimal(amt), BigDecimal(all)),
+          tag.id,
+          tag.name,
+          amountMinor,
+          pct(BigDecimal(amountMinor), BigDecimal(totalTaggedSpending)),
           ofIncome,
-          t.targetPct,
-          (ofIncome, t.targetPct).mapN(_ > _)
+          tag.targetPct,
+          (ofIncome, tag.targetPct).mapN(_ > _)
         )
       }
       .sortBy(-_.amountMinor)
@@ -630,13 +652,17 @@ object Reports {
       asOf: LocalDate,
       periods: Int
   ): BudgetAverages = {
-    val past = history(budget, entries, categories, asOf, periods + 1).drop(1).map(_._2)
+    val previousPeriodSpending = history(budget, entries, categories, asOf, periods + 1)
+      .drop(1)
+      .map((_, amountMinor) => amountMinor)
     BudgetAverages(
       budget.id,
       budget.amountMinor,
-      past.size,
-      past.headOption,
-      Option.when(past.nonEmpty)(minor(BigDecimal(past.sum) / past.size))
+      previousPeriodSpending.size,
+      previousPeriodSpending.headOption,
+      Option.when(previousPeriodSpending.nonEmpty)(
+        minor(BigDecimal(previousPeriodSpending.sum) / previousPeriodSpending.size)
+      )
     )
   }
 

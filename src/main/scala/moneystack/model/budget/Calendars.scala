@@ -47,9 +47,9 @@ object Calendars {
       currency: CurrencyCode,
       loanPayments: List[CalendarLoanPayment] = Nil
   ): Either[BudgetError, BudgetCalendar] = {
-    val byId                    = budgetAccounts.map(a => a.id -> a).toMap
+    val budgetAccountsById      = budgetAccounts.map(a => a.id -> a).toMap
     val plannedCalendarPayments = recurringTransactions.flatMap(s =>
-      byId
+      budgetAccountsById
         .get(s.budgetAccountId)
         .toList
         .flatMap(budgetAccount =>
@@ -77,20 +77,26 @@ object Calendars {
       (movements ++ expected.toList.flatMap((day, xs) =>
         xs.map(payment => (payment.budgetAccountId, day, signed(payment)))
       ))
-        .groupMapReduce(m => (m._1, m._2))(_._3)(_ + _)
-    val changesOf = changes.toList.groupMap(_._1._1) { case ((_, day), delta) => day -> delta }
+        .groupMapReduce((budgetAccountId, date, _) => (budgetAccountId, date))((_, _, delta) =>
+          delta
+        )(_ + _)
+    val changesByAccount = changes.toList.groupMap { case ((budgetAccountId, _), _) =>
+      budgetAccountId
+    } { case ((_, day), delta) => day -> delta }
 
     /**
       * Each account's balance at the end of every day from `from` to the end of the period.
       */
     def balances(from: LocalDate): Map[BudgetAccountId, List[(LocalDate, Long)]] =
       budgetAccounts.map { budgetAccount =>
-        val mine    = changesOf.getOrElse(budgetAccount.id, Nil).toMap
-        val opening = budgetAccount.openingBalanceMinor + mine.collect {
+        val accountChanges = changesByAccount.getOrElse(budgetAccount.id, Nil).toMap
+        val opening        = budgetAccount.openingBalanceMinor + accountChanges.collect {
           case (day, delta) if day.isBefore(from) => delta
         }.sum
         budgetAccount.id -> daysOf(Period(from, period.to))
-          .scanLeft((from, opening)) { case ((_, b), day) => (day, b + mine.getOrElse(day, 0L)) }
+          .scanLeft((from, opening)) { case ((_, b), day) =>
+            (day, b + accountChanges.getOrElse(day, 0L))
+          }
           .drop(1)
       }.toMap
 
@@ -102,8 +108,12 @@ object Calendars {
           .filter(a => CashKinds(a.kind))
           .flatMap { budgetAccount =>
             val days = ahead(budgetAccount.id)
-            Option.when(days.headOption.exists(_._2 >= 0))(days.find(_._2 < 0)).flatten.map {
-              (day, balance) =>
+            Option
+              .when(days.headOption.exists((_, balanceMinor) => balanceMinor >= 0))(
+                days.find((_, balanceMinor) => balanceMinor < 0)
+              )
+              .flatten
+              .map { (day, balance) =>
                 val cause =
                   expected
                     .getOrElse(day, Nil)
@@ -119,7 +129,7 @@ object Calendars {
                   balance,
                   cause
                 )
-            }
+              }
           }
           .sortBy(_.date)
       }
@@ -144,7 +154,7 @@ object Calendars {
       ccy -> byCurrency
         .getOrElse(ccy, Nil)
         .flatMap(a => perBudgetAccount(a.id))
-        .groupMapReduce(_._1)(_._2)(_ + _)
+        .groupMapReduce((date, _) => date)((_, balanceMinor) => balanceMinor)(_ + _)
     )
     for {
       days <- daysOf(period).traverse { day =>

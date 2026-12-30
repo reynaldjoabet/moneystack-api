@@ -30,36 +30,39 @@ object Analytics {
       taxonomy: String,
       classifications: List[Classification]
   ): List[Slice] = {
-    val byAsset = classifications.filter(_.taxonomy.value == taxonomy).groupBy(_.assetId)
-    val parts   = holdings.flatMap { h =>
+    val byAsset         = classifications.filter(_.taxonomy.value == taxonomy).groupBy(_.assetId)
+    val allocationParts = holdings.flatMap { holding =>
       taxonomy match {
-        case AssetKindTaxonomy => List(h.kind.key -> h.marketValueBase)
-        case CurrencyTaxonomy  => List((h.currency: String) -> h.marketValueBase)
+        case AssetKindTaxonomy => List(holding.kind.key -> holding.marketValueBase)
+        case CurrencyTaxonomy  => List((holding.currency: String) -> holding.marketValueBase)
         case _                 =>
-          val ownClassifications = byAsset.getOrElse(h.assetId, Nil)
-          val shares             = ownClassifications.map(c =>
-            c.category -> h.marketValueBase * c.weightBps.value / 10_000
+          val ownClassifications = byAsset.getOrElse(holding.assetId, Nil)
+          val shares             = ownClassifications.map(classification =>
+            classification.category -> holding.marketValueBase * classification.weightBps.value / 10_000
           )
-          val rest = h.marketValueBase - shares.map(_._2).sum
-          if (rest > 0) shares :+ (Unclassified -> rest) else shares
+          val unclassifiedValue =
+            holding.marketValueBase - shares.map((_, marketValue) => marketValue).sum
+          if (unclassifiedValue > 0) shares :+ (Unclassified -> unclassifiedValue) else shares
       }
     } ++ Option.when(cash.signum != 0)(CashCategory -> cash)
-    val total = parts.map(_._2).sum
-    parts
-      .groupMapReduce(_._1)(_._2)(_ + _)
+    val totalMarketValue = allocationParts.map((_, marketValue) => marketValue).sum
+    allocationParts
+      .groupMapReduce((category, _) => category)((_, marketValue) => marketValue)(_ + _)
       .toList
-      .map { case (k, v) => Slice(k, money(v), pct(v, total)) }
+      .map { case (category, marketValue) =>
+        Slice(category, money(marketValue), pct(marketValue, totalMarketValue))
+      }
       .sortBy(s => -s.value)
   }
 
   def validateTargets(targets: List[(String, Int)]): Either[PortfolioError, Unit] =
     if (targets.isEmpty) Right(())
-    else if (targets.map(_._1).distinct.size != targets.size)
+    else if (targets.map((category, _) => category).distinct.size != targets.size)
       Left(PortfolioError.InvalidTargets("each category may appear once"))
-    else if (targets.map(_._2).sum != 10_000)
+    else if (targets.map((_, weightBps) => weightBps).sum != 10_000)
       Left(
         PortfolioError.InvalidTargets(
-          s"weights must sum to 10000 bps, got ${targets.map(_._2).sum}"
+          s"weights must sum to 10000 bps, got ${targets.map((_, weightBps) => weightBps).sum}"
         )
       )
     else Right(())
@@ -89,33 +92,42 @@ object Analytics {
       newCash: BigDecimal,
       rebalanceMode: RebalanceMode
   ): List[RebalanceTrade] = {
-    val current: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
-    val total                            = current.values.sum + newCash
-    val goal                             = targets.map(t => (t.category: String) -> total * t.weightBps.value / 10_000).toMap
-    val categories                       = (current.keySet ++ goal.keySet).toList.sorted
+    val currentByCategory: Map[String, BigDecimal] = slices.map(s => s.category -> s.value).toMap
+    val totalAfterDeposit                          = currentByCategory.values.sum + newCash
+    val targetByCategory                           =
+      targets.map(t => (t.category: String) -> totalAfterDeposit * t.weightBps.value / 10_000).toMap
+    val categories = (currentByCategory.keySet ++ targetByCategory.keySet).toList.sorted
     rebalanceMode match {
       case RebalanceMode.Full =>
-        categories.map(c =>
+        categories.map(category =>
           RebalanceTrade(
-            c,
-            money(current.getOrElse(c, BigDecimal(0))),
-            money(goal.getOrElse(c, BigDecimal(0))),
-            money(goal.getOrElse(c, BigDecimal(0)) - current.getOrElse(c, BigDecimal(0)))
+            category,
+            money(currentByCategory.getOrElse(category, BigDecimal(0))),
+            money(targetByCategory.getOrElse(category, BigDecimal(0))),
+            money(
+              targetByCategory.getOrElse(category, BigDecimal(0)) - currentByCategory.getOrElse(
+                category,
+                BigDecimal(0)
+              )
+            )
           )
         )
       case RebalanceMode.BuyOnly =>
-        val shortfall = categories
-          .map(c =>
-            c -> (goal.getOrElse(c, BigDecimal(0)) - current.getOrElse(c, BigDecimal(0))).max(0)
+        val shortfallByCategory = categories
+          .map(category =>
+            category -> (targetByCategory.getOrElse(category, BigDecimal(0)) - currentByCategory
+              .getOrElse(category, BigDecimal(0))).max(0)
           )
           .toMap
-        val need = shortfall.values.sum
-        categories.map { c =>
-          val trade = if (need.signum == 0) BigDecimal(0) else newCash * shortfall(c) / need
+        val totalShortfall = shortfallByCategory.values.sum
+        categories.map { category =>
+          val trade =
+            if (totalShortfall.signum == 0) BigDecimal(0)
+            else newCash * shortfallByCategory(category) / totalShortfall
           RebalanceTrade(
-            c,
-            money(current.getOrElse(c, BigDecimal(0))),
-            money(goal.getOrElse(c, BigDecimal(0))),
+            category,
+            money(currentByCategory.getOrElse(category, BigDecimal(0))),
+            money(targetByCategory.getOrElse(category, BigDecimal(0))),
             money(trade)
           )
         }
@@ -134,16 +146,17 @@ object Analytics {
       total = sum(periodEvents),
       dividends = sum(periodEvents.filter(_.kind == ActivityType.Dividend)),
       interest = sum(periodEvents.filter(_.kind == ActivityType.Interest)),
-      byMonth = periodEvents.groupBy(e => YearMonth.from(e.date)).toList.sortBy(_._1).map {
-        case (m, incomeEvents) =>
-          m -> sum(incomeEvents)
-      },
+      byMonth =
+        periodEvents.groupBy(e => YearMonth.from(e.date)).toList.sortBy((month, _) => month).map {
+          case (m, incomeEvents) =>
+            m -> sum(incomeEvents)
+        },
       byAsset = periodEvents
         .flatMap(e => e.assetId.map(_ -> e))
-        .groupBy(_._1)
+        .groupBy((assetId, _) => assetId)
         .toList
-        .map { case (a, es) => a -> sum(es.map(_._2)) }
-        .sortBy(-_._2),
+        .map { case (assetId, events) => assetId -> sum(events.map((_, event) => event)) }
+        .sortBy((_, income) => -income),
       trailingTwelveMonths =
         sum(events.filter(e => e.date.isAfter(asOf.minusYears(1)) && !e.date.isAfter(asOf)))
     )
@@ -159,27 +172,30 @@ object Analytics {
       fxTable: FxTable,
       base: CurrencyCode
   ): Either[PortfolioError, LimitProgress] = {
-    val from      = contributionLimit.startDate.getOrElse(LocalDate.of(contributionLimit.year, 1, 1))
-    val to        = contributionLimit.endDate.getOrElse(LocalDate.of(contributionLimit.year, 12, 31))
+    val limitStart =
+      contributionLimit.startDate.getOrElse(LocalDate.of(contributionLimit.year, 1, 1))
+    val limitEnd  = contributionLimit.endDate.getOrElse(LocalDate.of(contributionLimit.year, 12, 31))
     val cashFlows = books
       .filter(b => contributionLimit.accountIds.contains(b.accountId))
       .flatMap(
-        _.flows.filter(f =>
-          !(f.transfer && f.counterAccount.isDefined) && f.amountBase > 0 && !f.date
-            .isBefore(from) && !f.date.isAfter(to)
+        _.flows.filter(cashFlow =>
+          !(cashFlow.transfer && cashFlow.counterAccount.isDefined) && cashFlow.amountBase > 0 && !cashFlow.date
+            .isBefore(limitStart) && !cashFlow.date.isAfter(limitEnd)
         )
       )
     cashFlows
-      .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) { (acc, f) =>
-        acc.flatMap(s =>
-          fxTable.convert(f.amountBase, base, contributionLimit.currency, f.date).map(s + _)
+      .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) { (acc, cashFlow) =>
+        acc.flatMap(contributedSoFar =>
+          fxTable
+            .convert(cashFlow.amountBase, base, contributionLimit.currency, cashFlow.date)
+            .map(contributedSoFar + _)
         )
       }
       .map { contributed =>
         LimitProgress(
           contributionLimit,
-          from,
-          to,
+          limitStart,
+          limitEnd,
           money(contributed),
           money((contributionLimit.limitAmount - contributed).max(0)),
           pct(contributed, contributionLimit.limitAmount)

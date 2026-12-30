@@ -117,11 +117,11 @@ object Rules {
         case Action.AddTags(ids)         => t.copy(tags = Tag.added(t.tags, ids))
         case Action.SetPayee(id)         => t.copy(payeeId = Some(id))
         case Action.SetNote(noteMode, v) =>
-          val current = t.note.getOrElse("")
-          val next    = noteMode match {
+          val existingNote = t.note.getOrElse("")
+          val next         = noteMode match {
             case NoteMode.Replace => v
-            case NoteMode.Append  => if (current.isEmpty) v else s"$current $v"
-            case NoteMode.Prepend => if (current.isEmpty) v else s"$v $current"
+            case NoteMode.Append  => if (existingNote.isEmpty) v else s"$existingNote $v"
+            case NoteMode.Prepend => if (existingNote.isEmpty) v else s"$v $existingNote"
           }
           t.copy(note = FreeText.option(next.take(8000)))
         case Action.ExcludeFromStats => t.copy(excludeFromStats = true)
@@ -144,9 +144,15 @@ object Rules {
   /**
     * Runs every matching rule in order; returns the result and the rules that matched.
     */
-  def run(rules: List[Rule], transaction: Transaction): (Transaction, List[RuleId]) =
-    rules.sortBy(_.position).foldLeft((transaction, List.empty[RuleId])) { case ((t, hit), r) =>
-      if (matches(r, t)) (applyTo(r, t), hit :+ r.id) else (t, hit)
+  def run(
+      rules: List[Rule],
+      transaction: Transaction
+  ): (updatedTransaction: Transaction, matchedRuleIds: List[RuleId]) =
+    rules.sortBy(_.position).foldLeft((transaction, List.empty[RuleId])) {
+      case ((currentTransaction, matchedRuleIds), rule) =>
+        if (matches(rule, currentTransaction))
+          (applyTo(rule, currentTransaction), matchedRuleIds :+ rule.id)
+        else (currentTransaction, matchedRuleIds)
     }
 
   /**

@@ -19,8 +19,8 @@ object Amortization {
     if (months <= 0) principal
     else if (annualRate == 0) money(principal / months)
     else {
-      val r = (annualRate / 12).toDouble
-      money(principal * BigDecimal(r / (1 - math.pow(1 + r, -months.toDouble))))
+      val monthlyRate = (annualRate / 12).toDouble
+      money(principal * BigDecimal(monthlyRate / (1 - math.pow(1 + monthlyRate, -months.toDouble))))
     }
 
   /**
@@ -71,12 +71,12 @@ object Amortization {
   )(
       principalFor: BigDecimal => BigDecimal
   ): Iterator[LoanInstallment] = {
-    val r = annualRate / 12
+    val monthlyRate = annualRate / 12
 
     // The number of the month and what is owed before it, None after the last one
     Iterator.unfold(Option(1 -> money(balance))) {
       _.filter((month, owed) => owed.signum > 0 && month <= maxPayments).map { (month, owed) =>
-        val interest        = money(owed * r)
+        val interest        = money(owed * monthlyRate)
         val principal       = principalFor(interest).min(owed).max(0)
         val loanInstallment = LoanInstallment(
           month,

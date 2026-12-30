@@ -200,7 +200,7 @@ object Transfers {
       .take(MaxKept)
       .toList
     // The id breaks ties, so that the same data always gives the same pairs.
-    pairs
+    val (selectedMatches, _) = pairs
       .sortBy(m => (-m.score, m.expense.date, m.expense.id.value, m.income.id.value))
       .foldLeft((List.empty[TransferMatch], Set.empty[TransactionId])) {
         case ((keptTransferMatches, usedTransactionIds), m) =>
@@ -208,8 +208,7 @@ object Transfers {
             (keptTransferMatches, usedTransactionIds)
           else (m :: keptTransferMatches, usedTransactionIds + m.expense.id + m.income.id)
       }
-      ._1
-      .reverse
+    selectedMatches.reverse
   }
 
 }

@@ -59,7 +59,12 @@ object Trade {
     val lineSide = documentKind.controlSide.opposite
     val total    = documentLines.map(l => l.amountMinor.plus(l.taxMinor)).total
     val taxes    = documentLines.flatMap(l => l.taxRateId.map(_ -> l.taxMinor))
-    val taxSums  = taxes.map(_._1).distinct.map(id => taxes.filter(_._1 == id).map(_._2).total)
+    val taxSums  = taxes
+      .map((taxRateId, _) => taxRateId)
+      .distinct
+      .map(id =>
+        taxes.filter((taxRateId, _) => taxRateId == id).map((_, taxMinor) => taxMinor).total
+      )
 
     // Ledger.line works in plain minor units (Long), like the rest of the ledger engine.
     Ledger.line(controlAccountId, documentKind.controlSide, total.value, Some(contactId)).toList ++

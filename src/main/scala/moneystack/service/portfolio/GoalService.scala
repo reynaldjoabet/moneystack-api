@@ -83,17 +83,17 @@ final class GoalService(
                   )
                   .map(_.toMap)
     } yield savedGoals.map { goal =>
-      val byAccount = values(goal.currency)
-      val current   = goal.funding
+      val byAccount    = values(goal.currency)
+      val fundedAmount = goal.funding
         .map(f => byAccount.getOrElse(f.accountId, BigDecimal(0)) * f.shareBps.value / 10_000)
         .sum
         .setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
       GoalProgress(
         goal,
-        current,
+        fundedAmount,
         SaveUp.overview(
           SaveUpInput(
-            current,
+            fundedAmount,
             goal.targetAmount,
             goal.targetDate,
             goal.monthlyContribution,

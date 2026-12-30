@@ -39,14 +39,15 @@ final class KeywordSearch private (
     * The position in the list of the longest keyword in `text`; of several, the first in the list.
     */
   def longestIn(text: String): Option[Int] = {
-    var node = 0
-    var best = NoNode
+    var node      = 0
+    var bestIndex = NoNode
     text.foreach { character =>
       node = children.next(node, character, fallback)
-      val found = ending(node)
-      if (found != NoNode && (best == NoNode || isBetter(found, best))) best = found
+      val matchedIndex = ending(node)
+      if (matchedIndex != NoNode && (bestIndex == NoNode || isBetter(matchedIndex, bestIndex)))
+        bestIndex = matchedIndex
     }
-    Option.when(best != NoNode)(best)
+    Option.when(bestIndex != NoNode)(bestIndex)
   }
 
   private def isBetter(one: Int, other: Int): Boolean = {
@@ -134,13 +135,13 @@ object KeywordSearch {
       * The node after `next`, from `from` or else from its fallbacks.
       */
     def next(from: Int, next: Char, fallback: Array[Int]): Int = {
-      var node  = from
-      var found = table(slot(node, next))
-      while (found == NoNode && node != 0) {
+      var node     = from
+      var nextNode = table(slot(node, next))
+      while (nextNode == NoNode && node != 0) {
         node = fallback(node)
-        found = table(slot(node, next))
+        nextNode = table(slot(node, next))
       }
-      if (found == NoNode) 0 else found
+      if (nextNode == NoNode) 0 else nextNode
     }
 
     /**

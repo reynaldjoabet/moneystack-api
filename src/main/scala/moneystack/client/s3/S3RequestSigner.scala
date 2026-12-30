@@ -34,15 +34,16 @@ final class S3RequestSigner(s3Config: S3Config) {
       now: Instant,
       headers: Map[String, String] = Map.empty
   ): Map[String, String] = {
-    val address     = URI.create(url)
-    val at          = now.atZone(ZoneOffset.UTC)
-    val time        = Time.format(at)
-    val day         = Day.format(at)
-    val contentHash = hex(sha256(content))
-    val sent        = headers ++ Map("x-amz-content-sha256" -> contentHash, "x-amz-date" -> time)
-    val signed      = (sent + ("host" -> address.getRawAuthority)).toList.sortBy(_._1)
-    val names       = signed.map(_._1).mkString(";")
-    val request     = List(
+    val address        = URI.create(url)
+    val signingTimeUtc = now.atZone(ZoneOffset.UTC)
+    val time           = Time.format(signingTimeUtc)
+    val day            = Day.format(signingTimeUtc)
+    val contentHash    = hex(sha256(content))
+    val sent           = headers ++ Map("x-amz-content-sha256" -> contentHash, "x-amz-date" -> time)
+    val signed         =
+      (sent + ("host" -> address.getRawAuthority)).toList.sortBy((headerName, _) => headerName)
+    val names   = signed.map((headerName, _) => headerName).mkString(";")
+    val request = List(
       method,
       address.getRawPath,
       "",

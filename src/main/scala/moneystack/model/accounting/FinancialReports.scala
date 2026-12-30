@@ -19,9 +19,9 @@ object FinancialReports {
       ledgerAccounts: List[LedgerAccount],
       accountTotals: List[AccountTotals]
   ): TrialBalance = {
-    val byId              = accountTotals.map(t => t.accountId -> t).toMap
+    val totalsByAccountId = accountTotals.map(t => t.accountId -> t).toMap
     val trialBalanceLines = sorted(ledgerAccounts).flatMap { a =>
-      byId.get(a.id).map(t => t.debitMinor - t.creditMinor).filter(_ != 0L).map { net =>
+      totalsByAccountId.get(a.id).map(t => t.debitMinor - t.creditMinor).filter(_ != 0L).map { net =>
         TrialBalanceLine(
           a.id,
           a.code,
@@ -176,10 +176,12 @@ object FinancialReports {
     * Income less expenses across all accounts, from `accountTotals`.
     */
   def netIncome(ledgerAccounts: List[LedgerAccount], accountTotals: List[AccountTotals]): Long = {
-    val byId = accountTotals.map(t => t.accountId -> t).toMap
+    val totalsByAccountId = accountTotals.map(t => t.accountId -> t).toMap
     ledgerAccounts.foldLeft(0L) { (acc, a) =>
       val bal =
-        byId.get(a.id).fold(0L)(t => Ledger.balance(a.accountType, t.debitMinor, t.creditMinor))
+        totalsByAccountId
+          .get(a.id)
+          .fold(0L)(t => Ledger.balance(a.accountType, t.debitMinor, t.creditMinor))
       a.accountType.root match {
         case RootType.Income  => acc + bal
         case RootType.Expense => acc - bal
@@ -191,9 +193,9 @@ object FinancialReports {
   private def sectionOf(ledgerAccounts: List[LedgerAccount], accountTotals: List[AccountTotals])(
       types: Set[AccountType]
   ): ReportSection = {
-    val byId  = accountTotals.map(t => t.accountId -> t).toMap
-    val lines = sorted(ledgerAccounts).filter(a => types.contains(a.accountType)).flatMap { a =>
-      byId
+    val totalsByAccountId = accountTotals.map(t => t.accountId -> t).toMap
+    val lines             = sorted(ledgerAccounts).filter(a => types.contains(a.accountType)).flatMap { a =>
+      totalsByAccountId
         .get(a.id)
         .map(t => Ledger.balance(a.accountType, t.debitMinor, t.creditMinor))
         .filter(_ != 0L)

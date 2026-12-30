@@ -153,8 +153,8 @@ object Fire {
       fireInput: FireInput,
       retireAt: Int,
       returns: List[Double]
-  ): List[FireYear] =
-    returns.zipWithIndex
+  ): List[FireYear] = {
+    val (projection, _) = returns.zipWithIndex
       .foldLeft((Vector.empty[FireYear], fireInput.currentPortfolio.toDouble)) {
         case ((fireYears, bal), (r, i)) =>
           val simulatedYear = SimulatedYear(fireInput, retireAt, i, bal, r)
@@ -170,7 +170,7 @@ object Fire {
             simulatedYear.end
           )
       }
-      ._1
-      .toList
+    projection.toList
+  }
 
 }

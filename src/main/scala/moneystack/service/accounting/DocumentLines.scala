@@ -20,10 +20,10 @@ object DocumentLines {
       items: Map[ItemId, Item],
       rates: Map[TaxRateId, TaxRate]
   ): Either[LedgerError, List[DocumentLine]] =
-    newLines.zipWithIndex.traverse { case (l, i) =>
-      val no = i + 1
+    newLines.zipWithIndex.traverse { case (newLine, index) =>
+      val lineNumber = index + 1
       for {
-        item <- l.itemId.traverse(id =>
+        item <- newLine.itemId.traverse(id =>
                   items
                     .get(id)
                     .toRight(LedgerError.UnknownItem(id))
@@ -37,40 +37,42 @@ object DocumentLines {
                                )
                              case Some(item) =>
                                Right(
-                                 l.accountId.getOrElse(
+                                 newLine.accountId.getOrElse(
                                    if (documentKind == DocumentKind.Invoice) item.incomeAccountId
                                    else item.expenseAccountId
                                  )
                                )
                              case None =>
-                               l.accountId.toRight(LedgerError.LineAccountRequired(no))
+                               newLine.accountId.toRight(
+                                 LedgerError.LineAccountRequired(lineNumber)
+                               )
                            }
-        price <- l.unitPriceMinor
+        price <- newLine.unitPriceMinor
                    .orElse(
                      item.flatMap(it =>
                        if (documentKind == DocumentKind.Invoice) it.sellPriceMinor
                        else it.costPriceMinor
                      )
                    )
-                   .toRight(LedgerError.LinePriceRequired(no))
-        taxRate <- l.taxRateId.traverse(id =>
+                   .toRight(LedgerError.LinePriceRequired(lineNumber))
+        taxRate <- newLine.taxRateId.traverse(id =>
                      rates
                        .get(id)
                        .toRight(LedgerError.UnknownTaxRate(id))
                        .flatMap(r => Either.cond(r.active, r, LedgerError.InactiveTaxRate(r.code)))
                    )
-        amount = Trade.lineAmount(l.quantity.value, price.value)
+        amount = Trade.lineAmount(newLine.quantity.value, price.value)
         _     <- Either.cond(amount <= Ledger.MaxMinor, (), LedgerError.AmountTooLarge)
       } yield {
         val tax = Trade.lineTax(amount, taxRate.map(_.rateBps))
         DocumentLine(
-          no,
-          l.itemId,
-          l.description,
-          l.quantity,
+          lineNumber,
+          newLine.itemId,
+          newLine.description,
+          newLine.quantity,
           price,
           ledgerAccountId,
-          l.taxRateId,
+          newLine.taxRateId,
           taxRate.map(_.rateBps),
           AmountMinor.assume(amount),
           AmountMinor.assume(tax)

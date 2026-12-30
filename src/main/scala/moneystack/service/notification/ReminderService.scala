@@ -41,7 +41,12 @@ final class ReminderService(reminderRepository: ReminderRepository) {
                  now
                )
       all <- if (page.size < PageSize) ZIO.succeed(before + added)
-             else remindOfPayments(now, page.lastOption.map(_._1.id), before + added)
+             else
+               remindOfPayments(
+                 now,
+                 page.lastOption.map((recurringTransaction, _) => recurringTransaction.id),
+                 before + added
+               )
     } yield all
   }
 

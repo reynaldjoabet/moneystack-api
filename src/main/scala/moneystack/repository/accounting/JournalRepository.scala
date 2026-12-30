@@ -94,8 +94,9 @@ object JournalRepository {
         sql"SELECT entry_id, $LineColumns FROM accounting.journal_lines WHERE entry_id = ANY($ids) ORDER BY entry_id, line_no"
           .query[(JournalEntryId, PostedJournalLine)]
           .run()
-    val byEntry = lines.groupMap(_._1)(_._2)
-    headers.map(h => JournalEntry(h, byEntry.getOrElse(h.id, Vector.empty).toList))
+    val linesByEntry =
+      lines.groupMap((journalEntryId, _) => journalEntryId)((_, journalLine) => journalLine)
+    headers.map(h => JournalEntry(h, linesByEntry.getOrElse(h.id, Vector.empty).toList))
   }
 
   private val AccountSums = SqlLiteral(

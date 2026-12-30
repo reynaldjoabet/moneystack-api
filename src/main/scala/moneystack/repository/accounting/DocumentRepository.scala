@@ -69,7 +69,7 @@ object DocumentRepository {
   /**
     * Amount and document-rate base already settled by non-voided settlements.
     */
-  def paid(documentId: DocumentId)(using DbCon): (Long, Long) =
+  def paid(documentId: DocumentId)(using DbCon): (amountMinor: Long, documentBaseMinor: Long) =
     sql"""SELECT COALESCE(SUM(a.amount_minor), 0)::int8, COALESCE(SUM(a.document_base_minor), 0)::int8
           FROM $ActiveAllocations WHERE a.document_id = $documentId"""
       .query[(Long, Long)]

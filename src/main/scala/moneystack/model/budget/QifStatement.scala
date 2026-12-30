@@ -55,13 +55,13 @@ object QifStatement {
     * How many sections with transactions there are, and the transactions.
     */
   private def read(qif: String): (Int, List[QifFields]) = {
-    val found    = List.newBuilder[QifFields]
-    var sections = 0
-    var reading  = false
-    var fields   = Map.empty[Char, String]
-    var started  = 0
-    def finish() = {
-      if (reading && fields.nonEmpty) found += QifFields(started, fields)
+    val parsedRecords = List.newBuilder[QifFields]
+    var sections      = 0
+    var reading       = false
+    var fields        = Map.empty[Char, String]
+    var started       = 0
+    def finish()      = {
+      if (reading && fields.nonEmpty) parsedRecords += QifFields(started, fields)
       fields = Map.empty
     }
     qif.linesIterator.zipWithIndex.foreach { (text, index) =>
@@ -78,15 +78,15 @@ object QifStatement {
       }
     }
     finish()
-    (sections, found.result())
+    (sections, parsedRecords.result())
   }
 
   private def orderOf(dates: List[String]): Either[String, DateOrder] = {
     val firstTwo = dates.flatMap(dateParts).collect {
       case (first, second, _) if first.length <= 2 => (first.toInt, second.toInt)
     }
-    val dayFirst   = firstTwo.exists(_._1 > 12)
-    val monthFirst = firstTwo.exists(_._2 > 12)
+    val dayFirst   = firstTwo.exists((firstNumber, _) => firstNumber > 12)
+    val monthFirst = firstTwo.exists((_, secondNumber) => secondNumber > 12)
     if (dayFirst && monthFirst) Left("the dates are written in different ways")
     else if (dayFirst) Right(DateOrder.DayFirst)
     else if (monthFirst || firstTwo.isEmpty) Right(DateOrder.MonthFirst)

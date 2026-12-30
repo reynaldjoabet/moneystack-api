@@ -224,8 +224,9 @@ final class BudgetPlanRepository(database: CommonDatabase) {
                          JOIN budget.budgets b ON b.id = l.budget_id WHERE b.owner_id = $owner"""
           .query[(BudgetId, CategoryLimit)]
           .run()
-      val byBudget = limits.groupMap(_._1)(_._2)
-      budgetRows.toList.map(r => r.toBudget(byBudget.get(r.id).fold(Nil)(_.toList)))
+      val limitsByBudget =
+        limits.groupMap((budgetId, _) => budgetId)((_, categoryLimit) => categoryLimit)
+      budgetRows.toList.map(r => r.toBudget(limitsByBudget.get(r.id).fold(Nil)(_.toList)))
     }
 
   def deleteBudget(owner: Subject, budgetId: BudgetId): UIO[Boolean] =
@@ -384,13 +385,14 @@ final class BudgetPlanRepository(database: CommonDatabase) {
     * Adds to the rules' match counts, in one transaction.
     */
   def recordMatches(counts: Map[RuleId, Long]): UIO[Unit] = {
-    val positive = counts.filter(_._2 > 0)
+    val positiveCounts = counts.filter((_, count) => count > 0)
     // In id order, so two runs at once lock the rows in the same order and can't deadlock.
     ZIO
-      .unless(positive.isEmpty)(
-        database.transact(positive.toList.sortBy(_._1.value).foreach { (ruleId, count) =>
-          sql"UPDATE budget.rules SET match_count = match_count + $count WHERE id = $ruleId".update
-            .run()
+      .unless(positiveCounts.isEmpty)(
+        database.transact(positiveCounts.toList.sortBy((ruleId, _) => ruleId.value).foreach {
+          (ruleId, count) =>
+            sql"UPDATE budget.rules SET match_count = match_count + $count WHERE id = $ruleId".update
+              .run()
         })
       )
       .unit

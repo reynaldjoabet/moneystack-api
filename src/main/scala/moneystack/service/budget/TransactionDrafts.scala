@@ -191,7 +191,7 @@ object TransactionDrafts {
         toImportKey =
           old.filter(_.toBudgetAccountId == newTransaction.toBudgetAccountId).flatMap(_.toImportKey)
       )
-      val ruled = Rules.run(ownedEntities.usableRules, transaction)._1
+      val ruled = Rules.run(ownedEntities.usableRules, transaction).updatedTransaction
       // As with categories, what the author chose beats a rule. Left out, an edit keeps an earlier exclusion.
       val counted = ruled.copy(excludeFromStats =
         newTransaction.excludeFromStats.getOrElse(

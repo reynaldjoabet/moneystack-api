@@ -21,11 +21,11 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
 
   def createContact(newContact: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
-      val id = ContactId.assume(UUID.randomUUID())
+      val contactId = ContactId.assume(UUID.randomUUID())
       database.connect(
         ContactRepository.create(
           Contact(
-            id,
+            contactId,
             newContact.kind,
             newContact.name,
             newContact.email,
@@ -47,11 +47,18 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     */
   def createTaxRate(newTaxRate: NewTaxRate): IO[LedgerError, TaxRate] =
     Clock.instant.flatMap { now =>
-      val id = TaxRateId.assume(UUID.randomUUID())
+      val taxRateId = TaxRateId.assume(UUID.randomUUID())
       database
         .connect(
           TaxRateRepository.create(
-            TaxRate(id, newTaxRate.code, newTaxRate.name, newTaxRate.rateBps, active = true, now)
+            TaxRate(
+              taxRateId,
+              newTaxRate.code,
+              newTaxRate.name,
+              newTaxRate.rateBps,
+              active = true,
+              now
+            )
           )
         )
         .someOrFail(LedgerError.DuplicateCode("tax rate", newTaxRate.code.value))

@@ -13,7 +13,7 @@ import moneystack.model.money.{CurrencyCode, DecimalText}
 object CsvImport {
 
   def parse(csv: String): ParsedActivityCsv = {
-    val lines = csv.linesIterator.zipWithIndex.filter(_._1.trim.nonEmpty).toList
+    val lines = csv.linesIterator.zipWithIndex.filter((line, _) => line.trim.nonEmpty).toList
     lines match {
       case Nil                 => ParsedActivityCsv(Nil, List("the file is empty"))
       case (header, _) :: body =>
@@ -36,7 +36,7 @@ object CsvImport {
       cells: List[String],
       line: Int
   ): Either[String, ActivityCsvRow] = {
-    val cellOf                                                = columns.zip(cells.map(_.trim)).toMap.filter(_._2.nonEmpty)
+    val cellOf                                                = columns.zip(cells.map(_.trim)).toMap.filter((_, cell) => cell.nonEmpty)
     def dec(name: String): Either[String, Option[BigDecimal]] =
       cellOf
         .get(name)

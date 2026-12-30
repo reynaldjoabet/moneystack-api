@@ -44,7 +44,12 @@ final class DeliveryService(
       channels = resendClient.map(_ => NotificationChannel.Email).toList ++
                    webPush.map(_ => NotificationChannel.WebPush)
       dueDeliveries <-
-        deliveryRepository.reserve(channels, webPush.map(_._1.publicKey), BatchSize, now)
+        deliveryRepository.reserve(
+          channels,
+          webPush.map((vapidKeys, _) => vapidKeys.publicKey),
+          BatchSize,
+          now
+        )
       _ <- ZIO.foreachParDiscard(dueCodes)(sendCode).withParallelism(AtOnce)
       _ <- ZIO.foreachParDiscard(dueDeliveries)(sendNotification).withParallelism(AtOnce)
     } yield dueCodes.size + dueDeliveries.size

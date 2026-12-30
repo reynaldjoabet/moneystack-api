@@ -191,7 +191,8 @@ final class InsightService(loader: BudgetDataLoader) {
           .filter(!_.isAfter(period.to))
           .toList :+ period.to).distinct
       loader.balanceChangesUntil(budgetSnapshot.budgetAccounts, dates).flatMap { moves =>
-        val changes = moves.groupMap(_._2)((budgetAccountId, _, delta) => budgetAccountId -> delta)
+        val changes = moves
+          .groupMap((_, date, _) => date)((budgetAccountId, _, delta) => budgetAccountId -> delta)
         // What each account moved in all by each date
         val moved = dates
           .scanLeft(Map.empty[BudgetAccountId, Long])((so, date) =>

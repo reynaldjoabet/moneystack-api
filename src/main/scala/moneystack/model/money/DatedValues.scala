@@ -16,9 +16,9 @@ final class DatedValues private (epochDays: Array[Long], values: Array[BigDecima
     * The latest one on or before `date`.
     */
   def on(date: LocalDate): Option[BigDecimal] = {
-    val found = Arrays.binarySearch(epochDays, date.toEpochDay)
+    val searchResult = Arrays.binarySearch(epochDays, date.toEpochDay)
     // Not there: the place where it would be, as a negative number
-    val index = if (found >= 0) found else -found - 2
+    val index = if (searchResult >= 0) searchResult else -searchResult - 2
     Option.when(index >= 0)(values(index))
   }
 
@@ -40,11 +40,21 @@ object DatedValues {
     * In any order. Of two for the same day, the last one counts.
     */
   def apply(datedValues: Iterable[(LocalDate, BigDecimal)]): DatedValues = {
-    val sorted = datedValues.toArray.sortBy(_._1.toEpochDay) // Keeps the order of equal days
-    val kept   = sorted.indices
-      .filter(n => n == sorted.length - 1 || !sorted(n)._1.isEqual(sorted(n + 1)._1))
+    val sorted                        = datedValues.toArray.sortBy((date, _) => date.toEpochDay) // Keeps the order of equal days
+    def dateAt(index: Int): LocalDate = {
+      val (date, _) = sorted(index)
+      date
+    }
+    val lastIndicesByDate = sorted.indices
+      .filter(n => n == sorted.length - 1 || !dateAt(n).isEqual(dateAt(n + 1)))
       .toArray
-    new DatedValues(kept.map(n => sorted(n)._1.toEpochDay), kept.map(n => sorted(n)._2))
+    new DatedValues(
+      lastIndicesByDate.map(n => dateAt(n).toEpochDay),
+      lastIndicesByDate.map { index =>
+        val (_, amount) = sorted(index)
+        amount
+      }
+    )
   }
 
 }

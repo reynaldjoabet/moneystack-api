@@ -64,9 +64,10 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
         sql"""SELECT la.limit_id, la.account_id FROM portfolio.contribution_limit_accounts la
                            JOIN portfolio.contribution_limits l ON l.id = la.limit_id WHERE l.owner_id = $owner
                            ORDER BY la.account_id""".query[(LimitId, InvestmentAccountId)].run()
-      val byLimit = accounts.groupMap(_._1)(_._2)
+      val accountsByLimit =
+        accounts.groupMap((limitId, _) => limitId)((_, investmentAccountId) => investmentAccountId)
       foundContributionLimitRows
-        .map(l => l.toLimit(byLimit.getOrElse(l.id, Vector.empty).toList))
+        .map(l => l.toLimit(accountsByLimit.getOrElse(l.id, Vector.empty).toList))
         .toList
     }
 
@@ -95,17 +96,17 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
 
   def goals(owner: Subject): UIO[List[Goal]] =
     database.transact {
-      val gs =
+      val goalRows =
         sql"SELECT $GoalColumns FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
           .query[GoalRow]
           .run()
       val funding = sql"""SELECT f.goal_id, f.account_id, f.share_bps FROM portfolio.goal_funding f
                           JOIN portfolio.goals g ON g.id = f.goal_id WHERE g.owner_id = $owner
                           ORDER BY f.account_id""".query[(GoalId, InvestmentAccountId, Bps)].run()
-      val byGoal = funding.groupMap(_._1)((_, investmentAccountId, bps) =>
-        GoalFunding(investmentAccountId, bps)
+      val fundingByGoal = funding.groupMap((goalId, _, _) => goalId)(
+        (_, investmentAccountId, bps) => GoalFunding(investmentAccountId, bps)
       )
-      gs.map(g => g.toGoal(byGoal.getOrElse(g.id, Vector.empty).toList)).toList
+      goalRows.map(g => g.toGoal(fundingByGoal.getOrElse(g.id, Vector.empty).toList)).toList
     }
 
   def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =

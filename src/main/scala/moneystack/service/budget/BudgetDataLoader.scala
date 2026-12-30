@@ -81,7 +81,7 @@ final class BudgetDataLoader(
       by: EntryGroups,
       only: Option[List[BudgetAccountId]] = None
   ): IO[BudgetError, List[Entry]] =
-    sums(budgetSnapshot, period, currency, by, only).map(_.map(_._2))
+    sums(budgetSnapshot, period, currency, by, only).map(_.map((_, entry) => entry))
 
   /**
     * As [[entries]], for each transaction by itself, and with its id.
@@ -197,7 +197,10 @@ final class BudgetDataLoader(
                 .convert(budgetSnapshot.fx, e.amountMinor, e.currency, currency, e.date)
                 .map(e.id -> _)
             )
-            .map(_.maxByOption(_._2).map(_._1))
+            .map(
+              _.maxByOption((_, amountMinor) => amountMinor)
+                .map((transactionId, _) => transactionId)
+            )
         )
       )
 

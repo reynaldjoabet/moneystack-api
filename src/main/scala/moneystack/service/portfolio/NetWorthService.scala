@@ -299,7 +299,10 @@ final class NetWorthService(
   ) {
 
     def on(date: LocalDate): BigDecimal =
-      values.rangeTo(date).lastOption.fold(BigDecimal(0))(_._2)
+      values
+        .get(date)
+        .orElse(values.maxBefore(date).map((_, amount) => amount))
+        .getOrElse(BigDecimal(0))
 
   }
 

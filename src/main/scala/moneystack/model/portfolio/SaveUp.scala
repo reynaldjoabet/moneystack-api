@@ -40,7 +40,7 @@ object SaveUp {
         (end, bal * math.pow(1 + daily, days) + monthly.toDouble)
       }
       .drop(1)
-      .map(p => BigDecimal(p._2))
+      .map((_, balance) => BigDecimal(balance))
   }
 
   def monthsBetween(from: LocalDate, to: LocalDate): Int =
@@ -133,8 +133,8 @@ object SaveUp {
   def trajectory(saveUpInput: SaveUpInput, asOf: LocalDate, months: Int): List[SaveUpPoint] =
     if (months <= 0) Nil
     else {
-      val two     = BigDecimal("0.02")
-      val nominal =
+      val returnSpread = BigDecimal("0.02")
+      val expectedPath =
         path(
           saveUpInput.currentValue,
           saveUpInput.monthlyContribution,
@@ -142,29 +142,30 @@ object SaveUp {
           asOf,
           months
         )
-      val up =
+      val optimisticPath =
         path(
           saveUpInput.currentValue,
           saveUpInput.monthlyContribution,
-          saveUpInput.expectedAnnualReturn + two,
+          saveUpInput.expectedAnnualReturn + returnSpread,
           asOf,
           months
         )
-      val down = path(
+      val pessimisticPath = path(
         saveUpInput.currentValue,
         saveUpInput.monthlyContribution,
-        (saveUpInput.expectedAnnualReturn - two).max(0),
+        (saveUpInput.expectedAnnualReturn - returnSpread).max(0),
         asOf,
         months
       )
-      monthEnds(asOf, months).zip(nominal.zip(up).zip(down)).map { case (d, ((n, o), p)) =>
-        SaveUpPoint(
-          YearMonth.from(d),
-          money(n),
-          money(o),
-          money(p),
-          money(saveUpInput.targetAmount)
-        )
+      monthEnds(asOf, months).zip(expectedPath.zip(optimisticPath).zip(pessimisticPath)).map {
+        case (monthEnd, ((expectedBalance, optimisticBalance), pessimisticBalance)) =>
+          SaveUpPoint(
+            YearMonth.from(monthEnd),
+            money(expectedBalance),
+            money(optimisticBalance),
+            money(pessimisticBalance),
+            money(saveUpInput.targetAmount)
+          )
       }
     }
 

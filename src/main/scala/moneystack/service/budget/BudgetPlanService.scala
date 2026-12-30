@@ -327,7 +327,9 @@ final class BudgetPlanService(
       budgetSnapshot <- loader.loadSnapshot(owner, List(currentBudget.currency), p)
       entries        <- loader.entriesByTransaction(budgetSnapshot, p, currentBudget.currency)
       countedEntries  =
-        Reports.counted(currentBudget, entries.map(_._2), p, budgetSnapshot.categories).toSet
+        Reports
+          .counted(currentBudget, entries.map((_, entry) => entry), p, budgetSnapshot.categories)
+          .toSet
       transactions <- loader.newestFirst(entries.collect {
                         case (id, entry) if countedEntries(entry) => id
                       })
@@ -362,7 +364,12 @@ final class BudgetPlanService(
       entries        <- loader.entriesByTransaction(budgetSnapshot, period, currency)
       countedEntries  =
         Reports
-          .unbudgetedEntries(budgets, entries.map(_._2), period, budgetSnapshot.categories)
+          .unbudgetedEntries(
+            budgets,
+            entries.map((_, entry) => entry),
+            period,
+            budgetSnapshot.categories
+          )
           .toSet
       transactions <- loader.newestFirst(entries.collect {
                         case (id, entry) if countedEntries(entry) => id

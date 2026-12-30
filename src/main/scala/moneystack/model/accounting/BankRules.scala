@@ -66,13 +66,13 @@ object BankRules {
   ): Boolean =
     bankRuleCondition.field match {
       case BankRuleField.Description =>
-        val text  = bankTransaction.description.toLowerCase
-        val value = bankRuleCondition.value.toLowerCase
+        val text         = bankTransaction.description.toLowerCase
+        val expectedText = bankRuleCondition.value.toLowerCase
         bankRuleCondition.operator match {
-          case BankRuleOperator.Contains   => text.contains(value)
-          case BankRuleOperator.Equals     => text == value
-          case BankRuleOperator.StartsWith => text.startsWith(value)
-          case BankRuleOperator.EndsWith   => text.endsWith(value)
+          case BankRuleOperator.Contains   => text.contains(expectedText)
+          case BankRuleOperator.Equals     => text == expectedText
+          case BankRuleOperator.StartsWith => text.startsWith(expectedText)
+          case BankRuleOperator.EndsWith   => text.endsWith(expectedText)
           case _                           => false
         }
       case BankRuleField.Amount =>

@@ -22,17 +22,18 @@ object Performance {
     * Daily time-weighted returns; the first day has no prior value and returns nothing.
     */
   def dailyReturns(series: List[DailyValue]): List[(LocalDate, BigDecimal)] =
-    series.zip(series.drop(1)).map { case (previousDailyValue, cur) =>
-      val r =
+    series.zip(series.drop(1)).map { case (previousDailyValue, currentDailyValue) =>
+      val dailyReturn =
         if (previousDailyValue.total < MinBase) BigDecimal(0)
-        else (cur.total - cur.flow - previousDailyValue.total) / previousDailyValue.total
-      cur.date -> r
+        else
+          (currentDailyValue.total - currentDailyValue.flow - previousDailyValue.total) / previousDailyValue.total
+      currentDailyValue.date -> dailyReturn
     }
 
   def curve(series: List[DailyValue]): List[ReturnPoint] =
     series.headOption.toList.map(h => ReturnPoint(h.date, h.total, BigDecimal(0))) ++
       dailyReturns(series)
-        .scanLeft(BigDecimal(1))((acc, r) => acc * (1 + r._2))
+        .scanLeft(BigDecimal(1)) { case (growth, (_, dailyReturn)) => growth * (1 + dailyReturn) }
         .drop(1)
         .zip(series.drop(1))
         .map { case (index, dv) => ReturnPoint(dv.date, dv.total, scale(index - 1)) }
@@ -42,7 +43,7 @@ object Performance {
       firstDailyValue <- series.headOption
       lastDailyValue  <- series.lastOption
     } yield {
-      val daily = dailyReturns(series).map(_._2)
+      val daily = dailyReturns(series).map((_, dailyReturn) => dailyReturn)
       val index = daily.scanLeft(BigDecimal(1))((acc, r) => acc * (1 + r))
       val twr   = index.last - 1
       val days  = ChronoUnit.DAYS.between(firstDailyValue.date, lastDailyValue.date)
@@ -98,33 +99,42 @@ object Performance {
     * Annual internal rate of return: Newton's method, falling back to bisection.
     */
   def xirr(flows: List[(LocalDate, BigDecimal)]): Option[BigDecimal] = {
-    val nonZero = flows.filter(_._2.signum != 0)
-    if (nonZero.isEmpty || nonZero.forall(_._2 > 0) || nonZero.forall(_._2 < 0)) None
+    val nonZeroFlows = flows.filter((_, amount) => amount.signum != 0)
+    if (
+      nonZeroFlows.isEmpty || nonZeroFlows
+        .forall((_, amount) => amount > 0) || nonZeroFlows.forall((_, amount) => amount < 0)
+    ) None
     else {
-      val t0 = nonZero.map(_._1).min
-      val ts = nonZero.map { case (d, v) =>
-        (ChronoUnit.DAYS.between(t0, d).toDouble / DaysPerYear, v.toDouble)
+      val firstFlowDate       = nonZeroFlows.map((date, _) => date).min
+      val flowsByElapsedYears = nonZeroFlows.map { case (date, amount) =>
+        (ChronoUnit.DAYS.between(firstFlowDate, date).toDouble / DaysPerYear, amount.toDouble)
       }
-      def npv(r: Double)  = ts.map { case (t, v) => v / math.pow(1 + r, t) }.sum
-      def dnpv(r: Double) = ts.map { case (t, v) => -t * v / math.pow(1 + r, t + 1) }.sum
+      def npv(rate: Double) = flowsByElapsedYears.map { case (years, amount) =>
+        amount / math.pow(1 + rate, years)
+      }.sum
+      def dnpv(rate: Double) = flowsByElapsedYears.map { case (years, amount) =>
+        -years * amount / math.pow(1 + rate, years + 1)
+      }.sum
 
-      @tailrec def newton(r: Double, i: Int): Option[Double] =
-        if (i > 100 || r <= -0.999999 || r.isNaN || r.isInfinite) None
+      @tailrec def newton(rate: Double, iteration: Int): Option[Double] =
+        if (iteration > 100 || rate <= -0.999999 || rate.isNaN || rate.isInfinite) None
         else {
-          val f = npv(r)
-          if (math.abs(f) < 1e-7) Some(r)
+          val netPresentValue = npv(rate)
+          if (math.abs(netPresentValue) < 1e-7) Some(rate)
           else {
-            val d = dnpv(r)
-            if (d == 0) None else newton(r - f / d, i + 1)
+            val derivative = dnpv(rate)
+            if (derivative == 0) None
+            else newton(rate - netPresentValue / derivative, iteration + 1)
           }
         }
 
-      @tailrec def bisect(lo: Double, hi: Double, i: Int): Option[Double] = {
-        val mid = (lo + hi) / 2
-        if (i > 200) Some(mid)
-        else if (math.abs(npv(mid)) < 1e-7) Some(mid)
-        else if (math.signum(npv(lo)) == math.signum(npv(mid))) bisect(mid, hi, i + 1)
-        else bisect(lo, mid, i + 1)
+      @tailrec def bisect(lowerRate: Double, upperRate: Double, iteration: Int): Option[Double] = {
+        val midpoint = (lowerRate + upperRate) / 2
+        if (iteration > 200) Some(midpoint)
+        else if (math.abs(npv(midpoint)) < 1e-7) Some(midpoint)
+        else if (math.signum(npv(lowerRate)) == math.signum(npv(midpoint)))
+          bisect(midpoint, upperRate, iteration + 1)
+        else bisect(lowerRate, midpoint, iteration + 1)
       }
 
       newton(0.1, 0)
@@ -140,22 +150,23 @@ object Performance {
   def volatility(daily: List[BigDecimal]): Option[BigDecimal] =
     Option
       .when(daily.size >= 2) {
-        val returns = daily.map(_.toDouble)
-        val mean    = returns.sum / returns.size
-        val varS    = returns.map(x => (x - mean) * (x - mean)).sum / (returns.size - 1)
-        math.sqrt(varS) * math.sqrt(DaysPerYear)
+        val returns        = daily.map(_.toDouble)
+        val mean           = returns.sum / returns.size
+        val sampleVariance = returns.map(x => (x - mean) * (x - mean)).sum / (returns.size - 1)
+        math.sqrt(sampleVariance) * math.sqrt(DaysPerYear)
       }
       .flatMap(finite)
 
   /**
     * Largest peak-to-trough fall of the growth index, as a non-positive fraction.
     */
-  def maxDrawdown(index: List[BigDecimal]): BigDecimal =
-    index
+  def maxDrawdown(index: List[BigDecimal]): BigDecimal = {
+    val (_, worstDrawdown) = index
       .foldLeft((BigDecimal(0), BigDecimal(0))) { case ((peak, worst), v) =>
         val newPeak = peak.max(v)
         (newPeak, if (newPeak.signum == 0) worst else worst.min(v / newPeak - 1))
       }
-      ._2
+    worstDrawdown
+  }
 
 }
