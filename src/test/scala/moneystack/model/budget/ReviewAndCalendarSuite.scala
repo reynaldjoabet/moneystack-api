@@ -234,7 +234,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
         .fold(e => fail(e.toString), identity)
     val entries = InMemoryReports
       .entries(List(meal, ticket, refund), budgetAccounts, fx, usd)
-      .fold(e => fail(e.toString), _.map(_._2))
+      .fold(e => fail(e.toString), _.map((_, entry) => entry))
     val february = Period(date(2, 1), date(2, 28))
     assertEquals(
       Reports
@@ -257,7 +257,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
         usd
       )
     assertEquals(
-      withoutMeal.map(es => Reports.summary(es.map(_._2), february, usd, 2).expenseMinor),
+      withoutMeal.map(es =>
+        Reports.summary(es.map((_, entry) => entry), february, usd, 2).expenseMinor
+      ),
       Right(2_500L),
       "nor does the refund of an excluded purchase count"
     )
@@ -449,7 +451,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     assertEquals(Periods.nextDue(recurringTransaction), Some(date(2, 6)))
     assertEquals(Periods.scheduled(recurringTransaction, 1), Some(date(2, 10)))
     assertEquals(
-      Periods.occurrences(recurringTransaction, date(1, 1), date(3, 31)).map(_._2),
+      Periods
+        .occurrences(recurringTransaction, date(1, 1), date(3, 31))
+        .map((_, occurrenceDate) => occurrenceDate),
       List(date(2, 6), date(3, 10))
     )
     assertEquals(Periods.nextDue(recurringTransaction.advanced), Some(date(3, 10)))

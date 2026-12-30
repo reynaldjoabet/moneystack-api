@@ -20,7 +20,7 @@ import resourceserver.testkit.TestHttpsServer.{Answer, Received}
   */
 object S3AttachmentStorageSpec extends ZIOSpecDefault {
 
-  private val id = AttachmentId(UUID.randomUUID())
+  private val attachmentId = AttachmentId(UUID.randomUUID())
 
   private def connected(status: Int, body: String = "") =
     for {
@@ -48,13 +48,13 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
     test("stores, loads and deletes under the id, signed, and never sends the secret") {
       for {
         (storage, received) <- connected(200, "content")
-        _                   <- storage.store(id, Chunk.fromArray("%PDF-1".getBytes), "application/pdf")
-        content             <- storage.load(id)
-        _                   <- storage.delete(id)
+        _                   <- storage.store(attachmentId, Chunk.fromArray("%PDF-1".getBytes), "application/pdf")
+        content             <- storage.load(attachmentId)
+        _                   <- storage.delete(attachmentId)
         got                  = received.toArray(Array.empty[Received]).toList
       } yield assertTrue(
         got.map(_.method) == List("PUT", "GET", "DELETE"),
-        got.map(_.path).distinct == List(s"/receipts/attachments/${id.value}"),
+        got.map(_.path).distinct == List(s"/receipts/attachments/${attachmentId.value}"),
         got.map(_.body) == List("%PDF-1", "", ""),
         got.headOption.map(_.contentType).contains("application/pdf"),
         got.forall(_.headers("authorization").startsWith("AWS4-HMAC-SHA256 Credential=AKID/")),
@@ -69,14 +69,14 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
         (refusing, _) <- connected(403, "<Key>private</Key>")
         failures      <- ZIO.foreach(
                       List(
-                        refusing.store(id, Chunk(1.toByte), "image/png"),
-                        refusing.load(id),
-                        refusing.delete(id)
+                        refusing.store(attachmentId, Chunk(1.toByte), "image/png"),
+                        refusing.load(attachmentId),
+                        refusing.delete(attachmentId)
                       )
                     )(_.flip)
         (empty, _) <- connected(404)
-        loaded     <- empty.load(id).either
-        deleted    <- empty.delete(id).either
+        loaded     <- empty.load(attachmentId).either
+        deleted    <- empty.delete(attachmentId).either
       } yield assertTrue(
         failures.forall(failure => failure.toString.contains("403")),
         failures.forall(failure => !failure.toString.contains("private")),

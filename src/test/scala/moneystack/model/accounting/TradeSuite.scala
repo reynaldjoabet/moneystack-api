@@ -30,10 +30,10 @@ class TradeSuite extends munit.FunSuite {
       Quantity.assume(BigDecimal(1)),
       PriceMinor.assume(amount.max(1L)),
       ledgerAccountId,
-      taxRate.map(_._1),
-      taxRate.map(r => Bps.assume(r._2)),
+      taxRate.map((taxRateId, _) => taxRateId),
+      taxRate.map((_, rateBps) => Bps.assume(rateBps)),
       AmountMinor.assume(amount),
-      AmountMinor.assume(Trade.lineTax(amount, taxRate.map(r => Bps.assume(r._2))))
+      AmountMinor.assume(Trade.lineTax(amount, taxRate.map((_, rateBps) => Bps.assume(rateBps))))
     )
 
   private def total(journalLines: List[JournalLine], side: Side): Long =
@@ -124,23 +124,23 @@ class TradeSuite extends munit.FunSuite {
   }
 
   test("fx difference: receipts gain on a stronger rate, payments lose") {
-    val fx   = id(LedgerAccountId.assume)
-    val gain = Trade.fxLines(DocumentKind.Invoice, customer, 25L, receivables, fx)
+    val fxAccountId = id(LedgerAccountId.assume)
+    val gain        = Trade.fxLines(DocumentKind.Invoice, customer, 25L, receivables, fxAccountId)
     assertEquals(
       gain.map(l => (l.accountId, l.side)),
-      List(receivables -> Side.Debit, fx -> Side.Credit)
+      List(receivables -> Side.Debit, fxAccountId -> Side.Credit)
     )
-    val loss = Trade.fxLines(DocumentKind.Bill, customer, 25L, receivables, fx)
+    val loss = Trade.fxLines(DocumentKind.Bill, customer, 25L, receivables, fxAccountId)
     assertEquals(
       loss.map(l => (l.accountId, l.side)),
-      List(receivables -> Side.Credit, fx -> Side.Debit)
+      List(receivables -> Side.Credit, fxAccountId -> Side.Debit)
     )
-    val negative = Trade.fxLines(DocumentKind.Invoice, customer, -25L, receivables, fx)
+    val negative = Trade.fxLines(DocumentKind.Invoice, customer, -25L, receivables, fxAccountId)
     assertEquals(
       negative.map(l => (l.accountId, l.side)),
-      List(receivables -> Side.Credit, fx -> Side.Debit)
+      List(receivables -> Side.Credit, fxAccountId -> Side.Debit)
     )
-    assert(Trade.fxLines(DocumentKind.Invoice, customer, 0L, receivables, fx).isEmpty)
+    assert(Trade.fxLines(DocumentKind.Invoice, customer, 0L, receivables, fxAccountId).isEmpty)
   }
 
   test("moving average issue takes the remainder exactly when emptying stock") {

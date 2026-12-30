@@ -10,9 +10,9 @@ import resourceserver.model.jose.Subject
 class AnalyticsSuite extends munit.FunSuite {
 
   private def holding(assetKind: AssetKind, currency: CurrencyCode, value: Int) = {
-    val id = AssetId.assume(UUID.randomUUID())
+    val assetId = AssetId.assume(UUID.randomUUID())
     HoldingView(
-      id,
+      assetId,
       Symbol("X"),
       Title("X"),
       assetKind,

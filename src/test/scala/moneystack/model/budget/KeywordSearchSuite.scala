@@ -22,7 +22,7 @@ class KeywordSearchSuite extends munit.FunSuite {
       assertEquals(keywordSearch.isIn(text), there.nonEmpty, s"$keywords in '$text'")
       assertEquals(
         keywordSearch.longestIn(text),
-        there.maxByOption((k, _) => k.length).map(_._2),
+        there.maxByOption((k, _) => k.length).map((_, index) => index),
         s"$keywords in '$text'"
       )
     }

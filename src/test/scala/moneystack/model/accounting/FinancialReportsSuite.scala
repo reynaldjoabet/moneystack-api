@@ -74,7 +74,9 @@ class FinancialReportsSuite extends munit.FunSuite {
       List((dr.id, amount, 0L), (cr.id, 0L, amount))
     }
     legs
-      .groupMapReduce(_._1)(l => (l._2, l._3))((a, b) => (a._1 + b._1, a._2 + b._2))
+      .groupMapReduce((accountId, _, _) => accountId)((_, debit, credit) => (debit, credit)) {
+        case ((debit, credit), (nextDebit, nextCredit)) => (debit + nextDebit, credit + nextCredit)
+      }
       .map { case (id, (d, c)) => AccountTotals(id, d, c) }
       .toList
   }

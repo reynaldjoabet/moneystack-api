@@ -118,11 +118,11 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     test(
       "payments that keep coming back are suggested as recurring transactions, once, and only the user's own"
     ) {
-      val (me, otherUser) = (newUser, newUser)
-      val today           = date(6, 10)
+      val (testUser, otherUser) = (newUser, newUser)
+      val today                 = date(6, 10)
       for {
         budgetServices     <- module
-        mainBudgetAccount  <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount  <- budgetAccount(testUser, Title("Main"))
         otherBudgetAccount <- budgetAccount(otherUser, Title("Theirs"))
         monthly             =
           (owner: Subject, budgetAccount: BudgetAccount, title: Title, amounts: List[Long]) =>
@@ -130,9 +130,10 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
               budgetServices.money
                 .addTransaction(owner, expense(budgetAccount, amount, date(3 + i, 5), title))
             )
-        _ <- monthly(me, mainBudgetAccount, Title("Gym"), List(3_000, 3_000, 3_500, 3_500))
-        _ <- monthly(me, mainBudgetAccount, Title("Twice"), List(3_000, 3_000))
-        _ <- monthly(me, mainBudgetAccount, Title("Any amount"), List(1_000, 9_000, 2_000, 500))
+        _ <- monthly(testUser, mainBudgetAccount, Title("Gym"), List(3_000, 3_000, 3_500, 3_500))
+        _ <- monthly(testUser, mainBudgetAccount, Title("Twice"), List(3_000, 3_000))
+        _ <-
+          monthly(testUser, mainBudgetAccount, Title("Any amount"), List(1_000, 9_000, 2_000, 500))
         _ <- monthly(
                otherUser,
                otherBudgetAccount,
@@ -143,36 +144,37 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         _ <-
           ZIO.foreachDiscard(List(date(5, 1), date(5, 3), date(5, 20), date(6, 1)))(day =>
             budgetServices.money
-              .addTransaction(me, expense(mainBudgetAccount, 2_000, day, Title("Food")))
+              .addTransaction(testUser, expense(mainBudgetAccount, 2_000, day, Title("Food")))
           )
         // The titles of a bank differ in case only
         _ <- budgetServices.money.addTransaction(
-               me,
+               testUser,
                expense(mainBudgetAccount, 3_500, date(2, 5), Title("GYM"))
              )
-        suggestions <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        suggestions <- budgetServices.plans.recurringTransactionSuggestions(testUser, today, 10)
         suggestion   = suggestions.head
-        _           <- budgetServices.plans.createRecurringTransaction(
-               me,
-               NewRecurringTransaction(
-                 RecurringTransactionKind.Subscription,
-                 suggestion.title,
-                 suggestion.budgetAccountId,
-                 suggestion.txKind,
-                 suggestion.amountMinor,
-                 suggestion.categoryId,
-                 suggestion.payeeId,
-                 None,
-                 suggestion.frequency,
-                 Some(suggestion.interval),
-                 suggestion.nextDue,
-                 None,
-                 None,
-                 None,
-                 None
-               )
-             )
-        afterwards <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        _           <-
+          budgetServices.plans.createRecurringTransaction(
+            testUser,
+            NewRecurringTransaction(
+              RecurringTransactionKind.Subscription,
+              suggestion.title,
+              suggestion.budgetAccountId,
+              suggestion.txKind,
+              suggestion.amountMinor,
+              suggestion.categoryId,
+              suggestion.payeeId,
+              None,
+              suggestion.frequency,
+              Some(suggestion.interval),
+              suggestion.nextDue,
+              None,
+              None,
+              None,
+              None
+            )
+          )
+        afterwards <- budgetServices.plans.recurringTransactionSuggestions(testUser, today, 10)
       } yield assertTrue(
         suggestions.map(s => (s.title: String, s.count, s.amountMinor, s.nextDue)) ==
           List(("Gym", 5, 3_500L, date(7, 5))),
@@ -183,14 +185,14 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     test(
       "a payment that is missed, made twice or has a new number each time is still suggested, and so are two plans of one payee"
     ) {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        apple             <- budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
         addTransaction     = (newTransaction: NewTransaction) =>
-                           budgetServices.money.addTransaction(me, newTransaction)
+                           budgetServices.money.addTransaction(testUser, newTransaction)
         pay =
           (title: Title, amount: Long, days: List[LocalDate]) =>
             ZIO.foreachDiscard(days)(day =>
@@ -236,7 +238,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                List(date(1, 1), date(1, 20), date(3, 1), date(3, 31), date(6, 1))
              )
         _           <- pay(Title("Half are out of step"), 1_000, monthly(1) ++ monthly(12).take(3))
-        suggestions <- budgetServices.plans.recurringTransactionSuggestions(me, today, 50)
+        suggestions <- budgetServices.plans.recurringTransactionSuggestions(testUser, today, 50)
       } yield assertTrue(
         suggestions
           .map(s => (s.title: String, s.amountMinor, s.frequency, s.interval, s.count))
@@ -261,34 +263,34 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("an accepted suggestion takes its payments over, and another plan of the payee is still suggested") {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        apple             <- budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
         pay                =
           (title: Title, amount: Long, months: List[Int]) =>
             ZIO.foreach(months)(month =>
               budgetServices.money.addTransaction(
-                me,
+                testUser,
                 expense(mainBudgetAccount, amount, date(month, 4), title)
                   .copy(payeeId = Some(apple.id))
               )
             )
         cloudTransactions    <- pay(Title("Cloud"), 299, List(1, 2, 3, 4, 5, 6))
         _                    <- pay(Title("Music"), 1_099, List(1, 2, 3, 4, 5, 6))
-        suggestions          <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
+        suggestions          <- budgetServices.plans.recurringTransactionSuggestions(testUser, today, 10)
         suggestion            = suggestions.find(_.amountMinor == 299).get
         recurringTransaction <-
-          budgetServices.plans.createRecurringTransaction(me, accepted(suggestion))
-        afterwards        <- budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
-        transactions      <- budgetServices.money.transactions(me, all)
+          budgetServices.plans.createRecurringTransaction(testUser, accepted(suggestion))
+        afterwards        <- budgetServices.plans.recurringTransactionSuggestions(testUser, today, 10)
+        transactions      <- budgetServices.money.transactions(testUser, all)
         linkedTransactions =
           transactions.filter(_.recurringTransactionId.contains(recurringTransaction.id))
         secondBudgetError <-
-          budgetServices.plans.createRecurringTransaction(me, accepted(suggestion)).flip
-        nextPayment <- budgetServices.plans.pay(me, recurringTransaction.id, None, None)
+          budgetServices.plans.createRecurringTransaction(testUser, accepted(suggestion)).flip
+        nextPayment <- budgetServices.plans.pay(testUser, recurringTransaction.id, None, None)
       } yield assertTrue(
         suggestion.transactionIds == cloudTransactions.reverse.map(_.id),
         linkedTransactions.map(_.id).toSet == cloudTransactions.map(_.id).toSet,
@@ -299,25 +301,25 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("refused: past payments that aren't the owner's or can't be one of it, and then nothing is made") {
-      val (me, otherUser) = (newUser, newUser)
+      val (testUser, otherUser) = (newUser, newUser)
       for {
         budgetServices      <- module
-        mainBudgetAccount   <- budgetAccount(me, Title("Main"))
-        secondBudgetAccount <- budgetAccount(me, Title("Second"))
+        mainBudgetAccount   <- budgetAccount(testUser, Title("Main"))
+        secondBudgetAccount <- budgetAccount(testUser, Title("Second"))
         otherBudgetAccount  <- budgetAccount(otherUser, Title("Theirs"))
         addedId              = (owner: Subject, newTransaction: NewTransaction) =>
                     budgetServices.money.addTransaction(owner, newTransaction).map(_.id)
-        gymId                 <- addedId(me, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
-        sameDayId             <- addedId(me, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
-        incomeId              <- addedId(me, income(mainBudgetAccount, 500, date(1, 2), Title("Gym")))
-        afterStartId          <- addedId(me, expense(mainBudgetAccount, 500, date(3, 1), Title("Gym")))
+        gymId                 <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
+        sameDayId             <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
+        incomeId              <- addedId(testUser, income(mainBudgetAccount, 500, date(1, 2), Title("Gym")))
+        afterStartId          <- addedId(testUser, expense(mainBudgetAccount, 500, date(3, 1), Title("Gym")))
         otherBudgetAccountsId <-
-          addedId(me, expense(secondBudgetAccount, 500, date(1, 3), Title("Gym")))
+          addedId(testUser, expense(secondBudgetAccount, 500, date(1, 3), Title("Gym")))
         otherUsersId <-
           addedId(otherUser, expense(otherBudgetAccount, 500, date(1, 4), Title("Gym")))
         createWith = (transactionIds: List[TransactionId]) =>
                        budgetServices.plans.createRecurringTransaction(
-                         me,
+                         testUser,
                          NewRecurringTransaction(
                            RecurringTransactionKind.Bill,
                            Title("Gym"),
@@ -346,10 +348,10 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
           )
         tooManyBudgetError <-
           createWith(List.fill(121)(TransactionId.assume(UUID.randomUUID()))).flip
-        viewsAfterRefusals        <- budgetServices.plans.recurringTransactions(me)
-        transactionsAfterRefusals <- budgetServices.money.transactions(me, all)
+        viewsAfterRefusals        <- budgetServices.plans.recurringTransactions(testUser)
+        transactionsAfterRefusals <- budgetServices.money.transactions(testUser, all)
         _                         <- createWith(List(gymId, gymId))
-        transactionsAfterwards    <- budgetServices.money.transactions(me, all)
+        transactionsAfterwards    <- budgetServices.money.transactions(testUser, all)
       } yield assertTrue(
         invalidBudgetErrors.forall { case BudgetError.Invalid(_) => true; case _ => false },
         notFoundBudgetErrors == List(otherBudgetAccountsId, otherUsersId).map(
@@ -362,27 +364,28 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("a rejected suggestion stays away until it is restored, and only for that user") {
-      val (me, otherUser) = (newUser, newUser)
-      val today           = date(6, 10)
+      val (testUser, otherUser) = (newUser, newUser)
+      val today                 = date(6, 10)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         pay                = (amount: Long, days: List[LocalDate]) =>
                 ZIO.foreachDiscard(days)(day =>
                   budgetServices.money.addTransaction(
-                    me,
+                    testUser,
                     expense(mainBudgetAccount, amount, day, Title("Shop"))
                   )
                 )
         _                 <- pay(1_000, List(date(3, 5), date(4, 5), date(5, 5), date(6, 5)))
-        currentSuggestions = budgetServices.plans.recurringTransactionSuggestions(me, today, 10)
-        suggestions       <- currentSuggestions
-        reject             = (owner: Subject, suggestion: RecurringTransactionSuggestion) =>
+        currentSuggestions =
+          budgetServices.plans.recurringTransactionSuggestions(testUser, today, 10)
+        suggestions <- currentSuggestions
+        reject       = (owner: Subject, suggestion: RecurringTransactionSuggestion) =>
                    budgetServices.plans.rejectRecurringTransaction(owner, rejected(suggestion))
-        rejectedRecurringTransaction <- reject(me, suggestions.head)
-        rejectedAgain                <- reject(me, suggestions.head)
+        rejectedRecurringTransaction <- reject(testUser, suggestions.head)
+        rejectedAgain                <- reject(testUser, suggestions.head)
         suggestionsAfterRejecting    <- currentSuggestions
-        ownRejected                  <- budgetServices.plans.rejectedRecurringTransactions(me)
+        ownRejected                  <- budgetServices.plans.rejectedRecurringTransactions(testUser)
         // Something else at the same shop is still suggested
         _                       <- pay(9_000, List(date(3, 9), date(4, 9), date(5, 9), date(6, 9)))
         suggestionsAfterAnother <- currentSuggestions
@@ -392,15 +395,15 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
           budgetServices.plans
             .restoreRejectedRecurringTransaction(otherUser, rejectedRecurringTransaction.id)
             .flip
-        ownRejectedAfterwards <- budgetServices.plans.rejectedRecurringTransactions(me)
+        ownRejectedAfterwards <- budgetServices.plans.rejectedRecurringTransactions(testUser)
         _                     <- budgetServices.plans.restoreRejectedRecurringTransaction(
-               me,
+               testUser,
                rejectedRecurringTransaction.id
              )
         suggestionsAfterRestoring <- currentSuggestions
         secondRestoreBudgetError  <-
           budgetServices.plans
-            .restoreRejectedRecurringTransaction(me, rejectedRecurringTransaction.id)
+            .restoreRejectedRecurringTransaction(testUser, rejectedRecurringTransaction.id)
             .flip
       } yield assertTrue(
         suggestions.size == 1,
@@ -421,8 +424,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("every rhythm is found, for income too, and when a bank is some days late") {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       // The last payment, and the days back to each one before it
       val rhythms = List(
         ("Weekly", List(7, 7, 7), Frequency.Weekly, 1),
@@ -439,14 +442,14 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         _                 <- ZIO.foreachDiscard(rhythms) { (title, gaps, _, _) =>
                val days = gaps.scanLeft(date(6, 15))((day, gap) => day.minusDays(gap.toLong))
-               pay(me, mainBudgetAccount, Title.assume(title), 1_000, days)
+               pay(testUser, mainBudgetAccount, Title.assume(title), 1_000, days)
              }
         _ <- ZIO.foreachDiscard((1 to 5).toList)(month =>
                budgetServices.money.addTransaction(
-                 me,
+                 testUser,
                  income(
                    mainBudgetAccount,
                    300_000,
@@ -455,7 +458,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                  )
                )
              )
-        suggestions <- suggestionsOf(me, today)
+        suggestions <- suggestionsOf(testUser, today)
         salary       = suggestions.filter(_.title == Title("Salary"))
       } yield assertTrue(
         suggestions
@@ -468,61 +471,86 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("not suggested: what has no rhythm, has stopped or is too rare, and what is no payment of the user") {
-      val me      = newUser
-      val today   = date(6, 20)
-      val monthly = (1 to 6).toList.map(month => date(month, 10))
+      val testUser = newUser
+      val today    = date(6, 20)
+      val monthly  = (1 to 6).toList.map(month => date(month, 10))
       for {
         budgetServices        <- module
-        mainBudgetAccount     <- budgetAccount(me, Title("Main"))
-        savingsBudgetAccount  <- budgetAccount(me, Title("Savings"))
-        archivedBudgetAccount <- budgetAccount(me, Title("Closed"))
-        _                     <- pay(me, archivedBudgetAccount, Title("Of an archived account"), 1_000, monthly)
+        mainBudgetAccount     <- budgetAccount(testUser, Title("Main"))
+        savingsBudgetAccount  <- budgetAccount(testUser, Title("Savings"))
+        archivedBudgetAccount <- budgetAccount(testUser, Title("Closed"))
+        _                     <- pay(testUser, archivedBudgetAccount, Title("Of an archived account"), 1_000, monthly)
         _                     <- budgetServices.money.setBudgetAccountArchived(
-               me,
+               testUser,
                archivedBudgetAccount.id,
                archived = true
              )
-        _ <- pay(me, mainBudgetAccount, Title("Two times"), 1_000, monthly.takeRight(2))
-        _ <- pay(me, mainBudgetAccount, Title("Two in each account"), 1_000, monthly.takeRight(2))
+        _ <- pay(testUser, mainBudgetAccount, Title("Two times"), 1_000, monthly.takeRight(2))
+        _ <- pay(
+               testUser,
+               mainBudgetAccount,
+               Title("Two in each account"),
+               1_000,
+               monthly.takeRight(2)
+             )
         _ <-
-          pay(me, savingsBudgetAccount, Title("Two in each account"), 1_000, monthly.takeRight(2))
-        _ <- pay(me, mainBudgetAccount, Title("Three on one day"), 1_000, List.fill(3)(date(6, 1)))
+          pay(
+            testUser,
+            savingsBudgetAccount,
+            Title("Two in each account"),
+            1_000,
+            monthly.takeRight(2)
+          )
+        _ <- pay(
+               testUser,
+               mainBudgetAccount,
+               Title("Three on one day"),
+               1_000,
+               List.fill(3)(date(6, 1))
+             )
         // 3, 45, 7 and 60 days
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("Irregular"),
                1_000,
                List(0, 3, 48, 55, 115).map(n => date(6, 15).minusDays(n.toLong))
              )
         _ <-
-          pay(me, mainBudgetAccount, Title("Stopped"), 1_000, monthly.take(4).map(_.minusMonths(1)))
+          pay(
+            testUser,
+            mainBudgetAccount,
+            Title("Stopped"),
+            1_000,
+            monthly.take(4).map(_.minusMonths(1))
+          )
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("In the future"),
                1_000,
                (1 to 4).toList.map(n => today.plusMonths(n.toLong))
              )
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("Long ago"),
                1_000,
                (1 to 6).toList.map(month => LocalDate.of(2023, month, 1))
              )
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("Every three days"),
                1_000,
                (0 to 20).toList.map(n => today.minusDays(3L * n))
              )
         // The two only look alike without their amounts
-        _ <- pay(me, mainBudgetAccount, Title("Any amount"), 1_000, List(date(2, 1), date(4, 1)))
+        _ <-
+          pay(testUser, mainBudgetAccount, Title("Any amount"), 1_000, List(date(2, 1), date(4, 1)))
         _ <-
           pay(
-            me,
+            testUser,
             mainBudgetAccount,
             Title("Any amount"),
             2_100,
@@ -530,7 +558,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
           )
         _ <- ZIO.foreachDiscard(monthly)(day =>
                budgetServices.money.addTransaction(
-                 me,
+                 testUser,
                  expense(mainBudgetAccount, 1_000, day, Title("Transfer"))
                    .copy(
                      kind = TransactionKind.Transfer,
@@ -539,33 +567,46 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                )
              )
         // The third payment is gone
-        deleted     <- pay(me, mainBudgetAccount, Title("Deleted"), 1_000, monthly.takeRight(3))
-        _           <- budgetServices.money.deleteTransaction(me, deleted.head.id)
-        suggestions <- suggestionsOf(me, today)
+        deleted     <- pay(testUser, mainBudgetAccount, Title("Deleted"), 1_000, monthly.takeRight(3))
+        _           <- budgetServices.money.deleteTransaction(testUser, deleted.head.id)
+        suggestions <- suggestionsOf(testUser, today)
         none        <- suggestionsOf(newUser, today)
       } yield assertTrue(titles(suggestions) == Set.empty[String], none.isEmpty)
     },
     test(
       "the most frequent suggestion comes first, with what the last payment had, up to the limit"
     ) {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        categories        <- budgetServices.money.categories(me)
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        categories        <- budgetServices.money.categories(testUser)
         category           = categories.find(_.kind != CategoryKind.Income).get
-        shop              <- budgetServices.money.createPayee(me, NewPayee(Title("Shop"), None, None))
-        _                 <- pay(me, mainBudgetAccount, Title("Three"), 1_000, (4 to 6).toList.map(date(_, 1)))
-        _                 <- pay(me, mainBudgetAccount, Title("Five"), 1_000, (2 to 6).toList.map(date(_, 1)))
+        shop              <- budgetServices.money.createPayee(testUser, NewPayee(Title("Shop"), None, None))
         _                 <-
-          pay(me, mainBudgetAccount, Title("Four, older"), 1_000, (3 to 6).toList.map(date(_, 1)))
+          pay(testUser, mainBudgetAccount, Title("Three"), 1_000, (4 to 6).toList.map(date(_, 1)))
+        _ <- pay(testUser, mainBudgetAccount, Title("Five"), 1_000, (2 to 6).toList.map(date(_, 1)))
         _ <-
-          pay(me, mainBudgetAccount, Title("Four, newer"), 1_000, (3 to 6).toList.map(date(_, 2)))
+          pay(
+            testUser,
+            mainBudgetAccount,
+            Title("Four, older"),
+            1_000,
+            (3 to 6).toList.map(date(_, 1))
+          )
+        _ <-
+          pay(
+            testUser,
+            mainBudgetAccount,
+            Title("Four, newer"),
+            1_000,
+            (3 to 6).toList.map(date(_, 2))
+          )
         // One payee, though the titles and the category change
         _ <- ZIO.foreachDiscard((1 to 6).toList)(month =>
                budgetServices.money.addTransaction(
-                 me,
+                 testUser,
                  expense(
                    mainBudgetAccount,
                    1_000L + month,
@@ -575,8 +616,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                    .copy(payeeId = Some(shop.id), categoryId = Option.when(month == 6)(category.id))
                )
              )
-        suggestions <- suggestionsOf(me, today)
-        two         <- suggestionsOf(me, today, limit = 2)
+        suggestions <- suggestionsOf(testUser, today)
+        two         <- suggestionsOf(testUser, today, limit = 2)
         first        = suggestions.head
       } yield assertTrue(
         suggestions.map(_.title: String) ==
@@ -591,56 +632,68 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("one of four gaps may be out of step, and no more") {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         _                 <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("One of four"),
                1_000,
                List(1, 2, 4, 5, 6).map(date(_, 1))
              )
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("One of three"),
                1_000,
                List(date(1, 1), date(3, 1), date(4, 1), date(5, 1)).map(_.plusMonths(1))
              )
         _ <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("Two of five"),
                1_000,
                date(1, 1).minusMonths(2) :: List(1, 3, 4, 5, 6).map(date(_, 1))
              )
-        suggestions <- suggestionsOf(me, today)
+        suggestions <- suggestionsOf(testUser, today)
       } yield assertTrue(titles(suggestions) == Set("One of four"))
     },
     test(
       "a price that went up a lot replaces the old one, and the largest amounts are no problem"
     ) {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         _                 <- pay(
-               me,
+               testUser,
                mainBudgetAccount,
                Title("Streaming"),
                999,
                (1 to 3).toList.map(date(_, 5).minusMonths(3))
              )
-        _ <- pay(me, mainBudgetAccount, Title("Streaming"), 4_999, (3 to 6).toList.map(date(_, 5)))
+        _ <- pay(
+               testUser,
+               mainBudgetAccount,
+               Title("Streaming"),
+               4_999,
+               (3 to 6).toList.map(date(_, 5))
+             )
         _ <-
-          pay(me, mainBudgetAccount, Title("Huge"), Long.MaxValue, (3 to 6).toList.map(date(_, 5)))
-        suggestions    <- suggestionsOf(me, today)
+          pay(
+            testUser,
+            mainBudgetAccount,
+            Title("Huge"),
+            Long.MaxValue,
+            (3 to 6).toList.map(date(_, 5))
+          )
+        suggestions    <- suggestionsOf(testUser, today)
         huge            = suggestions.find(_.title == Title("Huge")).get
         budgetServices <- module
-        _              <- budgetServices.plans.rejectRecurringTransaction(me, rejected(huge))
-        afterwards     <- suggestionsOf(me, today)
+        _              <- budgetServices.plans.rejectRecurringTransaction(testUser, rejected(huge))
+        afterwards     <- suggestionsOf(testUser, today)
       } yield assertTrue(
         suggestions.map(s => (s.title: String, s.amountMinor)).toSet ==
           Set(("Streaming", 4_999L), ("Huge", Long.MaxValue)),
@@ -648,29 +701,29 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("what comes after an accepted suggestion isn't suggested, also under another title or when stopped") {
-      val me      = newUser
-      val monthly = (1 to 4).toList.map(month => date(month, 5))
-      val later   = (5 to 9).toList.map(month => date(month, 5))
+      val testUser = newUser
+      val monthly  = (1 to 4).toList.map(month => date(month, 5))
+      val later    = (5 to 9).toList.map(month => date(month, 5))
       for {
         budgetServices       <- module
-        mainBudgetAccount    <- budgetAccount(me, Title("Main"))
-        savingsBudgetAccount <- budgetAccount(me, Title("Savings"))
-        _                    <- pay(me, mainBudgetAccount, Title("GYM 1234567"), 1_000, monthly)
-        suggestions          <- suggestionsOf(me, date(4, 10))
+        mainBudgetAccount    <- budgetAccount(testUser, Title("Main"))
+        savingsBudgetAccount <- budgetAccount(testUser, Title("Savings"))
+        _                    <- pay(testUser, mainBudgetAccount, Title("GYM 1234567"), 1_000, monthly)
+        suggestions          <- suggestionsOf(testUser, date(4, 10))
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
-                                  me,
+                                  testUser,
                                   accepted(suggestions.head).copy(title = Title("Sport"))
                                 )
         // Imported from the bank, not recorded by the recurring transaction
-        _        <- pay(me, mainBudgetAccount, Title("Gym 7654321"), 1_100, later)
-        imported <- suggestionsOf(me, date(9, 10))
+        _        <- pay(testUser, mainBudgetAccount, Title("Gym 7654321"), 1_100, later)
+        imported <- suggestionsOf(testUser, date(9, 10))
         _        <- budgetServices.plans
-               .setRecurringTransactionActive(me, recurringTransaction.id, active = false)
-        stopped <- suggestionsOf(me, date(9, 10))
+               .setRecurringTransactionActive(testUser, recurringTransaction.id, active = false)
+        stopped <- suggestionsOf(testUser, date(9, 10))
         // Another amount or another account is something else
-        _         <- pay(me, mainBudgetAccount, Title("Gym"), 1_500, later.map(_.plusDays(9)))
-        _         <- pay(me, savingsBudgetAccount, Title("Gym"), 1_000, later)
-        different <- suggestionsOf(me, date(9, 20))
+        _         <- pay(testUser, mainBudgetAccount, Title("Gym"), 1_500, later.map(_.plusDays(9)))
+        _         <- pay(testUser, savingsBudgetAccount, Title("Gym"), 1_000, later)
+        different <- suggestionsOf(testUser, date(9, 20))
       } yield assertTrue(
         suggestions.size == 1,
         imported.isEmpty,
@@ -680,19 +733,19 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("a varying bill is found among other purchases of its payee, and what is charged twice each time") {
-      val me      = newUser
-      val today   = date(6, 20)
-      val monthly = (1 to 6).toList.map(month => date(month, 5))
+      val testUser = newUser
+      val today    = date(6, 20)
+      val monthly  = (1 to 6).toList.map(month => date(month, 5))
       for {
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         // No amount comes twice, and each is less than a quarter above another
         _ <- ZIO.foreachDiscard(monthly.zip(List(4_000L, 4_900L, 4_400L, 5_300L, 4_200L, 4_600L)))(
-               (day, amount) => pay(me, mainBudgetAccount, Title("Power"), amount, List(day))
+               (day, amount) => pay(testUser, mainBudgetAccount, Title("Power"), amount, List(day))
              )
-        _           <- pay(me, mainBudgetAccount, Title("Power"), 40_000, List(date(2, 20)))
-        _           <- pay(me, mainBudgetAccount, Title("Power"), 90_000, List(date(4, 11)))
-        _           <- pay(me, mainBudgetAccount, Title("Two tickets"), 1_000, monthly ++ monthly)
-        suggestions <- suggestionsOf(me, today)
+        _           <- pay(testUser, mainBudgetAccount, Title("Power"), 40_000, List(date(2, 20)))
+        _           <- pay(testUser, mainBudgetAccount, Title("Power"), 90_000, List(date(4, 11)))
+        _           <- pay(testUser, mainBudgetAccount, Title("Two tickets"), 1_000, monthly ++ monthly)
+        suggestions <- suggestionsOf(testUser, today)
       } yield assertTrue(
         suggestions.map(s => (s.title: String, s.amountMinor, s.frequency, s.count)).toSet ==
           Set(
@@ -702,21 +755,24 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("an accepted expense doesn't hide an income with its title, nor a much higher price") {
-      val me = newUser
+      val testUser = newUser
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        _                 <- pay(me, mainBudgetAccount, Title("Flat"), 1_000, (1 to 4).toList.map(date(_, 5)))
-        suggestions       <- suggestionsOf(me, date(4, 10))
-        _                 <- budgetServices.plans.createRecurringTransaction(me, accepted(suggestions.head))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        _                 <- pay(testUser, mainBudgetAccount, Title("Flat"), 1_000, (1 to 4).toList.map(date(_, 5)))
+        suggestions       <- suggestionsOf(testUser, date(4, 10))
+        _                 <- budgetServices.plans.createRecurringTransaction(testUser, accepted(suggestions.head))
         // On the days it would have been paid
-        _ <- pay(me, mainBudgetAccount, Title("Flat"), 1_500, (5 to 8).toList.map(date(_, 5)))
+        _ <- pay(testUser, mainBudgetAccount, Title("Flat"), 1_500, (5 to 8).toList.map(date(_, 5)))
         _ <-
           ZIO.foreachDiscard((5 to 8).toList)(month =>
             budgetServices.money
-              .addTransaction(me, income(mainBudgetAccount, 1_000, date(month, 5), Title("Flat")))
+              .addTransaction(
+                testUser,
+                income(mainBudgetAccount, 1_000, date(month, 5), Title("Flat"))
+              )
           )
-        suggestionsAfterwards <- suggestionsOf(me, date(8, 10))
+        suggestionsAfterwards <- suggestionsOf(testUser, date(8, 10))
       } yield assertTrue(
         suggestionsAfterwards.map(s => (s.txKind, s.amountMinor)).toSet ==
           Set((TransactionKind.Expense, 1_500L), (TransactionKind.Income, 1_000L))
@@ -726,21 +782,21 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       val today                                         = date(6, 20)
       val monthly                                       = (1 to 6).toList.map(month => date(month, 5))
       def suggestedAfterRejecting(rejectedAmount: Long) = {
-        val me = newUser
+        val testUser = newUser
         for {
           budgetServices    <- module
-          mainBudgetAccount <- budgetAccount(me, Title("Main"))
-          apple             <- budgetServices.money.createPayee(me, NewPayee(Title("Apple"), None, None))
+          mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+          apple             <- budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
           _                 <- ZIO.foreachDiscard(monthly)(day =>
                  budgetServices.money.addTransaction(
-                   me,
+                   testUser,
                    expense(mainBudgetAccount, 1_000, day, Title("Cloud")).copy(payeeId =
                      Some(apple.id)
                    )
                  )
                )
           _ <- budgetServices.plans.rejectRecurringTransaction(
-                 me,
+                 testUser,
                  NewRejectedRecurringTransaction(
                    mainBudgetAccount.id,
                    TransactionKind.Expense,
@@ -749,7 +805,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                    rejectedAmount
                  )
                )
-          suggestions <- suggestionsOf(me, today)
+          suggestions <- suggestionsOf(testUser, today)
         } yield suggestions.nonEmpty
       }
       for {
@@ -758,10 +814,10 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       } yield assertTrue(suggested == List(true, false, false, true))
     },
     test("refused: rejecting a transfer, nothing, or something with the payee of another user") {
-      val (me, otherUser) = (newUser, newUser)
+      val (testUser, otherUser) = (newUser, newUser)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         theirPayee        <-
           budgetServices.money.createPayee(otherUser, NewPayee(Title("Doctor"), None, None))
         valid = NewRejectedRecurringTransaction(
@@ -777,8 +833,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                             valid.copy(amountMinor = 0),
                             valid.copy(payeeId = Some(theirPayee.id))
                           )
-                        )(budgetServices.plans.rejectRecurringTransaction(me, _).flip)
-        listed <- budgetServices.plans.rejectedRecurringTransactions(me)
+                        )(budgetServices.plans.rejectRecurringTransaction(testUser, _).flip)
+        listed <- budgetServices.plans.rejectedRecurringTransactions(testUser)
       } yield assertTrue(
         budgetErrors == List(
           BudgetError.Invalid("recurring transactions record income or expenses"),
@@ -789,25 +845,27 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
       )
     },
     test("a suggestion accepted many times at once is made once, and not if one of its payments is gone") {
-      val me    = newUser
-      val today = date(6, 20)
+      val testUser = newUser
+      val today    = date(6, 20)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        _                 <- pay(me, mainBudgetAccount, Title("Gym"), 1_000, (1 to 6).toList.map(date(_, 5)))
-        pool              <- pay(me, mainBudgetAccount, Title("Pool"), 1_000, (1 to 6).toList.map(date(_, 6)))
-        suggestions       <- suggestionsOf(me, today)
-        suggestionOf       = (title: Title) => suggestions.find(_.title == title).get
-        results           <- ZIO.foreachPar(1 to 8)(_ =>
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        _                 <- pay(testUser, mainBudgetAccount, Title("Gym"), 1_000, (1 to 6).toList.map(date(_, 5)))
+        pool              <-
+          pay(testUser, mainBudgetAccount, Title("Pool"), 1_000, (1 to 6).toList.map(date(_, 6)))
+        suggestions <- suggestionsOf(testUser, today)
+        suggestionOf = (title: Title) => suggestions.find(_.title == title).get
+        results     <- ZIO.foreachPar(1 to 8)(_ =>
                      budgetServices.plans
-                       .createRecurringTransaction(me, accepted(suggestionOf(Title("Gym"))))
+                       .createRecurringTransaction(testUser, accepted(suggestionOf(Title("Gym"))))
                        .either
                    )
-        _           <- budgetServices.money.deleteTransaction(me, pool.head.id)
-        budgetError <- budgetServices.plans
-                         .createRecurringTransaction(me, accepted(suggestionOf(Title("Pool"))))
-                         .flip
-        recurringTransactionViews <- budgetServices.plans.recurringTransactions(me)
+        _           <- budgetServices.money.deleteTransaction(testUser, pool.head.id)
+        budgetError <-
+          budgetServices.plans
+            .createRecurringTransaction(testUser, accepted(suggestionOf(Title("Pool"))))
+            .flip
+        recurringTransactionViews <- budgetServices.plans.recurringTransactions(testUser)
       } yield assertTrue(
         results.count(_.isRight) == 1,
         budgetError == BudgetError.TransactionNotFound(pool.head.id),

@@ -370,15 +370,17 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
                   ) { (user, currency, period) =>
                     val some               = Some(world.visible(user).take(1).map(_.id))
                     val pairs              = world.entries(user, currency)
-                    val entries            = pairs.map(_._2)
+                    val entries            = pairs.map((_, entry) => entry)
                     def in(period: Period) = pairs.filter((_, e) => period.contains(e.date))
                     val month              = YearMonth.of(2026, 4)
                     val april              = Period(month.atDay(1), month.atEndOfMonth)
                     val largest            = in(april)
-                      .filter(_._2.kind == CategoryKind.Expense)
-                      .groupMapReduce(_._1)(_._2.amountMinor)(_ + _)
-                      .maxByOption(_._2)
-                      .map(_._1)
+                      .filter((_, entry) => entry.kind == CategoryKind.Expense)
+                      .groupMapReduce((transactionId, _) => transactionId)((_, entry) =>
+                        entry.amountMinor
+                      )(_ + _)
+                      .maxByOption((_, amountMinor) => amountMinor)
+                      .map((transactionId, _) => transactionId)
                     val only = InMemoryReports
                       .entries(
                         world.seen(user).filter(t => some.exists(_.contains(t.budgetAccountId))),
@@ -391,7 +393,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
                     val movedEntries = InMemoryReports
                       .transferEntries(world.seen(user), world.byId(user), world.fx, currency)
                       .getOrElse(Nil)
-                      .map(_._2)
+                      .map((_, entry) => entry)
                     val dates = (1 to 12).toList.map(YearMonth.of(2026, _).atEndOfMonth)
                     for {
                       summary                <- world.insights.summary(user, period, currency, None)
@@ -412,9 +414,19 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
                       history <- world.insights.balanceHistory(user, year, currency)
                     } yield List(
                       "summary" -> (summary == Reports
-                        .summary(entries, period, currency, in(period).map(_._1).distinct.size)),
+                        .summary(
+                          entries,
+                          period,
+                          currency,
+                          in(period).map((transactionId, _) => transactionId).distinct.size
+                        )),
                       "summary of an account" -> (partly == Reports
-                        .summary(only.map(_._2), period, currency, only.map(_._1).distinct.size)),
+                        .summary(
+                          only.map((_, entry) => entry),
+                          period,
+                          currency,
+                          only.map((transactionId, _) => transactionId).distinct.size
+                        )),
                       "spending" -> (sortedTotals(spendingCategoryTotals) == sortedTotals(
                         Reports.byCategory(entries, period, CategoryKind.Expense, world.categories)
                       )),
@@ -443,7 +455,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
                           month,
                           world.categories,
                           currency,
-                          in(april).map(_._1).distinct.size,
+                          in(april).map((transactionId, _) => transactionId).distinct.size,
                           largest
                         )
                         .copy(topCategories = Nil)),
@@ -477,8 +489,8 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
         objectiveProgresses <- world.plans.objectives(eve)
         calendar            <- world.plans.calendar(eve, spring, today, usd)
         entries              = List(usd, eur, gbp).map(c => c -> world.entries(eve, c)).toMap
-        entriesOf            = (budget: Budget) => entries(budget.currency).map(_._2)
-        inPounds             = entries(gbp).map(_._2)
+        entriesOf            = (budget: Budget) => entries(budget.currency).map((_, entry) => entry)
+        inPounds             = entries(gbp).map((_, entry) => entry)
         openEntries          =
           Reports.unbudgetedEntries(world.budgets, inPounds, year, world.categories).toSet
         moves =
@@ -487,10 +499,12 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
           )
         expected = Calendars.build(
                      world.budgetAccounts,
-                     moves.filter(!_._2.isAfter(spring.to)),
+                     moves.filter((_, date, _) => !date.isAfter(spring.to)),
                      Nil,
-                     entries(usd).map(_._2),
-                     entries(usd).distinctBy(_._1).groupMapReduce(_._2.date)(_ => 1)(_ + _),
+                     entries(usd).map((_, entry) => entry),
+                     entries(usd)
+                       .distinctBy((transactionId, _) => transactionId)
+                       .groupMapReduce((_, entry) => entry.date)(_ => 1)(_ + _),
                      spring,
                      today,
                      world.fx,

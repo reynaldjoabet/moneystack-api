@@ -54,7 +54,10 @@ class RulesSuite extends munit.FunSuite {
     assertEquals(changedTransaction.tags, List(tagId))
     assertEquals(changedTransaction.note.map(n => n: String), Some("#coffee"))
     assertEquals(hits, List(starbucks.id))
-    assertEquals(Rules.run(List(starbucks), purchaseTransaction.copy(amountMinor = 5000))._2, Nil)
+    assertEquals(
+      Rules.run(List(starbucks), purchaseTransaction.copy(amountMinor = 5000)).matchedRuleIds,
+      Nil
+    )
   }
 
   test("a hand-picked category is never overwritten") {

@@ -42,8 +42,8 @@ object ReferenceRateConfigSpec extends ZIOSpecDefault {
         both     <- refused(valid - "DATABASE_PASSWORD" + ("RATES_SINCE" -> "2020-02-30"))
       } yield assertTrue(
         mistyped == List("RATES_SINCE" -> "Should be a date such as 2020-01-31"),
-        empty.map(_._1) == List("RATES_SINCE"),
-        both.map(_._1) == List("DATABASE_PASSWORD", "RATES_SINCE")
+        empty.map((settingName, _) => settingName) == List("RATES_SINCE"),
+        both.map((settingName, _) => settingName) == List("DATABASE_PASSWORD", "RATES_SINCE")
       )
     }
   )

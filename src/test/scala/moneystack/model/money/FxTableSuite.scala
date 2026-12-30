@@ -48,7 +48,10 @@ class FxTableSuite extends FunSuite {
   test("a rate of the pair itself wins over the way through the euro") {
     val fxTable = FxTable(fxQuote(gbp, usd, 1, "2.6") :: ofEuro)
     assertEquals(fxTable.rate(gbp, usd, january(9)), Some(BigDecimal("2.6")))
-    assertEquals(fxTable.steps(gbp, usd, january(1), january(31)).map(_._1), List(january(1)))
+    assertEquals(
+      fxTable.steps(gbp, usd, january(1), january(31)).map((date, _) => date),
+      List(january(1))
+    )
   }
 
   test("there is no rate when one of the two sides is unknown") {

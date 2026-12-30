@@ -99,30 +99,30 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   def spec = suite("templates, pivot tables and statements, over Postgres")(
     test("a template makes a transaction, with what is different this time") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        food     <- category(me, Title("Eating"))
-        tag      <- services.money.createTag(me, Title("work"))
+        main     <- account(testUser, Title("Main"))
+        food     <- category(testUser, Title("Eating"))
+        tag      <- services.money.createTag(testUser, Title("work"))
         template <- services.templates.create(
-                      me,
+                      testUser,
                       newTemplate(Title("Morning"), main)
                         .copy(categoryId = Some(food.id), tags = Some(List(tag.id)))
                     )
-        usual   <- services.templates.use(me, template.id, nothingElse, date(2, 3))
+        usual   <- services.templates.use(testUser, template.id, nothingElse, date(2, 3))
         special <-
           services.templates
-            .use(me, template.id, TemplateUse(Some(date(1, 9)), Some(700), None), date(2, 3))
+            .use(testUser, template.id, TemplateUse(Some(date(1, 9)), Some(700), None), date(2, 3))
         open <- services.templates
-                  .create(me, newTemplate(Title("Any amount"), main).copy(amountMinor = None))
-        refused <- services.templates.use(me, open.id, nothingElse, date(2, 3)).flip
-        _       <- services.templates.delete(me, template.id)
+                  .create(testUser, newTemplate(Title("Any amount"), main).copy(amountMinor = None))
+        refused <- services.templates.use(testUser, open.id, nothingElse, date(2, 3)).flip
+        _       <- services.templates.delete(testUser, template.id)
         kept    <- services.money.transactions(
-                  me,
+                  testUser,
                   Filter(None, None, None, date(1, 1), date(12, 31), 100)
                 )
-        left <- services.templates.list(me)
+        left <- services.templates.list(testUser)
       } yield assertTrue(
         (usual.date, usual.amountMinor) == (date(2, 3), 450L),
         usual.categoryId.contains(food.id),
@@ -134,14 +134,14 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a template is checked as a transaction is, and a name is there once") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         services   <- module
-        main       <- account(me, Title("Main"))
-        euros      <- account(me, Title("Euros"), eur)
+        main       <- account(testUser, Title("Main"))
+        euros      <- account(testUser, Title("Euros"), eur)
         theirs     <- account(other, Title("Theirs"))
         theirPayee <- services.money.createPayee(other, NewPayee(Title("Cafe"), None, None))
-        create      = services.templates.create(me, _)
+        create      = services.templates.create(testUser, _)
         foreign    <- create(newTemplate(Title("A"), theirs)).flip
         payee      <-
           create(newTemplate(Title("A"), main).copy(payeeId = Some(theirPayee.id))).flip
@@ -152,9 +152,9 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
                       newTemplate(Title("Exchange"), main)
                         .copy(kind = TransactionKind.Transfer, toBudgetAccountId = Some(euros.id))
                     )
-        unknownRate <- services.templates.use(me, exchange.id, nothingElse, date(1, 1)).flip
+        unknownRate <- services.templates.use(testUser, exchange.id, nothingElse, date(1, 1)).flip
         exchanged   <- services.templates
-                       .use(me, exchange.id, TemplateUse(None, None, Some(400)), date(1, 1))
+                       .use(testUser, exchange.id, TemplateUse(None, None, Some(400)), date(1, 1))
         again    <- create(newTemplate(Title("Exchange"), main)).flip
         stranger <- services.templates.use(other, exchange.id, nothingElse, date(1, 1)).flip
         deleted  <- services.templates.delete(other, exchange.id).flip
@@ -177,19 +177,19 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("templates follow when what they refer to is merged") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        into     <- account(me, Title("Main"))
-        goes     <- account(me, Title("Main again"))
-        food     <- category(me, Title("Eating"))
-        out      <- category(me, Title("Eating out"))
-        cafe     <- services.money.createPayee(me, NewPayee(Title("Cafe"), None, None))
-        coffee   <- services.money.createPayee(me, NewPayee(Title("Coffee"), None, None))
-        trip     <- services.money.createTag(me, Title("trip"))
-        travel   <- services.money.createTag(me, Title("travel"))
+        into     <- account(testUser, Title("Main"))
+        goes     <- account(testUser, Title("Main again"))
+        food     <- category(testUser, Title("Eating"))
+        out      <- category(testUser, Title("Eating out"))
+        cafe     <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
+        coffee   <- services.money.createPayee(testUser, NewPayee(Title("Coffee"), None, None))
+        trip     <- services.money.createTag(testUser, Title("trip"))
+        travel   <- services.money.createTag(testUser, Title("travel"))
         _        <- services.templates.create(
-               me,
+               testUser,
                newTemplate(Title("Morning"), goes).copy(
                  categoryId = Some(out.id),
                  payeeId = Some(coffee.id),
@@ -198,29 +198,29 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
              )
         // From an account to itself afterwards
         _ <- services.templates.create(
-               me,
+               testUser,
                newTemplate(Title("Between"), goes)
                  .copy(kind = TransactionKind.Transfer, toBudgetAccountId = Some(into.id))
              )
-        _    <- services.merges.mergeBudgetAccounts(me, goes.id, into.id, false)
-        _    <- services.merges.mergeCategories(me, out.id, food.id)
-        _    <- services.merges.mergePayees(me, coffee.id, cafe.id)
-        _    <- services.merges.mergeTags(me, travel.id, trip.id)
-        left <- services.templates.list(me)
+        _    <- services.merges.mergeBudgetAccounts(testUser, goes.id, into.id, false)
+        _    <- services.merges.mergeCategories(testUser, out.id, food.id)
+        _    <- services.merges.mergePayees(testUser, coffee.id, cafe.id)
+        _    <- services.merges.mergeTags(testUser, travel.id, trip.id)
+        left <- services.templates.list(testUser)
       } yield assertTrue(
         left.map(t => (t.name: String, t.budgetAccountId, t.categoryId, t.payeeId, t.tags)) ==
           List(("Morning", into.id, Some(food.id), Some(cafe.id), List(trip.id)))
       )
     },
     test("a pivot table by category and month: refunds, splits, and months with nothing") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        food     <- category(me, Title("Eating"))
-        out      <- category(me, Title("Restaurant"), Some(food))
-        home     <- category(me, Title("Home"))
-        add       = services.money.addTransaction(me, _)
+        main     <- account(testUser, Title("Main"))
+        food     <- category(testUser, Title("Eating"))
+        out      <- category(testUser, Title("Restaurant"), Some(food))
+        home     <- category(testUser, Title("Home"))
+        add       = services.money.addTransaction(testUser, _)
         meal     <- add(spent(main, 1_000, date(1, 5)).copy(categoryId = Some(out.id)))
         _        <- add(
                spent(main, 300, date(3, 5)).copy(
@@ -236,11 +236,11 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
         _        <- add(spent(main, 50, date(1, 7)))
         _        <- add(spent(main, 9_999, date(1, 8)).copy(excludeFromStats = Some(true)))
         _        <- add(spent(main, 9_999, date(4, 1)))
-        table    <- pivot(me, PivotDimension.Category, PivotDimension.Month)
-        parents  <- pivot(me, PivotDimension.ParentCategory, PivotDimension.Month)
-        turned   <- pivot(me, PivotDimension.Month, PivotDimension.Category)
-        same     <- pivot(me, PivotDimension.Month, PivotDimension.Month).flip
-        overview <- services.insights.summary(me, quarter, usd, None)
+        table    <- pivot(testUser, PivotDimension.Category, PivotDimension.Month)
+        parents  <- pivot(testUser, PivotDimension.ParentCategory, PivotDimension.Month)
+        turned   <- pivot(testUser, PivotDimension.Month, PivotDimension.Category)
+        same     <- pivot(testUser, PivotDimension.Month, PivotDimension.Month).flip
+        overview <- services.insights.summary(testUser, quarter, usd, None)
       } yield assertTrue(
         columns(table) == List(("2026-01", 1_050L), ("2026-02", 0L), ("2026-03", 200L)),
         shown(table) == List(
@@ -250,7 +250,7 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
           ("Uncategorized", 50L, List(50L, 0L, 0L))
         ),
         shown(parents).take(1) == List(("Eating", 900L, List(1_000L, 0L, -100L))),
-        shown(turned).map(_._1) == List("2026-01", "2026-02", "2026-03"),
+        turned.lines.map(_.name) == List("2026-01", "2026-02", "2026-03"),
         turned.lines.map(_.totalMinor) == table.columns.map(_.totalMinor),
         // As the other reports say
         table.totalMinor == 1_250L,
@@ -259,21 +259,21 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a pivot table by tag and payee: two tags, and still once in the total") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        cafe     <- services.money.createPayee(me, NewPayee(Title("Cafe"), None, None))
-        trip     <- services.money.createTag(me, Title("trip"))
-        work     <- services.money.createTag(me, Title("work"))
-        add       = services.money.addTransaction(me, _)
+        main     <- account(testUser, Title("Main"))
+        cafe     <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
+        trip     <- services.money.createTag(testUser, Title("trip"))
+        work     <- services.money.createTag(testUser, Title("work"))
+        add       = services.money.addTransaction(testUser, _)
         _        <- add(
                spent(main, 100, date(1, 5))
                  .copy(payeeId = Some(cafe.id), tags = Some(List(trip.id, work.id)))
              )
         _     <- add(spent(main, 30, date(1, 6)).copy(tags = Some(List(trip.id))))
         _     <- add(spent(main, 7, date(1, 6)).copy(payeeId = Some(cafe.id)))
-        table <- pivot(me, PivotDimension.Tag, PivotDimension.Payee)
+        table <- pivot(testUser, PivotDimension.Tag, PivotDimension.Payee)
       } yield assertTrue(
         columns(table) == List(("Cafe", 107L), ("No payee", 30L)),
         shown(table) == List(
@@ -285,25 +285,25 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a pivot table by account: converted, limited to some, and only what the user sees") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        euros    <- account(me, Title("Euros"), eur)
+        main     <- account(testUser, Title("Main"))
+        euros    <- account(testUser, Title("Euros"), eur)
         hidden   <- account(other, Title("Hidden"))
         shared   <- account(other, Title("Shared"))
-        _        <- services.money.shareBudgetAccount(other, shared.id, me)
-        _        <- services.money.acceptInvitation(me, shared.id)
-        _        <- services.money.addTransaction(me, spent(main, 100, date(1, 5)))
-        _        <- services.money.addTransaction(me, spent(euros, 100, date(1, 5)))
+        _        <- services.money.shareBudgetAccount(other, shared.id, testUser)
+        _        <- services.money.acceptInvitation(testUser, shared.id)
+        _        <- services.money.addTransaction(testUser, spent(main, 100, date(1, 5)))
+        _        <- services.money.addTransaction(testUser, spent(euros, 100, date(1, 5)))
         _        <- services.money.addTransaction(other, spent(hidden, 5_000, date(1, 5)))
         _        <- services.money.addTransaction(other, spent(shared, 40, date(1, 5)))
-        noRate   <- pivot(me, PivotDimension.BudgetAccount, PivotDimension.Month).flip
+        noRate   <- pivot(testUser, PivotDimension.BudgetAccount, PivotDimension.Month).flip
         _        <- services.money.addRates(List(FxQuote(eur, usd, date(1, 1), BigDecimal(2))))
-        table    <- pivot(me, PivotDimension.BudgetAccount, PivotDimension.Payee)
+        table    <- pivot(testUser, PivotDimension.BudgetAccount, PivotDimension.Payee)
         some     <-
           pivot(
-            me,
+            testUser,
             PivotDimension.BudgetAccount,
             PivotDimension.Payee,
             Some(List(main.id, hidden.id))
@@ -312,21 +312,26 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
         noRate == BudgetError.MissingFxRate(eur, usd),
         shown(table).map((name, total, _) => (name, total)) ==
           List(("Euros", 200L), ("Main", 100L), ("Shared", 40L)),
-        shown(some).map(_._1) == List("Main")
+        some.lines.map(_.name) == List("Main")
       )
     },
     test("a pivot table that would be too large is refused") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
+        main     <- account(testUser, Title("Main"))
         tags     <-
-          ZIO.foreach((1 to 50).toList)(n => services.money.createTag(me, Title.assume(s"t$n")))
+          ZIO.foreach((1 to 50).toList)(n =>
+            services.money.createTag(testUser, Title.assume(s"t$n"))
+          )
         _ <- services.money
-               .addTransaction(me, spent(main, 100, date(1, 5)).copy(tags = Some(tags.map(_.id))))
+               .addTransaction(
+                 testUser,
+                 spent(main, 100, date(1, 5)).copy(tags = Some(tags.map(_.id)))
+               )
         // 50 lines and 1200 months
         refused <- pivot(
-                     me,
+                     testUser,
                      PivotDimension.Tag,
                      PivotDimension.Month,
                      period = Period(LocalDate.of(1926, 2, 1), date(1, 31))
@@ -334,18 +339,18 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       } yield assertTrue(refused == Pivots.tooLarge)
     },
     test("an OFX statement adds only what is new, and keeps equal purchases apart") {
-      val me             = newUser
+      val testUser       = newUser
       def entry(id: Int) =
         s"<STMTTRN><DTPOSTED>20260105<TRNAMT>-3.00<FITID>$id<NAME>Coffee</STMTTRN>"
       def statement(id: Int*) =
         s"<OFX><STMTRS><CURDEF>USD\n${id.map(entry).mkString}</STMTRS></OFX>"
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        euros    <- account(me, Title("Euros"), eur)
+        main     <- account(testUser, Title("Main"))
+        euros    <- account(testUser, Title("Euros"), eur)
         load      = (budgetAccount: BudgetAccount, text: String) =>
                  services.money
-                   .importStatement(me, budgetAccount.id, text, false, StatementFormat.Ofx)
+                   .importStatement(testUser, budgetAccount.id, text, false, StatementFormat.Ofx)
         first   <- load(main, statement(1, 2))
         next    <- load(main, statement(2, 3))
         refused <- load(euros, statement(4)).flip

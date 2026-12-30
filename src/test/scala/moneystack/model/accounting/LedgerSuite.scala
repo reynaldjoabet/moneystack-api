@@ -185,13 +185,13 @@ class LedgerSuite extends munit.FunSuite {
   }
 
   test("lock covers dates through lockThrough except a reopened window") {
-    val by   = Subject.assume(UUID.randomUUID().toString)
-    val lock = LedgerLock(
+    val postedBy = Subject.assume(UUID.randomUUID().toString)
+    val lock     = LedgerLock(
       LocalDate.of(2026, 3, 31),
       Some(LocalDate.of(2026, 2, 1)),
       Some(LocalDate.of(2026, 2, 28)),
       FreeText("Q1 close"),
-      by,
+      postedBy,
       Instant.EPOCH
     )
     assert(lock.locks(LocalDate.of(2026, 1, 15)))

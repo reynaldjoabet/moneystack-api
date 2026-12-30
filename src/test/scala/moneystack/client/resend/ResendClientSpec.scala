@@ -14,7 +14,7 @@ import resourceserver.model.HttpsUrl
   */
 object ResendClientSpec extends ZIOSpecDefault {
 
-  private val id = UUID.randomUUID()
+  private val idempotencyKey = UUID.randomUUID()
 
   private def email(recordingHttpsServer: RecordingHttpsServer) =
     ResendClient(
@@ -22,7 +22,7 @@ object ResendClientSpec extends ZIOSpecDefault {
       Config.Secret("re_secret"),
       Email("us@example.com"),
       HttpsUrl.assume(recordingHttpsServer.server.url(""))
-    ).send(Email("anna@example.com"), "Subject \"x\"", "Text\nline", id)
+    ).send(Email("anna@example.com"), "Subject \"x\"", "Text\nline", idempotencyKey)
 
   def spec = suite("ResendClient")(
     test("an email goes to Resend with the key in a header and an id that prevents a second one") {
@@ -34,7 +34,7 @@ object ResendClientSpec extends ZIOSpecDefault {
         got.method == "POST",
         got.path == "/emails",
         got.headers.get("authorization").contains("Bearer re_secret"),
-        got.headers.get("idempotency-key").contains(id.toString),
+        got.headers.get("idempotency-key").contains(idempotencyKey.toString),
         got.body ==
           """{"from":"us@example.com","to":["anna@example.com"],"subject":"Subject \"x\"","text":"Text\nline"}"""
       )

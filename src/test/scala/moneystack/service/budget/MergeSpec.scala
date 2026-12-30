@@ -133,40 +133,40 @@ object MergeSpec extends ZIOSpecDefault {
 
   def spec = suite("merging, over Postgres")(
     test("a category: transactions, splits, plans, limits, rules and the trash follow") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        food     <- category(me, Title("Eating"))
-        goes     <- category(me, Title("Eating out"))
-        other    <- category(me, Title("Something else"))
-        child    <- category(me, Title("Lunch"), Some(goes))
-        payee    <- services.money.createPayee(me, NewPayee(Title("Cafe"), None, Some(goes.id)))
+        main     <- account(testUser, Title("Main"))
+        food     <- category(testUser, Title("Eating"))
+        goes     <- category(testUser, Title("Eating out"))
+        other    <- category(testUser, Title("Something else"))
+        child    <- category(testUser, Title("Lunch"), Some(goes))
+        payee    <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, Some(goes.id)))
         plain    <- services.money.addTransaction(
-                   me,
+                   testUser,
                    newTransaction(main, 100).copy(categoryId = Some(goes.id))
                  )
         split <- services.money.addTransaction(
-                   me,
+                   testUser,
                    newTransaction(main, 300).copy(splits =
                      Some(List(Split(goes.id, 100, None), Split(other.id, 200, None)))
                    )
                  )
         untouched <- services.money.addTransaction(
-                       me,
+                       testUser,
                        newTransaction(main, 50).copy(categoryId = Some(other.id))
                      )
         deleted <- services.money.addTransaction(
-                     me,
+                     testUser,
                      newTransaction(main, 70).copy(categoryId = Some(goes.id))
                    )
-        _ <- services.money.deleteTransaction(me, deleted.id)
+        _ <- services.money.deleteTransaction(testUser, deleted.id)
         _ <- services.plans.createRecurringTransaction(
-               me,
+               testUser,
                recurring(main).copy(categoryId = Some(goes.id))
              )
         limits <- services.plans.createBudget(
-                    me,
+                    testUser,
                     budget(Title("Both")).copy(
                       categoryIds = Some(List(food.id, goes.id)),
                       categoryLimits =
@@ -174,25 +174,28 @@ object MergeSpec extends ZIOSpecDefault {
                     )
                   )
         half <- services.plans.createBudget(
-                  me,
+                  testUser,
                   budget(Title("Half")).copy(
                     categoryIds = Some(List(goes.id)),
                     excludedCategoryIds = Some(List(food.id, other.id))
                   )
                 )
         without <- services.plans.createBudget(
-                     me,
+                     testUser,
                      budget(Title("Without")).copy(excludedCategoryIds = Some(List(goes.id)))
                    )
-        _            <- services.money.createRule(me, rule(List(anyTitle), List(Action.SetCategory(goes.id))))
-        report       <- services.merges.mergeCategories(me, goes.id, food.id)
-        transactions <- services.money.transactions(me, everything)
-        categories   <- services.money.categories(me)
-        payees       <- services.money.payees(me)
-        rules        <- services.money.rules(me)
-        trashed      <- services.money.trash(me)
-        planned      <- services.plans.recurringTransactions(me)
-        budgetViews  <- services.plans.budgets(me, date(10))
+        _ <- services.money.createRule(
+               testUser,
+               rule(List(anyTitle), List(Action.SetCategory(goes.id)))
+             )
+        report       <- services.merges.mergeCategories(testUser, goes.id, food.id)
+        transactions <- services.money.transactions(testUser, everything)
+        categories   <- services.money.categories(testUser)
+        payees       <- services.money.payees(testUser)
+        rules        <- services.money.rules(testUser)
+        trashed      <- services.money.trash(testUser)
+        planned      <- services.plans.recurringTransactions(testUser)
+        budgetViews  <- services.plans.budgets(testUser, date(10))
         found         = transactions.map(t => t.id -> t).toMap
         budgets       = budgetViews.map(view => view.budget.id -> view.budget).toMap
       } yield assertTrue(
@@ -214,24 +217,24 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("categories that can't become one are refused, and stay as they were") {
-      val me = newUser
+      val testUser = newUser
       for {
         services  <- module
-        _         <- account(me, Title("Main"))
-        parent    <- category(me, Title("Parent"))
-        child     <- category(me, Title("Child"), Some(parent))
-        top       <- category(me, Title("Top"))
-        below     <- category(me, Title("Below"), Some(top))
-        archived  <- category(me, Title("Old"))
-        _         <- services.money.setCategoryArchived(me, archived.id, true)
-        income    <- services.money.categories(me).map(_.find(_.kind == CategoryKind.Income).get)
-        before    <- services.money.categories(me)
-        itself    <- services.merges.mergeCategories(me, top.id, top.id).flip
-        ownChild  <- services.merges.mergeCategories(me, parent.id, child.id).flip
-        tooDeep   <- services.merges.mergeCategories(me, parent.id, below.id).flip
-        otherKind <- services.merges.mergeCategories(me, top.id, income.id).flip
-        toOld     <- services.merges.mergeCategories(me, top.id, archived.id).flip
-        after     <- services.money.categories(me)
+        _         <- account(testUser, Title("Main"))
+        parent    <- category(testUser, Title("Parent"))
+        child     <- category(testUser, Title("Child"), Some(parent))
+        top       <- category(testUser, Title("Top"))
+        below     <- category(testUser, Title("Below"), Some(top))
+        archived  <- category(testUser, Title("Old"))
+        _         <- services.money.setCategoryArchived(testUser, archived.id, true)
+        income    <- services.money.categories(testUser).map(_.find(_.kind == CategoryKind.Income).get)
+        before    <- services.money.categories(testUser)
+        itself    <- services.merges.mergeCategories(testUser, top.id, top.id).flip
+        ownChild  <- services.merges.mergeCategories(testUser, parent.id, child.id).flip
+        tooDeep   <- services.merges.mergeCategories(testUser, parent.id, below.id).flip
+        otherKind <- services.merges.mergeCategories(testUser, top.id, income.id).flip
+        toOld     <- services.merges.mergeCategories(testUser, top.id, archived.id).flip
+        after     <- services.money.categories(testUser)
       } yield assertTrue(
         itself == BudgetError.Invalid("it can't be merged into itself"),
         ownChild ==
@@ -246,25 +249,27 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("a payee: the other one is recognised by its name and aliases") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        food     <- category(me, Title("Eating"))
-        into     <- services.money.createPayee(me, NewPayee(Title("Cafe"), Some(List("CAFE 1")), None))
-        goes     <- services.money.createPayee(
-                  me,
+        main     <- account(testUser, Title("Main"))
+        food     <- category(testUser, Title("Eating"))
+        into     <-
+          services.money.createPayee(testUser, NewPayee(Title("Cafe"), Some(List("CAFE 1")), None))
+        goes <- services.money.createPayee(
+                  testUser,
                   NewPayee(Title("Coffee Shop"), Some(List("CAFE 1", "COFFEE LTD")), Some(food.id))
                 )
         paid <-
-          services.money.addTransaction(me, newTransaction(main, 100).copy(payeeId = Some(goes.id)))
+          services.money
+            .addTransaction(testUser, newTransaction(main, 100).copy(payeeId = Some(goes.id)))
         _ <- services.plans.createRecurringTransaction(
-               me,
+               testUser,
                recurring(main).copy(payeeId = Some(goes.id))
              )
         rejected = (payeeId: PayeeId, amountMinor: Long) =>
                      services.plans.rejectRecurringTransaction(
-                       me,
+                       testUser,
                        NewRejectedRecurringTransaction(
                          main.id,
                          TransactionKind.Expense,
@@ -276,20 +281,21 @@ object MergeSpec extends ZIOSpecDefault {
         // The first two say the same once the payees are one
         _ <- rejected(goes.id, 100) *> rejected(into.id, 100) *> rejected(goes.id, 900)
         _ <- services.money.createRule(
-               me,
+               testUser,
                rule(
                  List(RuleCondition.Payee(true, List(into.id, goes.id))),
                  List(Action.SetPayee(goes.id))
                )
              )
-        report       <- services.merges.mergePayees(me, goes.id, into.id)
-        payees       <- services.money.payees(me)
-        transactions <- services.money.transactions(me, everything)
-        rules        <- services.money.rules(me)
-        planned      <- services.plans.recurringTransactions(me)
-        rejections   <- services.plans.rejectedRecurringTransactions(me)
-        next         <- services.money
-                  .addTransaction(me, newTransaction(main, 200).copy(title = Title("COFFEE LTD")))
+        report       <- services.merges.mergePayees(testUser, goes.id, into.id)
+        payees       <- services.money.payees(testUser)
+        transactions <- services.money.transactions(testUser, everything)
+        rules        <- services.money.rules(testUser)
+        planned      <- services.plans.recurringTransactions(testUser)
+        rejections   <- services.plans.rejectedRecurringTransactions(testUser)
+        next         <-
+          services.money
+            .addTransaction(testUser, newTransaction(main, 200).copy(title = Title("COFFEE LTD")))
       } yield assertTrue(
         report == MergeReport(1, 0),
         payees.map(_.id) == List(into.id),
@@ -305,42 +311,43 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("a tag: nothing has the same one twice") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        main     <- account(me, Title("Main"))
-        food     <- category(me, Title("Eating"))
-        into     <- services.money.createTag(me, Title("trip"))
-        goes     <- services.money.createTag(me, Title("travel"))
-        other    <- services.money.createTag(me, Title("other"))
+        main     <- account(testUser, Title("Main"))
+        food     <- category(testUser, Title("Eating"))
+        into     <- services.money.createTag(testUser, Title("trip"))
+        goes     <- services.money.createTag(testUser, Title("travel"))
+        other    <- services.money.createTag(testUser, Title("other"))
         both     <- services.money.addTransaction(
-                  me,
+                  testUser,
                   newTransaction(main, 100).copy(tags = Some(List(goes.id, other.id, into.id)))
                 )
         one <- services.money.addTransaction(
-                 me,
+                 testUser,
                  newTransaction(main, 100).copy(tags = Some(List(other.id, goes.id)))
                )
         split <- services.money.addTransaction(
-                   me,
+                   testUser,
                    newTransaction(main, 100).copy(splits =
                      Some(List(Split(food.id, 100, None, List(goes.id, into.id))))
                    )
                  )
         deleted <- services.money.addTransaction(
-                     me,
+                     testUser,
                      newTransaction(main, 100).copy(tags = Some(List(goes.id, into.id)))
                    )
-        _ <- services.money.deleteTransaction(me, deleted.id)
-        _ <- services.money.setDefaultTags(me, food.id, List(goes.id, into.id), false)
+        _ <- services.money.deleteTransaction(testUser, deleted.id)
+        _ <- services.money.setDefaultTags(testUser, food.id, List(goes.id, into.id), false)
         _ <-
-          services.money.createRule(me, rule(List(anyTitle), List(Action.AddTags(List(goes.id)))))
-        report       <- services.merges.mergeTags(me, goes.id, into.id)
-        restored     <- services.money.restoreTransaction(me, deleted.id)
-        transactions <- services.money.transactions(me, everything)
-        tags         <- services.money.tags(me)
-        categories   <- services.money.categories(me)
-        rules        <- services.money.rules(me)
+          services.money
+            .createRule(testUser, rule(List(anyTitle), List(Action.AddTags(List(goes.id)))))
+        report       <- services.merges.mergeTags(testUser, goes.id, into.id)
+        restored     <- services.money.restoreTransaction(testUser, deleted.id)
+        transactions <- services.money.transactions(testUser, everything)
+        tags         <- services.money.tags(testUser)
+        categories   <- services.money.categories(testUser)
+        rules        <- services.money.rules(testUser)
         found         = transactions.map(t => t.id -> t).toMap
       } yield assertTrue(
         report == MergeReport(3, 0),
@@ -354,42 +361,44 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("an account: the balance is that of both, and an import isn't recorded twice") {
-      val me   = newUser
-      val rows = "date,title,amount\n2026-01-03,Shop,-5\n"
+      val testUser = newUser
+      val rows     = "date,title,amount\n2026-01-03,Shop,-5\n"
       for {
         services <- module
-        into     <- account(me, Title("Main"), 1_000)
-        goes     <- account(me, Title("Main again"), 50)
-        savings  <- account(me, Title("Savings"))
-        _        <- services.money.importStatement(me, into.id, rows, false)
-        _        <- services.money.importStatement(me, goes.id, rows + "2026-01-04,Cinema,-7\n", false)
-        _        <- services.money.addTransaction(me, transfer(goes, savings, 20, 20))
-        _        <- services.money.addTransaction(me, transfer(savings, goes, 3, 3))
-        deleted  <- services.money.addTransaction(me, newTransaction(goes, 400))
-        _        <- services.money.deleteTransaction(me, deleted.id)
-        _        <- services.plans.createRecurringTransaction(me, recurring(goes))
-        planned  <- services.plans.createBudget(
-                     me,
+        into     <- account(testUser, Title("Main"), 1_000)
+        goes     <- account(testUser, Title("Main again"), 50)
+        savings  <- account(testUser, Title("Savings"))
+        _        <- services.money.importStatement(testUser, into.id, rows, false)
+        _        <-
+          services.money.importStatement(testUser, goes.id, rows + "2026-01-04,Cinema,-7\n", false)
+        _       <- services.money.addTransaction(testUser, transfer(goes, savings, 20, 20))
+        _       <- services.money.addTransaction(testUser, transfer(savings, goes, 3, 3))
+        deleted <- services.money.addTransaction(testUser, newTransaction(goes, 400))
+        _       <- services.money.deleteTransaction(testUser, deleted.id)
+        _       <- services.plans.createRecurringTransaction(testUser, recurring(goes))
+        planned <- services.plans.createBudget(
+                     testUser,
                      budget(Title("B")).copy(budgetAccountIds = Some(List(into.id, goes.id)))
                    )
         _ <- services.money.createRule(
-               me,
+               testUser,
                rule(
                  List(RuleCondition.BudgetAccount(true, List(goes.id))),
                  List(Action.ExcludeFromStats)
                )
              )
-        before       <- balances(me)
-        report       <- services.merges.mergeBudgetAccounts(me, goes.id, into.id, false)
-        after        <- balances(me)
-        accounts     <- services.money.budgetAccounts(me)
-        transactions <- services.money.transactions(me, everything)
-        rules        <- services.money.rules(me)
-        recurring    <- services.plans.recurringTransactions(me)
-        budgets      <- services.plans.budgets(me, date(10))
-        imports      <- services.money.imports(me)
-        again        <- services.money.importStatement(me, into.id, rows + "2026-01-04,Cinema,-7\n", false)
-        restored     <- services.money.restoreTransaction(me, deleted.id)
+        before       <- balances(testUser)
+        report       <- services.merges.mergeBudgetAccounts(testUser, goes.id, into.id, false)
+        after        <- balances(testUser)
+        accounts     <- services.money.budgetAccounts(testUser)
+        transactions <- services.money.transactions(testUser, everything)
+        rules        <- services.money.rules(testUser)
+        recurring    <- services.plans.recurringTransactions(testUser)
+        budgets      <- services.plans.budgets(testUser, date(10))
+        imports      <- services.money.imports(testUser)
+        again        <-
+          services.money.importStatement(testUser, into.id, rows + "2026-01-04,Cinema,-7\n", false)
+        restored <- services.money.restoreTransaction(testUser, deleted.id)
       } yield assertTrue(
         // Two rows of its own import, and a transfer each way
         report == MergeReport(4, 0),
@@ -411,24 +420,24 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("transfers between two accounts are only deleted when the request says so") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        into     <- account(me, Title("Main"), 1_000)
-        goes     <- account(me, Title("Main again"))
+        into     <- account(testUser, Title("Main"), 1_000)
+        goes     <- account(testUser, Title("Main again"))
         // One of them had a fee of 5, which is still gone afterwards
-        _            <- services.money.addTransaction(me, transfer(into, goes, 105, 100))
-        _            <- services.money.addTransaction(me, transfer(goes, into, 30, 30))
-        trashed      <- services.money.addTransaction(me, transfer(into, goes, 1, 1))
-        _            <- services.money.deleteTransaction(me, trashed.id)
-        before       <- balances(me)
-        refused      <- services.merges.mergeBudgetAccounts(me, goes.id, into.id, false).flip
-        kept         <- services.money.transactions(me, everything)
-        unchanged    <- balances(me)
-        report       <- services.merges.mergeBudgetAccounts(me, goes.id, into.id, true)
-        after        <- balances(me)
-        transactions <- services.money.transactions(me, everything)
-        trash        <- services.money.trash(me)
+        _            <- services.money.addTransaction(testUser, transfer(into, goes, 105, 100))
+        _            <- services.money.addTransaction(testUser, transfer(goes, into, 30, 30))
+        trashed      <- services.money.addTransaction(testUser, transfer(into, goes, 1, 1))
+        _            <- services.money.deleteTransaction(testUser, trashed.id)
+        before       <- balances(testUser)
+        refused      <- services.merges.mergeBudgetAccounts(testUser, goes.id, into.id, false).flip
+        kept         <- services.money.transactions(testUser, everything)
+        unchanged    <- balances(testUser)
+        report       <- services.merges.mergeBudgetAccounts(testUser, goes.id, into.id, true)
+        after        <- balances(testUser)
+        transactions <- services.money.transactions(testUser, everything)
+        trash        <- services.money.trash(testUser)
       } yield assertTrue(
         refused == BudgetError.TransfersBetween(2),
         kept.size == 2,
@@ -442,28 +451,28 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("an import recognises what came through several merges, and there is a limit to them") {
-      val me   = newUser
-      val rows = "date,title,amount\n2026-01-03,Shop,-5\n"
+      val testUser = newUser
+      val rows     = "date,title,amount\n2026-01-03,Shop,-5\n"
       for {
         services <- module
-        first    <- account(me, Title("First"))
-        second   <- account(me, Title("Second"))
-        last     <- account(me, Title("Last"))
-        _        <- services.money.importStatement(me, first.id, rows, false)
-        _        <- services.merges.mergeBudgetAccounts(me, first.id, second.id, false)
-        _        <- services.merges.mergeBudgetAccounts(me, second.id, last.id, false)
-        again    <- services.money.importStatement(me, last.id, rows, false)
+        first    <- account(testUser, Title("First"))
+        second   <- account(testUser, Title("Second"))
+        last     <- account(testUser, Title("Last"))
+        _        <- services.money.importStatement(testUser, first.id, rows, false)
+        _        <- services.merges.mergeBudgetAccounts(testUser, first.id, second.id, false)
+        _        <- services.merges.mergeBudgetAccounts(testUser, second.id, last.id, false)
+        again    <- services.money.importStatement(testUser, last.id, rows, false)
         more     <-
           ZIO.foreach((3 to MergeRepository.MaxMerged).toList)(n =>
-            account(me, Title.assume(s"More $n"))
+            account(testUser, Title.assume(s"More $n"))
           )
         _ <- ZIO.foreachDiscard(more)(budgetAccount =>
-               services.merges.mergeBudgetAccounts(me, budgetAccount.id, last.id, false)
+               services.merges.mergeBudgetAccounts(testUser, budgetAccount.id, last.id, false)
              )
-        tooMany <- account(me, Title("One too many"))
-        refused <- services.merges.mergeBudgetAccounts(me, tooMany.id, last.id, false).flip
+        tooMany <- account(testUser, Title("One too many"))
+        refused <- services.merges.mergeBudgetAccounts(testUser, tooMany.id, last.id, false).flip
         // Nor the other way round, which would take all of them along
-        turned <- services.merges.mergeBudgetAccounts(me, last.id, tooMany.id, false).flip
+        turned <- services.merges.mergeBudgetAccounts(testUser, last.id, tooMany.id, false).flip
       } yield assertTrue(
         again.imported == 0,
         refused == BudgetError.Invalid("at most 20 accounts can be merged into one"),
@@ -471,41 +480,41 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("accounts in different currencies are refused") {
-      val me = newUser
+      val testUser = newUser
       for {
         services <- module
-        dollars  <- account(me, Title("Dollars"))
-        euros    <- account(me, Title("Euros"), 0, CurrencyCode.EUR)
-        refused  <- services.merges.mergeBudgetAccounts(me, euros.id, dollars.id, true).flip
+        dollars  <- account(testUser, Title("Dollars"))
+        euros    <- account(testUser, Title("Euros"), 0, CurrencyCode.EUR)
+        refused  <- services.merges.mergeBudgetAccounts(testUser, euros.id, dollars.id, true).flip
       } yield assertTrue(
         refused == BudgetError.Invalid("accounts in different currencies can't be merged")
       )
     },
     test("neither side can be somebody else's, also not of an account that they share") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         services      <- module
-        mine          <- account(me, Title("Mine"))
+        mine          <- account(testUser, Title("Mine"))
         theirs        <- account(other, Title("Theirs"))
-        _             <- services.money.shareBudgetAccount(other, theirs.id, me)
-        _             <- services.money.acceptInvitation(me, theirs.id)
-        myCategory    <- category(me, Title("Eating"))
+        _             <- services.money.shareBudgetAccount(other, theirs.id, testUser)
+        _             <- services.money.acceptInvitation(testUser, theirs.id)
+        myCategory    <- category(testUser, Title("Eating"))
         theirCategory <- category(other, Title("Eating"))
-        myPayee       <- services.money.createPayee(me, NewPayee(Title("Cafe"), None, None))
+        myPayee       <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
         theirPayee    <- services.money.createPayee(other, NewPayee(Title("Cafe"), None, None))
-        myTag         <- services.money.createTag(me, Title("trip"))
+        myTag         <- services.money.createTag(testUser, Title("trip"))
         theirTag      <- services.money.createTag(other, Title("trip"))
         merges         = services.merges
         budgetErrors  <- ZIO.foreach(
                           List(
-                            merges.mergeBudgetAccounts(me, mine.id, theirs.id, true),
-                            merges.mergeBudgetAccounts(me, theirs.id, mine.id, true),
-                            merges.mergeCategories(me, myCategory.id, theirCategory.id),
-                            merges.mergeCategories(me, theirCategory.id, myCategory.id),
-                            merges.mergePayees(me, myPayee.id, theirPayee.id),
-                            merges.mergePayees(me, theirPayee.id, myPayee.id),
-                            merges.mergeTags(me, myTag.id, theirTag.id),
-                            merges.mergeTags(me, theirTag.id, myTag.id)
+                            merges.mergeBudgetAccounts(testUser, mine.id, theirs.id, true),
+                            merges.mergeBudgetAccounts(testUser, theirs.id, mine.id, true),
+                            merges.mergeCategories(testUser, myCategory.id, theirCategory.id),
+                            merges.mergeCategories(testUser, theirCategory.id, myCategory.id),
+                            merges.mergePayees(testUser, myPayee.id, theirPayee.id),
+                            merges.mergePayees(testUser, theirPayee.id, myPayee.id),
+                            merges.mergeTags(testUser, myTag.id, theirTag.id),
+                            merges.mergeTags(testUser, theirTag.id, myTag.id)
                           )
                         )(_.flip)
       } yield assertTrue(
@@ -522,17 +531,18 @@ object MergeSpec extends ZIOSpecDefault {
       )
     },
     test("two merges at once, each into the other: one of the two stays") {
-      val me = newUser
+      val testUser = newUser
       for {
-        services <- module
-        one      <- account(me, Title("One"), 100)
-        two      <- account(me, Title("Two"), 10)
-        results  <- services.merges.mergeBudgetAccounts(me, one.id, two.id, true).either <&>
-                     services.merges.mergeBudgetAccounts(me, two.id, one.id, true).either
-        accounts <- services.money.budgetAccounts(me)
-        after    <- balances(me)
+        services                     <- module
+        one                          <- account(testUser, Title("One"), 100)
+        two                          <- account(testUser, Title("Two"), 10)
+        (forwardMerge, reverseMerge) <-
+          services.merges.mergeBudgetAccounts(testUser, one.id, two.id, true).either <&>
+            services.merges.mergeBudgetAccounts(testUser, two.id, one.id, true).either
+        accounts <- services.money.budgetAccounts(testUser)
+        after    <- balances(testUser)
       } yield assertTrue(
-        List(results._1, results._2).count(_.isRight) == 1,
+        List(forwardMerge, reverseMerge).count(_.isRight) == 1,
         accounts.size == 1,
         after.netWorthMinor == 110L
       )

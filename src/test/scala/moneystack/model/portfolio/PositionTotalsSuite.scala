@@ -122,14 +122,13 @@ class PositionTotalsSuite extends munit.FunSuite {
     val activities = ids
       .take(2)
       .map { id =>
-        id -> (0 until 300)
+        val (accountActivities, _) = (0 until 300)
           .foldLeft((Vector.empty[Activity], Map.empty[AssetId, BigDecimal])) {
             case ((allActivities, held), i) =>
               val (nextActivity, now) = activity(id, i, held)
               (allActivities :+ nextActivity, now)
           }
-          ._1
-          .toList
+        id -> accountActivities.toList
       }
       .toMap
     val snapshots = Map(

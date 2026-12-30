@@ -144,43 +144,44 @@ object ManyUsersSpec extends ZIOSpecDefault {
         // Until the numbers of the inserts have arrived
         before <- rowsRead(database).repeatUntil(_.size >= 20).delay(100.millis)
         // The server reports what it read at the latest when its connections close
-        statuses <- ZIO.scoped {
-                      for {
-                        server <- TestApiServer.start(Some(database))
-                        call    = (method: String, path: String, body: String) =>
-                                 server.call(method, path, Scopes, body, "anna")
-                        account <- call(
-                                     "POST",
-                                     "/portfolio/accounts",
-                                     """{"name":"A","kind":"brokerage","currency":"EUR"}"""
-                                   ).map(r => field(r.body))
-                        asset <- call(
-                                   "POST",
-                                   "/portfolio/assets",
-                                   """{"symbol":"S1","name":"A","kind":"equity","currency":"USD"}"""
-                                 ).map(r => field(r.body))
-                        csv     = "date,type,symbol,quantity,price,currency\n2026-01-02,buy,S1,1,5,USD"
-                        writes <- ZIO.foreach(
-                                    List(
-                                      ("POST", s"/portfolio/accounts/$account/import", csv),
-                                      ("PUT", s"/portfolio/watchlist/$asset", ""),
-                                      (
-                                        "PUT",
-                                        s"/portfolio/own-assets/$asset/quotes",
-                                        """[{"date":"2026-01-02","close":1}]"""
-                                      )
-                                    )
-                                  )(call.tupled)
-                        // Without rates for the euro the reports in dollars are refused, after reading
-                        answers <- ZIO.foreach(reads)(call("GET", _, ""))
-                      } yield (writes.map(_.status), answers.map(_.status))
-                    }
+        (writeStatuses, readStatuses) <-
+          ZIO.scoped {
+            for {
+              server <- TestApiServer.start(Some(database))
+              call    = (method: String, path: String, body: String) =>
+                       server.call(method, path, Scopes, body, "anna")
+              account <- call(
+                           "POST",
+                           "/portfolio/accounts",
+                           """{"name":"A","kind":"brokerage","currency":"EUR"}"""
+                         ).map(r => field(r.body))
+              asset <- call(
+                         "POST",
+                         "/portfolio/assets",
+                         """{"symbol":"S1","name":"A","kind":"equity","currency":"USD"}"""
+                       ).map(r => field(r.body))
+              csv     = "date,type,symbol,quantity,price,currency\n2026-01-02,buy,S1,1,5,USD"
+              writes <- ZIO.foreach(
+                          List(
+                            ("POST", s"/portfolio/accounts/$account/import", csv),
+                            ("PUT", s"/portfolio/watchlist/$asset", ""),
+                            (
+                              "PUT",
+                              s"/portfolio/own-assets/$asset/quotes",
+                              """[{"date":"2026-01-02","close":1}]"""
+                            )
+                          )
+                        )(call.tupled)
+              // Without rates for the euro the reports in dollars are refused, after reading
+              answers <- ZIO.foreach(reads)(call("GET", _, ""))
+            } yield (writes.map(_.status), answers.map(_.status))
+          }
         after  <- rowsRead(database)
         tooMany = after.filter((table, rows) => rows - before.getOrElse(table, 0L) > Others / 2)
       } yield assertTrue(
-        statuses._1.forall(_ < 300),
-        statuses._2.forall(status => status == 200 || status == 400),
-        statuses._2.count(_ == 200) >= reads.size - 3,
+        writeStatuses.forall(_ < 300),
+        readStatuses.forall(status => status == 200 || status == 400),
+        readStatuses.count(_ == 200) >= reads.size - 3,
         tooMany.isEmpty
       )
     },

@@ -46,10 +46,10 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                 val request =
                   s"GET $path?$query HTTP/1.1\r\nHost: x\r\nAuthorization: DPoP $token\r\nDPoP: $proof\r\n\r\n"
                 Option(socket.getOutputStream).foreach(_.write(request.getBytes(US_ASCII)))
-                val in   = Option(socket.getInputStream).get
-                val head = StringBuilder()
+                val inputStream = Option(socket.getInputStream).get
+                val head        = StringBuilder()
                 while (!head.endsWith("\r\n\r\n")) {
-                  val byte = in.read()
+                  val byte = inputStream.read()
                   if (byte < 0) throw IllegalStateException("The connection was closed")
                   head.append(byte.toChar)
                 }
@@ -111,17 +111,17 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
                    .head
                )
                .repeatUntil(_ == 2L)
-        third <- eve("GET", "/budget/accounts")
-        other <- anna("GET", "/budget/accounts")
-        _     <- finish.succeed(())
-        _     <- lock.join
-        done  <- first.join.zip(second.join)
-        after <- eve("GET", "/budget/accounts")
+        third                           <- eve("GET", "/budget/accounts")
+        other                           <- anna("GET", "/budget/accounts")
+        _                               <- finish.succeed(())
+        _                               <- lock.join
+        (firstResponse, secondResponse) <- first.join.zip(second.join)
+        after                           <- eve("GET", "/budget/accounts")
       } yield assertTrue(
         third.status == 503,
         third.headers.get("retry-after").contains("1"),
         other.status == 200,
-        (done._1.status, done._2.status) == (201, 201),
+        (firstResponse.status, secondResponse.status) == (201, 201),
         after.status == 200
       )
     },
@@ -193,16 +193,16 @@ object UsageLimitAttackSpec extends ZIOSpecDefault {
           ZIO.foreach(List("/budget/accounts", "/budget/transactions", "/portfolio/activities"))(
             anna("GET", _)
           )
-        _     <- finish.succeed(())
-        _     <- lock.join
-        done  <- first.join.zip(second.join)
-        after <- anna("GET", "/portfolio/net-worth")
+        _                               <- finish.succeed(())
+        _                               <- lock.join
+        (firstResponse, secondResponse) <- first.join.zip(second.join)
+        after                           <- anna("GET", "/portfolio/net-worth")
       } yield assertTrue(
         heavy.map(_.status).distinct == List(503),
         heavy.forall(_.headers.contains("retry-after")),
         file.status == 503,
         small.map(_.status).distinct == List(200),
-        (done._1.status, done._2.status) == (200, 200),
+        (firstResponse.status, secondResponse.status) == (200, 200),
         after.status == 200
       )
     },

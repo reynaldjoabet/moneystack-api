@@ -71,52 +71,52 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   def spec = suite("budget, over Postgres")(
     test("a new account comes with the default categories") {
-      val me = newUser
+      val testUser = newUser
       for {
-        _              <- budgetAccount(me, Title("Main"))
+        _              <- budgetAccount(testUser, Title("Main"))
         budgetServices <- module
-        categories     <- budgetServices.money.categories(me)
-      } yield assertTrue(categories.nonEmpty, categories.forall(_.ownerId == me))
+        categories     <- budgetServices.money.categories(testUser)
+      } yield assertTrue(categories.nonEmpty, categories.forall(_.ownerId == testUser))
     },
     test("a refund is suggested the purchases it can be for, the same amount first") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         budgetServices <- module
-        mine           <- budgetAccount(me, Title("Main"))
+        mine           <- budgetAccount(testUser, Title("Main"))
         theirs         <- budgetAccount(other, Title("Theirs"))
         euros          <-
           budgetServices.money.createBudgetAccount(
-            me,
+            testUser,
             NewBudgetAccount(Title("Euros"), BudgetAccountKind.Checking, CurrencyCode.EUR, None)
           )
         add = (owner: Subject, newTransaction: NewTransaction) =>
                 budgetServices.money.addTransaction(owner, newTransaction)
-        near <- add(me, expense(mine, 9_000, date(6, 9), Title("near")))
-        same <- add(me, expense(mine, 5_000, date(3, 1), Title("same amount")))
-        far  <- add(me, expense(mine, 9_000, date(5, 1), Title("far")))
-        _    <- add(me, expense(mine, 4_999, date(6, 9), Title("too small")))
-        _    <- add(me, expense(mine, 5_000, date(6, 11), Title("after it")))
+        near <- add(testUser, expense(mine, 9_000, date(6, 9), Title("near")))
+        same <- add(testUser, expense(mine, 5_000, date(3, 1), Title("same amount")))
+        far  <- add(testUser, expense(mine, 9_000, date(5, 1), Title("far")))
+        _    <- add(testUser, expense(mine, 4_999, date(6, 9), Title("too small")))
+        _    <- add(testUser, expense(mine, 5_000, date(6, 11), Title("after it")))
         _    <- add(
-               me,
+               testUser,
                expense(mine, 5_000, date(1, 1), Title("too long ago")).copy(date =
                  LocalDate.of(2025, 12, 9)
                )
              )
-        _        <- add(me, expense(euros, 5_000, date(6, 9), Title("other currency")))
-        _        <- add(me, income(mine, 5_000, date(6, 9), Title("also income")))
+        _        <- add(testUser, expense(euros, 5_000, date(6, 9), Title("other currency")))
+        _        <- add(testUser, income(mine, 5_000, date(6, 9), Title("also income")))
         _        <- add(other, expense(theirs, 5_000, date(6, 9), Title("somebody else's")))
-        returned <- add(me, expense(mine, 5_000, date(6, 9), Title("refunded")))
+        returned <- add(testUser, expense(mine, 5_000, date(6, 9), Title("refunded")))
         refund   <-
           add(
-            me,
+            testUser,
             income(mine, 5_000, date(6, 9), Title("a refund")).copy(refundOf = Some(returned.id))
           )
-        money       <- add(me, income(mine, 5_000, date(6, 10), Title("money back")))
-        found       <- budgetServices.money.refundSuggestions(me, money.id, 10)
-        first       <- budgetServices.money.refundSuggestions(me, money.id, 1)
-        backwards   <- budgetServices.money.refundSuggestions(me, near.id, 10)
-        linked      <- budgetServices.money.refundSuggestions(me, refund.id, 10)
-        paidBack    <- budgetServices.money.refundSuggestions(me, returned.id, 10)
+        money       <- add(testUser, income(mine, 5_000, date(6, 10), Title("money back")))
+        found       <- budgetServices.money.refundSuggestions(testUser, money.id, 10)
+        first       <- budgetServices.money.refundSuggestions(testUser, money.id, 1)
+        backwards   <- budgetServices.money.refundSuggestions(testUser, near.id, 10)
+        linked      <- budgetServices.money.refundSuggestions(testUser, refund.id, 10)
+        paidBack    <- budgetServices.money.refundSuggestions(testUser, returned.id, 10)
         budgetError <- budgetServices.money.refundSuggestions(other, money.id, 10).flip
       } yield assertTrue(
         found.map(_.id) == List(same.id, near.id, far.id),
@@ -167,22 +167,22 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("balances follow transactions and transfers") {
-      val me = newUser
+      val testUser = newUser
       for {
         budgetServices <- module
-        checking       <- budgetAccount(me, Title("Checking"), opening = 100_000)
-        savings        <- budgetAccount(me, Title("Savings"))
+        checking       <- budgetAccount(testUser, Title("Checking"), opening = 100_000)
+        savings        <- budgetAccount(testUser, Title("Savings"))
         _              <- budgetServices.money.addTransaction(
-               me,
+               testUser,
                expense(checking, 2_500, date(3, 1), Title("Groceries"))
              )
         _ <-
           budgetServices.money.addTransaction(
-            me,
+            testUser,
             expense(checking, 10_000, date(3, 2), Title("To savings"))
               .copy(kind = TransactionKind.Transfer, toBudgetAccountId = Some(savings.id))
           )
-        balance <- budgetServices.insights.balances(me, date(3, 31), usd)
+        balance <- budgetServices.insights.balances(testUser, date(3, 31), usd)
       } yield assertTrue(
         balance.budgetAccounts
           .find(_.budgetAccountId == checking.id)
@@ -196,20 +196,21 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a deleted transaction can be restored once") {
-      val me = newUser
+      val testUser = newUser
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         transaction       <-
           budgetServices.money
-            .addTransaction(me, expense(mainBudgetAccount, 700, date(4, 1), Title("Book")))
-        _                   <- budgetServices.money.deleteTransaction(me, transaction.id)
-        trash               <- budgetServices.money.trash(me)
-        back                <- budgetServices.money.restoreTransaction(me, transaction.id)
-        repeatedBudgetError <- budgetServices.money.restoreTransaction(me, transaction.id).flip
-        listedTransactions  <-
+            .addTransaction(testUser, expense(mainBudgetAccount, 700, date(4, 1), Title("Book")))
+        _                   <- budgetServices.money.deleteTransaction(testUser, transaction.id)
+        trash               <- budgetServices.money.trash(testUser)
+        back                <- budgetServices.money.restoreTransaction(testUser, transaction.id)
+        repeatedBudgetError <-
+          budgetServices.money.restoreTransaction(testUser, transaction.id).flip
+        listedTransactions <-
           budgetServices.money.transactions(
-            me,
+            testUser,
             Filter(None, None, None, date(1, 1), date(12, 31), 100)
           )
       } yield assertTrue(
@@ -222,12 +223,12 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     test(
       "refused: recording one recurring transaction occurrence twice, from many requests at once"
     ) {
-      val me = newUser
+      val testUser = newUser
       for {
         budgetServices       <- module
-        mainBudgetAccount    <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount    <- budgetAccount(testUser, Title("Main"))
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
-                                  me,
+                                  testUser,
                                   NewRecurringTransaction(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
@@ -248,11 +249,11 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
                                 )
         results <-
           ZIO.foreachPar(1 to 8)(_ =>
-            budgetServices.plans.pay(me, recurringTransaction.id, None, None).either
+            budgetServices.plans.pay(testUser, recurringTransaction.id, None, None).either
           )
         transactions <-
           budgetServices.money.transactions(
-            me,
+            testUser,
             Filter(None, None, None, date(1, 1), date(12, 31), 100)
           )
         paid = transactions
@@ -271,19 +272,19 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a CSV import skips rows already imported and can be undone") {
-      val me  = newUser
-      val csv = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
+      val testUser = newUser
+      val csv      = "date,description,amount\n2026-08-01,Coffee,-3.50\n2026-08-02,Tea,-2.00\n"
       for {
         budgetServices         <- module
-        mainBudgetAccount      <- budgetAccount(me, Title("Main"))
+        mainBudgetAccount      <- budgetAccount(testUser, Title("Main"))
         firstTransactionReport <-
-          budgetServices.money.importStatement(me, mainBudgetAccount.id, csv, dryRun = false)
+          budgetServices.money.importStatement(testUser, mainBudgetAccount.id, csv, dryRun = false)
         secondTransactionReport <-
-          budgetServices.money.importStatement(me, mainBudgetAccount.id, csv, dryRun = false)
-        undone                <- budgetServices.money.undoImport(me, firstTransactionReport.importId.get)
+          budgetServices.money.importStatement(testUser, mainBudgetAccount.id, csv, dryRun = false)
+        undone                <- budgetServices.money.undoImport(testUser, firstTransactionReport.importId.get)
         remainingTransactions <-
           budgetServices.money.transactions(
-            me,
+            testUser,
             Filter(None, None, None, date(1, 1), date(12, 31), 100)
           )
       } yield assertTrue(
@@ -311,34 +312,35 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     test(
       "imports wait for review, and two sides linked by many requests at once become one transfer"
     ) {
-      val (me, other) = (newUser, newUser)
-      val outCsv      = csv("2026-03-01,To savings,-50.00", "2026-03-02,Coffee,-3.50")
-      val inCsv       = csv("2026-03-02,From checking,50.00")
+      val (testUser, other) = (newUser, newUser)
+      val outCsv            = csv("2026-03-01,To savings,-50.00", "2026-03-02,Coffee,-3.50")
+      val inCsv             = csv("2026-03-02,From checking,50.00")
       for {
         budgetServices       <- module
-        checking             <- budgetAccount(me, Title("Checking"), opening = 10_000)
-        savings              <- budgetAccount(me, Title("Savings"))
-        _                    <- budgetServices.money.importStatement(me, checking.id, outCsv, dryRun = false)
-        _                    <- budgetServices.money.importStatement(me, savings.id, inCsv, dryRun = false)
-        review               <- budgetServices.money.review(me, 10)
+        checking             <- budgetAccount(testUser, Title("Checking"), opening = 10_000)
+        savings              <- budgetAccount(testUser, Title("Savings"))
+        _                    <- budgetServices.money.importStatement(testUser, checking.id, outCsv, dryRun = false)
+        _                    <- budgetServices.money.importStatement(testUser, savings.id, inCsv, dryRun = false)
+        review               <- budgetServices.money.review(testUser, 10)
         hidden               <- budgetServices.money.review(other, 10)
         foundTransferMatches <-
-          budgetServices.money.transferSuggestions(me, Period(date(1, 1), date(12, 31)), 0, 10)
+          budgetServices.money
+            .transferSuggestions(testUser, Period(date(1, 1), date(12, 31)), 0, 10)
         pair =
           TransferPair(foundTransferMatches.head.expense.id, foundTransferMatches.head.income.id)
         theirLinkedTransfers <- budgetServices.money.linkTransfers(other, List(pair))
         linkedTransfers      <-
-          ZIO.foreachPar(1 to 8)(_ => budgetServices.money.linkTransfers(me, List(pair)))
+          ZIO.foreachPar(1 to 8)(_ => budgetServices.money.linkTransfers(testUser, List(pair)))
         repeatedImportReport <-
-          budgetServices.money.importStatement(me, checking.id, outCsv, dryRun = false)
-        again2           <- budgetServices.money.importStatement(me, savings.id, inCsv, dryRun = false)
-        transactions     <- budgetServices.money.transactions(me, all)
-        balance          <- budgetServices.insights.balances(me, date(12, 31), usd)
+          budgetServices.money.importStatement(testUser, checking.id, outCsv, dryRun = false)
+        again2           <- budgetServices.money.importStatement(testUser, savings.id, inCsv, dryRun = false)
+        transactions     <- budgetServices.money.transactions(testUser, all)
+        balance          <- budgetServices.insights.balances(testUser, date(12, 31), usd)
         coffeeTransaction = transactions.find(_.title == "Coffee").get
         stolen           <- budgetServices.money.markReviewed(other, List(coffeeTransaction.id)).either
-        done             <- budgetServices.money.markReviewed(me, List(coffeeTransaction.id))
-        twice            <- budgetServices.money.markReviewed(me, List(coffeeTransaction.id))
-        remainingReview  <- budgetServices.money.review(me, 10)
+        done             <- budgetServices.money.markReviewed(testUser, List(coffeeTransaction.id))
+        twice            <- budgetServices.money.markReviewed(testUser, List(coffeeTransaction.id))
+        remainingReview  <- budgetServices.money.review(testUser, 10)
       } yield assertTrue(
         (review.waiting, review.items.count(_.transfer.isDefined)) == (3, 2),
         (hidden.waiting, hidden.items.size) == (0, 0),
@@ -356,25 +358,27 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a rejected pair isn't suggested until it is restored, and only its owner can say so") {
-      val (me, other) = (newUser, newUser)
-      val yearPeriod  = Period(date(1, 1), date(12, 31))
+      val (testUser, other) = (newUser, newUser)
+      val yearPeriod        = Period(date(1, 1), date(12, 31))
       for {
         budgetServices     <- module
-        checking           <- budgetAccount(me, Title("Checking"))
-        savings            <- budgetAccount(me, Title("Savings"))
+        checking           <- budgetAccount(testUser, Title("Checking"))
+        savings            <- budgetAccount(testUser, Title("Savings"))
         expenseTransaction <-
-          budgetServices.money.addTransaction(me, expense(checking, 900, date(3, 1), Title("Out")))
+          budgetServices.money
+            .addTransaction(testUser, expense(checking, 900, date(3, 1), Title("Out")))
         incomeTransaction <-
-          budgetServices.money.addTransaction(me, income(savings, 900, date(3, 1), Title("In")))
+          budgetServices.money
+            .addTransaction(testUser, income(savings, 900, date(3, 1), Title("In")))
         pair                     = TransferPair(expenseTransaction.id, incomeTransaction.id)
         foreign                 <- budgetServices.money.rejectTransfers(other, List(pair))
-        first                   <- budgetServices.money.rejectTransfers(me, List(pair))
-        second                  <- budgetServices.money.rejectTransfers(me, List(pair))
-        noTransferMatches       <- budgetServices.money.transferSuggestions(me, yearPeriod, 0, 10)
-        listedRejectedTransfers <- budgetServices.money.rejectedTransfers(me)
+        first                   <- budgetServices.money.rejectTransfers(testUser, List(pair))
+        second                  <- budgetServices.money.rejectTransfers(testUser, List(pair))
+        noTransferMatches       <- budgetServices.money.transferSuggestions(testUser, yearPeriod, 0, 10)
+        listedRejectedTransfers <- budgetServices.money.rejectedTransfers(testUser)
         restored                <- budgetServices.money.restoreRejected(other, pair).either
-        _                       <- budgetServices.money.restoreRejected(me, pair)
-        one                     <- budgetServices.money.transferSuggestions(me, yearPeriod, 0, 10)
+        _                       <- budgetServices.money.restoreRejected(testUser, pair)
+        one                     <- budgetServices.money.transferSuggestions(testUser, yearPeriod, 0, 10)
       } yield assertTrue(
         (foreign, first, second) == (0, 1, 0),
         noTransferMatches.isEmpty,
@@ -388,38 +392,44 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("bulk conversion to transfers counts first, says what it skipped, and the import can still be undone") {
-      val (me, other) = (newUser, newUser)
-      val statement   = csv("2026-03-02,From checking,50.00")
+      val (testUser, other) = (newUser, newUser)
+      val statement         = csv("2026-03-02,From checking,50.00")
       for {
         budgetServices     <- module
-        checking           <- budgetAccount(me, Title("Checking"), opening = 10_000)
-        savings            <- budgetAccount(me, Title("Savings"))
+        checking           <- budgetAccount(testUser, Title("Checking"), opening = 10_000)
+        savings            <- budgetAccount(testUser, Title("Savings"))
         theirBudgetAccount <- budgetAccount(other, Title("Theirs"))
         importReport       <-
-          budgetServices.money.importStatement(me, savings.id, statement, dryRun = false)
-        incomeTransaction <- budgetServices.money.transactions(me, all).map(_.head)
+          budgetServices.money.importStatement(testUser, savings.id, statement, dryRun = false)
+        incomeTransaction <- budgetServices.money.transactions(testUser, all).map(_.head)
         existingTransfer  <-
           budgetServices.money.addTransaction(
-            me,
+            testUser,
             expense(checking, 100, date(3, 3), Title("T"))
               .copy(kind = TransactionKind.Transfer, toBudgetAccountId = Some(savings.id))
           )
         transactionIds      = List(incomeTransaction.id, existingTransfer.id)
         refusedBudgetError <-
           budgetServices.money
-            .convertToTransfers(me, transactionIds, theirBudgetAccount.id, dryRun = false)
+            .convertToTransfers(testUser, transactionIds, theirBudgetAccount.id, dryRun = false)
             .flip
         previewBulkTransfer <-
-          budgetServices.money.convertToTransfers(me, transactionIds, checking.id, dryRun = true)
+          budgetServices.money
+            .convertToTransfers(testUser, transactionIds, checking.id, dryRun = true)
         unchangedTransaction <-
-          budgetServices.money.transactions(me, all).map(_.find(_.id == incomeTransaction.id).get)
+          budgetServices.money
+            .transactions(testUser, all)
+            .map(_.find(_.id == incomeTransaction.id).get)
         finishedBulkTransfer <-
-          budgetServices.money.convertToTransfers(me, transactionIds, checking.id, dryRun = false)
+          budgetServices.money
+            .convertToTransfers(testUser, transactionIds, checking.id, dryRun = false)
         afterTransaction <-
-          budgetServices.money.transactions(me, all).map(_.find(_.id == incomeTransaction.id).get)
+          budgetServices.money
+            .transactions(testUser, all)
+            .map(_.find(_.id == incomeTransaction.id).get)
         repeatedImportReport <-
-          budgetServices.money.importStatement(me, savings.id, statement, dryRun = false)
-        undone <- budgetServices.money.undoImport(me, importReport.importId.get)
+          budgetServices.money.importStatement(testUser, savings.id, statement, dryRun = false)
+        undone <- budgetServices.money.undoImport(testUser, importReport.importId.get)
       } yield assertTrue(
         refusedBudgetError == BudgetError.BudgetAccountNotFound(theirBudgetAccount.id),
         (
@@ -447,30 +457,32 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("default tags, split tags and split refunds are stored; tags filter transactions") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        food              <- category(me, "Groceries")
-        salaryCategory    <- category(me, "Salary")
-        work              <- budgetServices.money.createTag(me, Title("work"))
-        trip              <- budgetServices.money.createTag(me, Title("trip"))
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        food              <- category(testUser, "Groceries")
+        salaryCategory    <- category(testUser, "Salary")
+        work              <- budgetServices.money.createTag(testUser, Title("work"))
+        trip              <- budgetServices.money.createTag(testUser, Title("trip"))
         theirTag          <- budgetServices.money.createTag(other, Title("theirs"))
         beforeTransaction <-
           budgetServices.money.addTransaction(
-            me,
+            testUser,
             expense(mainBudgetAccount, 1_000, date(2, 1), Title("Before"))
               .copy(categoryId = Some(food.id))
           )
         foreign <-
-          budgetServices.money.setDefaultTags(me, food.id, List(theirTag.id), apply = false).flip
+          budgetServices.money
+            .setDefaultTags(testUser, food.id, List(theirTag.id), apply = false)
+            .flip
         notMine             <- budgetServices.money.setDefaultTags(other, food.id, Nil, apply = true).flip
-        set                 <- budgetServices.money.setDefaultTags(me, food.id, List(work.id), apply = true)
+        set                 <- budgetServices.money.setDefaultTags(testUser, food.id, List(work.id), apply = true)
         repeatedDefaultTags <-
-          budgetServices.money.setDefaultTags(me, food.id, List(work.id), apply = true)
+          budgetServices.money.setDefaultTags(testUser, food.id, List(work.id), apply = true)
         afterTransaction <-
           budgetServices.money.addTransaction(
-            me,
+            testUser,
             expense(mainBudgetAccount, 2_000, date(2, 2), Title("After"))
               .copy(categoryId = Some(food.id))
           )
@@ -480,14 +492,15 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
                  )
         refund <-
           budgetServices.money.addTransaction(
-            me,
+            testUser,
             income(mainBudgetAccount, 500, date(2, 3), Title("Refund")).copy(splits = Some(splits))
           )
-        taggedTransactions <- budgetServices.money.transactions(me, all.copy(tags = List(trip.id)))
-        restTransactions   <-
-          budgetServices.money.transactions(me, all.copy(excludedTags = List(trip.id)))
-        _    <- budgetServices.money.deleteTransaction(me, refund.id)
-        back <- budgetServices.money.restoreTransaction(me, refund.id)
+        taggedTransactions <-
+          budgetServices.money.transactions(testUser, all.copy(tags = List(trip.id)))
+        restTransactions <-
+          budgetServices.money.transactions(testUser, all.copy(excludedTags = List(trip.id)))
+        _    <- budgetServices.money.deleteTransaction(testUser, refund.id)
+        back <- budgetServices.money.restoreTransaction(testUser, refund.id)
       } yield assertTrue(
         foreign == BudgetError.TagNotFound(theirTag.id),
         notMine == BudgetError.CategoryNotFound(food.id),
@@ -502,16 +515,16 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("refused: a new transaction in an archived category") {
-      val me = newUser
+      val testUser = newUser
       for {
         budgetServices    <- module
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        food              <- category(me, "Groceries")
-        _                 <- budgetServices.money.setCategoryArchived(me, food.id, archived = true)
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        food              <- category(testUser, "Groceries")
+        _                 <- budgetServices.money.setCategoryArchived(testUser, food.id, archived = true)
         budgetError       <-
           budgetServices.money
             .addTransaction(
-              me,
+              testUser,
               expense(mainBudgetAccount, 1, date(2, 1), Title("After"))
                 .copy(categoryId = Some(food.id))
             )
@@ -519,12 +532,12 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       } yield assertTrue(budgetError == BudgetError.Invalid("category Groceries is archived"))
     },
     test("a moved payment is paid once on its new day, the next one keeps its own, and the calendar shows it") {
-      val (me, other) = (newUser, newUser)
+      val (testUser, other) = (newUser, newUser)
       for {
         budgetServices       <- module
-        mainBudgetAccount    <- budgetAccount(me, Title("Main"), opening = 10_000)
+        mainBudgetAccount    <- budgetAccount(testUser, Title("Main"), opening = 10_000)
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
-                                  me,
+                                  testUser,
                                   NewRecurringTransaction(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
@@ -547,13 +560,14 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         notMine <-
           budgetServices.plans.moveNext(other, recurringTransaction.id, Some(date(1, 28))).flip
         tooFar <-
-          budgetServices.plans.moveNext(me, recurringTransaction.id, Some(date(2, 28))).either
-        _                                  <- budgetServices.plans.moveNext(me, recurringTransaction.id, Some(date(1, 28)))
-        cal                                <- budgetServices.plans.calendar(me, Period(date(1, 1), date(2, 28)), date(1, 5), usd)
-        runs                               <- ZIO.foreachPar(1 to 4)(_ => budgetServices.plans.processDue(me, date(1, 28)))
-        transactions                       <- budgetServices.money.transactions(me, all)
-        remainingRecurringTransactionViews <- budgetServices.plans.recurringTransactions(me)
-        waiting                            <- budgetServices.money.review(me, 10)
+          budgetServices.plans.moveNext(testUser, recurringTransaction.id, Some(date(2, 28))).either
+        _   <- budgetServices.plans.moveNext(testUser, recurringTransaction.id, Some(date(1, 28)))
+        cal <-
+          budgetServices.plans.calendar(testUser, Period(date(1, 1), date(2, 28)), date(1, 5), usd)
+        runs                               <- ZIO.foreachPar(1 to 4)(_ => budgetServices.plans.processDue(testUser, date(1, 28)))
+        transactions                       <- budgetServices.money.transactions(testUser, all)
+        remainingRecurringTransactionViews <- budgetServices.plans.recurringTransactions(testUser)
+        waiting                            <- budgetServices.money.review(testUser, 10)
       } yield assertTrue(
         notMine == BudgetError.RecurringTransactionNotFound(recurringTransaction.id),
         tooFar.isLeft,
@@ -569,7 +583,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("due payments are recorded once each, 100 at most, also while the user pays by hand") {
-      val me                                                           = newUser
+      val testUser                                                     = newUser
       def daily(title: String, budgetAccount: BudgetAccount, day: Int) = NewRecurringTransaction(
         RecurringTransactionKind.Bill,
         Title.assume(title),
@@ -592,22 +606,22 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       for {
         budgetServices    <- module
         plans              = budgetServices.plans
-        mainBudgetAccount <- budgetAccount(me, Title("Main"))
-        first             <- plans.createRecurringTransaction(me, daily("A", mainBudgetAccount, 1))
-        second            <- plans.createRecurringTransaction(me, daily("B", mainBudgetAccount, 1))
-        stopped           <- plans.createRecurringTransaction(me, daily("C", mainBudgetAccount, 1))
-        _                 <- plans.setRecurringTransactionActive(me, stopped.id, active = false)
-        one               <- plans.processDue(me, until)
+        mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
+        first             <- plans.createRecurringTransaction(testUser, daily("A", mainBudgetAccount, 1))
+        second            <- plans.createRecurringTransaction(testUser, daily("B", mainBudgetAccount, 1))
+        stopped           <- plans.createRecurringTransaction(testUser, daily("C", mainBudgetAccount, 1))
+        _                 <- plans.setRecurringTransactionActive(testUser, stopped.id, active = false)
+        one               <- plans.processDue(testUser, until)
         // Together with payments by hand. An error is fine for these, a deadlock would be a defect
         (runs, paid) <-
-          ZIO.foreachPar(1 to 8)(_ => plans.processDue(me, until)) <&>
+          ZIO.foreachPar(1 to 8)(_ => plans.processDue(testUser, until)) <&>
             ZIO.foreachPar(1 to 20)(n =>
-              plans.pay(me, if (n % 2 == 0) first.id else second.id, None, None).either
+              plans.pay(testUser, if (n % 2 == 0) first.id else second.id, None, None).either
             )
-        rest         <- plans.processDue(me, until)
-        again        <- plans.processDue(me, until)
-        transactions <- budgetServices.money.transactions(me, all.copy(limit = 500))
-        views        <- plans.recurringTransactions(me)
+        rest         <- plans.processDue(testUser, until)
+        again        <- plans.processDue(testUser, until)
+        transactions <- budgetServices.money.transactions(testUser, all.copy(limit = 500))
+        views        <- plans.recurringTransactions(testUser)
         days          = (recurringTransactionId: RecurringTransactionId) =>
                  transactions
                    .filter(_.recurringTransactionId.contains(recurringTransactionId))

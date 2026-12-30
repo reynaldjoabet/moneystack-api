@@ -94,7 +94,9 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
       for {
         default    <- refused(valid ++ owner)
         production <- refused(valid ++ owner + ("ENVIRONMENT" -> "production"))
-        halves     <- ZIO.foreach(owner.toList)(half => refused(valid + half).map(half._1 -> _))
+        halves     <- ZIO.foreach(owner.toList) { case setting @ (name, _) =>
+                    refused(valid + setting).map(name -> _)
+                  }
       } yield assertTrue(
         default.toSet == owner.keySet,
         production.toSet == owner.keySet,

@@ -67,7 +67,10 @@ class PerformanceSuite extends munit.FunSuite {
 
   test("investor cash flows: opening value and deposits out, closing value in") {
     val flows = Performance.cashFlows(List(day(0, 100), day(1, 210, flow = 100), day(2, 220)))
-    assertEquals(flows.map(_._2), List(BigDecimal(-100), BigDecimal(-100), BigDecimal(220)))
+    assertEquals(
+      flows.map((_, amount) => amount),
+      List(BigDecimal(-100), BigDecimal(-100), BigDecimal(220))
+    )
   }
 
   test("a yearly return that is too large for a number is left out") {

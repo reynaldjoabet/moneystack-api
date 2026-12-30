@@ -136,24 +136,24 @@ object LoadTest extends ZIOAppDefault {
                 begin <- Clock.nanoTime
                 reply <- send
                 end   <- Clock.nanoTime
-              } yield (end - begin, reply)
+              } yield (elapsedNanos = end - begin, reply = reply)
       // Always at least one
       ofCallers <-
         ZIO.foreachPar(Chunk.fromIterable(1 to callers))(_ =>
           timed.repeat(
-            Schedule.collectAll[(Long, Reply)] <*
+            Schedule.collectAll[(elapsedNanos: Long, reply: Reply)] <*
               Schedule.recurWhileZIO((_: Any) => Clock.nanoTime.map(_ - start < duration.toNanos))
           )
         )
-      end   <- Clock.nanoTime
-      after <- ZIO.succeed(allocatedBytes)
-      all    = ofCallers.flatten
+      end         <- Clock.nanoTime
+      after       <- ZIO.succeed(allocatedBytes)
+      measurements = ofCallers.flatten
     } yield Measured(
-      all.map(_._1).sorted,
+      measurements.map(_.elapsedNanos).sorted,
       end - start,
       after - before,
-      all.head._2,
-      all.map(_._2.status).toSet
+      measurements.head.reply,
+      measurements.map(_.reply.status).toSet
     )
 
   private def allocatedBytes: Long = ManagementFactory.getThreadMXBean match {
@@ -186,7 +186,7 @@ object LoadTest extends ZIOAppDefault {
            )
       _     <- Console.printLine(Header)
       lines <-
-        ZIO.foreach(requests.filter(_._1.contains(part)))((path, newRow) =>
+        ZIO.foreach(requests.filter((path, _) => path.contains(part)))((path, newRow) =>
           for {
             client   <- client(server)
             _        <- measure(client.send(path, newRow), callers, duration)

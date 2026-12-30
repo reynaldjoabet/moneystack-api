@@ -52,7 +52,9 @@ class PeriodsSuite extends munit.FunSuite {
     val ending =
       recurringTransaction(Frequency.Weekly, date(1, 1), interval = 2, end = Some(date(1, 20)))
     assertEquals(
-      Periods.occurrences(ending, date(1, 1), date(12, 31)).map(_._2),
+      Periods
+        .occurrences(ending, date(1, 1), date(12, 31))
+        .map((_, occurrenceDate) => occurrenceDate),
       List(date(1, 1), date(1, 15))
     )
     assertEquals(Periods.nextDue(instalments.copy(nextIndex = 3)), None)

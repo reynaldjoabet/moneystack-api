@@ -77,11 +77,11 @@ object VentureSpec extends ZIOSpecDefault {
 
   def spec = suite("Ventures")(
     test("a deal starts with the fees of its platform, and keeps them without it") {
-      val (me, you) = (newUser, newUser)
+      val (testUser, you) = (newUser, newUser)
       for {
         ventures        <- module.map(_.ventures)
         venturePlatform <- ventures.createPlatform(
-                             me,
+                             testUser,
                              NewVenturePlatform(
                                Title("Syndicate"),
                                Some(Bps(500)),
@@ -92,13 +92,13 @@ object VentureSpec extends ZIOSpecDefault {
                              )
                            )
         onPlatform = newDeal().copy(platformId = Some(venturePlatform.id))
-        inherited <- ventures.createDeal(me, onPlatform.copy(carryBps = None))
-        own       <- ventures.createDeal(me, onPlatform.copy(entryFee = Some(BigDecimal(7))))
+        inherited <- ventures.createDeal(testUser, onPlatform.copy(carryBps = None))
+        own       <- ventures.createDeal(testUser, onPlatform.copy(entryFee = Some(BigDecimal(7))))
         refused   <- ventures.createDeal(you, onPlatform).flip
         notYours  <- ventures.deletePlatform(you, venturePlatform.id).flip
-        _         <- ventures.deletePlatform(me, venturePlatform.id)
-        after     <- ventures.deal(me, inherited.id, date(6, 1))
-        platforms <- ventures.platforms(me)
+        _         <- ventures.deletePlatform(testUser, venturePlatform.id)
+        after     <- ventures.deal(testUser, inherited.id, date(6, 1))
+        platforms <- ventures.platforms(testUser)
       } yield assertTrue(
         inherited.entryFee == BigDecimal(500),
         inherited.carryBps == Bps(1_500),
@@ -113,7 +113,7 @@ object VentureSpec extends ZIOSpecDefault {
       )
     },
     test("events are stored, and refused when they are incomplete or could not have happened") {
-      val me = newUser
+      val testUser = newUser
       import VentureEventKind.*
       val incomplete = List(
         event(CapitalCall, date(2, 1)),
@@ -130,20 +130,20 @@ object VentureSpec extends ZIOSpecDefault {
       )
       for {
         ventures    <- module.map(_.ventures)
-        ventureDeal <- ventures.createDeal(me, newDeal())
-        add          = ventures.addEvent(me, ventureDeal.id, _)
+        ventureDeal <- ventures.createDeal(testUser, newDeal())
+        add          = ventures.addEvent(testUser, ventureDeal.id, _)
         refused     <- ZIO.foreach(incomplete)(add(_).flip)
         early       <- add(event(Valuation, date(1, 9), valueAfter = Some(1))).flip
         call        <- add(event(CapitalCall, date(2, 1), amount = Some(2_000)))
         tooMuch     <- add(event(CapitalRefund, date(3, 1), amount = Some(12_001))).flip
         refund      <- add(event(CapitalRefund, date(3, 1), amount = Some(11_000)))
         // The refund would then be more than what was paid in
-        needed  <- ventures.deleteEvent(me, ventureDeal.id, call.id).flip
-        details <- ventures.deal(me, ventureDeal.id, date(6, 1))
-        _       <- ventures.deleteEvent(me, ventureDeal.id, refund.id)
-        _       <- ventures.deleteEvent(me, ventureDeal.id, call.id)
-        gone    <- ventures.deleteEvent(me, ventureDeal.id, call.id).flip
-        empty   <- ventures.deal(me, ventureDeal.id, date(6, 1))
+        needed  <- ventures.deleteEvent(testUser, ventureDeal.id, call.id).flip
+        details <- ventures.deal(testUser, ventureDeal.id, date(6, 1))
+        _       <- ventures.deleteEvent(testUser, ventureDeal.id, refund.id)
+        _       <- ventures.deleteEvent(testUser, ventureDeal.id, call.id)
+        gone    <- ventures.deleteEvent(testUser, ventureDeal.id, call.id).flip
+        empty   <- ventures.deal(testUser, ventureDeal.id, date(6, 1))
       } yield assertTrue(
         refused.forall(isInvalid),
         isImpossible(early),
@@ -156,21 +156,21 @@ object VentureSpec extends ZIOSpecDefault {
       )
     },
     test("of many refunds at the same moment, only what was paid in comes back") {
-      val me = newUser
+      val testUser = newUser
       for {
         ventures    <- module.map(_.ventures)
-        ventureDeal <- ventures.createDeal(me, newDeal())
+        ventureDeal <- ventures.createDeal(testUser, newDeal())
         refund       = event(VentureEventKind.CapitalRefund, date(2, 1), amount = Some(4_000))
         results     <-
-          ZIO.foreachPar(1 to 20)(_ => ventures.addEvent(me, ventureDeal.id, refund).either)
-        details <- ventures.deal(me, ventureDeal.id, date(6, 1))
+          ZIO.foreachPar(1 to 20)(_ => ventures.addEvent(testUser, ventureDeal.id, refund).either)
+        details <- ventures.deal(testUser, ventureDeal.id, date(6, 1))
       } yield assertTrue(
         results.count(_.isRight) == 2,
         details.metrics.costBasis == BigDecimal(2_000)
       )
     },
     test("bad deals and platforms are refused") {
-      val me = newUser
+      val testUser = newUser
       for {
         ventures <- module.map(_.ventures)
         refused  <- ZIO.foreach(
@@ -180,31 +180,31 @@ object VentureSpec extends ZIOSpecDefault {
                        newDeal().copy(carryBps = Some(Bps(10_001))),
                        newDeal().copy(expectedExit = Some(date(1, 9)))
                      )
-                   )(ventures.createDeal(me, _).flip)
+                   )(ventures.createDeal(testUser, _).flip)
         platform <- ventures
                       .createPlatform(
-                        me,
+                        testUser,
                         NewVenturePlatform(Title("P"), None, None, None, Some(Bps(10_001)), None)
                       )
                       .flip
-        deals <- ventures.deals(me, date(6, 1))
+        deals <- ventures.deals(testUser, date(6, 1))
       } yield assertTrue(refused.forall(isInvalid), isInvalid(platform), deals.isEmpty)
     },
     test("a deal counts in the net worth of its owner, in their currency, unless it is left out") {
-      val (me, you) = (newUser, newUser)
-      val chf       = CurrencyCode("CHF")
-      val without   = NetWorthExclusions.none.copy(ventures = true)
+      val (testUser, you) = (newUser, newUser)
+      val chf             = CurrencyCode("CHF")
+      val without         = NetWorthExclusions.none.copy(ventures = true)
       for {
         services    <- module
         _           <- services.portfolio.addFxRates(List(FxQuote(chf, usd, date(1, 1), BigDecimal(2))))
-        ventureDeal <- services.ventures.createDeal(me, newDeal(chf))
+        ventureDeal <- services.ventures.createDeal(testUser, newDeal(chf))
         _           <- services.ventures.addEvent(
-               me,
+               testUser,
                ventureDeal.id,
                event(VentureEventKind.Valuation, date(2, 15), valueAfter = Some(12_000))
              )
         _ <- services.ventures.addEvent(
-               me,
+               testUser,
                ventureDeal.id,
                event(
                  VentureEventKind.Exit,
@@ -213,12 +213,12 @@ object VentureSpec extends ZIOSpecDefault {
                  valueAfter = Some(0)
                )
              )
-        march   <- services.netWorth.netWorthOn(me, date(3, 1), usd)
-        left    <- services.netWorth.netWorthOn(me, date(3, 1), usd, without)
+        march   <- services.netWorth.netWorthOn(testUser, date(3, 1), usd)
+        left    <- services.netWorth.netWorthOn(testUser, date(3, 1), usd, without)
         yours   <- services.netWorth.netWorthOn(you, date(3, 1), usd)
-        history <- services.netWorth.history(me, date(1, 1), date(4, 30), usd)
-        none    <- services.netWorth.history(me, date(1, 1), date(4, 30), usd, without)
-        before  <- services.netWorth.netWorthOn(me, date(1, 9), usd)
+        history <- services.netWorth.history(testUser, date(1, 1), date(4, 30), usd)
+        none    <- services.netWorth.history(testUser, date(1, 1), date(4, 30), usd, without)
+        before  <- services.netWorth.netWorthOn(testUser, date(1, 9), usd)
       } yield assertTrue(
         march.assets.map(line => (line.id.toString, line.kind, line.value)) ==
           List((ventureDeal.id.value.toString, "venture", BigDecimal(24_000))),

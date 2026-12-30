@@ -14,13 +14,13 @@ import moneystack.testkit.{RecordingHttpsServer, TestPushKeys}
   */
 object WebPushClientSpec extends ZIOSpecDefault {
 
-  private val id = UUID.randomUUID()
+  private val notificationUuid = UUID.randomUUID()
 
   private def push(recordingHttpsServer: RecordingHttpsServer) =
     WebPushClient(recordingHttpsServer.httpClient, TestPushKeys.vapidKeys).send(
       TestPushKeys.pushTarget(recordingHttpsServer.server.url("/push/a?b=c")),
       "secret text".getBytes,
-      NotificationId(id)
+      NotificationId(notificationUuid)
     )
 
   def spec = suite("WebPushClient")(
@@ -36,7 +36,7 @@ object WebPushClientSpec extends ZIOSpecDefault {
         got.headers.get("authorization").exists(_.startsWith("vapid t=")),
         got.headers.get("content-encoding").contains("aes128gcm"),
         got.headers.get("ttl").contains("86400"),
-        got.headers.get("topic").contains(id.toString.replace("-", "")),
+        got.headers.get("topic").contains(notificationUuid.toString.replace("-", "")),
         !got.body.contains("secret")
       )
     },

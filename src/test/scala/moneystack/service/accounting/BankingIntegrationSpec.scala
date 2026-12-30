@@ -241,7 +241,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
           0,
           1
         ),
-        csvImportResult.failed.head._2.contains("PeriodLocked"),
+        csvImportResult.failed.headOption.exists((_, reason) => reason.contains("PeriodLocked")),
         bankTransaction.status == BankTransactionStatus.Uncategorized
       )
     }

@@ -53,7 +53,7 @@ class ReportsSuite extends munit.FunSuite {
 
   private val march   = Period(date(3, 1), date(3, 31))
   private val pairs   = InMemoryReports.entries(transactions, budgetAccounts, fx, usd).toOption.get
-  private val entries = pairs.map(_._2)
+  private val entries = pairs.map((_, entry) => entry)
 
   test(
     "entries: splits, refunds as negative spending, foreign accounts converted, transfers left out"
@@ -62,9 +62,11 @@ class ReportsSuite extends munit.FunSuite {
       entries.filter(_.kind == CategoryKind.Expense).map(_.amountMinor).sum,
       10_000L + 120_000 + 5_500 + 8_000 - 2_500 + 9_000
     )
-    assertEquals(pairs.count(_._1 == transactions(4).id), 2)
+    assertEquals(pairs.count((transactionId, _) => transactionId == transactions(4).id), 2)
     assertEquals(
-      pairs.find(_._1 == transactions(5).id).map((_, e) => (e.kind, e.categoryId, e.amountMinor)),
+      pairs
+        .find((transactionId, _) => transactionId == transactions(5).id)
+        .map((_, e) => (e.kind, e.categoryId, e.amountMinor)),
       Some((CategoryKind.Expense, Some(groceries.id), -2_500L))
     )
   }

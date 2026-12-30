@@ -81,10 +81,10 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
 
   def spec = suite("portfolio, over Postgres")(
     test("a brokerage account end to end: activities, holdings, performance, income, realised gains, allocation") {
-      val me = newUser
+      val testUser = newUser
       for {
         portfolio         <- portfolio
-        investmentAccount <- account(me, Title("Brokerage"))
+        investmentAccount <- account(testUser, Title("Brokerage"))
         aapl              <- asset(Symbol("AAPL"), AssetKind.Equity, usd)
         vwce              <- asset(Symbol("VWCE.DE"), AssetKind.Etf, eur)
         _                 <- portfolio.classifyShared(
@@ -103,11 +103,11 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
              )
         _ <-
           portfolio.addActivity(
-            me,
+            testUser,
             activity(investmentAccount, ActivityType.Deposit, date(1, 1), amount = Some("10000"))
           )
         _ <- portfolio.addActivity(
-               me,
+               testUser,
                activity(
                  investmentAccount,
                  ActivityType.Buy,
@@ -119,7 +119,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                )
              )
         _ <- portfolio.addActivity(
-               me,
+               testUser,
                activity(
                  investmentAccount,
                  ActivityType.Buy,
@@ -130,7 +130,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                )
              )
         _ <- portfolio.addActivity(
-               me,
+               testUser,
                activity(
                  investmentAccount,
                  ActivityType.Sell,
@@ -142,7 +142,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
              )
         _ <-
           portfolio.addActivity(
-            me,
+            testUser,
             activity(
               investmentAccount,
               ActivityType.Dividend,
@@ -153,7 +153,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
           )
         excessPortfolioError <- portfolio
                                   .addActivity(
-                                    me,
+                                    testUser,
                                     activity(
                                       investmentAccount,
                                       ActivityType.Sell,
@@ -164,11 +164,11 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                                     )
                                   )
                                   .flip
-        hold          <- portfolio.holdings(me, None, date(1, 31), usd)
-        perf          <- portfolio.performance(me, None, date(1, 1), date(1, 31), usd)
-        incomeSummary <- portfolio.income(me, None, date(1, 1), date(1, 31), usd)
-        real          <- portfolio.realized(me, None, date(1, 1), date(1, 31), usd)
-        regions       <- portfolio.allocation(me, "region", date(1, 31), usd)
+        hold          <- portfolio.holdings(testUser, None, date(1, 31), usd)
+        perf          <- portfolio.performance(testUser, None, date(1, 1), date(1, 31), usd)
+        incomeSummary <- portfolio.income(testUser, None, date(1, 1), date(1, 31), usd)
+        real          <- portfolio.realized(testUser, None, date(1, 1), date(1, 31), usd)
+        regions       <- portfolio.allocation(testUser, "region", date(1, 31), usd)
       } yield {
         val aaplRow = hold.positions.find(_.assetId == aapl.id)
         val vwceRow = hold.positions.find(_.assetId == vwce.id)
@@ -191,14 +191,14 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       }
     },
     test("refused: an edit or delete that would leave a later sale without its shares") {
-      val me = newUser
+      val testUser = newUser
       for {
         portfolio         <- portfolio
-        investmentAccount <- account(me, Title("Edits"))
+        investmentAccount <- account(testUser, Title("Edits"))
         msft              <- asset(Symbol("MSFT"), AssetKind.Equity, usd)
         buy               <-
           portfolio.addActivity(
-            me,
+            testUser,
             activity(
               investmentAccount,
               ActivityType.Buy,
@@ -209,7 +209,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
             )
           )
         _ <- portfolio.addActivity(
-               me,
+               testUser,
                activity(
                  investmentAccount,
                  ActivityType.Sell,
@@ -219,11 +219,11 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                  Some("410")
                )
              )
-        deletedPortfolioError <- portfolio.deleteActivity(me, buy.id).flip
+        deletedPortfolioError <- portfolio.deleteActivity(testUser, buy.id).flip
         less                  <-
           portfolio
             .updateActivity(
-              me,
+              testUser,
               buy.id,
               activity(
                 investmentAccount,
@@ -237,7 +237,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
             .flip
         updatedActivity <-
           portfolio.updateActivity(
-            me,
+            testUser,
             buy.id,
             activity(
               investmentAccount,
@@ -248,7 +248,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
               Some("390")
             )
           )
-        hold <- portfolio.holdings(me, Some(List(investmentAccount.id)), date(2, 28), usd)
+        hold <- portfolio.holdings(testUser, Some(List(investmentAccount.id)), date(2, 28), usd)
       } yield assertTrue(
         List(deletedPortfolioError, less).forall {
           case PortfolioError.InsufficientQuantity(_, _, _, _) => true
@@ -259,18 +259,23 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("CSV import creates unknown assets and is idempotent") {
-      val me = newUser
+      val testUser = newUser
       for {
         portfolio             <- portfolio
-        investmentAccount     <- account(me, Title("Imported"))
-        previewActivityReport <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = true)
-        firstActivityReport   <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
-        secondActivityReport  <- portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false)
-        acts                  <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
-        newest                <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 2)
-        badPortfolioError     <-
+        investmentAccount     <- account(testUser, Title("Imported"))
+        previewActivityReport <-
+          portfolio.importCsv(testUser, investmentAccount.id, csv, dryRun = true)
+        firstActivityReport <-
+          portfolio.importCsv(testUser, investmentAccount.id, csv, dryRun = false)
+        secondActivityReport <-
+          portfolio.importCsv(testUser, investmentAccount.id, csv, dryRun = false)
+        acts <-
+          portfolio.activities(testUser, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
+        newest <-
+          portfolio.activities(testUser, Some(investmentAccount.id), date(1, 1), date(12, 31), 2)
+        badPortfolioError <-
           portfolio
-            .importCsv(me, investmentAccount.id, "date,type\n2026-01-01,buy", dryRun = false)
+            .importCsv(testUser, investmentAccount.id, "date,type\n2026-01-01,buy", dryRun = false)
             .flip
       } yield assertTrue(
         (
@@ -292,21 +297,22 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("refused: the same CSV imported by requests at the same moment is kept once") {
-      val me = newUser
+      val testUser = newUser
       for {
         portfolio         <- portfolio
-        investmentAccount <- account(me, Title("Raced import"))
+        investmentAccount <- account(testUser, Title("Raced import"))
         reports           <- ZIO.foreachPar(1 to 4)(_ =>
-                     portfolio.importCsv(me, investmentAccount.id, csv, dryRun = false).either
+                     portfolio.importCsv(testUser, investmentAccount.id, csv, dryRun = false).either
                    )
-        acts <- portfolio.activities(me, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
+        acts <-
+          portfolio.activities(testUser, Some(investmentAccount.id), date(1, 1), date(12, 31), 100)
       } yield assertTrue(acts.size == 3, reports.collect { case Right(r) => r.imported }.sum == 3)
     },
     test("refused: another owner's account, in a write, a read and a toggle") {
-      val (me, you) = (newUser, newUser)
+      val (testUser, you) = (newUser, newUser)
       for {
         portfolio               <- portfolio
-        ownInvestmentAccount    <- account(me, Title("Private"))
+        ownInvestmentAccount    <- account(testUser, Title("Private"))
         theirInvestmentAccounts <- portfolio.accounts(you)
         write                   <-
           portfolio
@@ -326,13 +332,13 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("recorded loan payments lower the balance by their principal; another user can't add or delete them") {
-      val (me, you)                         = (newUser, newUser)
+      val (testUser, you)                   = (newUser, newUser)
       def pay(date: LocalDate, amount: Int) =
         NewLoanPayment(date, BigDecimal(amount), None, None, None)
       for {
         netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         loan     <- netWorth.createLiability(
-                  me,
+                  testUser,
                   NewLiability(
                     LiabilityKind.Personal,
                     Title("Loan"),
@@ -346,15 +352,15 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                     Some(Repayment.FixedPrincipal)
                   )
                 )
-        loanSchedule            <- netWorth.schedule(me, loan.id)
+        loanSchedule            <- netWorth.schedule(testUser, loan.id)
         otherUserPortfolioError <- netWorth.addPayment(you, loan.id, pay(date(2, 1), 1_000)).flip
-        tooMuch                 <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 13_000)).either
-        paidLoanPayment         <- netWorth.addPayment(me, loan.id, pay(date(2, 1), 1_000))
-        worth                   <- netWorth.netWorthOn(me, date(6, 1), usd)
+        tooMuch                 <- netWorth.addPayment(testUser, loan.id, pay(date(2, 1), 13_000)).either
+        paidLoanPayment         <- netWorth.addPayment(testUser, loan.id, pay(date(2, 1), 1_000))
+        worth                   <- netWorth.netWorthOn(testUser, date(6, 1), usd)
         refusedPortfolioError   <- netWorth.deletePayment(you, loan.id, paidLoanPayment.id).flip
-        loanPayments            <- netWorth.payments(me, loan.id)
-        _                       <- netWorth.deletePayment(me, loan.id, paidLoanPayment.id)
-        noLoanPayments          <- netWorth.payments(me, loan.id)
+        loanPayments            <- netWorth.payments(testUser, loan.id)
+        _                       <- netWorth.deletePayment(testUser, loan.id, paidLoanPayment.id)
+        noLoanPayments          <- netWorth.payments(testUser, loan.id)
       } yield assertTrue(
         loanSchedule.rows.map(_.principal).distinct == List(BigDecimal(1_000)),
         otherUserPortfolioError == PortfolioError.LiabilityNotFound(loan.id),
@@ -367,8 +373,8 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("a watchlist is its owner's, holds an asset once, and shows the latest price") {
-      val (me, you) = (newUser, newUser)
-      val unknown   = AssetId.assume(UUID.randomUUID())
+      val (testUser, you) = (newUser, newUser)
+      val unknown         = AssetId.assume(UUID.randomUUID())
       for {
         portfolio <- portfolio
         asset     <- asset(Symbol("WATCHD"), AssetKind.Equity, usd)
@@ -378,13 +384,13 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                  Quote(asset.id, date(1, 5), BigDecimal(110))
                )
              )
-        missingPortfolioError  <- portfolio.watch(me, unknown).flip
-        _                      <- ZIO.foreachParDiscard(1 to 4)(_ => portfolio.watch(me, asset.id))
-        seenWatchedAssets      <- portfolio.watchlist(me, date(1, 6))
+        missingPortfolioError  <- portfolio.watch(testUser, unknown).flip
+        _                      <- ZIO.foreachParDiscard(1 to 4)(_ => portfolio.watch(testUser, asset.id))
+        seenWatchedAssets      <- portfolio.watchlist(testUser, date(1, 6))
         theirWatchedAssets     <- portfolio.watchlist(you, date(1, 6))
         refused                <- portfolio.unwatch(you, asset.id).either
-        _                      <- portfolio.unwatch(me, asset.id)
-        remainingWatchedAssets <- portfolio.watchlist(me, date(1, 6))
+        _                      <- portfolio.unwatch(testUser, asset.id)
+        remainingWatchedAssets <- portfolio.watchlist(testUser, date(1, 6))
       } yield assertTrue(
         missingPortfolioError == PortfolioError.AssetNotFound(unknown),
         seenWatchedAssets.map(w => (w.asset.id, w.price, w.changePct)) == List(
@@ -396,11 +402,11 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       )
     },
     test("net worth can leave out kinds of assets") {
-      val me = newUser
+      val testUser = newUser
       for {
         netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         _        <- netWorth.createAltAsset(
-               me,
+               testUser,
                NewAltAsset(
                  AltAssetKind.RealEstate,
                  Title("Flat"),
@@ -414,10 +420,10 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
                  None
                )
              )
-        totalNetWorth           <- netWorth.netWorthOn(me, date(2, 1), usd)
+        totalNetWorth           <- netWorth.netWorthOn(testUser, date(2, 1), usd)
         netWorthWithoutProperty <-
           netWorth.netWorthOn(
-            me,
+            testUser,
             date(2, 1),
             usd,
             NetWorthExclusions(Set(AltAssetKind.RealEstate), ventures = false)

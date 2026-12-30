@@ -419,7 +419,7 @@ object DeliverySpec extends ZIOSpecDefault {
       } yield assertTrue(
         states
           .filterNot((_, found) => found.contains(TestJobDatabase.InsufficientPrivilege))
-          .map(_._1)
+          .map((statement, _) => statement)
           .isEmpty
       )
     }

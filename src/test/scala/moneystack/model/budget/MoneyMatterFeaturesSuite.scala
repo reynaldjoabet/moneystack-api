@@ -23,7 +23,11 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
     budget(Recurrence.Monthly, date(1, 1), amount = 30_000).copy(categoryIds = List(food.id))
 
   private def entries(transactions: List[Transaction]) =
-    InMemoryReports.entries(transactions, budgetAccounts, FxTable.empty, usd).toOption.get.map(_._2)
+    InMemoryReports
+      .entries(transactions, budgetAccounts, FxTable.empty, usd)
+      .toOption
+      .get
+      .map((_, entry) => entry)
 
   test("an excluded transaction, and a refund of it, leave reports but not balances") {
     val car =
@@ -144,7 +148,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
           List(rule),
           transaction(checking, TransactionKind.Income, 1, date(3, 2), title = "Sold the car")
         )
-        ._1
+        .updatedTransaction
         .excludeFromStats
     )
     assert(
@@ -153,7 +157,7 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
           List(rule),
           transaction(checking, TransactionKind.Income, 1, date(3, 2), title = "Salary")
         )
-        ._1
+        .updatedTransaction
         .excludeFromStats
     )
     assertEquals(
@@ -291,9 +295,17 @@ class MoneyMatterFeaturesSuite extends munit.FunSuite {
         .copy(tags = List(save.id), excludeFromStats = true)
     )
     val bookedEntries =
-      InMemoryReports.entries(transactions, both, FxTable.empty, usd).toOption.get.map(_._2)
+      InMemoryReports
+        .entries(transactions, both, FxTable.empty, usd)
+        .toOption
+        .get
+        .map((_, entry) => entry)
     val movedEntries =
-      InMemoryReports.transferEntries(transactions, both, FxTable.empty, usd).toOption.get.map(_._2)
+      InMemoryReports
+        .transferEntries(transactions, both, FxTable.empty, usd)
+        .toOption
+        .get
+        .map((_, entry) => entry)
     val march = Period(date(3, 1), date(3, 31))
     val shown =
       (tagTotals: List[TagTotal]) =>
