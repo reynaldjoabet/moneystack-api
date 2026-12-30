@@ -245,38 +245,47 @@ final class BankConnectionRepository(database: CommonDatabase) {
           .returning[(BankConnectionId, Int, Subject, BankProvider, Array[Byte])]
           .run()
           .toList
-      val accountsOf =
-        sql"""SELECT bank_connection_id, id, provider_account_id, account_id, since, load_from
+      if (reserved.isEmpty) Nil
+      else {
+        val reservedConnectionIds = reserved.map((bankConnectionId, _, _, _, _) => bankConnectionId)
+        val accountsByConnection  =
+          sql"""SELECT bank_connection_id, id, provider_account_id, account_id, since, load_from
               FROM budget.connected_bank_accounts
-              WHERE bank_connection_id = ANY(${reserved.map(
-            _._1
-          )}) AND pending AND account_id IS NOT NULL
+              WHERE bank_connection_id = ANY($reservedConnectionIds) AND pending AND account_id IS NOT NULL
               ORDER BY load_from, id"""
-          .query[
-            (
-                BankConnectionId,
-                ConnectedBankAccountId,
-                ProviderAccountId,
-                BudgetAccountId,
-                LocalDate,
-                Instant
+            .query[
+              (
+                  BankConnectionId,
+                  ConnectedBankAccountId,
+                  ProviderAccountId,
+                  BudgetAccountId,
+                  LocalDate,
+                  Instant
+              )
+            ]
+            .run()
+            .toList
+            .groupMap((bankConnectionId, _, _, _, _, _) => bankConnectionId)(
+              (_, connectedBankAccountId, providerAccountId, budgetAccountId, since, loadFrom) =>
+                DueBankAccount(
+                  connectedBankAccountId,
+                  providerAccountId,
+                  budgetAccountId,
+                  since,
+                  loadFrom
+                )
             )
-          ]
-          .run()
-          .toList
-          .groupMap(_._1)((_, id, providerAccountId, budgetAccountId, since, loadFrom) =>
-            DueBankAccount(id, providerAccountId, budgetAccountId, since, loadFrom)
+        reserved.map((bankConnectionId, reservation, ownerId, provider, encryptedTokens) =>
+          DueBankConnection(
+            bankConnectionId,
+            reservation,
+            ownerId,
+            provider,
+            encryptedTokens,
+            accountsByConnection.getOrElse(bankConnectionId, Nil)
           )
-      reserved.map((id, reservation, ownerId, provider, encryptedTokens) =>
-        DueBankConnection(
-          id,
-          reservation,
-          ownerId,
-          provider,
-          encryptedTokens,
-          accountsOf.getOrElse(id, Nil)
         )
-      )
+      }
     }
 
   /**
@@ -387,18 +396,18 @@ final class BankConnectionRepository(database: CommonDatabase) {
       now: Instant
   ): UIO[Unit] =
     withReservation(dueBankConnection, problem, now) {
-      val id   = dueBankConnection.id
-      val left = isLeft(id)
-      if (!left) startRound(id)
+      val bankConnectionId   = dueBankConnection.id
+      val hasPendingAccounts = isLeft(bankConnectionId)
+      if (!hasPendingAccounts) startRound(bankConnectionId)
       val failed =
         sql"""SELECT EXISTS (SELECT 1 FROM budget.connected_bank_accounts
-                             WHERE bank_connection_id = $id AND failed AND account_id IS NOT NULL)"""
+                             WHERE bank_connection_id = $bankConnectionId AND failed AND account_id IS NOT NULL)"""
           .query[Boolean]
           .run()
           .contains(true)
-      // The problem can be that of an account that is left, or that failed earlier in this round
-      val keepsProblem = left || failed
-      val nextSyncAt   = now.plus(if (left) pause else Interval)
+      // The problem can be that of an account that is still pending, or that failed earlier in this round
+      val keepsProblem = hasPendingAccounts || failed
+      val nextSyncAt   = now.plus(if (hasPendingAccounts) pause else Interval)
       val syncedAt     = Option.unless(keepsProblem)(now)
       sql"""UPDATE budget.bank_connections
             SET reserved_until = NULL, refusals = 0, next_sync_at = $nextSyncAt,
@@ -406,7 +415,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
                 problem = CASE WHEN $keepsProblem THEN coalesce($problem, problem) ELSE $problem END,
                 problem_detail = CASE WHEN $keepsProblem AND $problem::text IS NULL THEN problem_detail
                                       ELSE $problemDetail END
-            WHERE id = $id""".update.run()
+            WHERE id = $bankConnectionId""".update.run()
     }
 
   /**
