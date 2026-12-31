@@ -21,7 +21,7 @@ import moneystack.repository.notification.{
 }
 import moneystack.testkit.{TestJobDatabase, TestPushKeys}
 import resourceserver.infra.{HttpClient, PostgresDatabase}
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.model.database.PoolSize
 import resourceserver.model.jose.Subject
 import resourceserver.testkit.TestHttpsServer
@@ -170,7 +170,7 @@ object DeliverySpec extends ZIOSpecDefault {
       made,
       HttpClient(
         redirected(client.get[Client], server.port),
-        PositiveDuration(5, SECONDS),
+        NonNegativeDuration(5, SECONDS),
         ByteLimit(1000)
       ),
       server.url(""),

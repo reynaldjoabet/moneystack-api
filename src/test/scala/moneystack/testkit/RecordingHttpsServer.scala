@@ -7,7 +7,7 @@ import zio.*
 import zio.http.{Client, ClientSSLConfig}
 
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, PositiveDuration}
+import resourceserver.model.{ByteLimit, NonNegativeDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
@@ -37,7 +37,7 @@ object RecordingHttpsServer {
                          }
       client <- verifying(testHttpsServer.trust).build
     } yield RecordingHttpsServer(
-      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(1000)),
+      HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(1000)),
       testHttpsServer,
       received
     )

@@ -61,6 +61,23 @@ object ImageBuild {
         .get()
         .map(file => converter.toVirtualFile(file.toPath) -> s"migrations/${file.getName}")
       jars ++ crypto ++ migrations
+    },
+    // sbt doesn't remove what an earlier build left in this folder, and the server loads every jar in `lib`. Without
+    // this an image can have two versions of a library, such as an old one of the server that checks the tokens
+    Docker / stage := Def.uncached {
+      val stageDirectory = (Docker / stage).value
+      val wantedPaths    = (Docker / mappings).value.map { case (_, path) => path }.toSet
+      val leftOverFiles  = Seq("libs", "app", "crypto", "migrations")
+        .flatMap(folder => (stageDirectory / folder).allPaths.get())
+        .filter(file =>
+          file.isFile && !IO.relativize(stageDirectory, file).exists(wantedPaths.contains)
+        )
+      if (leftOverFiles.nonEmpty)
+        streams.value.log.info(
+          s"Removed from the image: ${leftOverFiles.map(_.getName).sorted.mkString(", ")}"
+        )
+      IO.delete(leftOverFiles)
+      stageDirectory
     }
   )
 

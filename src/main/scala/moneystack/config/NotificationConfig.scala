@@ -11,7 +11,7 @@ import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.metrics.MetricsConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.database.PoolSize
-import resourceserver.model.PositiveDuration
+import resourceserver.model.NonNegativeDuration
 
 /**
   * The settings of the worker that sends notifications.
@@ -70,7 +70,7 @@ object NotificationConfig {
           .either(publicKey, privateKey.stringValue, contact)
           .map(Some(_))
           .left
-          .map(SettingReader.refused(PrivateKeySetting, _))
+          .map(SettingReader.invalidSetting(PrivateKeySetting, _))
       case (publicKey, privateKey, contact) =>
         Left(
           SettingGroup.incomplete(
@@ -86,7 +86,7 @@ object NotificationConfig {
       (database, resend, vapidKeys, metrics) =>
         NotificationConfig(
           // One to look for what is due, and some to record what was sent
-          database.copy(poolSize = PoolSize(3), callTimeout = PositiveDuration(30, SECONDS)),
+          database.copy(poolSize = PoolSize(3), callTimeout = NonNegativeDuration(30, SECONDS)),
           resend,
           vapidKeys,
           metrics

@@ -20,7 +20,7 @@ private[config] object SettingGroup {
     absent
       .map((name, _) =>
         SettingReader
-          .refused(
+          .invalidSetting(
             name,
             s"Should be set together with ${present.map((settingName, _) => settingName).mkString(" and ")}"
           )

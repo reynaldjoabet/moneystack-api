@@ -523,6 +523,7 @@ Tested with Keycloak 26.8.2. This server refuses the tokens that it makes by def
 | Each app | A mapper "Audience" with the client of this API (`CLIENT_ID`) as client audience | The introspection answers `active: false`: `Revoked` |
 | The client of this API | Login with a signed JWT, and the public key of `CLIENT_PRIVATE_KEY` | The introspection is refused: 503 |
 | Realm | A client scope for each scope of the routes, such as `profile:read` | 403 |
+| Client scope `market-data:write` | A realm role under "Scope" (such as `market-data-editor`), given only to the service account of the program that loads prices and rates. Don't add the scope to apps for users | Keycloak gives it to every user whose app asks for it, and they can change the prices and rates of everybody |
 
 A name such as `WrongType` is the `problem` in the log of this server. For a realm called `bank`:
 
@@ -531,6 +532,9 @@ ISSUER=https://auth.example.com/realms/bank
 JWKS_URI=https://auth.example.com/realms/bank/protocol/openid-connect/certs
 INTROSPECTION_URI=https://auth.example.com/realms/bank/protocol/openid-connect/token/introspect
 ```
+
+With this profile, an app must also send a DPoP proof to Keycloak's revocation endpoint. Without one Keycloak answers
+400 `invalid_dpop_proof` and the token stays valid, so apps must check that answer when somebody logs out.
 
 `sub` is Keycloak's id of the user, not the user name, so store that id as the owner of the data.
 

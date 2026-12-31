@@ -18,7 +18,7 @@ import moneystack.repository.money.ReferenceRateRepository
 import moneystack.repository.portfolio.MarketRepository
 import moneystack.Migrations
 import resourceserver.infra.{HttpClient, PostgresDatabase}
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.model.database.{DatabaseUser, PoolSize}
 import resourceserver.testkit.{TestDatabase, TestHttpsServer}
 import resourceserver.testkit.TestHttpsServer.Answer
@@ -84,7 +84,7 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
       client <- HttpClient.verifying(testHttpsServer.trust).build
     } yield ReferenceRateService(
       EuropeanCentralBankClient(
-        HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(10000)),
+        HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(10000)),
         HttpsUrl.assume(testHttpsServer.url(""))
       ),
       ReferenceRateRepository(databases.job)

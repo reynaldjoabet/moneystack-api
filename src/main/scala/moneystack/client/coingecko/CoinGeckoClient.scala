@@ -13,7 +13,7 @@ import zio.json.{DeriveJsonDecoder, JsonDecoder}
 import moneystack.client.prices.PriceClient
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, JsonReader, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, JsonReader, NonNegativeDuration}
 
 /**
   * Loads the prices of crypto currencies from CoinGecko, at most those of the last year: older ones
@@ -71,7 +71,7 @@ object CoinGeckoClient {
   private val MaxDays = 364L
 
   // A year of days has about 60 KB
-  private val Timeout  = PositiveDuration(20, SECONDS)
+  private val Timeout  = NonNegativeDuration(20, SECONDS)
   private val MaxBytes = ByteLimit(1024 * 1024)
 
   /**

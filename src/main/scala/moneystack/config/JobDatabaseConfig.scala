@@ -20,7 +20,10 @@ private[config] object JobDatabaseConfig {
       Either.cond(
         isDevelopment || database.tls == DatabaseTls.Verified,
         database,
-        SettingReader.refused("DATABASE_TLS", "Should be verified, unless ENVIRONMENT=development")
+        SettingReader.invalidSetting(
+          "DATABASE_TLS",
+          "Should be verified, unless ENVIRONMENT=development"
+        )
       )
     }
 

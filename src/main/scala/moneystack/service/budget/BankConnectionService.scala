@@ -441,7 +441,7 @@ final class BankConnectionService(
               now
             )
           case Failure.Unreachable(
-                HttpClient.Failure.NoAnswer(_) | HttpClient.Failure.TimedOut
+                HttpClient.Failure.TransportError(_) | HttpClient.Failure.TimedOut
               ) =>
             unavailable(dueBankConnection, RetryAfter, now)
           case Failure.Refused(status) if status >= 500 =>
@@ -587,9 +587,9 @@ object BankConnectionService {
   private def kindOf(cause: HttpClient.Failure): String = {
     import HttpClient.Failure.*
     cause match {
-      case NoAnswer(exception) => exception.getClass.getSimpleName
-      case TimedOut            => "timed out"
-      case TooLarge            => "answer too large"
+      case TransportError(exception) => exception.getClass.getSimpleName
+      case TimedOut                  => "timed out"
+      case TooLarge                  => "answer too large"
     }
   }
 

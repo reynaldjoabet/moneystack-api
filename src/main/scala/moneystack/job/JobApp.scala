@@ -30,7 +30,7 @@ abstract class JobApp[C](settings: Config[C]) extends ZIOAppDefault {
       .load(settings)
       .foldZIO(
         error =>
-          ZIO.foreachDiscard(SettingReader.problems(error))((name, problem) =>
+          ZIO.foreachDiscard(SettingReader.describeErrors(error))((name, problem) =>
             ZIO.logError("Setting refused") @@
               LogContext.details("setting" -> name, "problem" -> problem)
           ) *> exit(ExitCode.failure),

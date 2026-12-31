@@ -9,7 +9,7 @@ import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
 
 import moneystack.model.Email
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Sends emails through Resend.
@@ -78,7 +78,7 @@ object ResendClient {
 
   private val Address: HttpsUrl = HttpsUrl("https://api.resend.com")
 
-  private val Timeout  = PositiveDuration(10, SECONDS)
+  private val Timeout  = NonNegativeDuration(10, SECONDS)
   private val MaxBytes = ByteLimit(16 * 1024)
 
   /**

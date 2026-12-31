@@ -24,7 +24,7 @@ object BankSyncConfigSpec extends ZIOSpecDefault {
     ConfigProvider.fromMap(settings).load(BankSyncConfig.config)
 
   private def refused(settings: Map[String, String]) =
-    load(settings).flip.map(SettingReader.problems(_).map((name, _) => name))
+    load(settings).flip.map(SettingReader.describeErrors(_).map((name, _) => name))
 
   def spec = suite("BankSyncConfig")(
     test("reads required key, optional previous key, max stored, and metrics port") {

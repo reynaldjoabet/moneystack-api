@@ -11,7 +11,7 @@ import zio.test.*
 import moneystack.attachments.StagedUpload
 import moneystack.model.budget.AttachmentId
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
@@ -34,7 +34,7 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
     } yield (
       S3AttachmentStorage(
         client.get[Client],
-        PositiveDuration(5, SECONDS),
+        NonNegativeDuration(5, SECONDS),
         ByteLimit(1000),
         S3Config(
           HttpsUrl.assume(testHttpsServer.url("")),

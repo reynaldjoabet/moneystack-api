@@ -48,9 +48,9 @@ private[moneystack] object MigrationConfig {
     }
 
   private def missing(name: String, other: String): Either[Config.Error, Nothing] =
-    Left(SettingReader.refused(name, s"Should be set together with $other"))
+    Left(SettingReader.invalidSetting(name, s"Should be set together with $other"))
 
   private def onlyInDevelopment(name: String): Config.Error =
-    SettingReader.refused(name, "Should only be set with ENVIRONMENT=development")
+    SettingReader.invalidSetting(name, "Should only be set with ENVIRONMENT=development")
 
 }

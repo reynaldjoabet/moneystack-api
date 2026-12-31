@@ -23,7 +23,7 @@ import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads transactions from Akahu, with the two tokens of a user's personal app: that of the user,
@@ -112,7 +112,7 @@ object AkahuClient {
   private val Address: HttpsUrl = HttpsUrl("https://api.akahu.io/v1")
   private val LongestPeriod     = 90.days
   private val MaxPages          = 50
-  private val Timeout           = PositiveDuration(30, SECONDS)
+  private val Timeout           = NonNegativeDuration(30, SECONDS)
   private val MaxBytes          = ByteLimit(2 * 1024 * 1024)
   private val Auckland          = ZoneId.of("Pacific/Auckland")
 

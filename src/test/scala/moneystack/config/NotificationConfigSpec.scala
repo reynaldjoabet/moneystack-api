@@ -28,7 +28,7 @@ object NotificationConfigSpec extends ZIOSpecDefault {
     ConfigProvider.fromMap(settings).load(NotificationConfig.config)
 
   private def refused(settings: Map[String, String]) =
-    load(settings).flip.map(SettingReader.problems(_).map((settingName, _) => settingName))
+    load(settings).flip.map(SettingReader.describeErrors(_).map((settingName, _) => settingName))
 
   def spec = suite("NotificationConfig")(
     test("emails and push messages can each be left out, and no secret is printed") {

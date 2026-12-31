@@ -79,7 +79,10 @@ object AttachmentConfig {
     (directory ++ s3Config).mapOrFail {
       case (Some(_), Some(_)) =>
         Left(
-          SettingReader.refused(DirectorySetting, s"Should not be set together with $BucketSetting")
+          SettingReader.invalidSetting(
+            DirectorySetting,
+            s"Should not be set together with $BucketSetting"
+          )
         )
       case (Some(directory), None) => Right(Some(InDirectory(directory)))
       case (None, s3Config)        => Right(s3Config.map(InBucket(_)))

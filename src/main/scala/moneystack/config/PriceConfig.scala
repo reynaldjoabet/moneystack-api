@@ -7,7 +7,7 @@ import zio.Config
 import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.database.PoolSize
-import resourceserver.model.PositiveDuration
+import resourceserver.model.NonNegativeDuration
 
 /**
   * The settings of the job that loads prices.
@@ -42,7 +42,7 @@ object PriceConfig {
         .optional).map((database, yahooFinanceEnabled, coinGeckoApiKey) =>
       PriceConfig(
         // One statement after the other
-        database.copy(poolSize = PoolSize(1), callTimeout = PositiveDuration(30, SECONDS)),
+        database.copy(poolSize = PoolSize(1), callTimeout = NonNegativeDuration(30, SECONDS)),
         yahooFinanceEnabled,
         coinGeckoApiKey
       )

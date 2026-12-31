@@ -5,7 +5,7 @@ import zio.http.{Client, Request, URL}
 import zio.test.*
 
 import resourceserver.config.metrics.MetricsConfig
-import resourceserver.model.{HostName, Port}
+import resourceserver.model.{BindHost, Port}
 
 object WorkerServerSpec extends ZIOSpecDefault {
 
@@ -24,7 +24,7 @@ object WorkerServerSpec extends ZIOSpecDefault {
         for {
           client <- Client.default.build.map(_.get[Client])
           handle <- WorkerServer.start(
-                      MetricsConfig(HostName("127.0.0.1"), Port(0)),
+                      MetricsConfig(BindHost("127.0.0.1"), Port(0)),
                       Map("sync" -> 400.millis)
                     )
           (liveStatus, liveBody)       <- get(client, handle.port, "/health/live")

@@ -9,7 +9,7 @@ import zio.Config
 import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.database.PoolSize
-import resourceserver.model.PositiveDuration
+import resourceserver.model.NonNegativeDuration
 
 /**
   * The settings of the job that loads exchange rates.
@@ -29,7 +29,7 @@ object ReferenceRateConfig {
       (database, since) =>
         ReferenceRateConfig(
           // One statement after the other, each with thousands of rows
-          database.copy(poolSize = PoolSize(1), callTimeout = PositiveDuration(30, SECONDS)),
+          database.copy(poolSize = PoolSize(1), callTimeout = NonNegativeDuration(30, SECONDS)),
           since
         )
     )

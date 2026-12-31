@@ -10,7 +10,7 @@ import zio.test.*
 import moneystack.client.europeancentralbank.EuropeanCentralBankClient.Failure
 import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
@@ -33,7 +33,7 @@ object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEqualit
       testHttpsServer <- TestHttpsServer.start()(answer)
       client          <- HttpClient.verifying(trust.getOrElse(testHttpsServer.trust)).build
     } yield EuropeanCentralBankClient(
-      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(2000)),
+      HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(2000)),
       HttpsUrl.assume(testHttpsServer.url("/rates"))
     )
 
@@ -108,8 +108,8 @@ object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEqualit
           connected(Some(ClientSSLConfig.FromSystemTrustStore))(_ => Some(Answer(200, file(date))))
         found <- europeanCentralBankClient.rates(None).flip
       } yield assertTrue(found match {
-        case Failure.Unreachable(HttpClient.Failure.NoAnswer(_)) => true
-        case _                                                   => false
+        case Failure.Unreachable(HttpClient.Failure.TransportError(_)) => true
+        case _                                                         => false
       })
     }
   ) @@ TestAspect.withLiveClock

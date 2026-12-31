@@ -13,7 +13,7 @@ import moneystack.client.yahoofinance.YahooFinanceClient
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.{ClosePrice, PriceProvider, PriceRequest, ProviderSymbol}
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
@@ -38,7 +38,7 @@ object PriceClientSpec extends ZIOSpecDefault {
       testHttpsServer <- TestHttpsServer.start()(got => Some(answer(got)))
       client          <- HttpClient.verifying(testHttpsServer.trust).build
     } yield (
-      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(100000)),
+      HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(100000)),
       HttpsUrl.assume(testHttpsServer.url(""))
     )
 

@@ -674,8 +674,8 @@ object OwnershipSpec extends ZIOSpecDefault {
     */
   private def routes(database: TestDatabase, verifier: RequestVerifier) =
     for {
-      refusalLog <- AuthFailureLog.make
-      features   <-
+      authFailureLog <- AuthFailureLog.make
+      features       <-
         (ZLayer.scoped(PostgresDatabase.scoped(database.config)) >>>
           FeatureLayers.layer(
             MoneyConfig(CurrencyCode.USD),
@@ -690,7 +690,7 @@ object OwnershipSpec extends ZIOSpecDefault {
           verifier,
           PublicUrl("https://api.example"),
           HttpsUrl("https://api.example/metadata"),
-          refusalLog
+          authFailureLog
         )
       )
       .routes

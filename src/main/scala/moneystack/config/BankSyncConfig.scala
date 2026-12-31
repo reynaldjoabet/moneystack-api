@@ -8,7 +8,7 @@ import moneystack.model.StorageUnits
 import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.metrics.MetricsConfig
 import resourceserver.config.SettingReader
-import resourceserver.model.{ConcurrentRequestLimit, PositiveDuration}
+import resourceserver.model.{ConcurrentRequestLimit, NonNegativeDuration}
 
 /**
   * The settings of the worker that synchronizes users' bank connections.
@@ -31,7 +31,7 @@ object BankSyncConfig {
     (JobDatabaseConfig.config ++ BankConfig.required ++ maxStored ++ MetricsConfig.config).map(
       (database, bankTokenKeys, maxStored, metrics) =>
         BankSyncConfig(
-          database.copy(callTimeout = PositiveDuration(30, SECONDS)),
+          database.copy(callTimeout = NonNegativeDuration(30, SECONDS)),
           bankTokenKeys,
           UsageConfig(ConcurrentRequestLimit(6), maxStored, ConcurrentRequestLimit(8)),
           metrics

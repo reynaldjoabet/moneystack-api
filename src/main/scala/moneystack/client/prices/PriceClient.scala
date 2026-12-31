@@ -51,7 +51,7 @@ object PriceClient {
   /**
     * What an answer other than 200 means to every provider.
     */
-  def refusal(answer: HttpClient.Answer): Failure = answer.status match {
+  def refusal(answer: HttpClient.HttpResponse): Failure = answer.status match {
     case 404    => Failure.UnknownSymbol
     case 429    => Failure.TooManyRequests(answer.retryAfter)
     case status => Failure.Refused(status)

@@ -19,7 +19,7 @@ object BankConfig {
       case (Some(key), previous) => Right(Some(BankTokenKeys(key, previous)))
       case (None, Some(_))       =>
         Left(
-          SettingReader.refused(
+          SettingReader.invalidSetting(
             PreviousKeySetting,
             s"Requires $KeySetting to be set as well"
           )

@@ -8,7 +8,7 @@ import zio.test.*
 import com.augustnagro.magnum.*
 import moneystack.http.routes.FeatureRoutes
 import moneystack.testkit.TestApiServer
-import resourceserver.model.PositiveDuration
+import resourceserver.model.NonNegativeDuration
 import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
@@ -105,7 +105,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
     },
     test("bank and shared market writes recheck revocation after a cached budget read") {
       def check(method: String, path: String) = for {
-        server <- TestApiServer.start(cacheTtl = PositiveDuration(10, SECONDS))
+        server <- TestApiServer.start(cacheTtl = NonNegativeDuration(10, SECONDS))
         token  <- server.newToken(_ + ("scope" -> "\"budget:read budget:write market-data:write\""))
         send    = (verb: String, target: String, nonce: Option[String]) =>
                  server

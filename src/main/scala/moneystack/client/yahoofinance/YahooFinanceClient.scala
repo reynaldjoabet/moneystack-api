@@ -11,7 +11,7 @@ import zio.http.{Client, Headers}
 import moneystack.client.prices.PriceClient
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads the prices that Yahoo Finance draws its charts with. They need no key, but Yahoo doesn't
@@ -55,7 +55,7 @@ object YahooFinanceClient {
   private val Address: HttpsUrl = HttpsUrl("https://query1.finance.yahoo.com")
 
   // Ten years of days have about 0.4 MB
-  private val Timeout  = PositiveDuration(20, SECONDS)
+  private val Timeout  = NonNegativeDuration(20, SECONDS)
   private val MaxBytes = ByteLimit(4 * 1024 * 1024)
 
   /**

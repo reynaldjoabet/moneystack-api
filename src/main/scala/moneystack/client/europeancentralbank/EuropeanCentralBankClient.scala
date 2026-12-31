@@ -8,7 +8,7 @@ import zio.http.Client
 
 import moneystack.model.money.FxQuote
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads the euro's reference rates, which the European Central Bank publishes on working days at
@@ -58,7 +58,7 @@ object EuropeanCentralBankClient {
   private val MaxAge = 10L
 
   // The large file took a minute on a slow line, and grows by 0.3 MB in a year
-  private val Timeout  = PositiveDuration(5, MINUTES)
+  private val Timeout  = NonNegativeDuration(5, MINUTES)
   private val MaxBytes = ByteLimit(32 * 1024 * 1024)
 
   /**

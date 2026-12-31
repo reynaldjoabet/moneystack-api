@@ -8,7 +8,7 @@ import zio.http.{Body, Client, Headers}
 
 import moneystack.model.notification.{NotificationId, PushTarget}
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Sends messages to browsers through the push services of their makers (RFC 8030).
@@ -90,7 +90,7 @@ object WebPushClient {
   // For a browser that is off
   private val StoredSeconds = 24 * 60 * 60
 
-  private val Timeout  = PositiveDuration(10, SECONDS)
+  private val Timeout  = NonNegativeDuration(10, SECONDS)
   private val MaxBytes = ByteLimit(16 * 1024)
 
   /**

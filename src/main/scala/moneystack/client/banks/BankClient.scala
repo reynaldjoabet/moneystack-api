@@ -81,7 +81,7 @@ object BankClient {
     * The document of an answer with the status 200.
     */
   def read[A: JsonDecoder](
-      answer: IO[HttpClient.Failure, HttpClient.Answer]
+      answer: IO[HttpClient.Failure, HttpClient.HttpResponse]
   ): IO[Failure, A] =
     answer
       .mapError(Failure.Unreachable(_))

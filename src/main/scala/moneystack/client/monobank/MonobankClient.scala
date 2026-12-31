@@ -24,7 +24,7 @@ import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads transactions from Monobank, with the user's personal token. It answers one request in a
@@ -103,7 +103,7 @@ object MonobankClient {
   // With the pauses less time than a connection is reserved for
   private val MaxPages = 8
 
-  private val Timeout  = PositiveDuration(30, SECONDS)
+  private val Timeout  = NonNegativeDuration(30, SECONDS)
   private val MaxBytes = ByteLimit(2 * 1024 * 1024)
   private val Kyiv     = ZoneId.of("Europe/Kyiv")
 

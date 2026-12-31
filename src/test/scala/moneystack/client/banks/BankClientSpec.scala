@@ -18,7 +18,7 @@ import moneystack.infra.PublicHttpClient
 import moneystack.model.budget.*
 import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
@@ -53,7 +53,7 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
       client <- verifying(testHttpsServer.trust).build
     } yield Fixture(
       testHttpsServer.url(""),
-      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(100000)),
+      HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(100000)),
       received
     )
 
@@ -133,8 +133,8 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
         asked        <- client.accounts(access).flip
         isUnreachable = (failure: Failure) =>
                           failure match {
-                            case Failure.Unreachable(HttpClient.Failure.NoAnswer(_)) => true
-                            case _                                                   => false
+                            case Failure.Unreachable(HttpClient.Failure.TransportError(_)) => true
+                            case _                                                         => false
                           }
       } yield assertTrue(isUnreachable(claimed), isUnreachable(asked), found.got.isEmpty)
     },

@@ -21,7 +21,7 @@ import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads transactions from Lunch Flow, with the user's API key.
@@ -79,7 +79,7 @@ final class LunchFlowClient(
 object LunchFlowClient {
 
   private val Address: HttpsUrl = HttpsUrl("https://lunchflow.app/api/v1")
-  private val Timeout           = PositiveDuration(30, SECONDS)
+  private val Timeout           = NonNegativeDuration(30, SECONDS)
   private val MaxBytes          = ByteLimit(10 * 1024 * 1024)
 
   /**

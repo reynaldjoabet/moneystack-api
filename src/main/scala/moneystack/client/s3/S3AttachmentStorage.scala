@@ -8,7 +8,7 @@ import zio.stream.ZStream
 
 import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.AttachmentId
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Files in a bucket, as `attachments/<id>`: whoever sees the bucket doesn't see whose they are.
@@ -16,7 +16,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   */
 final class S3AttachmentStorage(
     client: Client,
-    timeout: PositiveDuration,
+    timeout: NonNegativeDuration,
     maxBytes: ByteLimit,
     s3Config: S3Config
 ) extends AttachmentStorage {
@@ -115,7 +115,7 @@ object S3AttachmentStorage {
   private val ErrorDrainBytes  = 4096L
 
   // 10 MB in this time are 3 MBit/s
-  private val Timeout = PositiveDuration(30, SECONDS)
+  private val Timeout = NonNegativeDuration(30, SECONDS)
 
   /**
     * @param client

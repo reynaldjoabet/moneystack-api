@@ -25,7 +25,7 @@ import moneystack.model.budget.*
 import moneystack.model.money.DecimalText
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads transactions from a SimpleFIN server (https://www.simplefin.org/protocol.html, version 2).
@@ -139,7 +139,7 @@ object SimpleFinClient {
   private val LongestPeriod = 44.days
 
   // It may ask the banks first
-  private val Timeout  = PositiveDuration(120, SECONDS)
+  private val Timeout  = NonNegativeDuration(120, SECONDS)
   private val MaxBytes = ByteLimit(10 * 1024 * 1024)
 
   /**

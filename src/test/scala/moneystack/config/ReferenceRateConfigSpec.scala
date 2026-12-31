@@ -21,7 +21,7 @@ object ReferenceRateConfigSpec extends ZIOSpecDefault {
     ConfigProvider.fromMap(settings).load(ReferenceRateConfig.config)
 
   private def refused(settings: Map[String, String]) =
-    load(settings).flip.map(SettingReader.problems)
+    load(settings).flip.map(SettingReader.describeErrors)
 
   def spec = suite("ReferenceRateConfig")(
     test("reads the first day, which can be left out, and checks the certificate of the database") {
