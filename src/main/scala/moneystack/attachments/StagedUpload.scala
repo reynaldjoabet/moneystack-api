@@ -29,7 +29,16 @@ object StagedUpload {
   enum Error derives CanEqual {
 
     case TooLarge
+
+    /**
+      * The client broke off, or sent something that can't be read.
+      */
     case Unreadable(cause: Throwable)
+
+    /**
+      * Our own disk failed, for example because it is full. Logged and counted already.
+      */
+    case DiskFailed(cause: Throwable)
 
   }
 
@@ -39,6 +48,12 @@ object StagedUpload {
       .tagged(MetricLabel("action", action))
       .increment *>
       ZIO.logWarningCause(s"Staged upload failed during $action", Cause.fail(error))
+
+  private def onDisk[A](action: String)(work: => A): IO[Error, A] =
+    ZIO
+      .attemptBlocking(work)
+      .tapError(cleanupError(action, _))
+      .mapError(Error.DiskFailed(_))
 
   // Include abandoned files left by a previous container in the same emptyDir.
   val monitorDisk: ZIO[Scope, Nothing, Unit] =
@@ -76,30 +91,34 @@ object StagedUpload {
     for {
       tempFile <- ZIO
                     .acquireRelease(
-                      ZIO.attemptBlocking(Files.createTempFile("moneystack-upload-", ".part"))
+                      onDisk("create_temp")(Files.createTempFile("moneystack-upload-", ".part"))
                     )(path =>
                       ZIO
                         .attemptBlocking(Files.deleteIfExists(path))
                         .unit
                         .catchAll(cleanupError("delete_temp", _))
                     )
-                    .mapError(Error.Unreadable(_))
       result <- ZIO
-                  .acquireReleaseWith(ZIO.attemptBlocking(Files.newOutputStream(tempFile)))(out =>
+                  .acquireReleaseWith(
+                    onDisk("open_temp")(Files.newOutputStream(tempFile))
+                  )(out =>
                     ZIO.attemptBlocking(out.close()).catchAll(cleanupError("close_temp", _))
                   ) { out =>
                     val digest    = MessageDigest.getInstance("SHA-256")
                     val header    = new Array[Byte](HeaderBytes)
                     var headerLen = 0
                     var total     = 0L
+                    var tooLarge  = false
                     bytes.chunks
-                      .runForeach { chunk =>
+                      .mapError(Error.Unreadable(_))
+                      .runForeachWhile { chunk =>
                         val arr = chunk.toArray
                         total += arr.length.toLong
-                        if (total > maxBytes.toLong)
-                          ZIO.fail(new TooLargeException)
-                        else
-                          ZIO.attemptBlocking {
+                        if (total > maxBytes.toLong) {
+                          tooLarge = true
+                          ZIO.succeed(false)
+                        } else
+                          onDisk("write_temp") {
                             if (headerLen < HeaderBytes) {
                               val take = math.min(HeaderBytes - headerLen, arr.length)
                               java.lang.System.arraycopy(arr, 0, header, headerLen, take)
@@ -107,19 +126,18 @@ object StagedUpload {
                             }
                             digest.update(arr)
                             out.write(arr)
+                            true
                           }
                       }
-                      .tap(_ =>
-                        ZIO.attemptBlocking(out.close()).tapError(cleanupError("close_temp", _))
-                      )
-                      .map { _ =>
-                        val hex = HexFormat.of.formatHex(digest.digest())
-                        StagedUpload(tempFile, total, hex, header.take(headerLen))
+                      .flatMap { _ =>
+                        if (tooLarge) ZIO.fail(Error.TooLarge)
+                        else
+                          onDisk("close_temp")(out.close())
+                            .as {
+                              val hex = HexFormat.of.formatHex(digest.digest())
+                              StagedUpload(tempFile, total, hex, header.take(headerLen))
+                            }
                       }
-                  }
-                  .mapError {
-                    case _: TooLargeException => Error.TooLarge
-                    case other                => Error.Unreadable(other)
                   }
     } yield result
 
@@ -130,8 +148,7 @@ object StagedUpload {
     fromStream(ZStream.fromChunk(content), ByteLimit.assume(math.max(1, content.size))).mapError {
       case Error.TooLarge          => IllegalStateException("Upload exceeded its own size")
       case Error.Unreadable(cause) => cause
+      case Error.DiskFailed(cause) => cause
     }
-
-  private final class TooLargeException extends RuntimeException("Upload too large")
 
 }

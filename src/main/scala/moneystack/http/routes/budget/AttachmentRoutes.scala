@@ -93,7 +93,11 @@ final class AttachmentRoutes(
   private def content(request: Request): ZIO[Scope, AttachmentError, StagedUpload] =
     StagedUpload
       .fromStream(request.body.asStream, AttachmentService.MaxBytes)
-      .orElseFail(AttachmentError.TooLarge)
+      .mapError {
+        case StagedUpload.Error.TooLarge | StagedUpload.Error.Unreadable(_) =>
+          AttachmentError.TooLarge
+        case StagedUpload.Error.DiskFailed(_) => AttachmentError.StorageUnavailable
+      }
       .disconnect
       .timeoutFail(AttachmentError.TooLarge)(LongestUpload)
 
@@ -145,16 +149,20 @@ object AttachmentRoutes {
 
   val layer: URLayer[AttachmentService & UsageRepository & UsageConfig, AttachmentRoutes] =
     ZLayer.fromZIO(
-      for {
-        attachmentService <- ZIO.service[AttachmentService]
-        usageRepository   <- ZIO.service[UsageRepository]
-        usageConfig       <- ZIO.service[UsageConfig]
-        userLimit         <- UsageLimitMiddleware.make(
-                       usageRepository,
-                       usageConfig.copy(maxRequests = MaxFilesPerUser)
-                     )
-        fileLimit <- ConcurrencyLimitMiddleware.make(MaxFiles)
-      } yield AttachmentRoutes(attachmentService, userLimit, fileLimit)
+      ZIO.fromFunctionZIO(
+        (
+            attachmentService: AttachmentService,
+            usageRepository: UsageRepository,
+            usageConfig: UsageConfig
+        ) =>
+          for {
+            userLimit <- UsageLimitMiddleware.make(
+                           usageRepository,
+                           usageConfig.copy(maxRequests = MaxFilesPerUser)
+                         )
+            fileLimit <- ConcurrencyLimitMiddleware.make(MaxFiles)
+          } yield AttachmentRoutes(attachmentService, userLimit, fileLimit)
+      )
     )
 
 }
