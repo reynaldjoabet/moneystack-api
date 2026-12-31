@@ -21,8 +21,8 @@ import moneystack.model.budget.*
 import moneystack.model.error.AttachmentError
 import moneystack.repository.UsageRepository
 import moneystack.service.budget.AttachmentService
-import resourceserver.http.middleware.RequestLimitMiddleware
-import resourceserver.http.LargeBodies
+import resourceserver.http.middleware.ConcurrencyLimitMiddleware
+import resourceserver.http.LargeBodyPolicy
 import resourceserver.model.token.AccessTokenClaims
 import resourceserver.model.ConcurrentRequestLimit
 
@@ -38,7 +38,7 @@ import resourceserver.model.ConcurrentRequestLimit
 final class AttachmentRoutes(
     attachmentService: AttachmentService,
     userLimit: UsageLimitMiddleware,
-    fileLimit: RequestLimitMiddleware
+    fileLimit: ConcurrencyLimitMiddleware
 ) {
 
   import AttachmentRoutes.*
@@ -134,7 +134,7 @@ object AttachmentRoutes {
   /**
     * Only the upload of a file.
     */
-  val largeBodies: LargeBodies = LargeBodies(
+  val largeBodies: LargeBodyPolicy = LargeBodyPolicy(
     AttachmentService.MaxBytes,
     request =>
       request.method.name == "POST" && (request.path.segments.toList match {
@@ -153,7 +153,7 @@ object AttachmentRoutes {
                        usageRepository,
                        usageConfig.copy(maxRequests = MaxFilesPerUser)
                      )
-        fileLimit <- RequestLimitMiddleware.make(MaxFiles)
+        fileLimit <- ConcurrencyLimitMiddleware.make(MaxFiles)
       } yield AttachmentRoutes(attachmentService, userLimit, fileLimit)
     )
 

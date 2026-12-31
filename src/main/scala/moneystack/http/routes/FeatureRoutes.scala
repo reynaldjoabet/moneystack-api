@@ -7,7 +7,7 @@ import moneystack.http.routes.accounting.AccountingRoutes
 import moneystack.http.routes.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
 import moneystack.http.routes.notification.NotificationRoutes
 import moneystack.http.routes.portfolio.PortfolioRoutes
-import resourceserver.http.middleware.{AuthMiddleware, RequestLimitMiddleware}
+import resourceserver.http.middleware.{AuthMiddleware, ConcurrencyLimitMiddleware}
 import resourceserver.http.ApiRoutes
 import resourceserver.model.{Scope, ScopeToken}
 import resourceserver.model.token.AccessTokenClaims
@@ -23,7 +23,7 @@ final class FeatureRoutes(
     accounting: AccountingRoutes,
     notifications: NotificationRoutes,
     usageLimits: UsageLimitMiddleware,
-    heavyLimit: RequestLimitMiddleware
+    heavyLimit: ConcurrencyLimitMiddleware
 ) {
 
   import FeatureRoutes.*
@@ -44,11 +44,14 @@ final class FeatureRoutes(
       authMiddleware.protect(Scope(BudgetRead), Scope(BudgetWrite))(
         limitRequests(
           limitStorage(
-            budget.routes ++ attachments.routes ++ bankConnections.routes ++ limitHeavy(
+            budget.routes ++ attachments.routes ++ bankConnections.readRoutes ++ limitHeavy(
               budget.heavyRoutes
             )
           )
         )
+      ) ++
+      authMiddleware.protectWithFreshCheck(Scope(BudgetWrite))(
+        limitRequests(limitStorage(bankConnections.writeRoutes))
       ) ++
       authMiddleware.protect(Scope(AccountingRead), Scope(AccountingWrite))(
         limitRequests(accounting.routes)
@@ -57,7 +60,7 @@ final class FeatureRoutes(
         limitRequests(notifications.routes)
       ) ++
       // Prices and rates change what every user sees, so the scope to write one's own data is not enough
-      authMiddleware.protect(Scope(MarketDataWrite))(
+      authMiddleware.protectWithFreshCheck(Scope(MarketDataWrite))(
         limitRequests(portfolio.sharedRoutes ++ budget.sharedRoutes)
       )
 

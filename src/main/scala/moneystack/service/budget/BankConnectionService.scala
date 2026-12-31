@@ -21,7 +21,7 @@ import moneystack.model.error.BankConnectionError
 import moneystack.model.Title
 import moneystack.repository.budget.BankConnectionRepository
 import moneystack.repository.UsageRepository
-import resourceserver.infra.{CommonHttpClient, LogContext}
+import resourceserver.infra.{HttpClient, LogContext}
 import resourceserver.model.jose.Subject
 
 /**
@@ -441,12 +441,12 @@ final class BankConnectionService(
               now
             )
           case Failure.Unreachable(
-                CommonHttpClient.Failure.NoAnswer(_) | CommonHttpClient.Failure.TimedOut
+                HttpClient.Failure.NoAnswer(_) | HttpClient.Failure.TimedOut
               ) =>
             unavailable(dueBankConnection, RetryAfter, now)
           case Failure.Refused(status) if status >= 500 =>
             unavailable(dueBankConnection, RetryAfter, now)
-          case Failure.Unreachable(CommonHttpClient.Failure.TooLarge) | Failure.Refused(_) |
+          case Failure.Unreachable(HttpClient.Failure.TooLarge) | Failure.Refused(_) |
               Failure.Malformed(_) =>
             // Only single-account providers fail a whole request for one broken account (e.g. a closed one)
             ZIO
@@ -584,8 +584,8 @@ object BankConnectionService {
   }
 
   // Not the exception itself, whose message can have the address that a user gave us
-  private def kindOf(cause: CommonHttpClient.Failure): String = {
-    import CommonHttpClient.Failure.*
+  private def kindOf(cause: HttpClient.Failure): String = {
+    import HttpClient.Failure.*
     cause match {
       case NoAnswer(exception) => exception.getClass.getSimpleName
       case TimedOut            => "timed out"

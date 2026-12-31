@@ -5,11 +5,11 @@ import zio.*
 import moneystack.model.budget.*
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
-final class TransactionTemplateRepository(database: CommonDatabase) {
+final class TransactionTemplateRepository(database: PostgresDatabase) {
 
   private val Columns = SqlLiteral(
     "id, owner_id, name, account_id, kind, amount_minor, title, note, category_id, payee_id, tags, to_account_id, created_at"
@@ -19,7 +19,7 @@ final class TransactionTemplateRepository(database: CommonDatabase) {
     * `None` when the owner has another one of that name, or as many as they can have.
     */
   def create(transactionTemplate: TransactionTemplate): UIO[Option[TransactionTemplate]] =
-    database.transact {
+    database.transactOrDie {
       // One at a time for each owner, or several at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('transaction_templates:' || ${transactionTemplate.ownerId}, 0))) AS l"
@@ -40,7 +40,7 @@ final class TransactionTemplateRepository(database: CommonDatabase) {
     }
 
   def list(owner: Subject): UIO[List[TransactionTemplate]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT $Columns FROM budget.transaction_templates WHERE owner_id = $owner ORDER BY name
             LIMIT ${TransactionTemplate.MaxPerOwner}""".query[TransactionTemplate].run().toList
     )
@@ -49,7 +49,7 @@ final class TransactionTemplateRepository(database: CommonDatabase) {
       owner: Subject,
       transactionTemplateId: TransactionTemplateId
   ): UIO[Option[TransactionTemplate]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $Columns FROM budget.transaction_templates WHERE id = $transactionTemplateId AND owner_id = $owner"
         .query[TransactionTemplate]
         .run()
@@ -60,7 +60,7 @@ final class TransactionTemplateRepository(database: CommonDatabase) {
     * False if there was none.
     */
   def delete(owner: Subject, transactionTemplateId: TransactionTemplateId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM budget.transaction_templates WHERE id = $transactionTemplateId AND owner_id = $owner".update
         .run() > 0
     )
@@ -69,7 +69,7 @@ final class TransactionTemplateRepository(database: CommonDatabase) {
 
 object TransactionTemplateRepository {
 
-  val layer: URLayer[CommonDatabase, TransactionTemplateRepository] =
+  val layer: URLayer[PostgresDatabase, TransactionTemplateRepository] =
     ZLayer.derive[TransactionTemplateRepository]
 
 }

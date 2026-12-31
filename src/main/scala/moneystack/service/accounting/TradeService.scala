@@ -20,7 +20,7 @@ import moneystack.repository.accounting.{
   TaxRateRepository,
   WorkflowRepository
 }
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbTx
@@ -31,7 +31,7 @@ import AccountingChecks.*
   * in one transaction: the document, its journal entries, its stock moves and its history event are
   * written together or not at all.
   */
-final class TradeService(database: CommonDatabase, posting: PostingService) {
+final class TradeService(database: PostgresDatabase, posting: PostingService) {
 
   private val base = posting.baseCurrency
 
@@ -278,7 +278,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   }
 
   def document(documentId: DocumentId): UIO[Option[DocumentDetails]] =
-    database.transact {
+    database.transactOrDie {
       DocumentRepository.find(documentId).map { document =>
         val (paid, _) = DocumentRepository.paid(documentId)
         DocumentDetails(
@@ -298,7 +298,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       limit: Int
   ): UIO[List[DocumentSummary]] =
     database
-      .connect(DocumentRepository.list(documentKind, from, to, contactId, limit))
+      .connectOrDie(DocumentRepository.list(documentKind, from, to, contactId, limit))
       .map(_.map { (document, paid) =>
         DocumentSummary(document, AmountMinor.assume(paid), Trade.status(document, paid))
       })
@@ -600,7 +600,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
     )
 
   def settlement(settlementId: SettlementId): UIO[Option[SettlementDetails]] =
-    database.transact(SettlementRepository.find(settlementId))
+    database.transactOrDie(SettlementRepository.find(settlementId))
 
   def settlements(
       documentKind: DocumentKind,
@@ -608,7 +608,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       to: LocalDate,
       limit: Int
   ): UIO[List[Settlement]] =
-    database.connect(SettlementRepository.list(documentKind, from, to, limit))
+    database.connectOrDie(SettlementRepository.list(documentKind, from, to, limit))
 
   def voidSettlement(
       settlementId: SettlementId,
@@ -733,12 +733,12 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
   }
 
   def adjustments(limit: Int): UIO[List[InventoryAdjustment]] =
-    database.connect(ItemRepository.adjustments(limit))
+    database.connectOrDie(ItemRepository.adjustments(limit))
 
   // ---- reports ----
 
   def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[Aging] =
-    database.transact(
+    database.transactOrDie(
       TradeReports.aging(
         documentKind,
         asOf,
@@ -750,7 +750,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
 
   def salesTax(from: LocalDate, to: LocalDate): IO[LedgerError, SalesTax] =
     ZIO.fromEither(checkPeriod(from, to)) *>
-      database.transact(
+      database.transactOrDie(
         TradeReports.salesTax(
           from,
           to,
@@ -761,7 +761,7 @@ final class TradeService(database: CommonDatabase, posting: PostingService) {
       )
 
   def inventoryValuation(asOf: LocalDate): UIO[InventoryValuation] =
-    database.transact(
+    database.transactOrDie(
       TradeReports.inventoryValuation(
         asOf,
         base,

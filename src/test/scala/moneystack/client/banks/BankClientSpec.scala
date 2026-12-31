@@ -17,7 +17,7 @@ import moneystack.client.simplefin.SimpleFinClient
 import moneystack.infra.PublicHttpClient
 import moneystack.model.budget.*
 import moneystack.testkit.JavaTimeEquality
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
@@ -30,7 +30,7 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
 
   private final case class Fixture(
       address: String,
-      httpClient: CommonHttpClient,
+      httpClient: HttpClient,
       received: ConcurrentLinkedQueue[Received]
   ) {
 
@@ -40,7 +40,7 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
   }
 
   private def fixture(
-      verifying: ClientSSLConfig => TaskLayer[Client] = CommonHttpClient.verifying(_)
+      verifying: ClientSSLConfig => TaskLayer[Client] = HttpClient.verifying(_)
   )(
       answer: Received => Answer
   ) =
@@ -53,7 +53,7 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
       client <- verifying(testHttpsServer.trust).build
     } yield Fixture(
       testHttpsServer.url(""),
-      CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(100000)),
+      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(100000)),
       received
     )
 
@@ -133,8 +133,8 @@ object BankClientSpec extends ZIOSpecDefault with JavaTimeEquality {
         asked        <- client.accounts(access).flip
         isUnreachable = (failure: Failure) =>
                           failure match {
-                            case Failure.Unreachable(CommonHttpClient.Failure.NoAnswer(_)) => true
-                            case _                                                         => false
+                            case Failure.Unreachable(HttpClient.Failure.NoAnswer(_)) => true
+                            case _                                                   => false
                           }
       } yield assertTrue(isUnreachable(claimed), isUnreachable(asked), found.got.isEmpty)
     },

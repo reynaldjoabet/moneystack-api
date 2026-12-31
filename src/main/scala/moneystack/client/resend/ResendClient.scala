@@ -8,7 +8,7 @@ import zio.http.{Body, Client, Headers}
 import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
 
 import moneystack.model.Email
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -20,7 +20,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   *   where the service is; only tests use another
   */
 final class ResendClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     apiKey: Config.Secret,
     from: Email,
     address: HttpsUrl = ResendClient.Address
@@ -63,7 +63,7 @@ object ResendClient {
       * Too many emails, a mistake of theirs, or a wrong key, which somebody will correct.
       */
     case Temporary(status: Int)
-    case Unreachable(cause: CommonHttpClient.Failure)
+    case Unreachable(cause: HttpClient.Failure)
 
   }
 
@@ -83,9 +83,9 @@ object ResendClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client, apiKey: Config.Secret, from: Email): ResendClient =
-    ResendClient(CommonHttpClient(client, Timeout, MaxBytes), apiKey, from)
+    ResendClient(HttpClient(client, Timeout, MaxBytes), apiKey, from)
 
 }

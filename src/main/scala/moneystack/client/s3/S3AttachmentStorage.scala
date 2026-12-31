@@ -119,7 +119,7 @@ object S3AttachmentStorage {
 
   /**
     * @param client
-    *   from [[resourceserver.infra.CommonHttpClient.verifying]]
+    *   from [[resourceserver.infra.HttpClient.verifying]]
     */
   def withLimits(client: Client, s3Config: S3Config, maxBytes: ByteLimit): S3AttachmentStorage =
     S3AttachmentStorage(client, Timeout, maxBytes, s3Config)

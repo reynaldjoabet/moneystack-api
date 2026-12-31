@@ -43,6 +43,35 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
     load(settings).flip.map(SettingReader.problems(_).map((name, _) => name))
 
   def spec = suite("ApplicationConfig")(
+    test("the API and standalone jobs require verified database TLS outside development") {
+      val settings = valid + ("DATABASE_TLS" -> "disabled")
+      val configs  = List(
+        ApplicationConfig.config.map(_ => ()),
+        JobDatabaseConfig.config.map(_ => ())
+      )
+      ZIO
+        .foreach(configs) { config =>
+          for {
+            rejected <- ConfigProvider.fromMap(settings).load(config).flip
+            _        <- ConfigProvider.fromMap(settings + ("ENVIRONMENT" -> "development")).load(config)
+          } yield SettingReader.problems(rejected).map((name, _) => name)
+        }
+        .map(errors => assertTrue(errors.forall(_ == List("DATABASE_TLS"))))
+    },
+    test("metrics default to loopback and per-client limits are opt-in") {
+      for {
+        local <- load(valid)
+        pod   <-
+          load(
+            valid ++ Map("METRICS_HOST" -> "0.0.0.0", "MAX_CONCURRENT_REQUESTS_PER_CLIENT" -> "40")
+          )
+      } yield assertTrue(
+        local.server.metrics.host.toString == "127.0.0.1",
+        local.server.maxConcurrentRequestsPerClient.isEmpty,
+        pod.server.metrics.host.toString == "0.0.0.0",
+        pod.server.maxConcurrentRequestsPerClient.contains(ConcurrentRequestLimit(40))
+      )
+    },
     test("reads the currency of the books, with a default") {
       for {
         default <- load(valid)

@@ -8,7 +8,7 @@ import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.repository.codecs.budget.{transactionJson, given}
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -21,7 +21,7 @@ import com.augustnagro.magnum.*
   * exception is an id in a list (tags, the filters of a budget), which no foreign key protects: a
   * request that checked it just before can still write it just after. Such an id matches nothing.
   */
-final class MergeRepository(database: CommonDatabase) {
+final class MergeRepository(database: PostgresDatabase) {
 
   import MergeRepository.*
 
@@ -85,7 +85,7 @@ final class MergeRepository(database: CommonDatabase) {
         rewriteTrash(owner)(transaction =>
           Some(Merges.categoryInTransaction(from, into)(transaction))
         )
-        CommonDatabase.expectOneRow(
+        PostgresDatabase.expectOneRow(
           sql"DELETE FROM budget.categories WHERE id = $from".update.run()
         )
         MergeReport((transactionIds ++ splitTransactionIds).distinct.size, 0)
@@ -104,7 +104,7 @@ final class MergeRepository(database: CommonDatabase) {
         intoPayee <- payees.find(_.id == into).toRight(BudgetError.PayeeNotFound(into))
       } yield {
         val merged = Merges.payee(fromPayee, intoPayee)
-        CommonDatabase.expectOneRow(
+        PostgresDatabase.expectOneRow(
           sql"""UPDATE budget.payees SET aliases = ${merged.aliases}, default_category_id = ${merged.defaultCategoryId}
                 WHERE id = $into""".update.run()
         )
@@ -127,7 +127,7 @@ final class MergeRepository(database: CommonDatabase) {
             .run()
         rewriteRules(owner)(Merges.payeeInRule(from, into))
         rewriteTrash(owner)(transaction => Some(Merges.payeeInTransaction(from, into)(transaction)))
-        CommonDatabase.expectOneRow(sql"DELETE FROM budget.payees WHERE id = $from".update.run())
+        PostgresDatabase.expectOneRow(sql"DELETE FROM budget.payees WHERE id = $from".update.run())
         MergeReport(transactions, 0)
       }
     }
@@ -172,7 +172,7 @@ final class MergeRepository(database: CommonDatabase) {
                 WHERE owner_id = $owner AND $from = ANY(tags)""".update.run()
         rewriteRules(owner)(Merges.tagInRule(from, into))
         rewriteTrash(owner)(transaction => Some(Merges.tagInTransaction(from, into)(transaction)))
-        CommonDatabase.expectOneRow(sql"DELETE FROM budget.tags WHERE id = $from".update.run())
+        PostgresDatabase.expectOneRow(sql"DELETE FROM budget.tags WHERE id = $from".update.run())
         MergeReport((transactionIds ++ splitTransactionIds).distinct.size, 0)
       }
     }
@@ -231,7 +231,7 @@ final class MergeRepository(database: CommonDatabase) {
       } yield {
         val opening =
           transferSums.foldLeft(fromBudgetAccount.openingBalanceMinor)(Math.addExact(_, _))
-        CommonDatabase.expectOneRow(
+        PostgresDatabase.expectOneRow(
           sql"UPDATE budget.accounts SET opening_balance_minor = opening_balance_minor + $opening WHERE id = $into".update
             .run()
         )
@@ -282,7 +282,9 @@ final class MergeRepository(database: CommonDatabase) {
                       WHERE account_id = $from OR to_account_id = $from""".update.run()
         rewriteRules(owner)(Merges.budgetAccountInRule(from, into))
         rewriteTrash(owner)(Merges.budgetAccountInTransaction(from, into))
-        CommonDatabase.expectOneRow(sql"DELETE FROM budget.accounts WHERE id = $from".update.run())
+        PostgresDatabase.expectOneRow(
+          sql"DELETE FROM budget.accounts WHERE id = $from".update.run()
+        )
         MergeReport(transactions + received, transferSums.size)
       }
     }
@@ -311,7 +313,7 @@ object MergeRepository {
       .foreach { rule =>
         val changed = change(rule)
         if (changed.conditions != rule.conditions || changed.actions != rule.actions)
-          CommonDatabase.expectOneRow(
+          PostgresDatabase.expectOneRow(
             sql"""UPDATE budget.rules SET conditions = ${changed.conditions}, actions = ${changed.actions}
                   WHERE id = ${rule.id}""".update.run()
           )
@@ -332,12 +334,12 @@ object MergeRepository {
       change(trashedTransaction) match {
         case Some(changed) if changed == trashedTransaction => ()
         case Some(changed)                                  =>
-          CommonDatabase.expectOneRow(
+          PostgresDatabase.expectOneRow(
             sql"""UPDATE budget.transaction_trash SET data = $changed::jsonb, account_id = ${changed.budgetAccountId}
                   WHERE id = ${changed.id}""".update.run()
           )
         case None =>
-          CommonDatabase.expectOneRow(
+          PostgresDatabase.expectOneRow(
             sql"DELETE FROM budget.transaction_trash WHERE id = ${trashedTransaction.id}".update
               .run()
           )
@@ -345,6 +347,6 @@ object MergeRepository {
     }
   }
 
-  val layer: URLayer[CommonDatabase, MergeRepository] = ZLayer.derive[MergeRepository]
+  val layer: URLayer[PostgresDatabase, MergeRepository] = ZLayer.derive[MergeRepository]
 
 }

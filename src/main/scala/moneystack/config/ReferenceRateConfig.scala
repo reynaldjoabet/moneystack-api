@@ -25,7 +25,7 @@ final case class ReferenceRateConfig(database: DatabaseConfig, since: Option[Loc
 object ReferenceRateConfig {
 
   val config: Config[ReferenceRateConfig] =
-    (DatabaseConfig.config ++ SettingReader.text("RATES_SINCE")(date).optional).map(
+    (JobDatabaseConfig.config ++ SettingReader.text("RATES_SINCE")(date).optional).map(
       (database, since) =>
         ReferenceRateConfig(
           // One statement after the other, each with thousands of rows

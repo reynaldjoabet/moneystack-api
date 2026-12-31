@@ -6,7 +6,7 @@ import zio.*
 
 import moneystack.config.MigrationConfig
 import moneystack.Migrations
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.database.{DatabaseUser, PoolSize}
 import resourceserver.testkit.TestDatabase
 import com.augustnagro.magnum.*
@@ -19,14 +19,14 @@ import com.augustnagro.magnum.*
   * @param api
   *   with the user of the API
   */
-final case class TestJobDatabase(job: CommonDatabase, api: CommonDatabase) {
+final case class TestJobDatabase(job: PostgresDatabase, api: PostgresDatabase) {
 
   /**
     * The codes of PostgreSQL for why it refuses this to the job. None when it does not.
     */
   def refusals(statement: String): UIO[List[String]] =
     job
-      .attemptConnect(Frag(statement, Nil, FragWriter.empty).update.run())
+      .connect(Frag(statement, Nil, FragWriter.empty).update.run())
       .sandbox
       .flip
       .map(cause => sqlStates(cause.failures ++ cause.defects))
@@ -61,8 +61,8 @@ object TestJobDatabase {
                )}""".update.run()
            }
       _   <- Migrations.run(MigrationConfig(DatabaseUser("postgres"), config.password), config)
-      job <- CommonDatabase.scoped(config.copy(user = jobUser, poolSize = poolSize))
-      api <- CommonDatabase.scoped(config)
+      job <- PostgresDatabase.scoped(config.copy(user = jobUser, poolSize = poolSize))
+      api <- PostgresDatabase.scoped(config)
     } yield TestJobDatabase(job, api)
 
 }

@@ -6,7 +6,7 @@ import java.util.concurrent.TimeUnit.SECONDS
 import zio.*
 import zio.http.{Client, ClientSSLConfig}
 
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
@@ -16,7 +16,7 @@ import resourceserver.testkit.TestHttpsServer.{Answer, Received}
   * client that trusts it.
   */
 final case class RecordingHttpsServer(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     server: TestHttpsServer,
     received: ConcurrentLinkedQueue[Received]
 ) {
@@ -27,7 +27,7 @@ object RecordingHttpsServer {
 
   def start(
       status: Int,
-      verifying: ClientSSLConfig => TaskLayer[Client] = CommonHttpClient.verifying(_)
+      verifying: ClientSSLConfig => TaskLayer[Client] = HttpClient.verifying(_)
   ): RIO[Scope, RecordingHttpsServer] =
     for {
       received        <- ZIO.succeed(ConcurrentLinkedQueue[Received]())
@@ -37,7 +37,7 @@ object RecordingHttpsServer {
                          }
       client <- verifying(testHttpsServer.trust).build
     } yield RecordingHttpsServer(
-      CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(1000)),
+      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(1000)),
       testHttpsServer,
       received
     )

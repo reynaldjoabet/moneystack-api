@@ -58,6 +58,9 @@ spec:
               containerPort: 9464
           # All settings are in "Settings" of the README. ENVIRONMENT is not here, because it is production by default
           env:
+            # Pod IP access for Prometheus and worker probes. NetworkPolicy limits ingress.
+            - name: METRICS_HOST
+              value: "0.0.0.0"
             # The address that clients use. It has to be the host of ../httproute.yaml: every DPoP proof names it
             - name: PUBLIC_URL
               value: https://api.example.com
@@ -69,8 +72,10 @@ spec:
               value: https://auth.example.com/jwks
             - name: INTROSPECTION_URI
               value: https://auth.example.com/introspect
-            # How late a revocation can take effect. 0 asks the authorization server for every request, so it has to handle
-            # as many calls as the API has requests
+            # Optional per verified OAuth client ID. Size for all users of that client together.
+            # - name: MAX_CONCURRENT_REQUESTS_PER_CLIENT
+            #   value: "50"
+            # Zero asks the authorization server for every request. Size it for this traffic.
             - name: INTROSPECTION_CACHE_SECONDS
               value: "0"
             - name: CLIENT_ID

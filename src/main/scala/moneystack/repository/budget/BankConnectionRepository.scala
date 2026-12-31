@@ -12,19 +12,19 @@ import moneystack.model.notification.{NewNotification, NotificationKind}
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import moneystack.repository.notification.NotificationRepository
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * The connections to banks, and whose turn it is. The tokens are encrypted before they get here.
   */
-final class BankConnectionRepository(database: CommonDatabase) {
+final class BankConnectionRepository(database: PostgresDatabase) {
 
   import BankConnectionRepository.*
 
   def tokenBatch(after: Option[BankConnectionId]): UIO[List[(BankConnectionId, Array[Byte])]] =
-    database.connect {
+    database.connectOrDie {
       val cursor = after.fold(sql"TRUE")(id => sql"id > $id")
       sql"""SELECT id, encrypted_tokens FROM budget.bank_connections
             WHERE $cursor ORDER BY id LIMIT 100"""
@@ -34,7 +34,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
     }
 
   def list(owner: Subject): UIO[List[BankConnectionView]] =
-    database.connect {
+    database.connectOrDie {
       val bankConnections =
         sql"""SELECT $ConnectionColumns FROM budget.bank_connections WHERE owner_id = $owner
               ORDER BY created_at, id LIMIT $MaxConnections""".query[BankConnection].run().toList
@@ -56,7 +56,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       bankConnection: BankConnection,
       encryptedTokens: Array[Byte]
   ): UIO[Boolean] =
-    database.transact {
+    database.transactOrDie {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('bank connections:' || $owner, 0))) AS l"
@@ -71,7 +71,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
     }
 
   def hasRoom(owner: Subject): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT count(*) FROM budget.bank_connections WHERE owner_id = $owner"
         .query[Long]
         .run()
@@ -85,7 +85,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       owner: Subject,
       bankConnectionId: BankConnectionId
   ): UIO[Option[(BankProvider, Array[Byte])]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT provider, encrypted_tokens FROM budget.bank_connections
             WHERE id = $bankConnectionId AND owner_id = $owner"""
         .query[(BankProvider, Array[Byte])]
@@ -102,7 +102,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       encryptedTokens: Array[Byte],
       nextSyncAt: Instant
   ): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE budget.bank_connections
             SET encrypted_tokens = $encryptedTokens, next_sync_at = $nextSyncAt, refusals = 0, problem = NULL,
                 problem_detail = NULL, reserved_until = NULL, reservations = reservations + 1
@@ -119,7 +119,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       encryptedTokens: Array[Byte]
   ): UIO[Unit] =
     database
-      .connect(
+      .connectOrDie(
         sql"""UPDATE budget.bank_connections SET encrypted_tokens = $encryptedTokens
               WHERE id = $bankConnectionId AND encrypted_tokens = $previousEncrypted""".update.run()
       )
@@ -134,7 +134,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       providerAccounts: List[ProviderAccount],
       now: Instant
   ): UIO[Unit] =
-    database.transact {
+    database.transactOrDie {
       val known =
         sql"SELECT id FROM budget.bank_connections WHERE id = $bankConnectionId FOR NO KEY UPDATE"
           .query[BankConnectionId]
@@ -209,14 +209,14 @@ final class BankConnectionRepository(database: CommonDatabase) {
                   WHERE connected_bank_account_id = $connectedBankAccountId""".update.run()
         }
         val linked = budgetAccountId.isDefined
-        CommonDatabase.expectOneRow(
+        PostgresDatabase.expectOneRow(
           sql"""UPDATE budget.connected_bank_accounts
                 SET account_id = $budgetAccountId, since = ${Option.when(linked)(since)},
                     load_from = ${Option.when(linked)(loadFrom)}, pending = $linked, failed = false
                 WHERE id = $connectedBankAccountId""".update.run()
         )
         if (linked)
-          CommonDatabase.expectOneRow(
+          PostgresDatabase.expectOneRow(
             sql"""UPDATE budget.bank_connections SET next_sync_at = least(next_sync_at, $nextSyncAt)
                   WHERE id = $bankConnectionId""".update.run()
           )
@@ -227,7 +227,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
     * The transactions stay.
     */
   def delete(owner: Subject, bankConnectionId: BankConnectionId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM budget.bank_connections WHERE id = $bankConnectionId AND owner_id = $owner".update
         .run() == 1
     )
@@ -241,7 +241,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       now: Instant
   ): UIO[Boolean] = {
     val justNow = now.minus(ShortestInterval)
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE budget.bank_connections SET next_sync_at = least(next_sync_at, $now)
             WHERE id = $bankConnectionId AND owner_id = $owner AND problem IS DISTINCT FROM 'tokens_refused'
               AND (last_started_at IS NULL OR last_started_at <= $justNow)""".update.run() == 1
@@ -253,7 +253,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
     * one takes them after that.
     */
   def reserve(limit: Int, now: Instant): UIO[List[DueBankConnection]] =
-    database.transact {
+    database.transactOrDie {
       val reservedUntil = now.plus(ReservationTime)
       val reserved      =
         sql"""WITH due AS (
@@ -322,7 +322,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       providerTransactionIds: List[ProviderTransactionId]
   ): UIO[Set[ProviderTransactionId]] = {
     val ids: List[String] = providerTransactionIds.map(_.value)
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT w.id FROM unnest($ids) AS w(id)
             WHERE NOT EXISTS (SELECT 1 FROM budget.loaded_bank_transactions l
                               WHERE l.connected_bank_account_id = $connectedBankAccountId
@@ -348,7 +348,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       transactions: List[(ProviderTransactionId, Option[Transaction])],
       at: Instant
   ): UIO[Option[Int]] =
-    database.transact {
+    database.transactOrDie {
       val linked =
         sql"""SELECT account_id FROM budget.connected_bank_accounts
               WHERE id = ${dueBankAccount.id} FOR NO KEY UPDATE"""
@@ -388,7 +388,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
       complete: Boolean
   ): UIO[Unit] =
     database
-      .connect(
+      .connectOrDie(
         // Not when the user has linked it anew meanwhile
         sql"""UPDATE budget.connected_bank_accounts SET load_from = $loadFrom, pending = ${!complete}, failed = false
               WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
@@ -402,7 +402,7 @@ final class BankConnectionRepository(database: CommonDatabase) {
     */
   def recordFailed(dueBankAccount: DueBankAccount): UIO[Unit] =
     database
-      .connect(
+      .connectOrDie(
         // Not when the user has linked it anew meanwhile
         sql"""UPDATE budget.connected_bank_accounts SET pending = false, failed = true
               WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
@@ -471,14 +471,14 @@ final class BankConnectionRepository(database: CommonDatabase) {
       nextSyncAt: Instant,
       now: Instant
   ): UIO[Unit] =
-    database.transact {
+    database.transactOrDie {
       val refusals =
         sql"""UPDATE budget.bank_connections
               SET refusals = refusals + 1, reserved_until = NULL, next_sync_at = $nextSyncAt
               WHERE id = ${dueBankConnection.id} AND reservations = ${dueBankConnection.reservation}
               RETURNING refusals""".returning[Int].run().sum
       if (refusals >= MaxRefusals) {
-        CommonDatabase.expectOneRow(
+        PostgresDatabase.expectOneRow(
           sql"""UPDATE budget.bank_connections SET problem = 'tokens_refused', problem_detail = NULL
                 WHERE id = ${dueBankConnection.id}""".update.run()
         )
@@ -498,13 +498,13 @@ final class BankConnectionRepository(database: CommonDatabase) {
       problem: Option[BankConnectionProblem],
       now: Instant
   )(update: DbTx ?=> Int): UIO[Unit] =
-    database.transact {
+    database.transactOrDie {
       val previous =
         sql"""SELECT problem FROM budget.bank_connections
               WHERE id = ${dueBankConnection.id} AND reservations = ${dueBankConnection.reservation}
               FOR NO KEY UPDATE""".query[Option[BankConnectionProblem]].run().headOption
       previous.foreach { previousProblem =>
-        CommonDatabase.expectOneRow(update)
+        PostgresDatabase.expectOneRow(update)
         problem
           .filter(found =>
             found != BankConnectionProblem.Unavailable && !previousProblem.contains(found)
@@ -589,7 +589,7 @@ object BankConnectionRepository {
     )
   }
 
-  val layer: URLayer[CommonDatabase, BankConnectionRepository] =
+  val layer: URLayer[PostgresDatabase, BankConnectionRepository] =
     ZLayer.derive[BankConnectionRepository]
 
 }

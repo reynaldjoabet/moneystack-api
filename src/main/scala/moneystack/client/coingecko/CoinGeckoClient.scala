@@ -12,7 +12,7 @@ import zio.json.{DeriveJsonDecoder, JsonDecoder}
 
 import moneystack.client.prices.PriceClient
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, JsonReader, PositiveDuration}
 
 /**
@@ -25,7 +25,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, JsonReader, PositiveDuration}
   *   where the service is; only tests use another
   */
 final class CoinGeckoClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     apiKey: Option[Config.Secret],
     address: HttpsUrl = CoinGeckoClient.Address
 ) extends PriceClient {
@@ -76,10 +76,10 @@ object CoinGeckoClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client, apiKey: Option[Config.Secret]): CoinGeckoClient =
-    CoinGeckoClient(CommonHttpClient(client, Timeout, MaxBytes), apiKey)
+    CoinGeckoClient(HttpClient(client, Timeout, MaxBytes), apiKey)
 
   // Pairs of a time in milliseconds and the price then
   private final case class MarketChart(prices: List[(BigDecimal, Option[BigDecimal])])

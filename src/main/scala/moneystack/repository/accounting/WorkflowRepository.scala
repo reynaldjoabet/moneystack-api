@@ -4,7 +4,7 @@ import java.time.Instant
 
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -109,7 +109,7 @@ object WorkflowRepository {
     val _    =
       sql"INSERT INTO accounting.recurring_runs (recurring_id, occurrence, document_id) VALUES ($recurringDocumentId, $n, $documentId)".update
         .run()
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"UPDATE accounting.recurring_documents SET next_index = $next WHERE id = $recurringDocumentId AND next_index = $n".update
         .run()
     )

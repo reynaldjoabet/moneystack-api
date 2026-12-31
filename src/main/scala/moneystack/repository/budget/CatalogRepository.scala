@@ -8,14 +8,14 @@ import moneystack.model.Period
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import moneystack.repository.money.FxRateQuery
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Categories, payees, tags and exchange rates.
   */
-final class CatalogRepository(database: CommonDatabase) {
+final class CatalogRepository(database: PostgresDatabase) {
 
   private val CategoryColumns = SqlLiteral(
     "id, owner_id, name, kind, parent_id, colour, archived, default_tags"
@@ -25,7 +25,7 @@ final class CatalogRepository(database: CommonDatabase) {
   private val TagColumns   = SqlLiteral("id, owner_id, name, target_pct")
 
   def createCategory(category: Category): UIO[Category] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO budget.categories ($CategoryColumns) VALUES ($category) RETURNING $CategoryColumns"
         .returning[Category]
         .run()
@@ -37,7 +37,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * transaction.
     */
   def ensureCategories(categories: List[Category]): UIO[Unit] =
-    database.transact(
+    database.transactOrDie(
       categories.foreach(c =>
         sql"INSERT INTO budget.categories ($CategoryColumns) VALUES ($c) ON CONFLICT (owner_id, kind, name) DO NOTHING".update
           .run()
@@ -50,7 +50,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * The categories of all of `owners`, in one query rather than one per owner.
     */
   def categoriesOf(owners: List[Subject]): UIO[List[Category]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $CategoryColumns FROM budget.categories WHERE owner_id = ANY($owners) ORDER BY owner_id, kind, name"
         .query[Category]
         .run()
@@ -61,7 +61,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * Those of `categoryIds` that belong to one of `owners`.
     */
   def categoriesAmong(owners: List[Subject], categoryIds: List[CategoryId]): UIO[List[Category]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $CategoryColumns FROM budget.categories WHERE id = ANY($categoryIds) AND owner_id = ANY($owners)"
         .query[Category]
         .run()
@@ -73,7 +73,7 @@ final class CatalogRepository(database: CommonDatabase) {
       categoryId: CategoryId,
       archived: Boolean
   ): UIO[Option[Category]] =
-    database.connect(
+    database.connectOrDie(
       sql"UPDATE budget.categories SET archived = $archived WHERE id = $categoryId AND owner_id = $owner RETURNING $CategoryColumns"
         .returning[Category]
         .run()
@@ -91,7 +91,7 @@ final class CatalogRepository(database: CommonDatabase) {
       tagIds: List[TagId],
       apply: Boolean
   ): UIO[Option[(Category, Int)]] =
-    database.transact {
+    database.transactOrDie {
       sql"UPDATE budget.categories SET default_tags = $tagIds WHERE id = $categoryId AND owner_id = $owner RETURNING $CategoryColumns"
         .returning[Category]
         .run()
@@ -117,7 +117,7 @@ final class CatalogRepository(database: CommonDatabase) {
     }
 
   def createPayee(payee: Payee): UIO[Payee] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO budget.payees ($PayeeColumns) VALUES ($payee) RETURNING $PayeeColumns"
         .returning[Payee]
         .run()
@@ -125,7 +125,7 @@ final class CatalogRepository(database: CommonDatabase) {
     )
 
   def payees(owner: Subject): UIO[List[Payee]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $PayeeColumns FROM budget.payees WHERE owner_id = $owner ORDER BY name"
         .query[Payee]
         .run()
@@ -136,7 +136,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * Those of `payeeIds` that belong to one of `owners`.
     */
   def payeesAmong(owners: List[Subject], payeeIds: List[PayeeId]): UIO[List[Payee]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $PayeeColumns FROM budget.payees WHERE id = ANY($payeeIds) AND owner_id = ANY($owners)"
         .query[Payee]
         .run()
@@ -144,13 +144,13 @@ final class CatalogRepository(database: CommonDatabase) {
     )
 
   def updatePayee(payee: Payee): UIO[Option[Payee]] =
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE budget.payees SET ($PayeeColumns) = ($payee) WHERE id = ${payee.id} AND owner_id = ${payee.ownerId}
             RETURNING $PayeeColumns""".returning[Payee].run().headOption
     )
 
   def createTag(tag: Tag): UIO[Tag] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO budget.tags ($TagColumns) VALUES ($tag) RETURNING $TagColumns"
         .returning[Tag]
         .run()
@@ -158,7 +158,7 @@ final class CatalogRepository(database: CommonDatabase) {
     )
 
   def tags(owner: Subject): UIO[List[Tag]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $TagColumns FROM budget.tags WHERE owner_id = $owner ORDER BY name"
         .query[Tag]
         .run()
@@ -169,7 +169,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * Those of `tagIds` that belong to one of `owners`.
     */
   def tagsAmong(owners: List[Subject], tagIds: List[TagId]): UIO[List[Tag]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $TagColumns FROM budget.tags WHERE id = ANY($tagIds) AND owner_id = ANY($owners)"
         .query[Tag]
         .run()
@@ -180,7 +180,7 @@ final class CatalogRepository(database: CommonDatabase) {
     * `None` if `owner` has no such tag.
     */
   def setTagTarget(owner: Subject, tagId: TagId, pct: Option[BigDecimal]): UIO[Option[Tag]] =
-    database.connect(
+    database.connectOrDie(
       sql"UPDATE budget.tags SET target_pct = $pct WHERE id = $tagId AND owner_id = $owner RETURNING $TagColumns"
         .returning[Tag]
         .run()
@@ -189,7 +189,7 @@ final class CatalogRepository(database: CommonDatabase) {
 
   // In the same order every time, so that two uploads can't deadlock
   def upsertRates(fxQuotes: List[FxQuote]): UIO[Unit] =
-    database.transact(
+    database.transactOrDie(
       fxQuotes
         .sortBy(r => s"${r.from}${r.to}${r.date}")
         .foreach(r =>
@@ -208,7 +208,7 @@ final class CatalogRepository(database: CommonDatabase) {
     else {
       val withEuro = (CurrencyCode.EUR :: currencies).distinct
       database
-        .connect(
+        .connectOrDie(
           FxRateQuery.ratesFor(
             FxRateQuery.BudgetRates,
             withEuro.flatMap(from => withEuro.map(from -> _)),
@@ -221,5 +221,5 @@ final class CatalogRepository(database: CommonDatabase) {
 }
 
 object CatalogRepository {
-  val layer: URLayer[CommonDatabase, CatalogRepository] = ZLayer.derive[CatalogRepository]
+  val layer: URLayer[PostgresDatabase, CatalogRepository] = ZLayer.derive[CatalogRepository]
 }

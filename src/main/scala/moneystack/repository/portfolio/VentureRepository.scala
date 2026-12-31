@@ -6,14 +6,14 @@ import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Private investments, whom they were made through, and what happened to them. Scoped to an owner.
   */
-final class VentureRepository(database: CommonDatabase) {
+final class VentureRepository(database: PostgresDatabase) {
 
   private val PlatformColumns = SqlLiteral(
     "id, owner_id, name, entry_fee_bps, management_fee_bps, carry_bps, hurdle_bps, notes, created_at"
@@ -29,7 +29,7 @@ final class VentureRepository(database: CommonDatabase) {
   )
 
   def createPlatform(venturePlatform: VenturePlatform): UIO[VenturePlatform] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO portfolio.venture_platforms ($PlatformColumns) VALUES ($venturePlatform) RETURNING $PlatformColumns"
         .returning[VenturePlatform]
         .run()
@@ -37,7 +37,7 @@ final class VentureRepository(database: CommonDatabase) {
     )
 
   def platforms(owner: Subject): UIO[List[VenturePlatform]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $PlatformColumns FROM portfolio.venture_platforms WHERE owner_id = $owner ORDER BY name, id"
         .query[VenturePlatform]
         .run()
@@ -48,13 +48,13 @@ final class VentureRepository(database: CommonDatabase) {
     * Its deals stay, without a platform. False if `owner` has no such platform.
     */
   def deletePlatform(owner: Subject, venturePlatformId: VenturePlatformId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM portfolio.venture_platforms WHERE id = $venturePlatformId AND owner_id = $owner".update
         .run() > 0
     )
 
   def createDeal(ventureDeal: VentureDeal): UIO[VentureDeal] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO portfolio.venture_deals ($DealColumns) VALUES ($ventureDeal) RETURNING $DealColumns"
         .returning[VentureDeal]
         .run()
@@ -62,7 +62,7 @@ final class VentureRepository(database: CommonDatabase) {
     )
 
   def deals(owner: Subject): UIO[List[VentureDeal]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $DealColumns FROM portfolio.venture_deals WHERE owner_id = $owner ORDER BY name, id"
         .query[VentureDeal]
         .run()
@@ -70,7 +70,7 @@ final class VentureRepository(database: CommonDatabase) {
     )
 
   def deal(owner: Subject, ventureDealId: VentureDealId): UIO[Option[VentureDeal]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $DealColumns FROM portfolio.venture_deals WHERE id = $ventureDealId AND owner_id = $owner"
         .query[VentureDeal]
         .run()
@@ -81,7 +81,7 @@ final class VentureRepository(database: CommonDatabase) {
     * With its events. False if `owner` has no such deal.
     */
   def deleteDeal(owner: Subject, ventureDealId: VentureDealId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM portfolio.venture_deals WHERE id = $ventureDealId AND owner_id = $owner".update
         .run() > 0
     )
@@ -90,7 +90,7 @@ final class VentureRepository(database: CommonDatabase) {
     * The events of all of `owner`'s deals.
     */
   def events(owner: Subject): UIO[List[VentureEvent]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT e.id, e.deal_id, e.kind, e.event_date, e.amount, e.value_after, e.manual_carry, e.notes, e.created_at
             FROM portfolio.venture_events e JOIN portfolio.venture_deals d ON d.id = e.deal_id
             WHERE d.owner_id = $owner ORDER BY e.event_date, e.created_at, e.id"""
@@ -103,7 +103,7 @@ final class VentureRepository(database: CommonDatabase) {
     * The events of a deal, whose owner the caller has checked.
     */
   def eventsOf(ventureDealId: VentureDealId): UIO[List[VentureEvent]] =
-    database.connect(readEvents(ventureDealId))
+    database.connectOrDie(readEvents(ventureDealId))
 
   private def readEvents(ventureDealId: VentureDealId)(using DbCon): List[VentureEvent] =
     sql"SELECT $EventColumns FROM portfolio.venture_events WHERE deal_id = $ventureDealId ORDER BY event_date, created_at, id"
@@ -135,7 +135,7 @@ final class VentureRepository(database: CommonDatabase) {
         Right(ventureEvents.filterNot(_.id == ventureEventId))
       else Left(PortfolioError.VentureEventNotFound(ventureEventId))
     )(
-      CommonDatabase.expectOneRow(
+      PostgresDatabase.expectOneRow(
         sql"DELETE FROM portfolio.venture_events WHERE id = $ventureEventId AND deal_id = $ventureDealId".update
           .run()
       )
@@ -169,5 +169,5 @@ final class VentureRepository(database: CommonDatabase) {
 }
 
 object VentureRepository {
-  val layer: URLayer[CommonDatabase, VentureRepository] = ZLayer.derive[VentureRepository]
+  val layer: URLayer[PostgresDatabase, VentureRepository] = ZLayer.derive[VentureRepository]
 }

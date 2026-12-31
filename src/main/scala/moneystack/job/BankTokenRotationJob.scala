@@ -6,7 +6,7 @@ import moneystack.config.BankSyncConfig
 import moneystack.model.budget.BankConnectionId
 import moneystack.repository.budget.BankConnectionRepository
 import moneystack.service.budget.BankTokenCipher
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 
 /**
   * Run after every writer has switched to the new key, before retiring the old key.
@@ -15,7 +15,7 @@ object BankTokenRotationJob extends JobApp(BankSyncConfig.config) {
 
   def work(config: BankSyncConfig): RIO[Scope, Unit] =
     for {
-      database  <- CommonDatabase.scoped(config.database)
+      database  <- PostgresDatabase.scoped(config.database)
       repository = BankConnectionRepository(database)
       _         <- rotate(repository, BankTokenCipher(config.bankTokenKeys))
       _         <- ZIO.logInfo("All stored bank tokens are readable with the active key")

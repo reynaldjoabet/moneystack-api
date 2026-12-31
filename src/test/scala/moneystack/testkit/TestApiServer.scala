@@ -1,5 +1,7 @@
 package moneystack.testkit
 
+import java.util.concurrent.TimeUnit.SECONDS
+
 import zio.*
 
 import moneystack.attachments.AttachmentStorage
@@ -9,7 +11,7 @@ import moneystack.model.notification.VapidPublicKey
 import moneystack.model.StorageUnits
 import moneystack.service.budget.BankAccess
 import moneystack.FeatureLayers
-import resourceserver.model.ConcurrentRequestLimit
+import resourceserver.model.{ConcurrentRequestLimit, PositiveDuration}
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 
 /**
@@ -29,11 +31,13 @@ object TestApiServer {
       usageConfig: UsageConfig = Usage,
       vapidPublicKey: Option[VapidPublicKey] = Some(TestPushKeys.vapidPublicKey),
       attachmentStorage: Option[AttachmentStorage] = None,
-      bankAccess: Option[BankAccess] = None
+      bankAccess: Option[BankAccess] = None,
+      cacheTtl: PositiveDuration = PositiveDuration(0, SECONDS)
   ): RIO[Scope, TestResourceServer] =
     ZIO.withClock(NanosecondCheck.clock)(
       TestResourceServer.start(
         testDatabase = database,
+        cacheTtl = cacheTtl,
         api = FeatureLayers
           .api(
             MoneyConfig(CurrencyCode.USD),

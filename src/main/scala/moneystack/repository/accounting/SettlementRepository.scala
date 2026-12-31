@@ -4,7 +4,7 @@ import java.time.LocalDate
 
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -66,7 +66,7 @@ object SettlementRepository {
           ORDER BY settle_date DESC, number DESC LIMIT $limit""".query[Settlement].run().toList
 
   def markVoided(settlementId: SettlementId, on: LocalDate)(using DbTx): Unit =
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"UPDATE accounting.settlements SET voided_on = $on WHERE id = $settlementId".update.run()
     )
 

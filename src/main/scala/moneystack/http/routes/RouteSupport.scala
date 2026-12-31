@@ -10,7 +10,7 @@ import zio.json.{JsonDecoder, JsonEncoder}
 import moneystack.http.request.QueryReader
 import moneystack.http.JsonBody
 import moneystack.model.InputLimits
-import resourceserver.http.error.{ApiError, RefusalCounter}
+import resourceserver.http.error.{ApiError, ApiErrorMetrics}
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
 
@@ -39,7 +39,7 @@ final class RouteSupport[E](failed: E => ApiError) {
     work.catchSomeCause {
       case cause if cause.defects.exists(isOverflow) =>
         ZIO.logWarningCause("A calculated amount is too large", cause) *>
-          ZIO.fail(ApiError.Invalid("An amount is too large to calculate with").response)
+          ZIO.fail(ApiError.BadRequest("An amount is too large to calculate with").response)
     }
 
   private def isOverflow(defect: Throwable): Boolean =
@@ -69,8 +69,8 @@ final class RouteSupport[E](failed: E => ApiError) {
     work.catchSomeCause {
       case cause if cause.defects.exists(isTimeout) =>
         ZIO.logWarningCause("The database took too long", cause) *>
-          RefusalCounter.count(ApiError.TookTooLong) *>
-          ZIO.fail(ApiError.TookTooLong.response)
+          ApiErrorMetrics.count(ApiError.TimedOut) *>
+          ZIO.fail(ApiError.TimedOut.response)
     }
 
   private def isTimeout(defect: Throwable): Boolean =
@@ -122,14 +122,14 @@ final class RouteSupport[E](failed: E => ApiError) {
     result.fold(errorResponse, JsonBody.ok(_))
 
   def orNotFound[A: JsonEncoder](found: Option[A]): Response =
-    found.fold(ApiError.NotFound.response)(JsonBody.ok(_))
+    found.fold(ApiError.RouteNotFound.response)(JsonBody.ok(_))
 
   /**
     * The body as text, such as a CSV file.
     */
   def bodyText(request: Request): IO[Response, String] =
     request.body.asString
-      .mapError(_ => ApiError.Invalid("The body could not be read").response)
+      .mapError(_ => ApiError.BadRequest("The body could not be read").response)
       .flatMap(body => QueryReader.orBadRequest(InputLimits.text(body)))
 
   def errorResponse(error: E): Response = failed(error).response

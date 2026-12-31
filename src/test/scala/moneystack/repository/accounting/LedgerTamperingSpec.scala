@@ -15,7 +15,7 @@ import moneystack.model.Title
 import moneystack.repository.codecs.accounting.given
 import moneystack.testkit.{AccountingServices, TestServices}
 import com.augustnagro.magnum.*
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 
 /**
@@ -32,8 +32,8 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   /**
     * What PostgreSQL says about the work of the server's user; empty when it lets it through.
     */
-  private def refusal(work: DbTx ?=> Any): URIO[CommonDatabase, String] =
-    ZIO.serviceWithZIO[CommonDatabase](_.attemptTransact { val _ = work }).fold(messages, _ => "")
+  private def refusal(work: DbTx ?=> Any): URIO[PostgresDatabase, String] =
+    ZIO.serviceWithZIO[PostgresDatabase](_.transact { val _ = work }).fold(messages, _ => "")
 
   private def messages(failure: Throwable): String =
     Iterator
@@ -145,7 +145,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
         ledgerAccount <- bank
         journalEntry  <- received(ledgerAccount.id, 100L)
         line           = List(journalEntry.header.id -> 1)
-        database      <- ZIO.service[CommonDatabase]
+        database      <- ZIO.service[PostgresDatabase]
         opened        <- accounting.cash.startReconciliation(
                     NewReconciliation(ledgerAccount.id, day, day, 100L),
                     eve

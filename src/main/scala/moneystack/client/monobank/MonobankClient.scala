@@ -23,7 +23,7 @@ import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Title
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -34,7 +34,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   *   where the bank is; only tests use another
   */
 final class MonobankClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     address: HttpsUrl = MonobankClient.Address,
     val pause: Duration = 61.seconds
 ) extends BankClient {
@@ -109,10 +109,10 @@ object MonobankClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client): MonobankClient =
-    MonobankClient(CommonHttpClient(client, Timeout, MaxBytes))
+    MonobankClient(HttpClient(client, Timeout, MaxBytes))
 
   private final case class MonobankAccount(
       id: String,

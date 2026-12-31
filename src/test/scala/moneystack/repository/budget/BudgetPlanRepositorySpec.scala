@@ -12,7 +12,7 @@ import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
 import moneystack.model.budget.*
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import resourceserver.testkit.TestDatabase
 
@@ -61,8 +61,9 @@ object BudgetPlanRepositorySpec extends ZIOSpecDefault {
                      SELECT gen_random_uuid(), $anna, $budgetAccountId, 'expense', 500, make_date(2026, month, 1), 'Gym', $anna
                      FROM generate_series(1, 6) AS month""".update.run()
           }
-        budgetPlanRepository <- CommonDatabase.scoped(database.config).map(BudgetPlanRepository(_))
-        groupsOf              =
+        budgetPlanRepository <-
+          PostgresDatabase.scoped(database.config).map(BudgetPlanRepository(_))
+        groupsOf =
           (owner: Subject) =>
             budgetPlanRepository
               .repeatedTransactionGroups(owner, List(budgetAccountId), date(1, 1), date(6, 30))

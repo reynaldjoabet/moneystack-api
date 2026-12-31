@@ -10,7 +10,7 @@ import zio.json.JsonDecoder
 import moneystack.model.budget.{ProviderAccount, ProviderAccountId}
 import moneystack.model.money.{CurrencyCode, DecimalText}
 import moneystack.model.Title
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.JsonReader
 
 /**
@@ -67,7 +67,7 @@ object BankClient {
       *   how long the provider asks us to wait
       */
     case TooManyRequests(retryAfter: Option[Duration])
-    case Unreachable(cause: CommonHttpClient.Failure)
+    case Unreachable(cause: HttpClient.Failure)
     case Refused(status: Int)
 
     /**
@@ -81,7 +81,7 @@ object BankClient {
     * The document of an answer with the status 200.
     */
   def read[A: JsonDecoder](
-      answer: IO[CommonHttpClient.Failure, CommonHttpClient.Answer]
+      answer: IO[HttpClient.Failure, HttpClient.Answer]
   ): IO[Failure, A] =
     answer
       .mapError(Failure.Unreachable(_))

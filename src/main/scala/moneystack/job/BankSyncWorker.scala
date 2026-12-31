@@ -6,7 +6,7 @@ import moneystack.config.BankSyncConfig
 import moneystack.repository.budget as budgetRepository
 import moneystack.repository.UsageRepository
 import moneystack.service.budget.{BankAccess, BankConnectionService, MoneyService}
-import resourceserver.infra.{CommonDatabase, LogContext}
+import resourceserver.infra.{LogContext, PostgresDatabase}
 
 /**
   * Synchronizes bank connections in the background (`deploy/bank-sync`), isolated from the API
@@ -17,7 +17,7 @@ object BankSyncWorker extends JobApp(BankSyncConfig.config) {
 
   def work(bankSyncConfig: BankSyncConfig): RIO[Scope, Unit] =
     for {
-      database <- CommonDatabase.scoped(bankSyncConfig.database)
+      database <- PostgresDatabase.scoped(bankSyncConfig.database)
       _        <- database.requireTables(
              List(
                "budget.bank_connections",
@@ -27,7 +27,7 @@ object BankSyncWorker extends JobApp(BankSyncConfig.config) {
              )
            )
       bankAccess <- BankAccess.scoped(bankSyncConfig.bankTokenKeys)
-      moneyLayer  = ZLayer.makeSome[CommonDatabase, MoneyService](
+      moneyLayer  = ZLayer.makeSome[PostgresDatabase, MoneyService](
                      budgetRepository.BudgetAccountRepository.layer,
                      budgetRepository.CatalogRepository.layer,
                      budgetRepository.TransactionRepository.layer,

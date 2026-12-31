@@ -7,7 +7,7 @@ import zio.*
 import moneystack.client.europeancentralbank.EuropeanCentralBankClient
 import moneystack.client.europeancentralbank.EuropeanCentralBankClient.Failure
 import moneystack.repository.money.ReferenceRateRepository
-import resourceserver.infra.{CommonRetry, LogContext}
+import resourceserver.infra.{LogContext, RetrySchedules}
 
 /**
   * Copies the reference rates of the European Central Bank to our tables. Doing it again changes
@@ -30,7 +30,7 @@ final class ReferenceRateService(
     for {
       fxQuotes <- europeanCentralBankClient
                     .rates(since)
-                    .retry(CommonRetry.untilUp.whileInput[Failure](_.isTemporary))
+                    .retry(RetrySchedules.startupBackoff.whileInput[Failure](_.isTemporary))
       changed <-
         ZIO
           .foreach(fxQuotes.grouped(BatchSize).toList)(referenceRateRepository.store)

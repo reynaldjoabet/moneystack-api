@@ -79,7 +79,7 @@ private[budget] final class BudgetRouteHelpers(
         ZIO
           .fail(
             ApiError
-              .Refused(AuthError.InsufficientScope(BudgetRouteHelpers.PortfolioScope))
+              .AuthFailed(AuthError.InsufficientScope(BudgetRouteHelpers.PortfolioScope))
               .response
           )
           .when(loans && !claims.scope.exists(_.includes(BudgetRouteHelpers.PortfolioScope))) *>

@@ -14,7 +14,7 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{MarketRepository, PriceSourceRepository}
 import moneystack.testkit.TestJobDatabase
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 
 /**
@@ -49,8 +49,8 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
 
   private final case class Databases(
       made: TestJobDatabase,
-      job: CommonDatabase,
-      api: CommonDatabase
+      job: PostgresDatabase,
+      api: PostgresDatabase
   ) {
 
     val market: MarketRepository            = MarketRepository(api)

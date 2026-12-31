@@ -8,7 +8,7 @@ import moneystack.http.request.accounting.{NewMovement, NewReconciliation, NewTr
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, WorkflowRepository}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.{DbCon, DbTx}
@@ -17,7 +17,7 @@ import AccountingChecks.*
 /**
   * Money in, money out and transfers between money accounts, and bank reconciliations.
   */
-final class CashService(database: CommonDatabase, posting: PostingService) {
+final class CashService(database: PostgresDatabase, posting: PostingService) {
 
   private def ledgerAccount(
       chart: Map[LedgerAccountId, LedgerAccount],
@@ -216,7 +216,7 @@ final class CashService(database: CommonDatabase, posting: PostingService) {
     database.transactOrRollback(find(reconciliationId).flatMap(view))
 
   def reconciliations(ledgerAccountId: LedgerAccountId): UIO[List[Reconciliation]] =
-    database.connect(WorkflowRepository.reconciliations(ledgerAccountId))
+    database.connectOrDie(WorkflowRepository.reconciliations(ledgerAccountId))
 
   def setCleared(
       reconciliationId: ReconciliationId,

@@ -13,7 +13,7 @@ import moneystack.service.budget.{
 }
 import moneystack.service.portfolio.{NetWorthService, PortfolioService, VentureService}
 import moneystack.FeatureLayers
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.database.PoolSize
 import resourceserver.testkit.TestDatabase
 
@@ -23,11 +23,11 @@ import resourceserver.testkit.TestDatabase
   */
 object TestServices {
 
-  private val database: TaskLayer[CommonDatabase] = ZLayer.scoped(
+  private val database: TaskLayer[PostgresDatabase] = ZLayer.scoped(
     TestDatabase
       .scoped()
       // Many tests run at the same moment
-      .flatMap(made => CommonDatabase.scoped(made.config.copy(poolSize = PoolSize(4))))
+      .flatMap(made => PostgresDatabase.scoped(made.config.copy(poolSize = PoolSize(4))))
   )
 
   val portfolio: TaskLayer[PortfolioServices] =
@@ -36,8 +36,8 @@ object TestServices {
   val budget: TaskLayer[BudgetServices] =
     database >>> FeatureLayers.budgetServices >>> ZLayer.derive[BudgetServices]
 
-  val accounting: TaskLayer[AccountingServices & CommonDatabase] =
-    ZLayer.make[AccountingServices & CommonDatabase](
+  val accounting: TaskLayer[AccountingServices & PostgresDatabase] =
+    ZLayer.make[AccountingServices & PostgresDatabase](
       database,
       ZLayer.succeed(CurrencyCode.USD),
       FeatureLayers.accountingServices,

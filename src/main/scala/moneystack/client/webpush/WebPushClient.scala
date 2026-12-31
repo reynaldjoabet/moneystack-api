@@ -7,7 +7,7 @@ import zio.*
 import zio.http.{Body, Client, Headers}
 
 import moneystack.model.notification.{NotificationId, PushTarget}
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -16,7 +16,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   * @param httpClient
   *   must only connect to public addresses, because users say where to send
   */
-final class WebPushClient(httpClient: CommonHttpClient, vapidKeys: VapidKeys) {
+final class WebPushClient(httpClient: HttpClient, vapidKeys: VapidKeys) {
 
   import WebPushClient.*
 
@@ -83,7 +83,7 @@ object WebPushClient {
       */
     case OurMistake(status: Int)
     case Temporary(status: Int)
-    case Unreachable(cause: CommonHttpClient.Failure)
+    case Unreachable(cause: HttpClient.Failure)
 
   }
 
@@ -98,6 +98,6 @@ object WebPushClient {
     *   from [[moneystack.infra.PublicHttpClient.verifying]]
     */
   def withLimits(client: Client, vapidKeys: VapidKeys): WebPushClient =
-    WebPushClient(CommonHttpClient(client, Timeout, MaxBytes), vapidKeys)
+    WebPushClient(HttpClient(client, Timeout, MaxBytes), vapidKeys)
 
 }

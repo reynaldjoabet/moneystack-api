@@ -10,7 +10,7 @@ import moneystack.model.budget.{AttachmentId, AttachmentMediaType, FileName}
 import moneystack.repository.budget.AttachmentRepository
 import moneystack.service.budget.AttachmentService
 import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestUser}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 import com.augustnagro.magnum.*
@@ -98,7 +98,7 @@ object AttachmentSpec extends ZIOSpecDefault {
       folder   <- TestAttachmentStorage.scoped
       storage  <- (Ref.make(Set.empty[UUID]) <*> Ref.make(false)).map(TestStorage(folder, _, _))
       server   <- TestApiServer.start(Some(database), attachmentStorage = Some(storage))
-      common   <- CommonDatabase.scoped(database.config)
+      common   <- PostgresDatabase.scoped(database.config)
     } yield Fixture(
       database,
       server,

@@ -10,7 +10,7 @@ import zio.http.{Client, Headers}
 
 import moneystack.client.prices.PriceClient
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -21,7 +21,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   *   where the service is; only tests use another
   */
 final class YahooFinanceClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     address: HttpsUrl = YahooFinanceClient.Address
 ) extends PriceClient {
 
@@ -60,9 +60,9 @@ object YahooFinanceClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client): YahooFinanceClient =
-    YahooFinanceClient(CommonHttpClient(client, Timeout, MaxBytes))
+    YahooFinanceClient(HttpClient(client, Timeout, MaxBytes))
 
 }

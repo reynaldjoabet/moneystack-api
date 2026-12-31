@@ -47,7 +47,7 @@ object QueryReader {
       orBadRequest(InputLimits.text(text).flatMap(parse))
     )
 
-  def badRequest(problem: String): Response = ApiError.Invalid(problem).response
+  def badRequest(problem: String): Response = ApiError.BadRequest(problem).response
 
   def orBadRequest[A](value: Either[String, A]): IO[Response, A] =
     ZIO.fromEither(value).mapError(badRequest)

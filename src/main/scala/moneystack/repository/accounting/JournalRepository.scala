@@ -6,7 +6,7 @@ import java.util.UUID
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -142,12 +142,12 @@ object JournalRepository {
       sql"UPDATE accounting.ledger_lock SET ($LockColumns) = ($lock) WHERE id RETURNING $LockColumns"
         .returning[LedgerLock]
         .run()
-    CommonDatabase.expectOneRow(savedLedgerLocks.size)
+    PostgresDatabase.expectOneRow(savedLedgerLocks.size)
     savedLedgerLocks.head
   }
 
   def clearLock(using DbCon): Unit =
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"""UPDATE accounting.ledger_lock SET lock_through = NULL, unlock_from = NULL, unlock_to = NULL,
                    reason = NULL, updated_by = NULL, updated_at = NULL
             WHERE id""".update.run()

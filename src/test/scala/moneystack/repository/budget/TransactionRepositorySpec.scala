@@ -8,7 +8,7 @@ import zio.test.*
 import moneystack.model.budget.{BudgetAccountId, TransactionId}
 import moneystack.model.Title
 import moneystack.testkit.TestApiServer
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.testkit.TestDatabase
 
 object TransactionRepositorySpec extends ZIOSpecDefault {
@@ -34,7 +34,7 @@ object TransactionRepositorySpec extends ZIOSpecDefault {
             "/budget/transactions",
             s"""{"budgetAccountId":"$budgetAccount","kind":"expense","amountMinor":1,"date":"2026-01-01","title":"Old"}"""
           )
-        repository         <- CommonDatabase.scoped(database.config).map(TransactionRepository(_))
+        repository         <- PostgresDatabase.scoped(database.config).map(TransactionRepository(_))
         ids                 = List(BudgetAccountId.assume(UUID.fromString(budgetAccount)))
         storedTransactions <- repository.forBudgetAccounts(ids)
         changedTransactions = storedTransactions.map(_.copy(title = Title("New")))

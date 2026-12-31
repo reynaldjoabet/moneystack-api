@@ -9,7 +9,7 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -17,7 +17,7 @@ import com.augustnagro.magnum.*
   * server the groups it shows and not every transaction of the user. What counts as income or
   * spending is described at `Entry`.
   */
-final class EntryRepository(database: CommonDatabase) {
+final class EntryRepository(database: PostgresDatabase) {
 
   import EntryRepository.*
 
@@ -40,7 +40,7 @@ final class EntryRepository(database: CommonDatabase) {
       }
       val tags        = if (by.tags) SqlLiteral("e.tags") else SqlLiteral("'{}'::uuid[]")
       val transaction = if (by.transactions) SqlLiteral("e.id") else SqlLiteral("NULL::uuid")
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT transaction, day, account_id, kind, category_id, excluded_budgets, tags, currency,
                      rate_day, single, sum(amount)::int8, count(*)::int8
               FROM (SELECT $transaction AS transaction, $day AS day, e.account_id, e.kind, e.category_id,
@@ -77,7 +77,7 @@ final class EntryRepository(database: CommonDatabase) {
           )
         else SqlLiteral("")
       database
-        .connect(
+        .connectOrDie(
           sql"""SELECT line_key, column_key, currency, rate_day, single, sum(amount)::int8, count(*)::int8
                 FROM (SELECT ${pivotKey(line)} AS line_key, ${pivotKey(
               column
@@ -105,7 +105,7 @@ final class EntryRepository(database: CommonDatabase) {
   ): UIO[Map[LocalDate, Int]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Map.empty)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT e.tx_date, count(DISTINCT e.id)::int4 FROM (${entries(
             budgetAccountIds,
             period
@@ -124,7 +124,7 @@ final class EntryRepository(database: CommonDatabase) {
   ): UIO[List[LargestExpense]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT DISTINCT ON (currency, rate_day) id, currency, tx_date, amount
               FROM (SELECT e.id, e.currency, e.tx_date, sum(e.amount)::int8 AS amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day
@@ -143,7 +143,7 @@ final class EntryRepository(database: CommonDatabase) {
   ): UIO[List[EntrySum]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT NULL::uuid, ${period.from}::date, account_id, 'expense', NULL::uuid, '{}'::uuid[], tags, currency,
                      rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.account_id, t.tags, a.currency, t.amount_minor,
@@ -163,7 +163,7 @@ final class EntryRepository(database: CommonDatabase) {
   def objectiveSums(budgetAccountIds: List[BudgetAccountId]): UIO[List[ObjectiveSum]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT objective_id, kind, currency, rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.objective_id, t.kind, a.currency, t.amount_minor,
                            CASE WHEN a.currency <> o.currency THEN t.tx_date END AS rate_day,
@@ -188,7 +188,7 @@ final class EntryRepository(database: CommonDatabase) {
   ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Set.empty)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT recurring_transaction_id, due_date FROM budget.transactions WHERE account_id = ANY($budgetAccountIds)
                 AND tx_date BETWEEN ${period.from} AND ${period.to} AND recurring_transaction_id IS NOT NULL"""
           .query[(RecurringTransactionId, LocalDate)]
@@ -238,6 +238,6 @@ object EntryRepository {
             AND t.kind <> 'transfer' AND NOT t.exclude_from_stats
             AND purchase.exclude_from_stats IS NOT TRUE AND split_purchase.exclude_from_stats IS NOT TRUE"""
 
-  val layer: URLayer[CommonDatabase, EntryRepository] = ZLayer.derive[EntryRepository]
+  val layer: URLayer[PostgresDatabase, EntryRepository] = ZLayer.derive[EntryRepository]
 
 }

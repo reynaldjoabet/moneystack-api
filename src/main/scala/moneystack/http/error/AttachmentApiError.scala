@@ -15,13 +15,13 @@ object AttachmentApiError {
     import AttachmentError.*
     attachmentError match {
       case AttachmentNotFound(_) | TransactionNotFound(_) =>
-        ApiError.Missing(attachmentError.toString)
-      case WrongMediaType     => ApiError.Invalid("Only JPEG, PNG, WebP and PDF files")
+        ApiError.NotFound(attachmentError.toString)
+      case WrongMediaType     => ApiError.BadRequest("Only JPEG, PNG, WebP and PDF files")
       case TooLarge           => ApiError.BodyTooLarge
       case TooManyAttachments =>
         ApiError.Conflict("At most 10 files for a transaction, and 1 GB for a user")
       case NotSetUp           => ApiError.Conflict("Files are not set up")
-      case StorageUnavailable => ApiError.Busy
+      case StorageUnavailable => ApiError.TimedOut
     }
   }
 

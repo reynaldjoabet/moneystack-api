@@ -19,13 +19,13 @@ object BudgetApiError {
           TransactionNotFound(_) | BudgetNotFound(_) | RecurringTransactionNotFound(_) |
           RejectedRecurringTransactionNotFound(_) | ObjectiveNotFound(_) | RuleNotFound(_) |
           TransactionTemplateNotFound(_) | ImportNotFound(_) =>
-        ApiError.Missing(budgetError.toString)
+        ApiError.NotFound(budgetError.toString)
       case ReadOnlyBudgetAccount(_) => ApiError.Forbidden(budgetError.toString)
       case RecurringTransactionFinished(_) | AlreadyRecorded(_, _) | RestoreBlocked(_) |
           TransfersBetween(_) | TooManyInvitations | TooManySharedBudgetAccounts =>
         ApiError.Conflict(budgetError.toString)
-      case ImportFailed(errors)             => ApiError.Invalid(errors.mkString("; "))
-      case Invalid(_) | MissingFxRate(_, _) => ApiError.Invalid(budgetError.toString)
+      case ImportFailed(errors)             => ApiError.BadRequest(errors.mkString("; "))
+      case Invalid(_) | MissingFxRate(_, _) => ApiError.BadRequest(budgetError.toString)
     }
   }
 

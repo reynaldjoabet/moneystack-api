@@ -10,14 +10,14 @@ import moneystack.model.notification.{NewNotification, NotificationKind}
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import moneystack.repository.notification.NotificationRepository
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Accounts and their read-only shares.
   */
-final class BudgetAccountRepository(database: CommonDatabase) {
+final class BudgetAccountRepository(database: PostgresDatabase) {
 
   private val Columns = SqlLiteral(
     "id, owner_id, name, kind, currency, opening_balance_minor, archived, created_at"
@@ -27,7 +27,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     SqlLiteral("a.id, a.owner_id, a.name, a.kind, a.currency, a.opening_balance_minor, a.archived, a.created_at")
 
   def create(budgetAccount: BudgetAccount): UIO[BudgetAccount] =
-    database.connect(
+    database.connectOrDie(
       sql"INSERT INTO budget.accounts ($Columns) VALUES ($budgetAccount) RETURNING $Columns"
         .returning[BudgetAccount]
         .run()
@@ -35,7 +35,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     )
 
   def owned(owner: Subject): UIO[List[BudgetAccount]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT $Columns FROM budget.accounts WHERE owner_id = $owner ORDER BY archived, name"
         .query[BudgetAccount]
         .run()
@@ -46,7 +46,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     * Accounts other users shared with `user`.
     */
   def sharedWith(user: Subject): UIO[List[BudgetAccount]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT $BudgetAccountColumns FROM budget.accounts a JOIN budget.account_shares s ON s.account_id = a.id
             WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
     )
@@ -55,7 +55,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     * The accounts that became part of this one.
     */
   def mergedInto(budgetAccountId: BudgetAccountId): UIO[List[BudgetAccountId]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT merged_id FROM budget.merged_accounts WHERE account_id = $budgetAccountId ORDER BY merged_id LIMIT ${MergeRepository.MaxMerged}"
         .query[BudgetAccountId]
         .run()
@@ -67,7 +67,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
       budgetAccountId: BudgetAccountId,
       archived: Boolean
   ): UIO[Option[BudgetAccount]] =
-    database.connect(
+    database.connectOrDie(
       sql"UPDATE budget.accounts SET archived = $archived WHERE id = $budgetAccountId AND owner_id = $owner RETURNING $Columns"
         .returning[BudgetAccount]
         .run()
@@ -80,7 +80,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     * the invitations that they wait for.
     */
   def invite(owner: Subject, budgetAccountShare: BudgetAccountShare): UIO[Boolean] =
-    database.transact {
+    database.transactOrDie {
       // Of two requests of one owner, the second one waits and then counts the invitation of the first
       val _ =
         sql"SELECT id FROM budget.accounts WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
@@ -116,7 +116,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     * The newest accounts that are offered to `user`.
     */
   def invitations(user: Subject): UIO[List[BudgetAccountInvitation]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT a.id, a.name, a.owner_id, i.created_at FROM budget.account_invitations i
             JOIN budget.accounts a ON a.id = i.account_id WHERE i.user_id = $user
             ORDER BY i.created_at DESC, a.id LIMIT ${BudgetAccountRepository.InvitationLimit}"""
@@ -159,7 +159,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     * Ends the share or the invitation. False if there was neither.
     */
   def unshare(budgetAccountId: BudgetAccountId, user: Subject): UIO[Boolean] =
-    database.transact {
+    database.transactOrDie {
       // In this order: it waits for someone who is accepting, and then finds the new share
       val invitations =
         sql"DELETE FROM budget.account_invitations WHERE account_id = $budgetAccountId AND user_id = $user".update
@@ -171,7 +171,7 @@ final class BudgetAccountRepository(database: CommonDatabase) {
     }
 
   def shares(owner: Subject): UIO[List[BudgetAccountShare]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT s.account_id, s.user_id, s.created_at FROM budget.account_shares s
             JOIN budget.accounts a ON a.id = s.account_id WHERE a.owner_id = $owner ORDER BY s.created_at"""
         .query[BudgetAccountShare]
@@ -222,7 +222,7 @@ object BudgetAccountRepository {
     */
   val MaxShared = 50
 
-  val layer: URLayer[CommonDatabase, BudgetAccountRepository] =
+  val layer: URLayer[PostgresDatabase, BudgetAccountRepository] =
     ZLayer.derive[BudgetAccountRepository]
 
 }

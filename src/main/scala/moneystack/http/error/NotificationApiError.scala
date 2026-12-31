@@ -15,12 +15,13 @@ object NotificationApiError {
     import NotificationError.*
     notificationError match {
       case NotificationNotFound(_) | PushSubscriptionNotFound(_) =>
-        ApiError.Missing(notificationError.toString)
+        ApiError.NotFound(notificationError.toString)
       case WebPushUnavailable       => ApiError.Conflict("Push messages are not set up")
       case TooManyPushSubscriptions => ApiError.Conflict("Too many browsers. Remove one first")
       case TooManyEmailCodes        =>
         ApiError.Conflict("One code a minute, and 5 a day. Try again later")
-      case WrongEmailCode => ApiError.Invalid("The code is wrong, too old or was tried too often")
+      case WrongEmailCode =>
+        ApiError.BadRequest("The code is wrong, too old or was tried too often")
     }
   }
 

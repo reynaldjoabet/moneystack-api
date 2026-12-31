@@ -9,7 +9,7 @@ import zio.test.*
 
 import moneystack.client.europeancentralbank.EuropeanCentralBankClient.Failure
 import moneystack.testkit.JavaTimeEquality
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
@@ -31,9 +31,9 @@ object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEqualit
   ) =
     for {
       testHttpsServer <- TestHttpsServer.start()(answer)
-      client          <- CommonHttpClient.verifying(trust.getOrElse(testHttpsServer.trust)).build
+      client          <- HttpClient.verifying(trust.getOrElse(testHttpsServer.trust)).build
     } yield EuropeanCentralBankClient(
-      CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(2000)),
+      HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(2000)),
       HttpsUrl.assume(testHttpsServer.url("/rates"))
     )
 
@@ -95,7 +95,7 @@ object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEqualit
         tooLarge  <- failure(Answer(200, "<a>" + "x" * 2000))
         malformed <- failure(Answer(200, "<html>Maintenance</html>"))
       } yield assertTrue(
-        tooLarge == Failure.Unreachable(CommonHttpClient.Failure.TooLarge),
+        tooLarge == Failure.Unreachable(HttpClient.Failure.TooLarge),
         malformed == Failure.Malformed("No rates"),
         !tooLarge.isTemporary,
         !malformed.isTemporary
@@ -108,8 +108,8 @@ object EuropeanCentralBankClientSpec extends ZIOSpecDefault with JavaTimeEqualit
           connected(Some(ClientSSLConfig.FromSystemTrustStore))(_ => Some(Answer(200, file(date))))
         found <- europeanCentralBankClient.rates(None).flip
       } yield assertTrue(found match {
-        case Failure.Unreachable(CommonHttpClient.Failure.NoAnswer(_)) => true
-        case _                                                         => false
+        case Failure.Unreachable(HttpClient.Failure.NoAnswer(_)) => true
+        case _                                                   => false
       })
     }
   ) @@ TestAspect.withLiveClock

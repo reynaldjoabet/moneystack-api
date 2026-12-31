@@ -8,14 +8,14 @@ import moneystack.model.notification.*
 import moneystack.model.Email
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.notification.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * The notifications of the users, and how they want to get them. Scoped to a user.
   */
-final class NotificationRepository(database: CommonDatabase) {
+final class NotificationRepository(database: PostgresDatabase) {
 
   import NotificationRepository.*
 
@@ -23,7 +23,7 @@ final class NotificationRepository(database: CommonDatabase) {
     * The newest ones first.
     */
   def list(user: Subject, limit: Int): UIO[List[Notification]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT id, kind, title, body, subject_id, created_at, read_at FROM notification.notifications
             WHERE user_id = $user AND in_app ORDER BY created_at DESC, id DESC LIMIT $limit"""
         .query[Notification]
@@ -35,7 +35,7 @@ final class NotificationRepository(database: CommonDatabase) {
     * False if the user has no such notification. One that was read already stays read since then.
     */
   def markRead(user: Subject, notificationId: NotificationId, at: Instant): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE notification.notifications SET read_at = coalesce(read_at, $at)
             WHERE id = $notificationId AND user_id = $user AND in_app""".update.run() == 1
     )
@@ -45,7 +45,7 @@ final class NotificationRepository(database: CommonDatabase) {
     *   how many were not read before
     */
   def markAllRead(user: Subject, at: Instant): UIO[Int] =
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE notification.notifications SET read_at = $at
             WHERE user_id = $user AND in_app AND read_at IS NULL""".update.run()
     )
@@ -55,7 +55,7 @@ final class NotificationRepository(database: CommonDatabase) {
     * again.
     */
   def dismiss(user: Subject, notificationId: NotificationId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"""UPDATE notification.notifications SET in_app = false
             WHERE id = $notificationId AND user_id = $user AND in_app""".update.run() == 1
     )
@@ -66,7 +66,7 @@ final class NotificationRepository(database: CommonDatabase) {
     * Only those that the user has decided about.
     */
   def preferences(user: Subject): UIO[List[NotificationPreference]] =
-    database.connect(
+    database.connectOrDie(
       sql"SELECT kind, in_app, email, web_push FROM notification.preferences WHERE user_id = $user"
         .query[NotificationPreference]
         .run()
@@ -75,7 +75,7 @@ final class NotificationRepository(database: CommonDatabase) {
 
   def savePreference(user: Subject, notificationPreference: NotificationPreference): UIO[Unit] =
     database
-      .connect(
+      .connectOrDie(
         sql"""INSERT INTO notification.preferences (user_id, kind, in_app, email, web_push)
               VALUES ($user, $notificationPreference)
               ON CONFLICT (user_id, kind) DO UPDATE
@@ -87,7 +87,7 @@ final class NotificationRepository(database: CommonDatabase) {
   // ---- email address ----
 
   def emailAddress(user: Subject): UIO[Option[EmailAddress]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT email, verified_at IS NOT NULL FROM notification.email_addresses
             WHERE user_id = $user AND email IS NOT NULL"""
         .query[(Email, Boolean)]
@@ -105,7 +105,7 @@ final class NotificationRepository(database: CommonDatabase) {
     val expiresAt = now.plus(CodeLifetime)
     val soonest   = now.minus(CodePause)
     val midnight  = now.atZone(ZoneOffset.UTC).toLocalDate.atStartOfDay(ZoneOffset.UTC).toInstant
-    database.connect(
+    database.connectOrDie(
       sql"""INSERT INTO notification.email_addresses AS stored
               (user_id, email, code, code_expires_at, next_attempt_at, requested_at)
             VALUES ($user, $email, $code, $expiresAt, $now, $now)
@@ -124,7 +124,7 @@ final class NotificationRepository(database: CommonDatabase) {
     * Uses up one of the 5 tries, and the code when it is right.
     */
   def verifyEmail(user: Subject, code: EmailCode, now: Instant): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       // The columns on the right are those from before
       sql"""UPDATE notification.email_addresses
             SET tries = tries + 1,
@@ -137,7 +137,7 @@ final class NotificationRepository(database: CommonDatabase) {
 
   def removeEmail(user: Subject): UIO[Unit] =
     database
-      .connect(
+      .connectOrDie(
         sql"""UPDATE notification.email_addresses
               SET email = NULL, verified_at = NULL, code = NULL, code_expires_at = NULL WHERE user_id = $user""".update
           .run()
@@ -147,7 +147,7 @@ final class NotificationRepository(database: CommonDatabase) {
   // ---- browsers ----
 
   def pushDevices(user: Subject): UIO[List[PushDevice]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT id, label, created_at FROM notification.push_subscriptions
             WHERE user_id = $user ORDER BY created_at DESC, id""".query[PushDevice].run().toList
     )
@@ -162,7 +162,7 @@ final class NotificationRepository(database: CommonDatabase) {
       newPushSubscription: NewPushSubscription,
       vapidPublicKey: VapidPublicKey
   ): UIO[Option[PushDevice]] =
-    database.transact {
+    database.transactOrDie {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('push_subscriptions:' || $user, 0))) AS l"
@@ -192,7 +192,7 @@ final class NotificationRepository(database: CommonDatabase) {
     }
 
   def unsubscribe(user: Subject, pushSubscriptionId: PushSubscriptionId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM notification.push_subscriptions WHERE id = $pushSubscriptionId AND user_id = $user".update
         .run() == 1
     )
@@ -242,6 +242,7 @@ object NotificationRepository {
             SELECT count(*)::int4 FROM added""".query[Int].run().sum
     }.sum
 
-  val layer: URLayer[CommonDatabase, NotificationRepository] = ZLayer.derive[NotificationRepository]
+  val layer: URLayer[PostgresDatabase, NotificationRepository] =
+    ZLayer.derive[NotificationRepository]
 
 }

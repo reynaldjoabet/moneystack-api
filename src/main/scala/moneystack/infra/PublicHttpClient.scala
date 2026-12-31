@@ -9,13 +9,13 @@ import zio.http.netty.NettyConfig
 /**
   * For addresses that a user can choose, such as their SimpleFIN server or the push service of
   * their browser. It only connects to [[PublicAddresses]]. For addresses from our own configuration
-  * there is [[resourceserver.infra.CommonHttpClient.verifying]], which connects to any.
+  * there is [[resourceserver.infra.HttpClient.verifying]], which connects to any.
   */
 object PublicHttpClient {
 
   /**
-    * Checks certificates too. The settings are those of `CommonHttpClient.verifying`, which takes
-    * no other name resolver.
+    * Checks certificates too. The settings are those of `HttpClient.verifying`, which takes no
+    * other name resolver.
     */
   def verifying(
       trustedCertificates: ClientSSLConfig = ClientSSLConfig.FromSystemTrustStore

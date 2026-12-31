@@ -8,13 +8,13 @@ import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
   * Activities are user records: editable and deletable, unlike ledger entries.
   */
-final class ActivityRepository(database: CommonDatabase) {
+final class ActivityRepository(database: PostgresDatabase) {
 
   /**
     * Changes the activities of `investmentAccountId` with `write`, if `check` allows it for those
@@ -44,7 +44,7 @@ final class ActivityRepository(database: CommonDatabase) {
   ): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connect(
+      database.connectOrDie(
         sql"""SELECT ${ActivityRepository.Columns} FROM portfolio.activities
               WHERE account_id = ANY($investmentAccountIds) AND activity_date BETWEEN $from AND $to
               ORDER BY activity_date DESC, created_at DESC, id DESC LIMIT $limit"""
@@ -59,7 +59,7 @@ final class ActivityRepository(database: CommonDatabase) {
   def find(activityId: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
     if (accountIds.isEmpty) ZIO.none
     else
-      database.connect(
+      database.connectOrDie(
         sql"SELECT ${ActivityRepository.Columns} FROM portfolio.activities WHERE id = $activityId AND account_id = ANY($accountIds)"
           .query[Activity]
           .run()
@@ -69,7 +69,7 @@ final class ActivityRepository(database: CommonDatabase) {
   def forAccounts(investmentAccountIds: List[InvestmentAccountId]): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connect(ActivityRepository.findByAccounts(investmentAccountIds))
+      database.connectOrDie(ActivityRepository.findByAccounts(investmentAccountIds))
 
 }
 
@@ -124,6 +124,6 @@ object ActivityRepository {
     sql"DELETE FROM portfolio.activities WHERE id = $activityId AND account_id = $investmentAccountId".update
       .run() > 0
 
-  val layer: URLayer[CommonDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]
+  val layer: URLayer[PostgresDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]
 
 }

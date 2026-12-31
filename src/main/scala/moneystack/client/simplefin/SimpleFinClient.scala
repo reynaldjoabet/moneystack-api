@@ -24,7 +24,7 @@ import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.money.DecimalText
 import moneystack.model.Title
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -33,7 +33,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   * The user brings a token, which is the address where we get, once, the real address and password.
   * So users choose which server we call: `httpClient` has to refuse addresses inside our network.
   */
-final class SimpleFinClient(httpClient: CommonHttpClient) extends BankClient {
+final class SimpleFinClient(httpClient: HttpClient) extends BankClient {
 
   import SimpleFinClient.{*, given}
 
@@ -148,7 +148,7 @@ object SimpleFinClient {
     *   is
     */
   def withLimits(client: Client): SimpleFinClient =
-    SimpleFinClient(CommonHttpClient(client, Timeout, MaxBytes))
+    SimpleFinClient(HttpClient(client, Timeout, MaxBytes))
 
   /**
     * The user name and the password, which must not be in an address that we call: addresses end up

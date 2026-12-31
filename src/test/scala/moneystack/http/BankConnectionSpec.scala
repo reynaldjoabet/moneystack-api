@@ -17,7 +17,7 @@ import moneystack.repository.UsageRepository
 import moneystack.service.budget.{BankConnectionService, BankTokenCipher, MoneyService}
 import moneystack.testkit.{TestApiServer, TestBankAccess, TestUser}
 import moneystack.FeatureLayers
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 import com.augustnagro.magnum.*
@@ -52,7 +52,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
       server: TestResourceServer,
       banks: TestBankAccess,
       service: BankConnectionService,
-      common: CommonDatabase,
+      common: PostgresDatabase,
       moneyService: MoneyService
   ) {
 
@@ -117,7 +117,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
   }
 
   private def serviceOf(
-      common: CommonDatabase,
+      common: PostgresDatabase,
       moneyService: MoneyService,
       banks: TestBankAccess,
       usageConfig: UsageConfig
@@ -135,7 +135,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
       database <- TestDatabase.scoped()
       banks    <- TestBankAccess.make
       server   <- TestApiServer.start(Some(database), bankAccess = Some(banks.bankAccess))
-      common   <- CommonDatabase.scoped(database.config)
+      common   <- PostgresDatabase.scoped(database.config)
       money    <- FeatureLayers.budgetServices.build
                  .provideSomeEnvironment[Scope](_.add(common))
                  .map(_.get[MoneyService])

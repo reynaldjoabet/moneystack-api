@@ -10,12 +10,12 @@ import moneystack.model.notification.*
 import moneystack.model.portfolio.ReachedPrice
 import moneystack.repository.budget.BudgetPlanRepository
 import moneystack.repository.portfolio.PriceAlertRepository
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 
 /**
   * What the worker looks for by itself, for all users.
   */
-final class ReminderRepository(database: CommonDatabase) {
+final class ReminderRepository(database: PostgresDatabase) {
 
   /**
     * Those that go on, in the order of their ids, with the currency of their account.
@@ -27,10 +27,10 @@ final class ReminderRepository(database: CommonDatabase) {
       after: Option[RecurringTransactionId],
       limit: Int
   ): UIO[List[(RecurringTransaction, CurrencyCode)]] =
-    database.connect(BudgetPlanRepository.activeRecurringTransactions(after, limit))
+    database.connectOrDie(BudgetPlanRepository.activeRecurringTransactions(after, limit))
 
   def add(newNotifications: List[NewNotification], now: Instant): UIO[Int] =
-    database.transact(NotificationRepository.add(newNotifications, now))
+    database.transactOrDie(NotificationRepository.add(newNotifications, now))
 
   /**
     * Tells the owners of the alerts whose price was reached, each once.
@@ -43,7 +43,7 @@ final class ReminderRepository(database: CommonDatabase) {
   def triggerPriceAlerts(limit: Int, now: Instant)(
       notification: ReachedPrice => NewNotification
   ): UIO[Int] =
-    database.transact {
+    database.transactOrDie {
       val reachedPrices = PriceAlertRepository.trigger(limit, now)
       val _             = NotificationRepository.add(reachedPrices.map(notification), now)
       reachedPrices.size

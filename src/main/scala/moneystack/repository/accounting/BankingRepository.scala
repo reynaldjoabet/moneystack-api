@@ -3,7 +3,7 @@ package moneystack.repository.accounting
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -92,7 +92,7 @@ object BankingRepository {
       .headOption
 
   def update(bankTransaction: BankTransaction)(using DbTx): Unit =
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"""UPDATE accounting.bank_transactions
             SET status = ${bankTransaction.status}, rule_id = ${bankTransaction.ruleId}, category_account_id = ${bankTransaction.categoryAccountId},
                 contact_id = ${bankTransaction.contactId}, entry_id = ${bankTransaction.entryId}, posting_id = ${bankTransaction.postingId}
@@ -102,7 +102,7 @@ object BankingRepository {
   def setRule(bankTransactionId: BankTransactionId, bankRuleId: Option[BankRuleId])(using
       DbCon
   ): Unit =
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"UPDATE accounting.bank_transactions SET rule_id = $bankRuleId WHERE id = $bankTransactionId".update
         .run()
     )

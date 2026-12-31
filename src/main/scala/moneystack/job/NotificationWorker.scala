@@ -9,7 +9,7 @@ import moneystack.config.NotificationConfig
 import moneystack.infra.PublicHttpClient
 import moneystack.repository.notification.{DeliveryRepository, ReminderRepository}
 import moneystack.service.notification.{DeliveryService, ReminderService}
-import resourceserver.infra.{CommonDatabase, LogContext}
+import resourceserver.infra.{LogContext, PostgresDatabase}
 
 /**
   * Sends emails and push messages as long as it runs (`deploy/notifications`), and looks for
@@ -19,7 +19,7 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
 
   def work(notificationConfig: NotificationConfig): RIO[Scope, Unit] =
     for {
-      database <- CommonDatabase.scoped(notificationConfig.database)
+      database <- PostgresDatabase.scoped(notificationConfig.database)
       _        <- database.requireTables(List("notification.deliveries", "portfolio.price_alerts"))
       // Users say where their push messages go
       client <- PublicHttpClient

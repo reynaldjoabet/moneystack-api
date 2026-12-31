@@ -10,7 +10,7 @@ import moneystack.config.PriceConfig
 import moneystack.model.portfolio.PriceProvider
 import moneystack.repository.portfolio.PriceSourceRepository
 import moneystack.service.portfolio.PriceUpdateService
-import resourceserver.infra.{CommonDatabase, CommonHttpClient}
+import resourceserver.infra.{HttpClient, PostgresDatabase}
 
 /**
   * Loads the prices of all assets that have a price source, once. `deploy/prices` runs it every
@@ -20,9 +20,9 @@ object PriceJob extends JobApp(PriceConfig.config) {
 
   def work(priceConfig: PriceConfig): RIO[Scope, Unit] =
     for {
-      database <- CommonDatabase.scoped(priceConfig.database)
+      database <- PostgresDatabase.scoped(priceConfig.database)
       _        <- database.requireTables(List("portfolio.quotes", "portfolio.price_sources"))
-      client   <- CommonHttpClient.verifying().build.map(_.get[Client])
+      client   <- HttpClient.verifying().build.map(_.get[Client])
       yahoo     = Option.when[(PriceProvider, PriceClient)](priceConfig.yahooFinanceEnabled)(
                 PriceProvider.Yahoo -> YahooFinanceClient.withLimits(client)
               )

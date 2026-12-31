@@ -1,11 +1,14 @@
 package moneystack.http
 
+import java.util.concurrent.TimeUnit.SECONDS
+
 import zio.*
 import zio.test.*
 
 import com.augustnagro.magnum.*
 import moneystack.http.routes.FeatureRoutes
 import moneystack.testkit.TestApiServer
+import resourceserver.model.PositiveDuration
 import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
@@ -99,6 +102,56 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         onlyRead.map(_.status) == List(403, 403, 403),
         onlyRead.forall(_.body.contains("insufficient_scope"))
       )
+    },
+    test("bank and shared market writes recheck revocation after a cached budget read") {
+      def check(method: String, path: String) = for {
+        server <- TestApiServer.start(cacheTtl = PositiveDuration(10, SECONDS))
+        token  <- server.newToken(_ + ("scope" -> "\"budget:read budget:write market-data:write\""))
+        send    = (verb: String, target: String, nonce: Option[String]) =>
+                 server
+                   .newProof(
+                     token,
+                     nonce,
+                     _ ++ Map(
+                       "htm" -> s"\"$verb\"",
+                       "htu" -> s"\"https://api.example/v1$target\""
+                     )
+                   )
+                   .flatMap(proof =>
+                     TestHttpClient.send(
+                       server.port,
+                       target,
+                       List("Authorization" -> s"DPoP $token", "DPoP" -> proof),
+                       verb
+                     )
+                   )
+        challenge <- send("GET", "/budget/accounts", None)
+        nonce      = challenge.headers.get("dpop-nonce")
+        read      <- send("GET", "/budget/accounts", nonce)
+        _         <- ZIO.succeed(server.authorizationServer.revoke(token))
+        cached    <- send("GET", "/budget/accounts", nonce)
+        denied    <- send(method, path, nonce)
+      } yield assertTrue(
+        read.status == 200,
+        cached.status == 200,
+        denied.status == 401,
+        denied.body.contains("invalid_token")
+      )
+      check("POST", "/budget/bank-connections").zipWith(check("PUT", "/budget/fx-rates"))(_ && _)
+    },
+    test("a stalled revocation check fails closed while liveness remains available") {
+      for {
+        server  <- TestApiServer.start()
+        auth     = server.authorizationServer
+        _       <- ZIO.succeed(auth.setHanging(true))
+        request <- server.call("PUT", "/budget/fx-rates", "market-data:write", budgetRate).fork
+        // The test issuer stalls before counting the call. Check that the write is still pending
+        // when the health response arrives.
+        _       <- ZIO.sleep(150.millis)
+        live    <- TestHttpClient.send(server.port, "/health/live")
+        pending <- request.poll
+        denied  <- request.join.ensuring(ZIO.succeed(auth.setHanging(false)))
+      } yield assertTrue(live.status == 200, pending.isEmpty, denied.status == 503)
     },
     test("assets, prices and rates of all users need a scope of their own") {
       val userScopes = s"$PortfolioAll $BudgetAll"

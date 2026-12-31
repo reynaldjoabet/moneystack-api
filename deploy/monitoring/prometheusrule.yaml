@@ -43,6 +43,13 @@ spec:
             severity: critical
           annotations:
             summary: "The signing keys were not loaded for 15 minutes. After an hour every request is refused"
+        - alert: ResourceServerDatabasePoolFull
+          expr: database_connections_active{namespace="moneystack-api"} >= database_connections_max{namespace="moneystack-api"} > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "All database connections on {{ $labels.pod }} have been in use for five minutes"
         - alert: ResourceServerProofsReused
           expr: sum(rate(requests_refused_total{namespace="moneystack-api", problem="AlreadyUsed"}[5m])) > 0.1
           for: 5m

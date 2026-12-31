@@ -6,7 +6,7 @@ import java.util.UUID
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -61,7 +61,7 @@ object ItemRepository {
     val _ =
       sql"""INSERT INTO accounting.inventory_moves (item_id, move_date, quantity, value_minor, source, source_id)
                   VALUES ($inventoryMove)""".update.run()
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"UPDATE accounting.item_stock SET quantity = ${afterStock.quantity}, value_minor = ${afterStock.valueMinor} WHERE item_id = ${afterStock.itemId}".update
         .run()
     )

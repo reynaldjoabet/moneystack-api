@@ -6,20 +6,20 @@ import moneystack.model.money.Bps
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Allocation targets, contribution limits and goals, per owner.
   */
-final class PortfolioPlanRepository(database: CommonDatabase) {
+final class PortfolioPlanRepository(database: PostgresDatabase) {
 
   /**
     * Replaces the owner's targets under one taxonomy.
     */
   def setTargets(owner: Subject, taxonomy: Taxonomy, targets: List[AllocationTarget]): UIO[Unit] =
-    database.transact {
+    database.transactOrDie {
       val _ =
         sql"DELETE FROM portfolio.allocation_targets WHERE owner_id = $owner AND taxonomy = $taxonomy".update
           .run()
@@ -29,7 +29,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     }
 
   def targets(owner: Subject, taxonomy: Taxonomy): UIO[List[AllocationTarget]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT id, owner_id, taxonomy, category, weight_bps FROM portfolio.allocation_targets
             WHERE owner_id = $owner AND taxonomy = $taxonomy ORDER BY category"""
         .query[AllocationTarget]
@@ -42,7 +42,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
   )
 
   def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
-    database.transact {
+    database.transactOrDie {
       val contributionLimitRow = ContributionLimitRow.of(contributionLimit)
       val _                    =
         sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($contributionLimitRow)".update
@@ -54,7 +54,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     }
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
-    database.transact {
+    database.transactOrDie {
       val foundContributionLimitRows =
         sql"""SELECT $LimitColumns FROM portfolio.contribution_limits WHERE owner_id = $owner
                            ORDER BY contribution_year DESC, name"""
@@ -72,7 +72,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     }
 
   def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM portfolio.contribution_limits WHERE id = $limitId AND owner_id = $owner".update
         .run() > 0
     )
@@ -81,7 +81,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     SqlLiteral("id, owner_id, name, target_amount, currency, target_date, monthly_contribution, expected_return, created_at")
 
   def createGoal(goal: Goal): UIO[Goal] =
-    database.transact {
+    database.transactOrDie {
       val goalRow      = GoalRow.of(goal)
       val savedGoalRow =
         sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow) RETURNING $GoalColumns"
@@ -95,7 +95,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     }
 
   def goals(owner: Subject): UIO[List[Goal]] =
-    database.transact {
+    database.transactOrDie {
       val goalRows =
         sql"SELECT $GoalColumns FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
           .query[GoalRow]
@@ -110,7 +110,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
     }
 
   def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =
-    database.connect(
+    database.connectOrDie(
       sql"DELETE FROM portfolio.goals WHERE id = $goalId AND owner_id = $owner".update.run() > 0
     )
 
@@ -118,7 +118,7 @@ final class PortfolioPlanRepository(database: CommonDatabase) {
 
 object PortfolioPlanRepository {
 
-  val layer: URLayer[CommonDatabase, PortfolioPlanRepository] =
+  val layer: URLayer[PostgresDatabase, PortfolioPlanRepository] =
     ZLayer.derive[PortfolioPlanRepository]
 
 }

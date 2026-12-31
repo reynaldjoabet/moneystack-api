@@ -22,7 +22,7 @@ import moneystack.client.banks.{
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.Title
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -32,7 +32,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   * @param address
   *   where the service is; only tests use another
   */
-final class AkahuClient(httpClient: CommonHttpClient, address: HttpsUrl = AkahuClient.Address)
+final class AkahuClient(httpClient: HttpClient, address: HttpsUrl = AkahuClient.Address)
     extends BankClient {
 
   import AkahuClient.{*, given}
@@ -118,10 +118,10 @@ object AkahuClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client): AkahuClient =
-    AkahuClient(CommonHttpClient(client, Timeout, MaxBytes))
+    AkahuClient(HttpClient(client, Timeout, MaxBytes))
 
   private final case class Named(name: String)
   private final case class Balance(current: Option[BigDecimal], currency: Option[String])

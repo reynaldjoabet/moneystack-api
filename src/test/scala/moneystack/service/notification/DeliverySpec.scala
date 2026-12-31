@@ -20,7 +20,7 @@ import moneystack.repository.notification.{
   ReminderRepository
 }
 import moneystack.testkit.{TestJobDatabase, TestPushKeys}
-import resourceserver.infra.{CommonDatabase, CommonHttpClient}
+import resourceserver.infra.{HttpClient, PostgresDatabase}
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.model.database.PoolSize
 import resourceserver.model.jose.Subject
@@ -41,13 +41,13 @@ object DeliverySpec extends ZIOSpecDefault {
 
   private final case class Fixture(
       made: TestJobDatabase,
-      httpClient: CommonHttpClient,
+      httpClient: HttpClient,
       address: String,
       status: Ref[Int],
       received: ConcurrentLinkedQueue[Received]
   ) {
 
-    val api: CommonDatabase                            = made.api
+    val api: PostgresDatabase                          = made.api
     val notificationRepository: NotificationRepository = NotificationRepository(api)
 
     val deliveryService: DeliveryService = DeliveryService(
@@ -66,10 +66,10 @@ object DeliverySpec extends ZIOSpecDefault {
     val reminderService: ReminderService = ReminderService(ReminderRepository(made.job))
 
     def execute(statement: String): UIO[Unit] =
-      api.transact { val _ = Frag(statement, Nil, FragWriter.empty).update.run() }
+      api.transactOrDie { val _ = Frag(statement, Nil, FragWriter.empty).update.run() }
 
     def rows(query: String): UIO[List[String]] =
-      api.transact(Frag(query, Nil, FragWriter.empty).query[String].run().toList)
+      api.transactOrDie(Frag(query, Nil, FragWriter.empty).query[String].run().toList)
 
     def count(from: String): UIO[Int] = rows(s"SELECT count(*)::text FROM $from").map(_.head.toInt)
 
@@ -97,7 +97,7 @@ object DeliverySpec extends ZIOSpecDefault {
       .unit
 
     def tell(names: String*): UIO[Int] = Clock.instant.flatMap(now =>
-      api.transact(
+      api.transactOrDie(
         NotificationRepository.add(
           names.toList.map(name =>
             NewNotification(anna, NotificationKind.PriceAlert, s"Title $name", None, None, name)
@@ -165,10 +165,10 @@ object DeliverySpec extends ZIOSpecDefault {
                     )
                   )
                 }
-      client <- Live.live(CommonHttpClient.verifying(server.trust).build)
+      client <- Live.live(HttpClient.verifying(server.trust).build)
     } yield Fixture(
       made,
-      CommonHttpClient(
+      HttpClient(
         redirected(client.get[Client], server.port),
         PositiveDuration(5, SECONDS),
         ByteLimit(1000)

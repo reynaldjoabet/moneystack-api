@@ -28,7 +28,7 @@ object BankSyncConfig {
       .withDefault(StorageUnits(25000L))
 
   val config: Config[BankSyncConfig] =
-    (DatabaseConfig.config ++ BankConfig.required ++ maxStored ++ MetricsConfig.config).map(
+    (JobDatabaseConfig.config ++ BankConfig.required ++ maxStored ++ MetricsConfig.config).map(
       (database, bankTokenKeys, maxStored, metrics) =>
         BankSyncConfig(
           database.copy(callTimeout = PositiveDuration(30, SECONDS)),

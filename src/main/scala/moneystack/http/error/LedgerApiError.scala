@@ -18,7 +18,7 @@ object LedgerApiError {
       case EntryNotFound(_) | DocumentNotFound(_) | SettlementNotFound(_) | BankTransactionNotFound(
             _
           ) | DraftNotFound(_) | RecurringDocumentNotFound(_) | ReconciliationNotFound(_) =>
-        ApiError.Missing(ledgerError.toString)
+        ApiError.NotFound(ledgerError.toString)
       case PeriodLocked(_, _) | AlreadyReversed(_, _) | DuplicateAccountCode(_) |
           DuplicateCode(_, _) | DuplicatePosting(_, _) | AlreadyVoided(_) | DocumentHasPayments |
           InvalidTransactionState(_, _) | InsufficientStock(_, _, _) |
@@ -34,7 +34,7 @@ object LedgerApiError {
           LineAccountRequired(_) | LinePriceRequired(_) | DueBeforeIssue(_, _) |
           VoidBeforeIssue(_, _) | AllocationMismatch(_, _) | InvalidRule(_) | InvalidDraft(_) |
           LineNotOnAccount(_, _) =>
-        ApiError.Invalid(ledgerError.toString)
+        ApiError.BadRequest(ledgerError.toString)
     }
   }
 

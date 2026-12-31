@@ -5,7 +5,7 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 
 /**
   * Loads the prices that one provider publishes.
@@ -38,7 +38,7 @@ object PriceClient {
       *   how long the provider asks us to wait
       */
     case TooManyRequests(retryAfter: Option[Duration])
-    case Unreachable(cause: CommonHttpClient.Failure)
+    case Unreachable(cause: HttpClient.Failure)
     case Refused(status: Int)
 
     /**
@@ -51,7 +51,7 @@ object PriceClient {
   /**
     * What an answer other than 200 means to every provider.
     */
-  def refusal(answer: CommonHttpClient.Answer): Failure = answer.status match {
+  def refusal(answer: HttpClient.Answer): Failure = answer.status match {
     case 404    => Failure.UnknownSymbol
     case 429    => Failure.TooManyRequests(answer.retryAfter)
     case status => Failure.Refused(status)

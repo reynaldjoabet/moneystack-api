@@ -23,7 +23,7 @@ object RouteSupportSpec extends ZIOSpecDefault {
     jti = JwtId("jti-1")
   )
 
-  private val support = RouteSupport[String](ApiError.Invalid(_))
+  private val support = RouteSupport[String](ApiError.BadRequest(_))
 
   def spec = suite("RouteSupport")(
     test("maps PostgreSQL deadlocks (40P01) and serialization failures (40001) to 409 Conflict") {

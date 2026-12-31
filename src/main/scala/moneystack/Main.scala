@@ -9,14 +9,14 @@ import moneystack.config.{ApplicationConfig, AttachmentConfig}
 import moneystack.service.budget.{AttachmentService, BankAccess}
 import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
-import resourceserver.infra.{CommonDatabase, CommonHttpClient}
+import resourceserver.infra.{HttpClient, PostgresDatabase}
 import resourceserver.ResourceServerApp
 
 object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.config, _.server) {
 
   def api(
       applicationConfig: ApplicationConfig,
-      database: Option[CommonDatabase]
+      database: Option[PostgresDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] =
     for {
       attachmentStorage <- ZIO.foreach(applicationConfig.attachments)(attachmentStorage)
@@ -36,7 +36,7 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
     attachmentConfig match {
       case AttachmentConfig.InDirectory(directory) => DirectoryAttachmentStorage.make(directory)
       case AttachmentConfig.InBucket(s3Config)     =>
-        CommonHttpClient
+        HttpClient
           .verifying()
           .build
           .map(client =>

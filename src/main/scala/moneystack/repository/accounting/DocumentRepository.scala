@@ -4,7 +4,7 @@ import java.time.LocalDate
 
 import moneystack.model.accounting.*
 import moneystack.repository.codecs.accounting.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import com.augustnagro.magnum.*
 
 /**
@@ -94,7 +94,7 @@ object DocumentRepository {
   }
 
   def markVoided(documentId: DocumentId, on: LocalDate)(using DbTx): Unit =
-    CommonDatabase.expectOneRow(
+    PostgresDatabase.expectOneRow(
       sql"UPDATE accounting.documents SET voided_on = $on WHERE id = $documentId".update.run()
     )
 

@@ -19,14 +19,14 @@ object PortfolioApiError {
           LimitNotFound(_) | AltAssetNotFound(_) | LiabilityNotFound(_) | LoanPaymentNotFound(_) |
           VenturePlatformNotFound(_) | VentureDealNotFound(_) | VentureEventNotFound(_) |
           PriceAlertNotFound(_) =>
-        ApiError.Missing(portfolioError.toString)
+        ApiError.NotFound(portfolioError.toString)
       case DuplicateSymbol(_) | InsufficientQuantity(_, _, _, _) | TooManyAssets |
           TooManyPriceSources | TooManyPriceAlerts | ImpossibleVentureEvents(_) =>
         ApiError.Conflict(portfolioError.toString)
-      case ImportFailed(errors) => ApiError.Invalid(errors.mkString("; "))
+      case ImportFailed(errors) => ApiError.BadRequest(errors.mkString("; "))
       case InvalidActivity(_) | CurrencyMismatch(_, _) | MissingFxRate(_, _) | WrongTracking(_, _) |
           InvalidPeriod(_, _) | InvalidTargets(_) | InvalidInput(_) =>
-        ApiError.Invalid(portfolioError.toString)
+        ApiError.BadRequest(portfolioError.toString)
     }
   }
 

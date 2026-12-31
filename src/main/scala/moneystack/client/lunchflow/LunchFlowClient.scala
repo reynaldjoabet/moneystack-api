@@ -20,7 +20,7 @@ import moneystack.client.banks.{
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.Title
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -30,7 +30,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   *   where the service is; only tests use another
   */
 final class LunchFlowClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     address: HttpsUrl = LunchFlowClient.Address
 ) extends BankClient {
 
@@ -84,10 +84,10 @@ object LunchFlowClient {
 
   /**
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client): LunchFlowClient =
-    LunchFlowClient(CommonHttpClient(client, Timeout, MaxBytes))
+    LunchFlowClient(HttpClient(client, Timeout, MaxBytes))
 
   private final case class LunchFlowAccount(
       id: Long,

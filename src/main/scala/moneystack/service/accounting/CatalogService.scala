@@ -8,21 +8,21 @@ import moneystack.http.request.accounting.{NewContact, NewItem, NewTaxRate}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import AccountingChecks.*
 
 /**
   * Contacts, tax rates and the item catalogue.
   */
-final class CatalogService(database: CommonDatabase, posting: PostingService) {
+final class CatalogService(database: PostgresDatabase, posting: PostingService) {
 
   def contacts(contactKind: Option[ContactKind]): UIO[List[Contact]] =
-    database.connect(ContactRepository.list(contactKind))
+    database.connectOrDie(ContactRepository.list(contactKind))
 
   def createContact(newContact: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
       val contactId = ContactId.assume(UUID.randomUUID())
-      database.connect(
+      database.connectOrDie(
         ContactRepository.create(
           Contact(
             contactId,
@@ -38,9 +38,9 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setContactActive(contactId: ContactId, active: Boolean): UIO[Option[Contact]] =
-    database.connect(ContactRepository.setActive(contactId, active))
+    database.connectOrDie(ContactRepository.setActive(contactId, active))
 
-  def taxRates: UIO[List[TaxRate]] = database.connect(TaxRateRepository.list)
+  def taxRates: UIO[List[TaxRate]] = database.connectOrDie(TaxRateRepository.list)
 
   /**
     * A code taken, also by a request at the same moment, is `DuplicateCode`.
@@ -49,7 +49,7 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     Clock.instant.flatMap { now =>
       val taxRateId = TaxRateId.assume(UUID.randomUUID())
       database
-        .connect(
+        .connectOrDie(
           TaxRateRepository.create(
             TaxRate(
               taxRateId,
@@ -65,9 +65,9 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setTaxRateActive(taxRateId: TaxRateId, active: Boolean): UIO[Option[TaxRate]] =
-    database.connect(TaxRateRepository.setActive(taxRateId, active))
+    database.connectOrDie(TaxRateRepository.setActive(taxRateId, active))
 
-  def items: UIO[List[Item]] = database.connect(ItemRepository.list)
+  def items: UIO[List[Item]] = database.connectOrDie(ItemRepository.list)
 
   def createItem(newItem: NewItem): IO[LedgerError, Item] =
     Clock.instant.flatMap { now =>
@@ -131,6 +131,6 @@ final class CatalogService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setItemActive(itemId: ItemId, active: Boolean): UIO[Option[Item]] =
-    database.connect(ItemRepository.setActive(itemId, active))
+    database.connectOrDie(ItemRepository.setActive(itemId, active))
 
 }

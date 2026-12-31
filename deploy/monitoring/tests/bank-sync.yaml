@@ -42,3 +42,19 @@ tests:
       - eval_time: 18m
         alertname: BankSyncInternalErrors
         exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: 'database_connections_active{namespace="moneystack-api",pod="busy"}'
+        values: '8+0x6 7'
+      - series: 'database_connections_max{namespace="moneystack-api",pod="busy"}'
+        values: '8+0x7'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: ResourceServerDatabasePoolFull
+        exp_alerts:
+          - exp_labels: {pod: busy, namespace: moneystack-api, severity: warning}
+            exp_annotations:
+              summary: All database connections on busy have been in use for five minutes
+      - eval_time: 7m
+        alertname: ResourceServerDatabasePoolFull
+        exp_alerts: []

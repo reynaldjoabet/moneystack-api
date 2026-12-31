@@ -11,7 +11,7 @@ import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
 import moneystack.model.FreeText
 import moneystack.repository.accounting.{BankingRepository, ContactRepository}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
 import AccountingChecks.*
@@ -20,9 +20,9 @@ import AccountingChecks.*
   * Bank feed: imported transactions, the rules that match them, and categorising them into the
   * ledger.
   */
-final class BankingService(database: CommonDatabase, posting: PostingService) {
+final class BankingService(database: PostgresDatabase, posting: PostingService) {
 
-  def rules: UIO[List[BankRule]] = database.connect(BankingRepository.rules)
+  def rules: UIO[List[BankRule]] = database.connectOrDie(BankingRepository.rules)
 
   def createRule(newBankRule: NewBankRule): IO[LedgerError, BankRule] =
     Clock.instant.flatMap { now =>
@@ -58,7 +58,7 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     }
 
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean): UIO[Boolean] =
-    database.connect(BankingRepository.setRuleActive(bankRuleId, active))
+    database.connectOrDie(BankingRepository.setRuleActive(bankRuleId, active))
 
   /**
     * Imports the rows not seen before (by external id), then runs the rules over the new ones.
@@ -119,11 +119,13 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
       bankTransactionStatus: Option[BankTransactionStatus],
       limit: Int
   ): UIO[List[BankTransaction]] =
-    database.connect(BankingRepository.transactions(ledgerAccountId, bankTransactionStatus, limit))
+    database.connectOrDie(
+      BankingRepository.transactions(ledgerAccountId, bankTransactionStatus, limit)
+    )
 
   def runRules(by: Subject): UIO[ImportResult] =
     database
-      .connect(
+      .connectOrDie(
         BankingRepository.transactions(None, Some(BankTransactionStatus.Uncategorized), 10_000)
       )
       .flatMap(applyRules(_, by))
@@ -133,16 +135,16 @@ final class BankingService(database: CommonDatabase, posting: PostingService) {
     * locked period) is reported in `failed` and doesn't undo the others.
     */
   private def applyRules(bankTransactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
-    database.connect(BankingRepository.rules).flatMap { bankRules =>
+    database.connectOrDie(BankingRepository.rules).flatMap { bankRules =>
       ZIO.foldLeft(bankTransactions)(ImportResult(0, 0, 0, 0, Nil)) { (importResult, tx) =>
         BankRules.firstMatch(bankRules, tx) match {
           case None =>
             database
-              .connect(BankingRepository.setRule(tx.id, None))
+              .connectOrDie(BankingRepository.setRule(tx.id, None))
               .when(tx.ruleId.isDefined)
               .as(importResult)
           case Some(bankRule) =>
-            database.connect(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
+            database.connectOrDie(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
               if (!bankRule.autoCategorize)
                 ZIO.succeed(importResult.copy(matched = importResult.matched + 1))
               else

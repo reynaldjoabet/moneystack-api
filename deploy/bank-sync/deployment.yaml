@@ -40,6 +40,9 @@ spec:
             - /opt/docker/lib/*
             - moneystack.job.BankSyncWorker
           env:
+            # Pod IP access for Prometheus and worker probes. NetworkPolicy limits ingress.
+            - name: METRICS_HOST
+              value: "0.0.0.0"
             # Two replicas and one rollout pod fit the 18-connection role limit.
             - name: DATABASE_POOL_SIZE
               value: "6"

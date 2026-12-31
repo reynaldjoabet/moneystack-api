@@ -31,7 +31,7 @@ object PriceConfig {
   private val Key = "[A-Za-z0-9_-]{8,200}".r
 
   val config: Config[PriceConfig] =
-    (DatabaseConfig.config ++
+    (JobDatabaseConfig.config ++
       SettingReader
         .oneOf("YAHOO_FINANCE_ENABLED")("true" -> true, "false" -> false)
         .withDefault(true) ++

@@ -82,7 +82,7 @@ object NotificationConfig {
     }
 
   val config: Config[NotificationConfig] =
-    (DatabaseConfig.config ++ resend ++ vapidKeys ++ MetricsConfig.config).map(
+    (JobDatabaseConfig.config ++ resend ++ vapidKeys ++ MetricsConfig.config).map(
       (database, resend, vapidKeys, metrics) =>
         NotificationConfig(
           // One to look for what is due, and some to record what was sent

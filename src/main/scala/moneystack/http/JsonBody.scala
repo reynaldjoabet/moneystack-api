@@ -43,7 +43,7 @@ object JsonBody {
     */
   def read[A: JsonDecoder](request: Request): IO[Response, A] =
     request.body.asArray
-      .mapError(_ => ApiError.Invalid("The body could not be read").response)
+      .mapError(_ => ApiError.BadRequest("The body could not be read").response)
       .flatMap(body =>
         ZIO
           .fromEither(
@@ -52,7 +52,7 @@ object JsonBody {
               .flatMap(InputLimits.document)
               .flatMap(_ => JsonReader.read[A](body))
           )
-          .mapError(ApiError.Invalid(_).response)
+          .mapError(ApiError.BadRequest(_).response)
       )
 
 }

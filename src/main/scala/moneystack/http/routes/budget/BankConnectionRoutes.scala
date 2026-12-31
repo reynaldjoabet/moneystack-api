@@ -14,7 +14,7 @@ import moneystack.http.routes.RouteSupport
 import moneystack.model.budget.*
 import moneystack.model.error.BankConnectionError
 import moneystack.service.budget.BankConnectionService
-import resourceserver.http.middleware.RequestLimitMiddleware
+import resourceserver.http.middleware.ConcurrencyLimitMiddleware
 import resourceserver.model.token.AccessTokenClaims
 import resourceserver.model.ConcurrentRequestLimit
 
@@ -26,16 +26,19 @@ import resourceserver.model.ConcurrentRequestLimit
   */
 final class BankConnectionRoutes(
     bankConnectionService: BankConnectionService,
-    providerLimit: RequestLimitMiddleware
+    providerLimit: ConcurrencyLimitMiddleware
 ) {
 
   private val support = RouteSupport[BankConnectionError](BankConnectionApiError.of)
   import support.*
 
-  private val withoutProvider = Routes(
+  val readRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.GET / "budget" / "bank-connections" -> handler((_: Request) =>
       respond(bankConnectionService.list)
-    ),
+    )
+  )
+
+  private val withoutProvider = Routes(
     Method.DELETE / "budget" / "bank-connections" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(user => bankConnectionService.delete(user, BankConnectionId.assume(id)))
     ),
@@ -80,7 +83,7 @@ final class BankConnectionRoutes(
     )
   )
 
-  val routes: Routes[AccessTokenClaims, Response] =
+  val writeRoutes: Routes[AccessTokenClaims, Response] =
     withoutProvider ++ withProvider @@ providerLimit.limitConcurrency
 
 }
@@ -92,7 +95,7 @@ object BankConnectionRoutes {
   val layer: URLayer[BankConnectionService, BankConnectionRoutes] =
     ZLayer.fromZIO(
       ZIO.serviceWithZIO[BankConnectionService](bankConnectionService =>
-        RequestLimitMiddleware
+        ConcurrencyLimitMiddleware
           .make(MaxProviderRequests)
           .map(BankConnectionRoutes(bankConnectionService, _))
       )

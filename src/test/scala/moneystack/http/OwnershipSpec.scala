@@ -9,9 +9,9 @@ import moneystack.config.MoneyConfig
 import moneystack.model.money.CurrencyCode
 import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestBankAccess, TestPushKeys}
 import moneystack.FeatureLayers
-import resourceserver.http.error.RefusalLog
+import resourceserver.http.error.AuthFailureLog
 import resourceserver.http.middleware.AuthMiddleware
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.{HttpsUrl, PublicUrl, RefusedRequest}
 import resourceserver.model.error.AuthError
 import resourceserver.service.RequestVerifier
@@ -674,9 +674,9 @@ object OwnershipSpec extends ZIOSpecDefault {
     */
   private def routes(database: TestDatabase, verifier: RequestVerifier) =
     for {
-      refusalLog <- RefusalLog.make
+      refusalLog <- AuthFailureLog.make
       features   <-
-        (ZLayer.scoped(CommonDatabase.scoped(database.config)) >>>
+        (ZLayer.scoped(PostgresDatabase.scoped(database.config)) >>>
           FeatureLayers.layer(
             MoneyConfig(CurrencyCode.USD),
             TestApiServer.Usage,
@@ -696,7 +696,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       .routes
 
   private val nobody: RequestVerifier = (_, _, _, _) =>
-    ZIO.fail(RefusedRequest(AuthError.NoCredentials, None))
+    ZIO.fail(RefusedRequest(AuthError.MissingOrUnsupportedCredentials, None))
 
   private def fits(pattern: RoutePattern[?], attack: Attack): Boolean =
     attack.method == pattern.method.name &&
@@ -768,9 +768,10 @@ object OwnershipSpec extends ZIOSpecDefault {
       for {
         database                  <- TestDatabase.scoped()
         asked                     <- Ref.make(List.empty[String])
-        recording: RequestVerifier = (_, _, _, required) =>
-                                       asked.update(required.scope.toString :: _) *>
-                                         ZIO.fail(RefusedRequest(AuthError.NoCredentials, None))
+        recording: RequestVerifier =
+          (_, _, _, required) =>
+            asked.update(required.scope.toString :: _) *>
+              ZIO.fail(RefusedRequest(AuthError.MissingOrUnsupportedCredentials, None))
         all     <- routes(database, recording)
         results <- ZIO.foreach(all.routes.map(_.routePattern).toList) { pattern =>
                      val path    = pattern.pathCodec.render.replaceAll("\\{[^}]*\\}", Unknown)

@@ -7,14 +7,14 @@ import zio.*
 import moneystack.model.budget.*
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Import history: what each file or bank connection added, so it can be undone.
   */
-final class ImportRepository(database: CommonDatabase) {
+final class ImportRepository(database: PostgresDatabase) {
 
   /**
     * Inserts those of `transactions` not already recorded (by import key) and, if any were, records
@@ -29,12 +29,12 @@ final class ImportRepository(database: CommonDatabase) {
       transactions: List[Transaction],
       at: Instant
   ): UIO[Option[ImportRecord]] =
-    database.transact(
+    database.transactOrDie(
       ImportRepository.record(importId, owner, budgetAccountId, rows, transactions, at)
     )
 
   def list(owner: Subject): UIO[List[ImportRecord]] =
-    database.connect(
+    database.connectOrDie(
       sql"""SELECT i.id, i.account_id, i.rows, i.imported, i.duplicates,
                    (SELECT count(*) FROM budget.import_transactions x WHERE x.import_id = i.id)::int4, i.created_at
             FROM budget.imports i WHERE i.owner_id = $owner ORDER BY i.created_at DESC, i.id LIMIT ${ImportRepository.ListLimit}"""
@@ -48,7 +48,7 @@ final class ImportRepository(database: CommonDatabase) {
     * if `owner` has no such import.
     */
   def undo(owner: Subject, importId: ImportId): UIO[Option[Int]] =
-    database.transact {
+    database.transactOrDie {
       // FOR UPDATE, not FOR NO KEY UPDATE: the undo deletes this row.
       sql"SELECT id FROM budget.imports WHERE id = $importId AND owner_id = $owner FOR UPDATE"
         .query[ImportId]
@@ -60,7 +60,7 @@ final class ImportRepository(database: CommonDatabase) {
           val deleted = sql"""DELETE FROM budget.transactions t USING budget.import_transactions x, budget.imports i
                             WHERE x.transaction_id = t.id AND x.import_id = i.id AND i.account_id IN (t.account_id, t.to_account_id)
                             AND i.id = $importId""".update.run()
-          CommonDatabase.expectOneRow(
+          PostgresDatabase.expectOneRow(
             sql"DELETE FROM budget.imports WHERE id = $importId".update.run()
           )
           deleted
@@ -102,6 +102,6 @@ object ImportRepository {
     }
   }
 
-  val layer: URLayer[CommonDatabase, ImportRepository] = ZLayer.derive[ImportRepository]
+  val layer: URLayer[PostgresDatabase, ImportRepository] = ZLayer.derive[ImportRepository]
 
 }

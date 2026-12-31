@@ -7,7 +7,7 @@ import zio.*
 import zio.http.Client
 
 import moneystack.model.money.FxQuote
-import resourceserver.infra.CommonHttpClient
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 
 /**
@@ -18,7 +18,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
   *   where the files are; only tests use another
   */
 final class EuropeanCentralBankClient(
-    httpClient: CommonHttpClient,
+    httpClient: HttpClient,
     folder: HttpsUrl = EuropeanCentralBankClient.Folder
 ) {
 
@@ -65,14 +65,14 @@ object EuropeanCentralBankClient {
     * With limits that fit the files.
     *
     * @param client
-    *   from [[CommonHttpClient.verifying]]
+    *   from [[HttpClient.verifying]]
     */
   def withLimits(client: Client): EuropeanCentralBankClient =
-    EuropeanCentralBankClient(CommonHttpClient(client, Timeout, MaxBytes))
+    EuropeanCentralBankClient(HttpClient(client, Timeout, MaxBytes))
 
   enum Failure derives CanEqual {
 
-    case Unreachable(cause: CommonHttpClient.Failure)
+    case Unreachable(cause: HttpClient.Failure)
     case Refused(status: Int)
 
     /**
@@ -96,10 +96,10 @@ object EuropeanCentralBankClient {
         * early enough.
         */
       def isTemporary: Boolean = failure match {
-        case Unreachable(CommonHttpClient.Failure.TooLarge) => false
-        case Unreachable(_)                                 => true
-        case Refused(status)                                => status >= 500
-        case Malformed(_) | Outdated(_)                     => false
+        case Unreachable(HttpClient.Failure.TooLarge) => false
+        case Unreachable(_)                           => true
+        case Refused(status)                          => status >= 500
+        case Malformed(_) | Outdated(_)               => false
       }
 
     }

@@ -27,7 +27,7 @@ import moneystack.repository.budget.{
   BudgetPlanRepository,
   CatalogRepository
 }
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import BudgetChecks.*
@@ -39,7 +39,7 @@ import BudgetChecks.*
   * `Reports` and `Periods`.
   */
 final class BudgetPlanService(
-    database: CommonDatabase,
+    database: PostgresDatabase,
     loader: BudgetDataLoader,
     budgetAccounts: BudgetAccountRepository,
     catalog: CatalogRepository,
@@ -560,7 +560,7 @@ object BudgetPlanService {
   val MaxAutoPaid = 100
 
   val layer: URLayer[
-    CommonDatabase & BudgetDataLoader & BudgetAccountRepository & CatalogRepository &
+    PostgresDatabase & BudgetDataLoader & BudgetAccountRepository & CatalogRepository &
       BudgetPlanRepository,
     BudgetPlanService
   ] = ZLayer.derive[BudgetPlanService]

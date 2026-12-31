@@ -37,10 +37,10 @@ import moneystack.service.portfolio.{
   PriceAlertService,
   VentureService
 }
-import resourceserver.http.middleware.RequestLimitMiddleware
+import resourceserver.http.middleware.ConcurrencyLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 
 /**
   * Puts the parts of portfolio, budget and accounting together, over one database.
@@ -79,14 +79,14 @@ private[moneystack] object FeatureLayers {
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankAccess]
-  ): RLayer[CommonDatabase, FeatureRoutes] =
-    ZLayer(ZIO.serviceWithZIO[CommonDatabase](_.requireTables(NeededTables))) >>>
-      ZLayer.makeSome[CommonDatabase, FeatureRoutes](
+  ): RLayer[PostgresDatabase, FeatureRoutes] =
+    ZLayer(ZIO.serviceWithZIO[PostgresDatabase](_.requireTables(NeededTables))) >>>
+      ZLayer.makeSome[PostgresDatabase, FeatureRoutes](
         ZLayer.succeed(moneyConfig.baseCurrency),
         ZLayer.succeed(usageConfig),
         UsageRepository.layer,
         UsageLimitMiddleware.layer,
-        ZLayer(RequestLimitMiddleware.make(usageConfig.maxHeavy)),
+        ZLayer(ConcurrencyLimitMiddleware.make(usageConfig.maxHeavy)),
         portfolio,
         budget,
         accounting,
@@ -112,7 +112,7 @@ private[moneystack] object FeatureLayers {
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankAccess],
-      database: Option[CommonDatabase]
+      database: Option[PostgresDatabase]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
       layer(moneyConfig, usageConfig, vapidPublicKey, attachmentStorage, bankAccess).build
@@ -133,22 +133,22 @@ private[moneystack] object FeatureLayers {
         .as(ProfileRoutes.api)
   }
 
-  private val portfolio: URLayer[CommonDatabase & CurrencyCode, PortfolioRoutes] =
-    ZLayer.makeSome[CommonDatabase & CurrencyCode, PortfolioRoutes](
+  private val portfolio: URLayer[PostgresDatabase & CurrencyCode, PortfolioRoutes] =
+    ZLayer.makeSome[PostgresDatabase & CurrencyCode, PortfolioRoutes](
       portfolioServices,
       ZLayer.derive[PortfolioRoutes]
     )
 
-  private val budget: URLayer[CommonDatabase & CurrencyCode, BudgetRoutes] =
-    ZLayer.makeSome[CommonDatabase & CurrencyCode, BudgetRoutes](
+  private val budget: URLayer[PostgresDatabase & CurrencyCode, BudgetRoutes] =
+    ZLayer.makeSome[PostgresDatabase & CurrencyCode, BudgetRoutes](
       budgetServices,
       // For the loans in the calendar
       portfolioServices,
       ZLayer.derive[BudgetRoutes]
     )
 
-  private val accounting: RLayer[CommonDatabase & CurrencyCode, AccountingRoutes] =
-    ZLayer.makeSome[CommonDatabase & CurrencyCode, AccountingRoutes](
+  private val accounting: RLayer[PostgresDatabase & CurrencyCode, AccountingRoutes] =
+    ZLayer.makeSome[PostgresDatabase & CurrencyCode, AccountingRoutes](
       AccountantRepository.layer,
       accountingServices,
       ZLayer.derive[AccountingRoutes]
@@ -157,11 +157,11 @@ private[moneystack] object FeatureLayers {
   // The tests of the services use these too
 
   def portfolioServices: URLayer[
-    CommonDatabase,
+    PostgresDatabase,
     PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
   ] =
     ZLayer.makeSome[
-      CommonDatabase,
+      PostgresDatabase,
       PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
     ](
       portfolioRepository.InvestmentAccountRepository.layer,
@@ -180,12 +180,12 @@ private[moneystack] object FeatureLayers {
     )
 
   def budgetServices: URLayer[
-    CommonDatabase,
+    PostgresDatabase,
     MoneyService & BudgetPlanService & InsightService & MergeService & TransactionTemplateService
   ] =
     ZLayer
       .makeSome[
-        CommonDatabase,
+        PostgresDatabase,
         MoneyService & BudgetPlanService & InsightService & MergeService &
           TransactionTemplateService
       ](
@@ -208,8 +208,8 @@ private[moneystack] object FeatureLayers {
   type AccountingServices =
     LedgerService & CatalogService & TradeService & BankingService & WorkflowService & CashService
 
-  def accountingServices: RLayer[CommonDatabase & CurrencyCode, AccountingServices] =
-    ZLayer.makeSome[CommonDatabase & CurrencyCode, AccountingServices](
+  def accountingServices: RLayer[PostgresDatabase & CurrencyCode, AccountingServices] =
+    ZLayer.makeSome[PostgresDatabase & CurrencyCode, AccountingServices](
       ZLayer.derive[PostingService],
       // With the accounts that automatic entries need, before anything can use it
       ZLayer.derive[LedgerService].tap(_.get.bootstrap),

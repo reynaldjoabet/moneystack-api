@@ -17,7 +17,7 @@ import moneystack.repository.codecs.fxQuote
 import moneystack.repository.money.ReferenceRateRepository
 import moneystack.repository.portfolio.MarketRepository
 import moneystack.Migrations
-import resourceserver.infra.{CommonDatabase, CommonHttpClient}
+import resourceserver.infra.{HttpClient, PostgresDatabase}
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
 import resourceserver.model.database.{DatabaseUser, PoolSize}
 import resourceserver.testkit.{TestDatabase, TestHttpsServer}
@@ -62,14 +62,14 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
            }
       _           <- Migrations.run(migrationConfig, config)
       jobDatabase <-
-        CommonDatabase.scoped(config.copy(user = jobUser, poolSize = PoolSize(1)))
-      apiDatabase <- CommonDatabase.scoped(config)
+        PostgresDatabase.scoped(config.copy(user = jobUser, poolSize = PoolSize(1)))
+      apiDatabase <- PostgresDatabase.scoped(config)
     } yield Databases(testDatabase, jobDatabase, apiDatabase)
 
   private final case class Databases(
       testDatabase: TestDatabase,
-      job: CommonDatabase,
-      api: CommonDatabase
+      job: PostgresDatabase,
+      api: PostgresDatabase
   )
 
   /**
@@ -81,10 +81,10 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
       count            = AtomicInteger()
       testHttpsServer <-
         TestHttpsServer.start()(_ => Some(answers(count.getAndIncrement().min(answers.size - 1))))
-      client <- CommonHttpClient.verifying(testHttpsServer.trust).build
+      client <- HttpClient.verifying(testHttpsServer.trust).build
     } yield ReferenceRateService(
       EuropeanCentralBankClient(
-        CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(10000)),
+        HttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(10000)),
         HttpsUrl.assume(testHttpsServer.url(""))
       ),
       ReferenceRateRepository(databases.job)
@@ -177,22 +177,23 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
       for {
         job     <- ZIO.serviceWith[Databases](_.job)
         allowed <-
-          job.attemptConnect(sql"UPDATE budget.fx_rates SET rate = rate".update.run()).either
-        problems <- ZIO.foreach(refused)(statement =>
-                      job
-                        .attemptConnect(sql"${SqlLiteral(statement)}".update.run())
-                        .fold(
-                          failure =>
-                            Iterator
-                              .iterate(Option(failure))(_.flatMap(cause => Option(cause.getCause)))
-                              .takeWhile(_.isDefined)
-                              .flatten
-                              .collect { case found: java.sql.SQLException => found.getSQLState }
-                              .mkString,
-                          _ => "allowed"
-                        )
-                        .map(statement -> _)
-                    )
+          job.connect(sql"UPDATE budget.fx_rates SET rate = rate".update.run()).either
+        problems <-
+          ZIO.foreach(refused)(statement =>
+            job
+              .connect(sql"${SqlLiteral(statement)}".update.run())
+              .fold(
+                failure =>
+                  Iterator
+                    .iterate(Option(failure))(_.flatMap(cause => Option(cause.getCause)))
+                    .takeWhile(_.isDefined)
+                    .flatten
+                    .collect { case found: java.sql.SQLException => found.getSQLState }
+                    .mkString,
+                _ => "allowed"
+              )
+              .map(statement -> _)
+          )
       } yield assertTrue(
         allowed.isRight,
         problems.filterNot((_, state) => state == "42501") == Nil // insufficient_privilege

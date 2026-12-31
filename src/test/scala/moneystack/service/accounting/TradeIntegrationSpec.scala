@@ -22,7 +22,7 @@ import moneystack.model.error.LedgerError
 import moneystack.model.money.{Bps, CurrencyCode, PriceMinor, Quantity}
 import moneystack.repository.codecs.accounting.given
 import moneystack.testkit.{AccountingServices, TestServices}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -144,7 +144,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     * Base-currency balance of the receivable or payable lines tagged with `contact`.
     */
   private def controlBalance(ledgerAccountId: LedgerAccountId, contact: Contact) =
-    ZIO.serviceWithZIO[CommonDatabase](database =>
+    ZIO.serviceWithZIO[PostgresDatabase](database =>
       database.connect(
         sql"""SELECT COALESCE(SUM(CASE WHEN side = 'debit' THEN base_amount_minor ELSE -base_amount_minor END), 0)::int8
               FROM accounting.journal_lines WHERE account_id = $ledgerAccountId AND contact_id = ${contact.id}"""

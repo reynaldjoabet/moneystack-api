@@ -12,7 +12,7 @@ import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.FreeText
 import moneystack.repository.accounting.{ContactRepository, DocumentRepository, WorkflowRepository}
-import resourceserver.infra.CommonDatabase
+import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbCon
@@ -21,7 +21,7 @@ import AccountingChecks.*
 /**
   * Document drafts, history events and recurring documents.
   */
-final class WorkflowService(database: CommonDatabase, trade: TradeService) {
+final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
 
   private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using
       DbCon
@@ -74,12 +74,12 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     */
   def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
     database
-      .connect(WorkflowRepository.drafts(documentKind))
+      .connectOrDie(WorkflowRepository.drafts(documentKind))
       .map(_.flatMap(d => view(d).toOption))
 
   def deleteDraft(draftId: DraftId): IO[LedgerError, Unit] =
     database
-      .connect(WorkflowRepository.deleteDraft(draftId))
+      .connectOrDie(WorkflowRepository.deleteDraft(draftId))
       .filterOrFail(identity)(LedgerError.DraftNotFound(draftId))
       .unit
 
@@ -204,14 +204,16 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     }
 
   def recurringDocuments: UIO[List[RecurringDocumentView]] =
-    database.connect(WorkflowRepository.recurringDocuments).map(_.flatMap(recurringDocumentView))
+    database
+      .connectOrDie(WorkflowRepository.recurringDocuments)
+      .map(_.flatMap(recurringDocumentView))
 
   def setRecurringDocumentActive(
       recurringDocumentId: RecurringDocumentId,
       active: Boolean
   ): UIO[Option[RecurringDocumentView]] =
     database
-      .connect(WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active))
+      .connectOrDie(WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active))
       .map(_.flatMap(recurringDocumentView))
 
   /**
@@ -221,7 +223,7 @@ final class WorkflowService(database: CommonDatabase, trade: TradeService) {
     * first failure, so no occurrence is skipped.
     */
   def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RunReport] =
-    database.connect(WorkflowRepository.recurringDocuments).flatMap { allRecurringDocuments =>
+    database.connectOrDie(WorkflowRepository.recurringDocuments).flatMap { allRecurringDocuments =>
       ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
         DocumentPayload.read(r.payload) match {
           case Left(ledgerError) =>

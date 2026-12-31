@@ -6,7 +6,7 @@ import zio.http.{Handler, Method, Request, Response, Routes}
 import moneystack.config.UsageConfig
 import moneystack.repository.UsageRepository
 import resourceserver.http.error.ApiError
-import resourceserver.http.middleware.LargeAnswerMiddleware
+import resourceserver.http.middleware.LargeResponseMiddleware
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
 
@@ -79,14 +79,14 @@ final class UsageLimitMiddleware private (
         if (acquired)
           restore(work).onExit {
             // The scope of the request. If it is closed already, the place is given back at once
-            case Exit.Success(answer) if LargeAnswerMiddleware.isLarge(answer) =>
+            case Exit.Success(answer) if LargeResponseMiddleware.isLargeBufferedResponse(answer) =>
               ZIO.addFinalizer(release(user))
             case _ => release(user)
           }
         else
           // Not counted as `Busy`, or one user could set off the alert for a server that is too small
           ZIO.logInfo("Request refused, the user has too many at once") *>
-            ZIO.fail(ApiError.Busy.response)
+            ZIO.fail(ApiError.Overloaded(ApiError.OverloadReason.Concurrency).response)
       }
     )
 
