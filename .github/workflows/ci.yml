@@ -125,12 +125,13 @@ jobs:
           restore-keys: sbt-tasks-${{ runner.os }}-${{ matrix.java-distribution }}-${{ matrix.java-version }}-${{ needs.lint.outputs.build-files-hash }}-
 
       # The server that our API runs on. It is not on Maven Central, so publish it on this
-      # runner. Update the pinned revision together with changes to the library API.
+      # runner. It is always the newest main, so push a change to the library before the code
+      # here that needs it. The log of this step shows the commit that was used.
       - name: Checkout the server library
         uses: actions/checkout@v7
         with:
           repository: reynaldjoabet/zio-http-resource-server
-          ref: 7952cfcefafdee68c4802d83c227bcd5a13d3492a42fa1031c04d7e5c0493d24
+          ref: main
           path: zio-http-resource-server
           persist-credentials: false
 

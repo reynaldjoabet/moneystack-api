@@ -378,7 +378,7 @@ answer needs is not in `model`, but in `http/request` or `http/response`. A new 
 
 ### The server library
 
-The library is published locally. Use the revision pinned in `.github/workflows/ci.yml` for a reproducible build. In the folder of
+The library is published locally. CI uses the newest `main` of it, so do the same here. In the folder of
 `zio-http-resource-server`:
 
 ```
@@ -391,8 +391,9 @@ native crypto library is listed here, because its jar is a different one for eac
 - After a change there, publish it again. The version stays the same, and sbt finds the new code.
 - After a change to the libraries it uses, also stop sbt here (`sbt --client shutdown`) and delete `target` and
   `project/target`. sbt remembers the old list of libraries for a version, also after `clean`.
-- CI checks out the library by commit and runs `publishLocal`. Update the pinned revision when adopting
-  fixes. The library version must match `build.sbt`. Its release version is independent of the API image tag.
+- CI checks out `main` of the library and runs `publishLocal`. Push a change there before the code here that
+  needs it. The log of the checkout step shows the commit that was used. The library version must match
+  `build.sbt`. Its release version is independent of the API image tag.
 - `accp` and `magnum` in `project/Dependencies.scala` must have the same versions as there.
 - When it needs a new migration, copy that to `src/main/resources/db/migration`.
 
