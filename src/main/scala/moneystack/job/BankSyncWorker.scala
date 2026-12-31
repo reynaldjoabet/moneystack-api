@@ -1,5 +1,7 @@
 package moneystack.job
 
+import java.util.concurrent.TimeoutException
+
 import zio.*
 
 import moneystack.config.BankSyncConfig
@@ -49,25 +51,31 @@ object BankSyncWorker extends JobApp(BankSyncConfig.config) {
       _            <- ZIO.logInfo("Synchronizing bank connections") @@ LogContext.details(
              "rotationActive" -> bankSyncConfig.bankTokenKeys.previousKey.isDefined
            )
-      _ <- repeated(bankAccess.pause)(service.syncDue <* workerServer.beat("sync"))
+      // Shorter than a connection stays reserved (15 minutes), so that no other worker has it meanwhile
+      _ <- repeated(bankAccess.pause, 10.minutes)(service.syncDue <* workerServer.beat("sync"))
     } yield ()
 
   private val MaxFailures = 10
 
-  private[moneystack] def repeated(pause: Duration)(round: UIO[Int]): Task[Nothing] = {
+  private[moneystack] def repeated(
+      pause: Duration,
+      maxRound: Duration
+  )(round: UIO[Int]): Task[Nothing] = {
     def next(failures: Int): Task[Nothing] =
-      round.foldCauseZIO(
-        cause =>
-          if (cause.isInterrupted) ZIO.refailCause(cause)
-          else if (failures + 1 >= MaxFailures) ZIO.refailCause(cause)
-          else
-            ZIO.logErrorCause("A bank sync round failed", cause) *>
-              ZIO.sleep(pause.max(30.seconds)) *> next(failures + 1),
-        count =>
-          ZIO.sleep(
-            if (count >= BankConnectionService.ConnectionsAtOnce) 1.second else pause
-          ) *> next(0)
-      )
+      round.disconnect
+        .timeoutFail(TimeoutException(s"bank sync round timed out after $maxRound"))(maxRound)
+        .foldCauseZIO(
+          cause =>
+            if (cause.isInterruptedOnly) ZIO.refailCause(cause)
+            else if (failures + 1 >= MaxFailures) ZIO.refailCause(cause)
+            else
+              ZIO.logErrorCause("A bank sync round failed", cause) *>
+                ZIO.sleep(pause.max(30.seconds)) *> next(failures + 1),
+          count =>
+            ZIO.sleep(
+              if (count >= BankConnectionService.ConnectionsAtOnce) 1.second else pause
+            ) *> next(0)
+        )
     next(0)
   }
 

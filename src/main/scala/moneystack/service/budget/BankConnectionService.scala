@@ -222,7 +222,7 @@ final class BankConnectionService(
                .tagged(MetricLabel("provider", dueBankConnection.provider.key))
                .increment *>
                step(access, dueBankConnection).catchAllCause(cause =>
-                 if (cause.isInterrupted) ZIO.refailCause(cause)
+                 if (cause.isInterruptedOnly) ZIO.refailCause(cause)
                  else
                    syncRoundMetric(dueBankConnection.provider, "unexpected_error").increment *>
                      ZIO.logErrorCause("A bank connection was not synchronized", cause) @@
