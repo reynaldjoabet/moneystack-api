@@ -340,7 +340,7 @@ with exactly this item. If an app may see less than its user, look that up too.
 
 The server itself is a library, the project `zio-http-resource-server`, with the package `resourceserver`. It
 checks access tokens and DPoP proofs, and starts, limits, measures and stops everything: `AuthMiddleware`,
-`ApiRoutes`, `ServerConfig`, `CommonDatabase`, and `ResourceServerApp`, which `Main` extends. Its tests, also
+`ApiRoutes`, `ServerConfig`, `PostgresDatabase`, and `ResourceServerApp`, which `Main` extends. Its tests, also
 those that attack it, are in that project. See [The server library](#the-server-library).
 
 Our own code has the package `moneystack`. The first folder says what a class does, and the one inside it
@@ -378,11 +378,11 @@ answer needs is not in `model`, but in `http/request` or `http/response`. A new 
 
 ### The server library
 
-It is not on the internet, so publish it on your computer before the first build here. In the folder of
+The library is published locally. Use the revision pinned in `.github/workflows/ci.yml` for a reproducible build. In the folder of
 `zio-http-resource-server`:
 
 ```
-sbt --client publishLocal
+RELEASE_VERSION=0.1.0 sbt publishLocal
 ```
 
 It brings its own libraries, such as ZIO and zio-http, and its test kit (`resourceserver.testkit`). Only the
@@ -391,9 +391,8 @@ native crypto library is listed here, because its jar is a different one for eac
 - After a change there, publish it again. The version stays the same, and sbt finds the new code.
 - After a change to the libraries it uses, also stop sbt here (`sbt --client shutdown`) and delete `target` and
   `project/target`. sbt remembers the old list of libraries for a version, also after `clean`.
-- CI publishes it from the `main` branch on GitHub, so push the library before the change here that needs it.
-  Do that above all after a security fix.
-- GitHub cannot find it, so the workflow fails until it is published somewhere that GitHub can reach.
+- CI checks out the library by commit and runs `publishLocal`. Update the pinned revision when adopting
+  fixes. The library version must match `build.sbt`. Its release version is independent of the API image tag.
 - `accp` and `magnum` in `project/Dependencies.scala` must have the same versions as there.
 - When it needs a new migration, copy that to `src/main/resources/db/migration`.
 
@@ -416,7 +415,7 @@ mistake by name, and stops with status 1.
 | `DPOP_NONCE_PREVIOUS_KEY` | none | A second key that is accepted, for changing the first |
 | `DATABASE_HOST`, `_NAME`, `_USER`, `_PASSWORD` | | PostgreSQL, for the used proofs and the features |
 | `DATABASE_PORT` | `5432` | |
-| `DATABASE_TLS` | `verified` | Or `disabled`, for a database on the same machine |
+| `DATABASE_TLS` | `verified` | The API and jobs accept `disabled` only with `ENVIRONMENT=development` |
 | `DATABASE_POOL_SIZE` | `8` | Connections of each server. Not measured |
 | `DATABASE_OWNER`, `DATABASE_OWNER_PASSWORD` | none | The user that owns the tables. With both, the server runs the migrations when it starts. Only with `ENVIRONMENT=development`: in production the server refuses to start with them |
 | `BASE_CURRENCY` | `USD` | What the books are kept in, and what amounts are shown in unless a request names a currency. The server does not start when the books are kept in another one |
@@ -427,7 +426,8 @@ mistake by name, and stops with status 1.
 | `BANK_TOKENS_KEY` | none | `openssl rand -base64 32`. Encrypts the tokens of users' banks. The same on every server. Without it nobody can connect a bank |
 | `BANK_TOKENS_PREVIOUS_KEY` | none | A second key accepted for decryption while rotating `BANK_TOKENS_KEY`. Tokens decrypted with it are lazily re-encrypted under `BANK_TOKENS_KEY` |
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
-| `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
+| `METRICS_HOST`, `METRICS_PORT` | `127.0.0.1`, `9464` | Kubernetes sets `METRICS_HOST=0.0.0.0` for probes and Prometheus behind NetworkPolicy. The port must differ from `PORT` |
+| `MAX_CONCURRENT_REQUESTS_PER_CLIENT` | unset | Concurrent protected handlers per verified OAuth client ID on each API pod |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
 | `MAX_REQUESTS_PER_USER` | `6` | Requests of one user that each server works on at once. One more gets 503. Keep it below `DATABASE_POOL_SIZE`, or one user can take every connection |
 | `MAX_STORED_PER_USER` | `25000` | What one user can store. A transaction is 1, an account 100 (`UsageRepository`). Together with `MAX_HEAVY_REQUESTS` it decides how much memory reports need, see below |
@@ -493,10 +493,15 @@ then the old one removed.
   is always so on Alpine, where loading it would end the JVM.
 - The image starts Java with `--enable-native-access=ALL-UNNAMED`. Without it, Java 25 logs a warning about that
   library, and a later version will refuse to load it.
-- The proxy should also limit how many requests each client can send. The server limits those of one
-  user (`MAX_REQUESTS_PER_USER`), the heavy ones (`MAX_HEAVY_REQUESTS`) and all together
-  (`MAX_CONCURRENT_REQUESTS`), so a client without a
-  valid token, or with many users, can still take every place.
+- Limit requests at the proxy before authentication. For deployments with several OAuth clients, set
+  `MAX_CONCURRENT_REQUESTS_PER_CLIENT` below `MAX_CONCURRENT_REQUESTS` based on traffic. All users
+  of a single app can share one client ID. The separate per-user and heavy request limits still apply.
+- Changes to bank connections and shared market data always require fresh token introspection.
+  Other routes can reuse an active result for up to 10 seconds by default, measured from lookup start.
+  The Kubernetes example sets `INTROSPECTION_CACHE_SECONDS=0` for all routes. If introspection is
+  unavailable, requests that require a lookup return 503. Liveness stays independent of that dependency.
+- Signing keys refresh every five minutes. Cached keys can remain usable for up to an hour during
+  an outage. DPoP nonces last five minutes. Each proof is single use and at most 60 seconds old.
 - Every answer except those of `/health` has an `X-Request-Id`, which is `requestId` in the logs. Let
   the proxy set it, and replace what clients send, so that its logs have the same one.
 - The used proofs must survive a change of the database server. If its replica is behind when it
@@ -538,7 +543,9 @@ sbt --client Docker/publishLocal   # for the processor of this computer
 sbt --client Docker/publish        # for amd64 and arm64, and sends it to the registry
 ```
 
-For a release, set `version` in `build.sbt` and `dockerRepository` in `project/ImageBuild.scala`, log in with
+Set `RELEASE_VERSION` to the release tag and `DOCKER_REGISTRY` to the registry and optional namespace
+before starting sbt. Local builds default to `registry.example.com/moneystack-api:0.1.0-SNAPSHOT`. Check
+`sbt "show Docker/dockerAlias"` before publishing, especially if reusing a running sbt server. Log in with
 `docker login`, and look for known vulnerabilities before publishing. No workflow does that. The scan fails when a serious one has a fix:
 
 ```
@@ -584,7 +591,7 @@ Change these before the first time:
    `deploy/base/deployment.yaml`.
 2. The addresses of the authorization server and the database in `deploy/base/deployment.yaml`, and that
    of the database in the folders of the jobs and the worker too.
-3. The image in `deploy/image/kustomization.yaml`, and the registry in `dockerRepository` of `project/ImageBuild.scala`. See
+3. The image in `deploy/image/kustomization.yaml`, and the matching `DOCKER_REGISTRY` for publishing. See
    [Image](#image). If the registry is private, the Pods need an `imagePullSecret`,
    in every namespace.
 4. `numTrustedHops` in `deploy/platform/clienttraffic.yaml`: how many proxies are in front of Envoy. Too
@@ -758,7 +765,7 @@ total connection budget before increasing the limit.
 - With a token, somebody can read the accounts of a user, but move no money. The tokens are encrypted with AES-256-GCM
   before they are stored, each for its own connection, and are in no answer and no log.
 - The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
-  Use `PublicHttpClient` for every address that a user can choose, and never `CommonHttpClient.verifying`.
+  Use `PublicHttpClient` for every address that a user can choose, and never `HttpClient.verifying`.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
   goes in parts: Monobank answers one request a minute, and one account for a month at a time.
 - An account that can't be loaded, such as a closed one, is left out until the next round, and the others go on. The
@@ -848,7 +855,7 @@ With the files in `deploy`, everything that leaves the cluster is encrypted. Ins
 | 4 | Health checks, no secrets | No | Stays on one machine |
 | 5 | Names of hosts | No | 6, 7 and 8 check certificates, so a false answer cannot impersonate those servers |
 | 6 | Tokens to check, signing keys | Yes | The certificate is checked. The bucket for [attachments](#attachments) and the providers of [bank connections](#bank-connections) are called in the same way |
-| 7 | Used proofs, database password | Yes | The certificate is checked, unless `DATABASE_TLS` is `disabled` |
+| 7 | Used proofs, database password | Yes | Verified in production. Only development allows `DATABASE_TLS=disabled` |
 | 8 | Tables, password of their owner | Yes | The certificate is checked. The job with the [exchange rates](#exchange-rates) connects to the database in the same way, and to the bank over HTTPS. So do those with the [prices](#prices) and the [notifications](#notifications) |
 
 Someone who can read 2 sees customer data. A stolen token alone is of little use, because each new request

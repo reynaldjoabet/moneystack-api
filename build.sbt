@@ -2,7 +2,7 @@ import Dependencies._
 import ImageBuild._
 
 ThisBuild / scalaVersion     := "3.9.0"
-ThisBuild / version          := "0.1.0"
+ThisBuild / version          := sys.env.getOrElse("RELEASE_VERSION", "0.1.0-SNAPSHOT")
 ThisBuild / organization     := "moneystack"
 ThisBuild / organizationName := "MoneyStack"
 

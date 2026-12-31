@@ -1,6 +1,6 @@
 # The one place that says which version runs. The API and the jobs all use it, so they always fit together.
 #
-# `sbt --client Docker/publish` makes the image, see "Image" in the README. Its registry is in project/ImageBuild.scala.
+# `sbt --client Docker/publish` makes the image, see "Image" in the README. Match DOCKER_REGISTRY and RELEASE_VERSION below.
 #
 # Use the digest of the image: unlike a tag, it can never mean another image tomorrow.
 apiVersion: kustomize.config.k8s.io/v1alpha1

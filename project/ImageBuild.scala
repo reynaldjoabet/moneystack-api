@@ -20,7 +20,9 @@ object ImageBuild {
     ivyConfigurations    += ImageCrypto,
     libraryDependencies ++= nativeCryptoOfImage.values.map(_ % ImageCrypto).toSeq,
     // The same as in deploy/image/kustomization.yaml
-    dockerRepository      := Some("registry.example.com"),
+    dockerRepository := Some(
+      sys.env.get("DOCKER_REGISTRY").filter(_.nonEmpty).getOrElse("registry.example.com")
+    ),
     dockerBuildxPlatforms := nativeCryptoOfImage.keys.map(processor => s"linux/$processor").toSeq,
     dockerBuildOptions   ++= Seq(
       s"--build-arg=VERSION=${version.value}",
