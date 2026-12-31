@@ -130,7 +130,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: reynaldjoabet/zio-http-resource-server
-          ref: 151d46e0452a50d5dd317655f37e84cfdcb1654be07c58ebdf69ce9a8a4c0ffc
+          ref: 7952cfcefafdee68c4802d83c227bcd5a13d3492a42fa1031c04d7e5c0493d24
           path: zio-http-resource-server
           persist-credentials: false
 

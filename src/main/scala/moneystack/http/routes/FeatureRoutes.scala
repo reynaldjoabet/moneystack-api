@@ -1,12 +1,14 @@
 package moneystack.http.routes
 
-import zio.http.{Response, Routes}
+import zio.*
+import zio.http.{Handler, Request, Response, Routes}
 
 import moneystack.http.middleware.UsageLimitMiddleware
 import moneystack.http.routes.accounting.AccountingRoutes
 import moneystack.http.routes.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
 import moneystack.http.routes.notification.NotificationRoutes
 import moneystack.http.routes.portfolio.PortfolioRoutes
+import resourceserver.http.error.ApiError
 import resourceserver.http.middleware.{AuthMiddleware, ConcurrencyLimitMiddleware}
 import resourceserver.http.ApiRoutes
 import resourceserver.model.{Scope, ScopeToken}
@@ -23,7 +25,8 @@ final class FeatureRoutes(
     accounting: AccountingRoutes,
     notifications: NotificationRoutes,
     usageLimits: UsageLimitMiddleware,
-    heavyLimit: ConcurrencyLimitMiddleware
+    heavyLimit: ConcurrencyLimitMiddleware,
+    marketDataClientIds: Option[Set[String]]
 ) {
 
   import FeatureRoutes.*
@@ -36,6 +39,34 @@ final class FeatureRoutes(
   private def limitHeavy(
       routes: Routes[AccessTokenClaims, Response]
   ): Routes[AccessTokenClaims, Response] = routes @@ heavyLimit.limitConcurrency
+
+  /**
+    * Defense-in-depth when `MARKET_DATA_CLIENT_IDS` is configured: even if a Keycloak scope is
+    * misconfigured on a user-facing app, only allowlisted OAuth clients can write shared market
+    * data.
+    */
+  private def restrictMarketDataClients(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] =
+    marketDataClientIds match {
+      case None          => routes
+      case Some(allowed) =>
+        routes.transform(handler =>
+          Handler.scoped[AccessTokenClaims](
+            Handler.fromFunctionZIO[Request](request =>
+              ZIO.serviceWithZIO[AccessTokenClaims](claims =>
+                if (allowed.contains(claims.clientId.toString)) handler(request)
+                else
+                  ZIO.fail(
+                    ApiError
+                      .Forbidden("This client is not allowed to change shared market data")
+                      .response
+                  )
+              )
+            )
+          )
+        )
+    }
 
   def protectedBy(authMiddleware: AuthMiddleware): ApiRoutes =
     authMiddleware.protect(Scope(PortfolioRead), Scope(PortfolioWrite))(
@@ -53,15 +84,21 @@ final class FeatureRoutes(
       authMiddleware.protectWithFreshCheck(Scope(BudgetWrite))(
         limitRequests(limitStorage(bankConnections.writeRoutes))
       ) ++
-      authMiddleware.protect(Scope(AccountingRead), Scope(AccountingWrite))(
-        limitRequests(accounting.routes)
+      authMiddleware.protect(Scope(AccountingRead))(
+        limitRequests(accounting.readRoutes)
+      ) ++
+      authMiddleware.protectWithFreshCheck(Scope(AccountingWrite))(
+        limitRequests(accounting.writeRoutes)
       ) ++
       authMiddleware.protect(Scope(NotificationsRead), Scope(NotificationsWrite))(
         limitRequests(notifications.routes)
       ) ++
+      authMiddleware.protectWithFreshCheck(Scope(NotificationsWrite))(
+        limitRequests(notifications.sensitiveWriteRoutes)
+      ) ++
       // Prices and rates change what every user sees, so the scope to write one's own data is not enough
       authMiddleware.protectWithFreshCheck(Scope(MarketDataWrite))(
-        limitRequests(portfolio.sharedRoutes ++ budget.sharedRoutes)
+        limitRequests(restrictMarketDataClients(portfolio.sharedRoutes ++ budget.sharedRoutes))
       )
 
 }

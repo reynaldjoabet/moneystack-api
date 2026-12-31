@@ -28,7 +28,8 @@ final case class ApplicationConfig(
     vapidPublicKey: Option[VapidPublicKey],
     attachments: Option[AttachmentConfig],
     bankTokenKeys: Option[BankTokenKeys],
-    migration: Option[MigrationConfig]
+    migration: Option[MigrationConfig],
+    marketDataClientIds: Option[Set[String]] = None
 )
 
 object ApplicationConfig {
@@ -53,9 +54,19 @@ object ApplicationConfig {
   private val vapidPublicKey: Config[Option[VapidPublicKey]] =
     SettingReader.text("VAPID_PUBLIC_KEY")(VapidPublicKey.either).optional
 
+  private val marketDataClientIds: Config[Option[Set[String]]] =
+    SettingReader
+      .text("MARKET_DATA_CLIENT_IDS") { raw =>
+        val parts = raw.split(",", -1).toList.map(_.trim)
+        if (parts.exists(_.isEmpty))
+          Left("must be a comma-separated list of non-empty client ids")
+        else Right(parts.toSet)
+      }
+      .optional
+
   // After those above, because an object sets its values from top to bottom
   val config: Config[ApplicationConfig] =
-    (ServerConfig.config ++ money ++ usage ++ vapidPublicKey ++ AttachmentConfig.config ++ BankConfig.config ++ MigrationConfig.config)
-      .map(ApplicationConfig(_, _, _, _, _, _, _))
+    (ServerConfig.config ++ money ++ usage ++ vapidPublicKey ++ AttachmentConfig.config ++ BankConfig.config ++ MigrationConfig.config ++ marketDataClientIds)
+      .map(ApplicationConfig(_, _, _, _, _, _, _, _))
 
 }

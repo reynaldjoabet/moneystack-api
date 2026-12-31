@@ -270,6 +270,54 @@ object MigrationsSpec extends ZIOSpecDefault {
         deleted == 0L
       )
     },
+    test(
+      "counts the storage of several users changed by one statement, also when the owner changes"
+    ) {
+      for {
+        database <-
+          databaseAt(
+            "38",
+            List(
+              """INSERT INTO budget.accounts (id, owner_id, name, kind, currency)
+                 SELECT gen_random_uuid(), owner, 'Cash', 'cash', 'USD' FROM unnest(ARRAY['a', 'b']) owner""",
+              "INSERT INTO budget.categories (id, owner_id, name, kind) VALUES (gen_random_uuid(), 'a', 'Food', 'expense')",
+              """INSERT INTO budget.transactions
+                   (id, owner_id, account_id, kind, amount_minor, tx_date, title, note, created_by)
+                 SELECT gen_random_uuid(), owner_id, id, 'expense', 10, current_date, 'Test', 'café', owner_id
+                 FROM budget.accounts CROSS JOIN generate_series(1, 10)""",
+              """INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note)
+                 SELECT t.id, n, c.id, 5, 'abc'
+                 FROM budget.transactions t CROSS JOIN budget.categories c CROSS JOIN generate_series(1, 2) n"""
+            )
+          )
+        // Transactions, bytes of their notes, splits, bytes of their notes, and how many counters are wrong
+        counters =
+          sql"""SELECT concat_ws(' ', owner_id, tx_count, tx_note_bytes, split_count, split_note_bytes,
+                           (SELECT count(*) FROM budget.heavy_storage_drift))
+                         FROM budget.user_heavy_storage ORDER BY owner_id""".query[String]
+        changedBy = (statement: String) =>
+                      database.transact {
+                        val _ = sql"${SqlLiteral(statement)}".update.run()
+                        counters.run().toList
+                      }
+        inserted <- database.transact(counters.run().toList)
+        // Both ways in one statement: the numbers of transactions stay the same, but the notes and splits move
+        swapped <- changedBy(
+                     """UPDATE budget.transactions
+                        SET owner_id = CASE owner_id WHEN 'a' THEN 'b' ELSE 'a' END,
+                            note = CASE owner_id WHEN 'a' THEN 'x' END"""
+                   )
+        moved       <- changedBy("UPDATE budget.transactions SET owner_id = 'a'")
+        fewerSplits <- changedBy("DELETE FROM budget.transaction_splits WHERE position = 2")
+        deleted     <- changedBy("DELETE FROM budget.transactions")
+      } yield assertTrue(
+        inserted == List("a 10 50 20 60 0", "b 10 50 20 60 0"),
+        swapped == List("a 10 0 20 60 0", "b 10 10 20 60 0"),
+        moved == List("a 20 10 40 120 0", "b 0 0 0 0 0"),
+        fewerSplits == List("a 20 10 20 60 0", "b 0 0 0 0 0"),
+        deleted == List("a 0 0 0 0 0", "b 0 0 0 0 0")
+      )
+    },
     test("fails with the user of the API, who may not make tables") {
       for {
         database       <- emptyDatabase

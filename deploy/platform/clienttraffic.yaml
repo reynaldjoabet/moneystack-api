@@ -25,6 +25,11 @@ spec:
       - ECDHE-RSA-AES128-GCM-SHA256
       - ECDHE-ECDSA-AES256-GCM-SHA384
       - ECDHE-RSA-AES256-GCM-SHA384
+  path:
+    # Keep slash merging enabled and reject escaped slashes so encoded/double-slash paths (e.g. //health/live)
+    # cannot bypass HTTPRoute prefix rules.
+    disableMergeSlashes: false
+    escapedSlashesAction: RejectRequest
   headers:
     # Always a new X-Request-Id, so that the id in the logs can be relied on. The one a client sent is removed first:
     # with clientIPDetection above, Envoy would keep it, also with `requestID: Generate`.

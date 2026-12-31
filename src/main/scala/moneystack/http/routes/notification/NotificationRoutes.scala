@@ -48,10 +48,13 @@ final class NotificationRoutes(notificationService: NotificationService) {
     )
   )
 
-  private val email = Routes(
+  private val emailReads = Routes(
     Method.GET / "notifications" / "email" -> handler((_: Request) =>
       withUser(user => notificationService.emailAddress(user).map(orNotFound))
-    ),
+    )
+  )
+
+  private val emailWrites = Routes(
     Method.PUT / "notifications" / "email" -> handler((req: Request) =>
       withBody[EmailBody, EmailAddress](req)((user, emailBody) =>
         notificationService.setEmail(user, emailBody.email)
@@ -73,13 +76,16 @@ final class NotificationRoutes(notificationService: NotificationService) {
     )
   )
 
-  private val push = Routes(
+  private val pushReads = Routes(
     Method.GET / "notifications" / "push-key" -> handler((_: Request) =>
       withUser(_ => ZIO.succeed(orNotFound(notificationService.vapidPublicKey.map(PushKey(_)))))
     ),
     Method.GET / "notifications" / "push-subscriptions" -> handler((_: Request) =>
       withUser(user => notificationService.pushDevices(user).map(JsonBody.ok(_)))
-    ),
+    )
+  )
+
+  private val pushWrites = Routes(
     Method.POST / "notifications" / "push-subscriptions" -> handler((req: Request) =>
       withBody[NewPushSubscription, PushDevice](req, Status.Created)(notificationService.subscribe)
     ),
@@ -89,6 +95,12 @@ final class NotificationRoutes(notificationService: NotificationService) {
     )
   )
 
-  val routes: Routes[AccessTokenClaims, Response] = list ++ email ++ push
+  val routes: Routes[AccessTokenClaims, Response] = list ++ emailReads ++ pushReads
+
+  /**
+    * Changes where alerts are delivered (email and push subscriptions), so they require fresh
+    * revocation checks.
+    */
+  val sensitiveWriteRoutes: Routes[AccessTokenClaims, Response] = emailWrites ++ pushWrites
 
 }

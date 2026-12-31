@@ -34,7 +34,9 @@ final class AccountingRoutes(
         .unit
     )
 
-  val routes: Routes[AccessTokenClaims, Response] =
+  private given CanEqual[Method, Method] = CanEqual.derived
+
+  private val allRoutes: Routes[AccessTokenClaims, Response] =
     (LedgerRoutes(ledger).routes ++ TradeRoutes(catalog, trade).routes ++
       BankingRoutes(banking).routes ++ WorkflowRoutes(workflow, cash).routes)
       // Around all of them, so that a new route cannot forget it
@@ -43,6 +45,12 @@ final class AccountingRoutes(
           Handler.fromFunctionZIO[Request](request => onlyAccountants *> handler(request))
         )
       )
+
+  val readRoutes: Routes[AccessTokenClaims, Response] =
+    Routes.fromIterable(allRoutes.routes.filter(_.routePattern.method == Method.GET))
+
+  val writeRoutes: Routes[AccessTokenClaims, Response] =
+    Routes.fromIterable(allRoutes.routes.filterNot(_.routePattern.method == Method.GET))
 
 }
 

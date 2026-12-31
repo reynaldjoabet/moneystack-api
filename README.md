@@ -470,6 +470,8 @@ then the old one removed.
   existing rows. Deploy the API and worker only after V37 and the grants succeed. V37 adds the difference
   between source data and counters from the same snapshot, preserving concurrent increments. It still scans
   the full tables and can briefly contend with writes to the same owners. Allow time for this on large databases.
+  V38 replaces most of these triggers with ones that change the counters once for each statement. It locks the
+  counted tables for a moment, and gives up after 5 seconds if a long transaction is using them: then run it again.
   Check for discrepancies as the migration owner during low traffic. Both queries should return zero.
 
   ```sql

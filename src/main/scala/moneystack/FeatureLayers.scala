@@ -78,12 +78,14 @@ private[moneystack] object FeatureLayers {
       usageConfig: UsageConfig,
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
-      bankAccess: Option[BankAccess]
+      bankAccess: Option[BankAccess],
+      marketDataClientIds: Option[Set[String]] = None
   ): RLayer[PostgresDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[PostgresDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[PostgresDatabase, FeatureRoutes](
         ZLayer.succeed(moneyConfig.baseCurrency),
         ZLayer.succeed(usageConfig),
+        ZLayer.succeed(marketDataClientIds),
         UsageRepository.layer,
         UsageLimitMiddleware.layer,
         ZLayer(ConcurrencyLimitMiddleware.make(usageConfig.maxHeavy)),
@@ -112,10 +114,18 @@ private[moneystack] object FeatureLayers {
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankAccess],
-      database: Option[PostgresDatabase]
+      database: Option[PostgresDatabase],
+      marketDataClientIds: Option[Set[String]] = None
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
-      layer(moneyConfig, usageConfig, vapidPublicKey, attachmentStorage, bankAccess).build
+      layer(
+        moneyConfig,
+        usageConfig,
+        vapidPublicKey,
+        attachmentStorage,
+        bankAccess,
+        marketDataClientIds
+      ).build
         .provideSomeEnvironment[Scope](_.add(found))
         .map { built =>
           val features = built.get[FeatureRoutes]
