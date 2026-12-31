@@ -164,15 +164,17 @@ object AttachmentService {
       attachmentStorage: Option[AttachmentStorage]
   ): URLayer[AttachmentRepository, AttachmentService] =
     ZLayer.scoped(
-      for {
-        attachmentRepository <- ZIO.service[AttachmentRepository]
-        attachmentService     = AttachmentService(attachmentRepository, attachmentStorage)
-        _                    <- attachmentService.removeAbandoned
-               .catchAllCause(cause => ZIO.logErrorCause("Unneeded files not deleted", cause))
-               .repeat(Schedule.spaced(1.hour).jittered)
-               .forkScoped
-               .when(attachmentStorage.isDefined)
-      } yield attachmentService
+      ZIO.fromFunctionZIO { (attachmentRepository: AttachmentRepository) =>
+        val attachmentService = AttachmentService(attachmentRepository, attachmentStorage)
+        attachmentService.removeAbandoned
+          // Also an interruption from within a round, or the loop would end without a word. When the layer
+          // is released this doesn't run, and the loop ends
+          .catchAllCause(cause => ZIO.logErrorCause("Unneeded files not deleted", cause))
+          .repeat(Schedule.spaced(1.hour).jittered)
+          .forkScoped
+          .when(attachmentStorage.isDefined)
+          .as(attachmentService)
+      }
     )
 
 }

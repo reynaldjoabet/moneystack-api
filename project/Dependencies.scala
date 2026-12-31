@@ -9,11 +9,21 @@ object Dependencies {
     val magnum = "2.0.0"
 
     val cats = "2.13.0"
+    val zio  = "2.2.0"
 
     // The same as in deploy/migrations/job.yaml
     val flyway = "13.15.0"
 
   }
+
+  // Keep the runtime, stream operators and test runner on the same ZIO release even when
+  // the locally published resource server was compiled against an older binary-compatible ZIO.
+  lazy val zioModules = Seq(
+    "dev.zio" %% "zio"          % Version.zio,
+    "dev.zio" %% "zio-streams"  % Version.zio,
+    "dev.zio" %% "zio-test"     % Version.zio % Test,
+    "dev.zio" %% "zio-test-sbt" % Version.zio % Test
+  )
 
   // For the ledger and the budget: steps over a list that stop at the first error (`traverse`, `foldLeftM`)
   lazy val catsCore = "org.typelevel" %% "cats-core" % Version.cats

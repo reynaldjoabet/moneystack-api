@@ -114,13 +114,7 @@ object UsageLimitMiddleware {
     ApiError.Conflict("You have stored as much as one user can. Delete something first")
 
   val layer: URLayer[UsageRepository & UsageConfig, UsageLimitMiddleware] =
-    ZLayer.fromZIO(
-      for {
-        usageRepository <- ZIO.service[UsageRepository]
-        usageConfig     <- ZIO.service[UsageConfig]
-        made            <- make(usageRepository, usageConfig)
-      } yield made
-    )
+    ZLayer.fromZIO(ZIO.fromFunctionZIO(make))
 
   /**
     * One that counts by itself.

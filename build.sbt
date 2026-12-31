@@ -32,7 +32,7 @@ lazy val root = (project in file("."))
     // libraries. `sbt --client publishLocal` in the project zio-http-resource-server puts it on this computer
     // The last part: our code uses its code, and our tests also use its test kit
     libraryDependencies  += "moneystack" %% "zio-http-resource-server" % "0.1.0" % "compile->compile;test->test",
-    libraryDependencies ++= Seq(catsCore, flyway, magnumPg, nativeCrypto),
+    libraryDependencies ++= Seq(catsCore, flyway, magnumPg, nativeCrypto) ++ zioModules,
     Compile / mainClass  := Some("moneystack.Main"),
     // A JVM of their own, so that Testcontainers removes its container when the tests end
     Test / fork := true,
