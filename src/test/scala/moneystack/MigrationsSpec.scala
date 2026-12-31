@@ -194,6 +194,82 @@ object MigrationsSpec extends ZIOSpecDefault {
         invitations.body.contains(offered)
       )
     },
+    test("backfills pre-trigger storage and preserves concurrent writes, rollbacks and cascades") {
+      val insert = """INSERT INTO budget.transactions
+        (id, owner_id, account_id, kind, amount_minor, tx_date, title, note, created_by)
+        SELECT gen_random_uuid(), owner_id, id, 'expense', 10, current_date, 'Test', 'café', owner_id
+        FROM budget.accounts CROSS JOIN generate_series(1, 100)"""
+      for {
+        db <-
+          databaseAt(
+            "35",
+            List(
+              "INSERT INTO budget.accounts (id, owner_id, name, kind, currency) VALUES (gen_random_uuid(), 'a', 'Cash', 'cash', 'USD')",
+              "INSERT INTO budget.categories (id, owner_id, name, kind) VALUES (gen_random_uuid(), 'a', 'Food', 'expense')",
+              insert,
+              """INSERT INTO budget.transaction_splits (transaction_id, position, category_id, amount_minor, note)
+             SELECT t.id, 1, c.id, 10, 'abc' FROM budget.transactions t CROSS JOIN budget.categories c""",
+              """INSERT INTO portfolio.accounts (id, owner_id, name, kind, tracking, currency)
+             VALUES (gen_random_uuid(), 'a', 'Cash', 'cash', 'activities', 'USD')""",
+              """INSERT INTO portfolio.activities (id, account_id, kind, activity_date, currency, note)
+             SELECT gen_random_uuid(), id, 'deposit', current_date, 'USD', 'abc' FROM portfolio.accounts""",
+              """INSERT INTO portfolio.assets (id, symbol, name, kind, currency)
+             VALUES (gen_random_uuid(), 'AAA', 'Example', 'equity', 'USD')""",
+              "INSERT INTO portfolio.own_assets SELECT id, 'a', symbol FROM portfolio.assets",
+              "INSERT INTO portfolio.quotes SELECT id, current_date, 1 FROM portfolio.assets"
+            )
+          )
+        _ <-
+          ZIO.attemptBlocking(
+            Migrations.flyway(ownerOf(db), db.config, MigrationVersion.fromVersion("36")).migrate()
+          )
+        batch = db.transact { val _ = sql"${SqlLiteral(insert)}".update.run() }
+        _    <- batch
+        _    <- Migrations.run(ownerOf(db), db.config)
+        drift = db.transact {
+                  sql"""SELECT (SELECT count(*) FROM budget.heavy_storage_drift) +
+            (SELECT count(*) FROM portfolio.heavy_storage_drift)""".query[Long].run().sum
+                }
+        before <- drift
+        _      <-
+          db.transact {
+            val _ =
+              sql"UPDATE budget.transactions SET note = NULL, tags = ARRAY[gen_random_uuid()]".update
+                .run()
+            val _ =
+              sql"UPDATE budget.transaction_splits SET note = '€', tags = ARRAY[gen_random_uuid()]".update
+                .run()
+            val _ = sql"UPDATE portfolio.activities SET note = '€'".update.run()
+            val _ = sql"SAVEPOINT changes".update.run()
+            val _ = sql"DELETE FROM budget.transactions".update.run()
+            val _ = sql"ROLLBACK TO SAVEPOINT changes".update.run()
+          }
+        changed <- drift
+        _       <- db.transact {
+               val _ = sql"UPDATE budget.user_heavy_storage SET tx_count = 0".update.run()
+             }
+        damaged <- drift
+        _       <- batch.zipPar(db.transact {
+               val _ = sql"SELECT 1 FROM budget.reconcile_heavy_storage()".query[Int].run()
+             })
+        repaired <- drift
+        count    <-
+          db.transact(sql"SELECT tx_count FROM budget.user_heavy_storage".query[Long].run().sum)
+        _ <- db.transact {
+               val _ = sql"DELETE FROM budget.accounts".update.run()
+               val _ = sql"DELETE FROM portfolio.accounts".update.run()
+               val _ = sql"DELETE FROM portfolio.assets".update.run()
+             }
+        deleted <- drift
+      } yield assertTrue(
+        before == 0L,
+        changed == 0L,
+        damaged == 1L,
+        repaired == 0L,
+        count == 300L,
+        deleted == 0L
+      )
+    },
     test("fails with the user of the API, who may not make tables") {
       for {
         database       <- emptyDatabase

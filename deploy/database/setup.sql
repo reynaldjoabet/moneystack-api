@@ -1,4 +1,4 @@
--- Makes the database and its five users. Once, by an administrator, who is asked for the five new passwords:
+-- Makes the database and its six users. Once, by an administrator, who is asked for the six new passwords:
 --
 --   psql -h db.internal.example.com -U postgres -f deploy/database/setup.sql
 \set ON_ERROR_STOP on
@@ -26,7 +26,7 @@ CREATE ROLE moneystack_api_notifications LOGIN CONNECTION LIMIT 6;
 \password moneystack_api_notifications
 
 -- The worker that synchronizes bank connections. `_bank_sync` is what afterMigrate.sql expects
-CREATE ROLE moneystack_api_bank_sync LOGIN CONNECTION LIMIT 8;
+CREATE ROLE moneystack_api_bank_sync LOGIN CONNECTION LIMIT 18;
 \password moneystack_api_bank_sync
 
 CREATE DATABASE moneystack_api OWNER moneystack_api_owner;

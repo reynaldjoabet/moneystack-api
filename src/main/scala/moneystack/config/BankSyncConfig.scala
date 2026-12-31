@@ -9,7 +9,6 @@ import resourceserver.config.database.DatabaseConfig
 import resourceserver.config.metrics.MetricsConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.{ConcurrentRequestLimit, PositiveDuration}
-import resourceserver.model.database.PoolSize
 
 /**
   * The settings of the worker that synchronizes users' bank connections.
@@ -32,8 +31,7 @@ object BankSyncConfig {
     (DatabaseConfig.config ++ BankConfig.required ++ maxStored ++ MetricsConfig.config).map(
       (database, bankTokenKeys, maxStored, metrics) =>
         BankSyncConfig(
-          // Room for parallel sync batches plus storage checks
-          database.copy(poolSize = PoolSize(6), callTimeout = PositiveDuration(30, SECONDS)),
+          database.copy(callTimeout = PositiveDuration(30, SECONDS)),
           bankTokenKeys,
           UsageConfig(ConcurrentRequestLimit(6), maxStored, ConcurrentRequestLimit(8)),
           metrics

@@ -1,0 +1,44 @@
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'bank_sync_rounds_total{namespace="moneystack-api-bank-sync",provider="new",outcome="unavailable"}'
+        values: '0 1+0x64'
+      - series: 'bank_sync_rounds_total{namespace="moneystack-api-bank-sync",provider="mixed",outcome="unavailable"}'
+        values: '0+1x65'
+      - series: 'bank_sync_rounds_total{namespace="moneystack-api-bank-sync",provider="mixed",outcome="ok"}'
+        values: '0+1x65'
+      - series: 'bank_sync_rounds_total{namespace="moneystack-api-bank-sync",provider="broken",outcome="unexpected_error"}'
+        values: '0+1x65'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: BankSyncFailing
+        exp_alerts:
+          - exp_labels: {provider: new, severity: warning}
+            exp_annotations:
+              summary: All bank sync attempts for provider new are failing
+          - exp_labels: {provider: broken, severity: warning}
+            exp_annotations:
+              summary: All bank sync attempts for provider broken are failing
+      - eval_time: 10m
+        alertname: BankSyncInternalErrors
+        exp_alerts:
+          - exp_labels: {outcome: unexpected_error, severity: warning}
+            exp_annotations:
+              summary: Bank sync encountered unexpected_error. Check worker logs and key rollout.
+  - interval: 1m
+    input_series:
+      - series: 'bank_sync_rounds_total{namespace="moneystack-api-bank-sync",provider="first",outcome="decryption_error"}'
+        values: '1+0x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: BankSyncInternalErrors
+        exp_alerts:
+          - exp_labels: {outcome: decryption_error, severity: warning}
+            exp_annotations:
+              summary: Bank sync encountered decryption_error. Check worker logs and key rollout.
+      - eval_time: 18m
+        alertname: BankSyncInternalErrors
+        exp_alerts: []

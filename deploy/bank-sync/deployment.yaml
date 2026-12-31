@@ -40,6 +40,9 @@ spec:
             - /opt/docker/lib/*
             - moneystack.job.BankSyncWorker
           env:
+            # Two replicas and one rollout pod fit the 18-connection role limit.
+            - name: DATABASE_POOL_SIZE
+              value: "6"
             - name: DATABASE_HOST
               value: db.internal.example.com
             - name: DATABASE_NAME

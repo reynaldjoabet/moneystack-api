@@ -466,6 +466,20 @@ then the old one removed.
   The server does not start without the tables. It only runs the migrations itself in
   [development](#development): in production it must not have a login that can change the tables, or somebody
   who breaks into it could also change the books.
+- Keep Flyway transaction grouping off. V36 installs storage triggers and commits before V37 scans the
+  existing rows. Deploy the API and worker only after V37 and the grants succeed. V37 adds the difference
+  between source data and counters from the same snapshot, preserving concurrent increments. It still scans
+  the full tables and can briefly contend with writes to the same owners. Allow time for this on large databases.
+  Check for discrepancies as the migration owner during low traffic. Both queries should return zero.
+
+  ```sql
+  SELECT count(*) FROM budget.heavy_storage_drift;
+  SELECT count(*) FROM portfolio.heavy_storage_drift;
+  ```
+
+  If needed, run `SELECT budget.reconcile_heavy_storage();` or
+  `SELECT portfolio.reconcile_heavy_storage();` as the owner at the default READ COMMITTED isolation level,
+  then repeat the checks. Each repair scans its whole schema's affected tables.
 - An index on a table in use is made with `CREATE INDEX CONCURRENTLY`, alone in its file, so that nobody
   has to wait for it. Flyway needs `FLYWAY_POSTGRESQL_TRANSACTIONAL_LOCK=false` for that, or it waits for
   itself forever. When one is cut off, it leaves an index that is not valid: remove it with
@@ -735,13 +749,14 @@ kubectl apply -k deploy/bank-sync
 
 Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yaml`.
 
+The worker uses `DATABASE_POOL_SIZE` (6 in the manifest, 8 when unset). The 18-connection role limit
+allows two workers plus one surge pod at six connections each. For an existing role, run
+`ALTER ROLE moneystack_api_bank_sync CONNECTION LIMIT 18;` as an administrator before scaling.
+Reserve additional capacity for terminating pods or simultaneous jobs if they overlap. Check PostgreSQL's
+total connection budget before increasing the limit.
+
 - With a token, somebody can read the accounts of a user, but move no money. The tokens are encrypted with AES-256-GCM
   before they are stored, each for its own connection, and are in no answer and no log.
-- Rotating `BANK_TOKENS_KEY` takes two deployments without breaking existing connections: set the new key as
-  `BANK_TOKENS_KEY` and the old key as `BANK_TOKENS_PREVIOUS_KEY` on both the API and `BankSyncWorker` (tokens
-  decrypted with the previous key are automatically re-encrypted under the new key on sync/refresh), then remove
-  `BANK_TOKENS_PREVIOUS_KEY` once every active connection has cycled. Whoever has both the key and the database can
-  read the tokens.
 - The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
   Use `PublicHttpClient` for every address that a user can choose, and never `CommonHttpClient.verifying`.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
@@ -749,6 +764,39 @@ Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yam
 - An account that can't be loaded, such as a closed one, is left out until the next round, and the others go on. The
   connection shows the problem until that account works again or is no longer linked.
 - The providers were not tried with real accounts. The tests use answers in the form that their documentation shows.
+
+#### Rotating bank token keys
+
+Enable both key settings in the API and worker manifests. Update the secrets in both namespaces and restart
+both deployments at each step. Wait for all old pods to terminate before continuing. Environment variables
+do not change in running containers when a Secret changes.
+
+1. Keep the old key in `BANK_TOKENS_KEY` and put the new key in `BANK_TOKENS_PREVIOUS_KEY`, the fallback
+   for reads. All pods must accept both keys before any pod starts writing with the new key.
+2. Swap the settings on both deployments. New writes use the new key. Keep both keys available during rollback.
+3. After the rollout, run `moneystack.job.BankTokenRotationJob` once with the worker image and environment.
+   It also visits unlinked, paused and storage-limited connections. Updates compare the stored ciphertext
+   before replacing it. A second pass verifies every row with the active key. To create a Job from the
+   deployed worker with `jq`, run the following after confirming the worker's active key is the new key.
+
+   ```sh
+   kubectl get deployment moneystack-api-bank-sync -n moneystack-api-bank-sync -o json |
+     jq '{apiVersion:"batch/v1", kind:"Job",
+          metadata:{generateName:"rotate-bank-tokens-", namespace:.metadata.namespace},
+          spec:{backoffLimit:0, template:.spec.template}}
+         | .spec.template.spec.restartPolicy = "Never"
+         | .spec.template.spec.containers[0] |=
+           (del(.livenessProbe, .readinessProbe, .startupProbe)
+            | .command[-1] = "moneystack.job.BankTokenRotationJob"
+            | (.env[] | select(.name == "DATABASE_POOL_SIZE").value) = "1")' |
+     kubectl create -f -
+   ```
+
+4. Wait for the Job to complete successfully. On failure keep both keys, check the logs, correct the settings
+   and rerun the Job. Only after verification remove the fallback from both deployments. Retain the old key
+   separately for backups that still require it.
+
+A local decryption error is retryable. Only provider refusals count toward disabling a connection.
 
 ### What is encrypted
 
@@ -849,6 +897,19 @@ tokens, and nothing that a client sent. They can still be read while the server 
 
 Alerts to start with are in `deploy/monitoring/prometheusrule.yaml`. Their limits are not measured, so
 adjust them to your traffic.
+
+Worker liveness measures loop progress. Compare `bank_sync_attempts_total` with
+`bank_sync_rounds_total` by provider and outcome to check actual processing. The staging alert assumes
+a 160 MiB temporary volume. It measures upload files, including abandoned ones, every 30 seconds.
+
+Run the bank alert tests from the repository root with `promtool`:
+
+```sh
+rules_dir=$(mktemp -d)
+sed '1,/^spec:$/d;s/^  //' deploy/monitoring/prometheusrule.yaml > "$rules_dir/rules.yaml"
+cp deploy/monitoring/tests/bank-sync.yaml "$rules_dir/"
+(cd "$rules_dir" && promtool test rules bank-sync.yaml)
+```
 
 The slowest 1% of the requests of each route:
 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))`.

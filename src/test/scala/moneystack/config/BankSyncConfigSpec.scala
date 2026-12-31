@@ -35,6 +35,7 @@ object BankSyncConfigSpec extends ZIOSpecDefault {
             valid ++ Map(
               "BANK_TOKENS_PREVIOUS_KEY" -> previous,
               "MAX_STORED_PER_USER"      -> "10000",
+              "DATABASE_POOL_SIZE"       -> "5",
               "METRICS_PORT"             -> "9465"
             )
           )
@@ -45,6 +46,7 @@ object BankSyncConfigSpec extends ZIOSpecDefault {
         rotating.bankTokenKeys.previousKey.isDefined,
         rotating.usage.maxStored.value == 10000L,
         rotating.metrics.port.value == 9465,
+        rotating.database.poolSize.value == 5,
         !rotating.toString.contains(key),
         !rotating.toString.contains(previous)
       )

@@ -65,7 +65,9 @@ private[moneystack] object FeatureLayers {
       "budget.attachments",
       "budget.bank_connections",
       "budget.user_heavy_storage",
-      "portfolio.user_heavy_storage"
+      "portfolio.user_heavy_storage",
+      "budget.heavy_storage_drift",
+      "portfolio.heavy_storage_drift"
     )
 
   /**

@@ -4,7 +4,11 @@ import java.nio.file.{Files, Path}
 import java.security.MessageDigest
 import java.util.HexFormat
 
+import scala.jdk.CollectionConverters.*
+import scala.util.Using
+
 import zio.*
+import zio.metrics.{Metric, MetricLabel}
 import zio.stream.ZStream
 
 import resourceserver.model.ByteLimit
@@ -29,6 +33,35 @@ object StagedUpload {
 
   }
 
+  private def cleanupError(action: String, error: Throwable): UIO[Unit] =
+    Metric
+      .counterInt("attachments_storage_errors_total")
+      .tagged(MetricLabel("action", action))
+      .increment *>
+      ZIO.logWarningCause(s"Staged upload failed during $action", Cause.fail(error))
+
+  // Include abandoned files left by a previous container in the same emptyDir.
+  val monitorDisk: ZIO[Scope, Nothing, Unit] =
+    ZIO
+      .attemptBlocking {
+        val directory = Path.of(java.lang.System.getProperty("java.io.tmpdir"))
+        Using.resource(Files.newDirectoryStream(directory, "moneystack-upload-*.part")) { paths =>
+          paths
+            .iterator()
+            .asScala
+            .map { path =>
+              try Files.size(path)
+              catch { case _: java.nio.file.NoSuchFileException => 0L }
+            }
+            .sum
+        }
+      }
+      .flatMap(bytes => Metric.gauge("attachments_staged_bytes").set(bytes.toDouble))
+      .catchAll(cleanupError("measure_temp", _))
+      .repeat(Schedule.spaced(30.seconds))
+      .forkScoped
+      .unit
+
   private val HeaderBytes = 16
 
   /**
@@ -44,11 +77,16 @@ object StagedUpload {
       tempFile <- ZIO
                     .acquireRelease(
                       ZIO.attemptBlocking(Files.createTempFile("moneystack-upload-", ".part"))
-                    )(path => ZIO.attemptBlocking(Files.deleteIfExists(path)).ignore)
+                    )(path =>
+                      ZIO
+                        .attemptBlocking(Files.deleteIfExists(path))
+                        .unit
+                        .catchAll(cleanupError("delete_temp", _))
+                    )
                     .mapError(Error.Unreadable(_))
       result <- ZIO
                   .acquireReleaseWith(ZIO.attemptBlocking(Files.newOutputStream(tempFile)))(out =>
-                    ZIO.attemptBlocking(out.close()).ignore
+                    ZIO.attemptBlocking(out.close()).catchAll(cleanupError("close_temp", _))
                   ) { out =>
                     val digest    = MessageDigest.getInstance("SHA-256")
                     val header    = new Array[Byte](HeaderBytes)
@@ -71,6 +109,9 @@ object StagedUpload {
                             out.write(arr)
                           }
                       }
+                      .tap(_ =>
+                        ZIO.attemptBlocking(out.close()).tapError(cleanupError("close_temp", _))
+                      )
                       .map { _ =>
                         val hex = HexFormat.of.formatHex(digest.digest())
                         StagedUpload(tempFile, total, hex, header.take(headerLen))

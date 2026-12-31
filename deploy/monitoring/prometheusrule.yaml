@@ -101,12 +101,40 @@ spec:
           annotations:
             summary: No bank-sync worker is available to synchronize linked bank connections
         - alert: BankSyncFailing
-          expr: sum by (provider) (rate(bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome="unavailable"}[30m])) > 0 and sum by (provider) (rate(bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome="ok"}[30m])) == 0
+          # Retries can be an hour apart. Allow a single failure to persist through the hold time.
+          expr: |
+            sum by (provider) (
+              increase(bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome=~"unavailable|unexpected_error|decryption_error"}[90m])
+            ) > 0
+            unless
+            sum by (provider) (
+              increase(bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome="ok"}[90m])
+            ) > 0
           for: 30m
           labels:
             severity: warning
           annotations:
             summary: "All bank sync attempts for provider {{ $labels.provider }} are failing"
+        - alert: BankSyncInternalErrors
+          # A newly created counter may already be positive on its first scrape.
+          expr: |
+            sum by (outcome) (
+              (increase(bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome=~"unexpected_error|decryption_error"}[15m]) > 0)
+              or
+              (bank_sync_rounds_total{namespace="moneystack-api-bank-sync", outcome=~"unexpected_error|decryption_error"} > 0
+                unless bank_sync_rounds_total{namespace="moneystack-api-bank-sync"} offset 15m)
+            ) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: "Bank sync encountered {{ $labels.outcome }}. Check worker logs and key rollout."
+        - alert: AttachmentStagingSpaceLow
+          expr: attachments_staged_bytes{namespace="moneystack-api"} > 120 * 1024 * 1024
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Staged uploads exceed 120 MiB on {{ $labels.pod }}. Check temporary file cleanup."
         - alert: AttachmentStorageErrors
           expr: sum by (action) (rate(attachments_storage_errors_total{namespace="moneystack-api"}[10m])) > 0
           for: 5m

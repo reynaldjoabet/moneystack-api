@@ -301,8 +301,14 @@ BEGIN
 END;
 $$;
 
-CREATE TRIGGER quotes_heavy_storage
-    AFTER INSERT OR DELETE ON portfolio.quotes
+CREATE TRIGGER quotes_heavy_storage_ins
+    AFTER INSERT ON portfolio.quotes
+    FOR EACH ROW EXECUTE FUNCTION portfolio.trg_quotes_heavy_storage();
+
+-- Both quotes and ownership cascade from assets. Whichever delete runs first
+-- must see the other row, before the second cascade removes it.
+CREATE TRIGGER quotes_heavy_storage_del
+    BEFORE DELETE ON portfolio.quotes
     FOR EACH ROW EXECUTE FUNCTION portfolio.trg_quotes_heavy_storage();
 
 CREATE FUNCTION portfolio.trg_own_assets_heavy_storage() RETURNS TRIGGER
@@ -338,71 +344,6 @@ CREATE TRIGGER own_assets_heavy_storage_del
     BEFORE DELETE ON portfolio.own_assets
     FOR EACH ROW EXECUTE FUNCTION portfolio.trg_own_assets_heavy_storage();
 
--- ---------- Backfill existing rows ----------
-
-INSERT INTO budget.user_heavy_storage (
-    owner_id, tx_count, tx_note_bytes, tx_array_items,
-    split_count, split_note_bytes, split_tag_items
-)
-SELECT
-    owner_id,
-    coalesce(sum(tx_count), 0),
-    coalesce(sum(tx_note_bytes), 0),
-    coalesce(sum(tx_array_items), 0),
-    coalesce(sum(split_count), 0),
-    coalesce(sum(split_note_bytes), 0),
-    coalesce(sum(split_tag_items), 0)
-FROM (
-    SELECT
-        t.owner_id,
-        count(*) AS tx_count,
-        coalesce(sum(octet_length(t.note)), 0) AS tx_note_bytes,
-        coalesce(sum(cardinality(t.tags) + cardinality(t.excluded_budgets)), 0) AS tx_array_items,
-        0::bigint AS split_count,
-        0::bigint AS split_note_bytes,
-        0::bigint AS split_tag_items
-    FROM budget.transactions t
-    GROUP BY t.owner_id
-    UNION ALL
-    SELECT
-        t.owner_id,
-        0::bigint,
-        0::bigint,
-        0::bigint,
-        count(*),
-        coalesce(sum(octet_length(s.note)), 0),
-        coalesce(sum(cardinality(s.tags)), 0)
-    FROM budget.transaction_splits s
-    JOIN budget.transactions t ON t.id = s.transaction_id
-    GROUP BY t.owner_id
-) combined
-GROUP BY owner_id;
-
-INSERT INTO portfolio.user_heavy_storage (
-    owner_id, activity_count, activity_note_bytes, quote_count
-)
-SELECT
-    owner_id,
-    coalesce(sum(activity_count), 0),
-    coalesce(sum(activity_note_bytes), 0),
-    coalesce(sum(quote_count), 0)
-FROM (
-    SELECT
-        a.owner_id,
-        count(*) AS activity_count,
-        coalesce(sum(octet_length(act.note)), 0) AS activity_note_bytes,
-        0::bigint AS quote_count
-    FROM portfolio.activities act
-    JOIN portfolio.accounts a ON a.id = act.account_id
-    GROUP BY a.owner_id
-    UNION ALL
-    SELECT
-        oa.owner_id,
-        0::bigint,
-        0::bigint,
-        count(*)
-    FROM portfolio.quotes q
-    JOIN portfolio.own_assets oa ON oa.asset_id = q.asset_id
-    GROUP BY oa.owner_id
-) combined
-GROUP BY owner_id;
+-- Only the owner and the trigger functions should apply deltas.
+REVOKE EXECUTE ON FUNCTION budget.add_heavy_storage FROM PUBLIC;
+REVOKE EXECUTE ON FUNCTION portfolio.add_heavy_storage FROM PUBLIC;

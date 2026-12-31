@@ -17,8 +17,15 @@ object BankSyncWorker extends JobApp(BankSyncConfig.config) {
 
   def work(bankSyncConfig: BankSyncConfig): RIO[Scope, Unit] =
     for {
-      database   <- CommonDatabase.scoped(bankSyncConfig.database)
-      _          <- database.requireTables(List("budget.bank_connections", "notification.deliveries"))
+      database <- CommonDatabase.scoped(bankSyncConfig.database)
+      _        <- database.requireTables(
+             List(
+               "budget.bank_connections",
+               "notification.deliveries",
+               "budget.heavy_storage_drift",
+               "portfolio.heavy_storage_drift"
+             )
+           )
       bankAccess <- BankAccess.scoped(bankSyncConfig.bankTokenKeys)
       moneyLayer  = ZLayer.makeSome[CommonDatabase, MoneyService](
                      budgetRepository.BudgetAccountRepository.layer,

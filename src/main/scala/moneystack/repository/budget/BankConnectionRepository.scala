@@ -23,6 +23,16 @@ final class BankConnectionRepository(database: CommonDatabase) {
 
   import BankConnectionRepository.*
 
+  def tokenBatch(after: Option[BankConnectionId]): UIO[List[(BankConnectionId, Array[Byte])]] =
+    database.connect {
+      val cursor = after.fold(sql"TRUE")(id => sql"id > $id")
+      sql"""SELECT id, encrypted_tokens FROM budget.bank_connections
+            WHERE $cursor ORDER BY id LIMIT 100"""
+        .query[(BankConnectionId, Array[Byte])]
+        .run()
+        .toList
+    }
+
   def list(owner: Subject): UIO[List[BankConnectionView]] =
     database.connect {
       val bankConnections =

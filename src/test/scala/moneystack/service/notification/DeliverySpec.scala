@@ -211,17 +211,21 @@ object DeliverySpec extends ZIOSpecDefault {
           found.execute(
             "INSERT INTO notification.email_addresses (user_id, email, verified_at, next_attempt_at, requested_at) VALUES ('anna', 'anna@example.com', now(), now(), now())"
           )
-        _      <- found.tell("a")
-        _      <- found.status.set(503)
-        first  <- found.deliveryService.deliver
-        atOnce <- found.deliveryService.deliver
-        _      <- TestClock.adjust(7.seconds)
-        second <- found.deliveryService.deliver
-        middle <- found.rows(states)
-        rest   <- ZIO.foreach(
-                  List(40.seconds, 3.minutes, 13.minutes, 80.minutes, 8.hours, 21.hours, 2.days)
-                )(wait => TestClock.adjust(wait) *> found.deliveryService.deliver)
-        state <- found.rows(states)
+        _ <- found.tell("a")
+        _ <- found.status.set(503)
+        // Move only the delivery timestamp, without replaying background timers over several days.
+        deliverAt = (at: Instant) =>
+                      ZIO.withClock(Clock.ClockJava(java.time.Clock.fixed(at, ZoneOffset.UTC)))(
+                        found.deliveryService.deliver
+                      )
+        first   <- deliverAt(start)
+        atOnce  <- deliverAt(start)
+        secondAt = start.plusSeconds(7)
+        second  <- deliverAt(secondAt)
+        middle  <- found.rows(states)
+        waits    = List(40.seconds, 3.minutes, 13.minutes, 80.minutes, 8.hours, 21.hours, 2.days)
+        rest    <- ZIO.foreach(waits.scanLeft(secondAt)((at, wait) => at.plus(wait)).tail)(deliverAt)
+        state   <- found.rows(states)
       } yield assertTrue(
         (first, atOnce, second) == (1, 0, 1),
         middle == List("email 2 false false status 503"),

@@ -142,7 +142,7 @@ final class BankConnectionService(
       access                <- accessOrFail
       (provider, encrypted) <- storedTokens(owner, bankConnectionId)
       bankTokens            <- decryptAndRotate(access, bankConnectionId, encrypted)
-                      .someOrFail(BankConnectionError.TokensRefused(provider))
+                      .someOrFail(BankConnectionError.ProviderUnavailable)
       providerAccounts <-
         access.clients(provider).accounts(bankTokens).mapError(refusal(provider, _))
       now                <- Clock.instant
@@ -217,10 +217,17 @@ final class BankConnectionService(
       dueBankConnections <- bankConnectionRepository.reserve(ConnectionsAtOnce, now)
       _                  <- ZIO.foreachParDiscard(dueBankConnections)(dueBankConnection =>
              // One that fails stays reserved for a while, and the others go on
-             step(access, dueBankConnection).catchAllCause(cause =>
-               ZIO.logErrorCause("A bank connection was not synchronized", cause) @@
-                 LogContext.details("bankConnectionId" -> dueBankConnection.id.value)
-             )
+             Metric
+               .counterInt("bank_sync_attempts_total")
+               .tagged(MetricLabel("provider", dueBankConnection.provider.key))
+               .increment *>
+               step(access, dueBankConnection).catchAllCause(cause =>
+                 if (cause.isInterrupted) ZIO.refailCause(cause)
+                 else
+                   syncRoundMetric(dueBankConnection.provider, "unexpected_error").increment *>
+                     ZIO.logErrorCause("A bank connection was not synchronized", cause) @@
+                     LogContext.details("bankConnectionId" -> dueBankConnection.id.value)
+               )
            )
     } yield dueBankConnections.size
 
@@ -237,11 +244,18 @@ final class BankConnectionService(
           decryptAndRotate(access, dueBankConnection.id, dueBankConnection.encryptedTokens)
             .flatMap {
               case None =>
-                // The user can only enter them again, whoever's mistake it is
+                // A local key mismatch can resolve on the next rollout. Keep retrying.
                 ZIO.logError(
                   "The tokens of a bank connection can't be decrypted. Was BANK_TOKENS_KEY changed?"
                 ) @@ LogContext.details("bankConnectionId" -> dueBankConnection.id.value) *>
-                  refused(dueBankConnection, now)
+                  syncRoundMetric(dueBankConnection.provider, "decryption_error").increment *>
+                  bankConnectionRepository.postpone(
+                    dueBankConnection,
+                    BankConnectionProblem.Unavailable,
+                    None,
+                    now.plus(RetryAfter),
+                    now
+                  )
               case Some(bankTokens) =>
                 client
                   .transactions(
@@ -316,12 +330,12 @@ final class BankConnectionService(
               now
             )
         else
-          syncRoundMetric(
-            dueBankConnection.provider,
-            problem.map(_.key).getOrElse("ok")
-          ).increment *>
-            bankConnectionRepository
-              .endStep(dueBankConnection, problem, bankStatements.detail, client.pause, now)
+          bankConnectionRepository
+            .endStep(dueBankConnection, problem, bankStatements.detail, client.pause, now) *>
+            syncRoundMetric(
+              dueBankConnection.provider,
+              problem.map(_.key).getOrElse("ok")
+            ).increment
     } yield ()
   }
 

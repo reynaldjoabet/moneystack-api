@@ -6,6 +6,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON used_proof TO "${api_user}";
 GRANT USAGE ON SCHEMA portfolio, budget TO "${api_user}";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA portfolio, budget TO "${api_user}";
 
+-- Only the triggers and migration owner maintain the counters.
+REVOKE INSERT, UPDATE, DELETE ON budget.user_heavy_storage, portfolio.user_heavy_storage FROM "${api_user}";
+
 -- What users are told, with the outbox that the worker (deploy/notifications) sends
 GRANT USAGE ON SCHEMA notification TO "${api_user}";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA notification TO "${api_user}";

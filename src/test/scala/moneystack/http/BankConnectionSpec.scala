@@ -8,6 +8,7 @@ import zio.test.*
 import moneystack.client.banks.{AccountStatement, BankStatements}
 import moneystack.client.banks.BankClient.Failure
 import moneystack.config.{BankTokenKey, UsageConfig}
+import moneystack.job.BankTokenRotationJob
 import moneystack.model.budget.*
 import moneystack.model.StorageUnits
 import moneystack.repository.budget.BankConnectionRepository
@@ -646,6 +647,42 @@ object BankConnectionSpec extends ZIOSpecDefault {
           .map(_.token)
           .contains("kept-secret-token")
       )
+    },
+    test("local key errors remain retryable and rotation covers unlinked connections") {
+      def key(multiplier: Int) = BankTokenKey
+        .either(
+          java.util.Base64.getEncoder.encodeToString(
+            Array.tabulate(32)(n => (n * multiplier).toByte)
+          )
+        )
+        .fold(problem => throw IllegalStateException(problem), identity)
+      val newKey = key(11)
+      for {
+        found     <- fixture
+        connected <- found.connect()
+        account   <- found.budgetAccount()
+        _         <- found.link(connected, "Checking", account)
+        repository = BankConnectionRepository(found.common)
+        wrong      = BankConnectionService(
+                  repository,
+                  found.moneyService,
+                  UsageRepository(found.common),
+                  TestApiServer.Usage,
+                  Some(found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey)))
+                )
+        _ <- ZIO.foreachDiscard(1 to 2)(_ =>
+               found.execute(
+                 "UPDATE budget.bank_connections SET next_sync_at = now() - interval '1 second'"
+               ) *> wrong.syncDue
+             )
+        retryable <-
+          found.number("SELECT count(*) FROM budget.bank_connections WHERE problem = 'unavailable' AND refusals = 0")
+        _      <- found.connect()
+        failed <- BankTokenRotationJob.rotate(repository, BankTokenCipher(newKey)).exit
+        _      <- BankTokenRotationJob.rotate(repository, BankTokenCipher(newKey, Some(key(7))))
+        _      <- BankTokenRotationJob.rotate(repository, BankTokenCipher(newKey))
+        rows   <- repository.tokenBatch(None)
+      } yield assertTrue(retryable == 1L, failed.isFailure, rows.size == 2)
     },
     test("two servers never load the same connection at the same moment") {
       for {
