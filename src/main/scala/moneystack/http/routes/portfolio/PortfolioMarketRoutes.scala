@@ -1,0 +1,185 @@
+package moneystack.http.routes.portfolio
+
+import java.util.UUID
+
+import zio.*
+import zio.http.*
+
+import moneystack.http.request.{ActiveBody, QueryReader}
+import moneystack.http.request.portfolio.{given, *}
+import moneystack.http.response.portfolio.given
+import moneystack.http.JsonBody
+import moneystack.model.money.FxQuote
+import moneystack.model.portfolio.*
+import moneystack.service.portfolio.{PortfolioService, PriceAlertService}
+import resourceserver.model.token.AccessTokenClaims
+
+/**
+  * Investment accounts, instrument catalogue, watchlists, price sources, price alerts, and shared
+  * market data endpoints.
+  */
+private[portfolio] final class PortfolioMarketRoutes(
+    helpers: PortfolioRouteHelpers,
+    portfolio: PortfolioService,
+    priceAlerts: PriceAlertService
+) {
+
+  import helpers.*
+  import helpers.support.*
+
+  private val accounts = Routes(
+    Method.GET / "portfolio" / "accounts" -> handler((_: Request) =>
+      withUser(user => portfolio.accounts(user).map(JsonBody.ok(_)))
+    ),
+    Method.POST / "portfolio" / "accounts" -> handler((req: Request) =>
+      withUser(user =>
+        JsonBody
+          .read[NewInvestmentAccount](req)
+          .flatMap(body => portfolio.createAccount(user, body))
+          .map(JsonBody.created(_))
+      )
+    ),
+    Method.POST / "portfolio" / "accounts" / uuid("id") / "active" -> handler(
+      (id: UUID, req: Request) =>
+        withUser(user =>
+          JsonBody
+            .read[ActiveBody](req)
+            .flatMap(activeBody =>
+              portfolio
+                .setAccountActive(user, InvestmentAccountId.assume(id), activeBody.active)
+                .map(orNotFound)
+            )
+        )
+    ),
+    Method.PUT / "portfolio" / "accounts" / uuid("id") / "balances" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[BalanceBody, BalanceSnapshot](req)((user, balanceBody) =>
+          portfolio.recordBalance(
+            user,
+            BalanceSnapshot(
+              InvestmentAccountId.assume(id),
+              balanceBody.date,
+              balanceBody.balance,
+              balanceBody.invested.getOrElse(BigDecimal(0))
+            )
+          )
+        )
+    )
+  )
+
+  private val catalogue = Routes(
+    Method.GET / "portfolio" / "assets" -> handler((req: Request) =>
+      withUser(user =>
+        for {
+          after       <- QueryReader.optional(req, "after")(Symbol.either)
+          limit       <- QueryReader.limit(req)
+          foundAssets <- portfolio.assets(user, after, limit)
+        } yield JsonBody.ok(foundAssets)
+      )
+    ),
+    Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
+      withBody[NewAsset, Asset](req, Status.Created)((user, newAsset) =>
+        portfolio.createOwnAsset(user, newAsset)
+      )
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[List[ClosePrice], Map[String, Int]](req)((user, closePrices) =>
+          portfolio.addOwnQuotes(user, AssetId.assume(id), closePrices).map(n => Map("saved" -> n))
+        )
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "classifications" / string(
+      "taxonomy"
+    ) -> handler((id: UUID, taxonomyText: String, req: Request) =>
+      taxonomy(taxonomyText).flatMap(taxonomy =>
+        withBody[List[CategoryWeight], List[Classification]](req)((user, categoryWeights) =>
+          portfolio.classifyOwn(
+            user,
+            AssetId.assume(id),
+            taxonomy,
+            categoryWeights.map(c => c.category -> c.weightBps)
+          )
+        )
+      )
+    ),
+    Method.GET / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        withUser(user => portfolio.priceSource(user, AssetId.assume(id)).map(orNotFound))
+    ),
+    Method.PUT / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[NewPriceSource, PriceSource](req)((user, newPriceSource) =>
+          portfolio.setOwnPriceSource(user, AssetId.assume(id), newPriceSource)
+        )
+    ),
+    Method.DELETE / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        noContent(user => portfolio.deleteOwnPriceSource(user, AssetId.assume(id)))
+    ),
+    Method.GET / "portfolio" / "price-alerts" -> handler((_: Request) =>
+      withUser(user => priceAlerts.list(user).map(JsonBody.ok(_)))
+    ),
+    Method.POST / "portfolio" / "price-alerts" -> handler((req: Request) =>
+      withBody[NewPriceAlert, PriceAlert](req, Status.Created)(priceAlerts.create)
+    ),
+    Method.DELETE / "portfolio" / "price-alerts" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => priceAlerts.delete(user, PriceAlertId.assume(id)))
+    ),
+    Method.GET / "portfolio" / "watchlist" ->
+      handler((_: Request) =>
+        withUser(user =>
+          QueryReader.today.flatMap(portfolio.watchlist(user, _)).map(JsonBody.ok(_))
+        )
+      ),
+    Method.PUT / "portfolio" / "watchlist" / uuid("asset") -> handler((id: UUID, _: Request) =>
+      noContent(user => portfolio.watch(user, AssetId.assume(id)))
+    ),
+    Method.DELETE / "portfolio" / "watchlist" / uuid("asset") -> handler((id: UUID, _: Request) =>
+      noContent(user => portfolio.unwatch(user, AssetId.assume(id)))
+    )
+  )
+
+  val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
+    Method.POST / "portfolio" / "shared-assets" -> handler((req: Request) =>
+      withBody[NewAsset, Asset](req, Status.Created)((_, newAsset) =>
+        portfolio.createSharedAsset(newAsset)
+      )
+    ),
+    Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
+      handler((id: UUID, taxonomyText: String, req: Request) =>
+        taxonomy(taxonomyText).flatMap(taxonomy =>
+          withBody[List[CategoryWeight], List[Classification]](req)((_, categoryWeights) =>
+            portfolio
+              .classifyShared(
+                AssetId.assume(id),
+                taxonomy,
+                categoryWeights.map(c => c.category -> c.weightBps)
+              )
+          )
+        )
+      ),
+    Method.PUT / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, req: Request) =>
+        withBody[NewPriceSource, PriceSource](req)((_, newPriceSource) =>
+          portfolio.setSharedPriceSource(AssetId.assume(id), newPriceSource)
+        )
+    ),
+    Method.DELETE / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
+      (id: UUID, _: Request) =>
+        noContent(_ => portfolio.deleteSharedPriceSource(AssetId.assume(id)))
+    ),
+    Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
+      withBody[List[Quote], Map[String, Int]](req)((_, quotes) =>
+        portfolio.addSharedQuotes(quotes).map(n => Map("saved" -> n))
+      )
+    ),
+    Method.PUT / "portfolio" / "fx-rates" -> handler((req: Request) =>
+      withBody[List[FxQuote], Map[String, Int]](req)((_, fxQuotes) =>
+        portfolio.addFxRates(fxQuotes).map(n => Map("saved" -> n))
+      )
+    )
+  )
+
+  val routes: Routes[AccessTokenClaims, Response] = accounts ++ catalogue
+
+}

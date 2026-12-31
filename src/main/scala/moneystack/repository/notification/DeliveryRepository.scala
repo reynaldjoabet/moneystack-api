@@ -189,6 +189,23 @@ final class DeliveryRepository(database: CommonDatabase) {
       })
       .unit
 
+  // ---- observability ----
+
+  /**
+    * Pending deliveries and the age in seconds of the oldest one, for Prometheus alerting.
+    */
+  def backlogStats(now: Instant): UIO[(Long, Double)] =
+    database.connect(
+      sql"""SELECT count(*)::int8,
+                   coalesce(extract(epoch FROM ($now::timestamptz - min(next_attempt_at))), 0.0)::float8
+            FROM notification.deliveries
+            WHERE delivered_at IS NULL AND failed_at IS NULL AND next_attempt_at <= $now"""
+        .query[(Long, Double)]
+        .run()
+        .headOption
+        .getOrElse((0L, 0.0))
+    )
+
   // ---- cleaning up ----
 
   /**

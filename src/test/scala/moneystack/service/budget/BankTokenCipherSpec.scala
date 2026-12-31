@@ -13,10 +13,12 @@ object BankTokenCipherSpec extends ZIOSpecDefault {
 
   private def encoded(bytes: Array[Byte]) = Base64.getEncoder.encodeToString(bytes)
 
-  private def cipherOf(first: Int) =
+  private def keyOf(first: Int) =
     ZIO
       .fromEither(BankTokenKey.either(encoded(Array.tabulate(32)(n => (n * 7 + first).toByte))))
-      .mapBoth(RuntimeException(_), BankTokenCipher(_))
+      .mapError(RuntimeException(_))
+
+  private def cipherOf(first: Int) = keyOf(first).map(BankTokenCipher(_))
 
   private val bankConnectionId = BankConnectionId(UUID.randomUUID())
 
@@ -30,11 +32,31 @@ object BankTokenCipherSpec extends ZIOSpecDefault {
         bankTokens <- tokens
         first      <- cipher.encrypt(bankConnectionId, bankTokens)
         second     <- cipher.encrypt(bankConnectionId, bankTokens)
-        read        = cipher.decrypt(bankConnectionId, first)
+        read        = cipher.decryptCheckingKey(bankConnectionId, first)
       } yield assertTrue(
-        read.map(found => (found.token, found.appToken)) == Some(("private", Some("other"))),
+        read.map((found, rotated) => (found.token, found.appToken, rotated)) ==
+          Some(("private", Some("other"), false)),
         first.toList != second.toList,
         !String(first, "ISO-8859-1").contains("private")
+      )
+    },
+    test("decrypts with the previous key during rotation and signals re-encryption") {
+      for {
+        oldKey     <- keyOf(1)
+        newKey     <- keyOf(2)
+        oldCipher   = BankTokenCipher(oldKey)
+        rotating    = BankTokenCipher(newKey, Some(oldKey))
+        newOnly     = BankTokenCipher(newKey)
+        bankTokens <- tokens
+        withOld    <- oldCipher.encrypt(bankConnectionId, bankTokens)
+        withNew    <- rotating.encrypt(bankConnectionId, bankTokens)
+      } yield assertTrue(
+        rotating.decryptCheckingKey(bankConnectionId, withOld).map((t, rot) => (t.token, rot)) ==
+          Some(("private", true)),
+        rotating.decryptCheckingKey(bankConnectionId, withNew).map((t, rot) => (t.token, rot)) ==
+          Some(("private", false)),
+        newOnly.decrypt(bankConnectionId, withOld).isEmpty,
+        newOnly.decrypt(bankConnectionId, withNew).map(_.token).contains("private")
       )
     },
     test("refuses another key, another connection, and every changed byte") {

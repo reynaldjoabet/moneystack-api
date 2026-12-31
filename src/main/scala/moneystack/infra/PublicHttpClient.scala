@@ -42,7 +42,9 @@ object PublicHttpClient {
     )(implicit trace: Trace): IO[UnknownHostException, Chunk[InetAddress]] =
       underlying
         .resolve(host)
-        .filterOrFail(_.forall(PublicAddresses.contains))(
+        .filterOrFail(addresses =>
+          addresses.nonEmpty && addresses.forall(PublicAddresses.contains)
+        )(
           UnknownHostException(s"$host is not on the public internet, so it is never called")
         )
 

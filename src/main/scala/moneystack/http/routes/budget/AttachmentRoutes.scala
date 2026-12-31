@@ -7,7 +7,9 @@ import java.util.UUID
 import zio.*
 import zio.http.*
 import zio.json.JsonEncoder
+import zio.stream.ZStream
 
+import moneystack.attachments.StagedUpload
 import moneystack.config.UsageConfig
 import moneystack.http.error.AttachmentApiError
 import moneystack.http.middleware.UsageLimitMiddleware
@@ -86,9 +88,11 @@ final class AttachmentRoutes(
     )
   )
 
-  // One that breaks off or is too slow is refused as one that is too large: nothing more of it can be read
-  private def content(request: Request): IO[AttachmentError, Chunk[Byte]] =
-    request.body.asChunk
+  // Streams to a temp file without buffering up to 10 MB in heap. One that breaks off or is too
+  // slow is refused as too large: nothing more of it can be read
+  private def content(request: Request): ZIO[Scope, AttachmentError, StagedUpload] =
+    StagedUpload
+      .fromStream(request.body.asStream, AttachmentService.MaxBytes)
       .orElseFail(AttachmentError.TooLarge)
       .disconnect
       .timeoutFail(AttachmentError.TooLarge)(LongestUpload)
@@ -97,12 +101,15 @@ final class AttachmentRoutes(
     * Browsers save it and never show it as a page of ours. The server's own headers for every
     * answer forbid scripts, and guessing what it is.
     */
-  private def fileResponse(attachment: Attachment, content: Chunk[Byte]): Response = {
+  private def fileResponse(
+      attachment: Attachment,
+      content: ZStream[Any, Throwable, Byte]
+  ): Response = {
     // As RFC 8187 wants it. URLEncoder writes a space as a plus, and leaves the star
     val name =
       URLEncoder.encode(attachment.fileName, UTF_8).replace("+", "%20").replace("*", "%2A")
     Response(
-      body = Body.fromChunk(content),
+      body = Body.fromStream(content, attachment.sizeBytes.toLong),
       headers = Headers(
         "Content-Type"        -> attachment.mediaType.key,
         "Content-Disposition" -> s"attachment; filename*=UTF-8''$name"

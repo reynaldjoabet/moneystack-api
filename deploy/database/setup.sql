@@ -25,10 +25,14 @@ CREATE ROLE moneystack_api_prices LOGIN CONNECTION LIMIT 2;
 CREATE ROLE moneystack_api_notifications LOGIN CONNECTION LIMIT 6;
 \password moneystack_api_notifications
 
+-- The worker that synchronizes bank connections. `_bank_sync` is what afterMigrate.sql expects
+CREATE ROLE moneystack_api_bank_sync LOGIN CONNECTION LIMIT 8;
+\password moneystack_api_bank_sync
+
 CREATE DATABASE moneystack_api OWNER moneystack_api_owner;
 REVOKE ALL ON DATABASE moneystack_api FROM PUBLIC;
 GRANT CONNECT ON DATABASE moneystack_api TO moneystack_api, moneystack_api_rates, moneystack_api_prices,
-  moneystack_api_notifications;
+  moneystack_api_notifications, moneystack_api_bank_sync;
 
 \connect moneystack_api
 ALTER SCHEMA public OWNER TO moneystack_api_owner;

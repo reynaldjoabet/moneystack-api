@@ -16,7 +16,7 @@ import resourceserver.model.ConcurrentRequestLimit
   *   private key of the same pair. None when push messages are not set up
   * @param attachments
   *   None when transactions can have no files
-  * @param bankTokenKey
+  * @param bankTokenKeys
   *   None when users can't connect their banks
   * @param migration
   *   None unless the server brings the tables up to date itself, in development
@@ -27,7 +27,7 @@ final case class ApplicationConfig(
     usage: UsageConfig,
     vapidPublicKey: Option[VapidPublicKey],
     attachments: Option[AttachmentConfig],
-    bankTokenKey: Option[BankTokenKey],
+    bankTokenKeys: Option[BankTokenKeys],
     migration: Option[MigrationConfig]
 )
 

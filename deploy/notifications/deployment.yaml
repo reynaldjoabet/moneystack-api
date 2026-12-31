@@ -27,8 +27,11 @@ spec:
       containers:
         - name: notifications
           image: moneystack-api # set in ../image
-          # As in the Dockerfile, with another main class. No probe: nobody calls it, and it ends by itself, to be started
-          # again, when nothing works any more
+          ports:
+            - name: metrics
+              containerPort: 9464
+          # As in the Dockerfile, with another main class. /health/live checks loop heartbeats and
+          # /metrics exposes Prometheus counters and backlog gauges
           command:
             - java
             - -XX:MaxRAMPercentage=60
@@ -70,6 +73,14 @@ spec:
             # Where Apple, Google, Microsoft and Mozilla can reach whoever runs this
             - name: VAPID_SUBJECT
               value: mailto:operations@example.com
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
           resources:
             requests:
               cpu: 50m

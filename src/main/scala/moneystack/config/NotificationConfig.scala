@@ -8,6 +8,7 @@ import moneystack.client.webpush.VapidKeys
 import moneystack.model.notification.VapidPublicKey
 import moneystack.model.Email
 import resourceserver.config.database.DatabaseConfig
+import resourceserver.config.metrics.MetricsConfig
 import resourceserver.config.SettingReader
 import resourceserver.model.database.PoolSize
 import resourceserver.model.PositiveDuration
@@ -25,7 +26,8 @@ import resourceserver.model.PositiveDuration
 final case class NotificationConfig(
     database: DatabaseConfig,
     resend: Option[ResendConfig],
-    vapidKeys: Option[VapidKeys]
+    vapidKeys: Option[VapidKeys],
+    metrics: MetricsConfig
 )
 
 object NotificationConfig {
@@ -80,13 +82,15 @@ object NotificationConfig {
     }
 
   val config: Config[NotificationConfig] =
-    (DatabaseConfig.config ++ resend ++ vapidKeys).map((database, resend, vapidKeys) =>
-      NotificationConfig(
-        // One to look for what is due, and some to record what was sent
-        database.copy(poolSize = PoolSize(3), callTimeout = PositiveDuration(30, SECONDS)),
-        resend,
-        vapidKeys
-      )
+    (DatabaseConfig.config ++ resend ++ vapidKeys ++ MetricsConfig.config).map(
+      (database, resend, vapidKeys, metrics) =>
+        NotificationConfig(
+          // One to look for what is due, and some to record what was sent
+          database.copy(poolSize = PoolSize(3), callTimeout = PositiveDuration(30, SECONDS)),
+          resend,
+          vapidKeys,
+          metrics
+        )
     )
 
 }

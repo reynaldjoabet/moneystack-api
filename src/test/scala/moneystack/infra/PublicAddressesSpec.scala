@@ -97,7 +97,8 @@ object PublicAddressesSpec extends ZIOSpecDefault {
     test("one refused address among several refuses the host") {
       resolved("8.8.8.8", "127.0.0.1").isFailure
         .zip(resolved("10.0.0.1", "8.8.8.8").isFailure)
-        .map((last, first) => assertTrue(last, first))
+        .zip(resolved().isFailure)
+        .map((last, first, empty) => assertTrue(last, first, empty))
     },
     test("the message names the host, not the address") {
       resolved("10.1.2.3").flip.map(refused =>

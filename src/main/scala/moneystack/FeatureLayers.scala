@@ -63,7 +63,9 @@ private[moneystack] object FeatureLayers {
       "portfolio.price_sources",
       "notification.deliveries",
       "budget.attachments",
-      "budget.bank_connections"
+      "budget.bank_connections",
+      "budget.user_heavy_storage",
+      "portfolio.user_heavy_storage"
     )
 
   /**

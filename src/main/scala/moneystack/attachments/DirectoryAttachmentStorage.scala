@@ -1,8 +1,15 @@
 package moneystack.attachments
 
-import java.nio.file.{Files, Path, StandardCopyOption}
+import java.nio.file.{
+  AtomicMoveNotSupportedException,
+  Files,
+  NoSuchFileException,
+  Path,
+  StandardCopyOption
+}
 
 import zio.*
+import zio.stream.ZStream
 
 import moneystack.model.budget.AttachmentId
 
@@ -12,22 +19,35 @@ import moneystack.model.budget.AttachmentId
   */
 final class DirectoryAttachmentStorage(directory: Path) extends AttachmentStorage {
 
+  private val StreamChunkBytes = 64 * 1024
+
   // An id has no characters that lead to another folder
   private def file(attachmentId: AttachmentId): Path =
     directory.resolve(attachmentId.value.toString)
 
-  def store(attachmentId: AttachmentId, content: Chunk[Byte], mediaType: String): Task[Unit] =
+  def store(attachmentId: AttachmentId, upload: StagedUpload, mediaType: String): Task[Unit] =
     ZIO.attemptBlocking {
-      // Never half a file under its name
-      val part = Files.createTempFile(directory, "upload", ".part")
+      // Stage inside `directory` so the final move is atomic even when /tmp is a different mount
+      val part   = Files.createTempFile(directory, "upload", ".part")
+      val target = file(attachmentId)
       try {
-        val _ = Files.write(part, content.toArray)
-        val _ = Files.move(part, file(attachmentId), StandardCopyOption.ATOMIC_MOVE)
+        val _ = Files.copy(upload.path, part, StandardCopyOption.REPLACE_EXISTING)
+        try {
+          val _ = Files.move(part, target, StandardCopyOption.ATOMIC_MOVE)
+        } catch {
+          case _: AtomicMoveNotSupportedException =>
+            val _ = Files.move(part, target, StandardCopyOption.REPLACE_EXISTING)
+        }
       } finally { val _ = Files.deleteIfExists(part) }
     }
 
-  def load(attachmentId: AttachmentId): Task[Chunk[Byte]] =
-    ZIO.attemptBlocking(Chunk.fromArray(Files.readAllBytes(file(attachmentId))))
+  def load(attachmentId: AttachmentId): Task[ZStream[Any, Throwable, Byte]] =
+    ZIO.attemptBlocking {
+      val path = file(attachmentId)
+      if (!Files.isRegularFile(path) || !Files.isReadable(path))
+        throw NoSuchFileException(path.toString)
+      ZStream.fromPath(path, StreamChunkBytes)
+    }
 
   def delete(attachmentId: AttachmentId): Task[Unit] =
     ZIO.attemptBlocking(Files.deleteIfExists(file(attachmentId))).unit

@@ -4,15 +4,9 @@ import zio.*
 import zio.http.Client
 
 import moneystack.attachments.{AttachmentStorage, DirectoryAttachmentStorage}
-import moneystack.client.akahu.AkahuClient
-import moneystack.client.lunchflow.LunchFlowClient
-import moneystack.client.monobank.MonobankClient
 import moneystack.client.s3.S3AttachmentStorage
-import moneystack.client.simplefin.SimpleFinClient
-import moneystack.config.{ApplicationConfig, AttachmentConfig, BankTokenKey}
-import moneystack.infra.PublicHttpClient
-import moneystack.model.budget.BankProvider
-import moneystack.service.budget.{AttachmentService, BankAccess, BankTokenCipher}
+import moneystack.config.{ApplicationConfig, AttachmentConfig}
+import moneystack.service.budget.{AttachmentService, BankAccess}
 import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.{CommonDatabase, CommonHttpClient}
@@ -26,7 +20,7 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
   ): ZIO[Scope, Throwable, ApiDefinition] =
     for {
       attachmentStorage <- ZIO.foreach(applicationConfig.attachments)(attachmentStorage)
-      bankAccess        <- ZIO.foreach(applicationConfig.bankTokenKey)(bankAccess)
+      bankAccess        <- ZIO.foreach(applicationConfig.bankTokenKeys)(BankAccess.scoped)
       apiDefinition     <- FeatureLayers.api(
                          applicationConfig.money,
                          applicationConfig.usage,
@@ -48,24 +42,6 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
             S3AttachmentStorage.withLimits(client.get[Client], s3Config, AttachmentService.MaxBytes)
           )
     }
-
-  private def bankAccess(bankTokenKey: BankTokenKey): RIO[Scope, BankAccess] =
-    PublicHttpClient
-      // Users say where their SimpleFIN server is
-      .verifying()
-      .build
-      .map(_.get[Client])
-      .map(client =>
-        BankAccess(
-          BankTokenCipher(bankTokenKey),
-          {
-            case BankProvider.SimpleFin => SimpleFinClient.withLimits(client)
-            case BankProvider.LunchFlow => LunchFlowClient.withLimits(client)
-            case BankProvider.Monobank  => MonobankClient.withLimits(client)
-            case BankProvider.Akahu     => AkahuClient.withLimits(client)
-          }
-        )
-      )
 
   /**
     * In development the tables are made here. In production the job in `deploy/migrations` did it.

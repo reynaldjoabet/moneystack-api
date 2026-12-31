@@ -349,7 +349,7 @@ what it is about, such as `http/routes/budget`, `service/budget` and `repository
 | Package | What is in it | Uses |
 |---|---|---|
 | `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `FeatureLayers` puts the parts of the features together | all |
-| `job` | Programs with a process of their own (`JobApp`): `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices and `NotificationWorker` sends notifications | `Main`, for the format of the logs, `service`, `repository`, `config`, `client`, `model` |
+| `job` | Programs with a process of their own (`JobApp`): `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices, `NotificationWorker` sends notifications and `BankSyncWorker` synchronizes bank connections. Long-running workers expose `/metrics` and `/health/live` via `WorkerServer` | `Main`, for the format of the logs, `service`, `repository`, `config`, `client`, `model` |
 | `http/routes` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects | `service`, and the rest of `http` |
 | `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep | `repository`, `config` |
 | `http/error` | What a caller is told for each error in `model/error`, with its HTTP status | `model` |
@@ -425,6 +425,7 @@ mistake by name, and stops with status 1.
 | `ATTACHMENTS_S3_REGION` | `auto` | The region of the bucket. `auto` is what Cloudflare R2 has |
 | `ATTACHMENTS_DIR` | none | Instead of a bucket, the whole path of a folder. For development, or for a single server whose disk stays |
 | `BANK_TOKENS_KEY` | none | `openssl rand -base64 32`. Encrypts the tokens of users' banks. The same on every server. Without it nobody can connect a bank |
+| `BANK_TOKENS_PREVIOUS_KEY` | none | A second key accepted for decryption while rotating `BANK_TOKENS_KEY`. Tokens decrypted with it are lazily re-encrypted under `BANK_TOKENS_KEY` |
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
 | `METRICS_HOST`, `METRICS_PORT` | `0.0.0.0`, `9464` | Where Prometheus reads the metrics. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
@@ -557,6 +558,7 @@ Use one of them.
 | `deploy/reference-rates` | Optional: a job that loads exchange rates every day, see [Exchange rates](#exchange-rates) |
 | `deploy/prices` | Optional: a job that loads prices every day, see [Prices](#prices) |
 | `deploy/notifications` | Optional: a worker that sends emails and push messages, see [Notifications](#notifications) |
+| `deploy/bank-sync` | Optional: a worker that synchronizes linked bank connections in the background, see [Bank connections](#bank-connections) |
 | `deploy/database` | `setup.sql` makes the database and its users |
 | `deploy/monitoring` | For the Prometheus Operator: where the metrics are, and alerts |
 | `deploy/platform` | The shared Envoy Gateway. Once for each cluster, for all apps |
@@ -718,20 +720,28 @@ The files of transactions go into a bucket of any provider with the interface of
 
 ### Bank connections
 
-The server loads the transactions itself, also when there are several: each takes connections whose turn it is. There is
-nothing more to deploy, only a key:
+The API handles connecting, refreshing, and linking banks, while `moneystack.job.BankSyncWorker` (`deploy/bank-sync`) runs scheduled background synchronization in its own namespace and with a dedicated least-privilege database role (`moneystack_api_bank_sync`). Several worker replicas can run at once: each reserves due connections with `SKIP LOCKED`.
 
 ```
+KEY="$(openssl rand -base64 32)"
 kubectl patch secret moneystack-api -n moneystack-api \
-  -p "{\"stringData\":{\"bank-tokens-key\":\"$(openssl rand -base64 32)\"}}"
+  -p "{\"stringData\":{\"bank-tokens-key\":\"$KEY\"}}"
+kubectl apply -f deploy/bank-sync/namespace.yaml
+kubectl create secret generic moneystack-api-bank-sync -n moneystack-api-bank-sync \
+  --from-literal=database-password=<password of moneystack_api_bank_sync> \
+  --from-literal=bank-tokens-key="$KEY"
+kubectl apply -k deploy/bank-sync
 ```
 
 Then take the comment signs off `BANK_TOKENS_KEY` in `deploy/base/deployment.yaml`.
 
 - With a token, somebody can read the accounts of a user, but move no money. The tokens are encrypted with AES-256-GCM
   before they are stored, each for its own connection, and are in no answer and no log.
-- Keep the key as you keep the database: with another one, every user has to enter their tokens again. Whoever has both
-  the key and the database can read the tokens.
+- Rotating `BANK_TOKENS_KEY` takes two deployments without breaking existing connections: set the new key as
+  `BANK_TOKENS_KEY` and the old key as `BANK_TOKENS_PREVIOUS_KEY` on both the API and `BankSyncWorker` (tokens
+  decrypted with the previous key are automatically re-encrypted under the new key on sync/refresh), then remove
+  `BANK_TOKENS_PREVIOUS_KEY` once every active connection has cycled. Whoever has both the key and the database can
+  read the tokens.
 - The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
   Use `PublicHttpClient` for every address that a user can choose, and never `CommonHttpClient.verifying`.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one

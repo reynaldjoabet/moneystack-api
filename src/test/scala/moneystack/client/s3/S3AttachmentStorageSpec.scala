@@ -8,6 +8,7 @@ import zio.*
 import zio.http.Client
 import zio.test.*
 
+import moneystack.attachments.StagedUpload
 import moneystack.model.budget.AttachmentId
 import resourceserver.infra.CommonHttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, PositiveDuration}
@@ -32,7 +33,9 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
       client <- CommonHttpClient.verifying(testHttpsServer.trust).build
     } yield (
       S3AttachmentStorage(
-        CommonHttpClient(client.get[Client], PositiveDuration(5, SECONDS), ByteLimit(1000)),
+        client.get[Client],
+        PositiveDuration(5, SECONDS),
+        ByteLimit(1000),
         S3Config(
           HttpsUrl.assume(testHttpsServer.url("")),
           BucketName("receipts"),
@@ -48,10 +51,14 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
     test("stores, loads and deletes under the id, signed, and never sends the secret") {
       for {
         (storage, received) <- connected(200, "content")
-        _                   <- storage.store(attachmentId, Chunk.fromArray("%PDF-1".getBytes), "application/pdf")
-        content             <- storage.load(attachmentId)
-        _                   <- storage.delete(attachmentId)
-        got                  = received.toArray(Array.empty[Received]).toList
+        _                   <- ZIO.scoped(
+               StagedUpload
+                 .fromChunk(Chunk.fromArray("%PDF-1".getBytes))
+                 .flatMap(storage.store(attachmentId, _, "application/pdf"))
+             )
+        content <- storage.load(attachmentId).flatMap(_.runCollect)
+        _       <- storage.delete(attachmentId)
+        got      = received.toArray(Array.empty[Received]).toList
       } yield assertTrue(
         got.map(_.method) == List("PUT", "GET", "DELETE"),
         got.map(_.path).distinct == List(s"/receipts/attachments/${attachmentId.value}"),
@@ -69,7 +76,11 @@ object S3AttachmentStorageSpec extends ZIOSpecDefault {
         (refusing, _) <- connected(403, "<Key>private</Key>")
         failures      <- ZIO.foreach(
                       List(
-                        refusing.store(attachmentId, Chunk(1.toByte), "image/png"),
+                        ZIO.scoped(
+                          StagedUpload
+                            .fromChunk(Chunk(1.toByte))
+                            .flatMap(refusing.store(attachmentId, _, "image/png"))
+                        ),
                         refusing.load(attachmentId),
                         refusing.delete(attachmentId)
                       )

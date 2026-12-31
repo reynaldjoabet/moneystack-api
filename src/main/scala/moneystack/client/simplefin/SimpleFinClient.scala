@@ -40,6 +40,8 @@ final class SimpleFinClient(httpClient: CommonHttpClient) extends BankClient {
   // About 24 requests a day are fine, and the first time needs 5
   val pause: Duration = 2.seconds
 
+  override val oneAccountPerRequest: Boolean = false
+
   /**
     * The token is used up afterwards, so the accounts are not asked for here: what we got would be
     * lost if that failed.

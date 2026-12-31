@@ -6,6 +6,7 @@ import java.util.UUID
 
 import zio.*
 import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
+import zio.metrics.{Metric, MetricLabel}
 
 import moneystack.client.resend.ResendClient
 import moneystack.client.webpush.{VapidKeys, WebPushClient}
@@ -55,6 +56,15 @@ final class DeliveryService(
     } yield dueCodes.size + dueDeliveries.size
 
   /**
+    * Updates Prometheus gauges for pending notification backlog and oldest waiting item.
+    */
+  val refreshBacklogMetrics: UIO[Unit] =
+    Clock.instant.flatMap(deliveryRepository.backlogStats).flatMap { case (pending, oldestAge) =>
+      pendingDeliveriesGauge.set(pending.toDouble) *>
+        oldestPendingAgeGauge.set(math.max(0.0, oldestAge))
+    }
+
+  /**
     * Deletes notifications that are older than 90 days.
     */
   val cleanUp: UIO[Unit] =
@@ -80,16 +90,20 @@ final class DeliveryService(
         Clock.instant.flatMap(now =>
           result match {
             case Left(failure) =>
-              ZIO.logWarning("Email code not sent") @@ LogContext.details("failure" -> failure) *>
+              val willRetry =
+                failure != ResendClient.Failure.Rejected && dueEmailCode.attempts < 5
+              emailCodeMetric(if (willRetry) "retried" else "failed").increment *>
+                ZIO.logWarning("Email code not sent") @@ LogContext.details(
+                  "failure" -> failure
+                ) *>
                 deliveryRepository.recordEmailCode(
                   dueEmailCode,
-                  Option
-                    .when(failure != ResendClient.Failure.Rejected && dueEmailCode.attempts < 5)(
-                      now.plusSeconds(30)
-                    ),
+                  Option.when(willRetry)(now.plusSeconds(30)),
                   now
                 )
-            case Right(_) => deliveryRepository.recordEmailCode(dueEmailCode, None, now)
+            case Right(_) =>
+              emailCodeMetric("sent").increment *>
+                deliveryRepository.recordEmailCode(dueEmailCode, None, now)
           }
         )
       )
@@ -117,11 +131,17 @@ final class DeliveryService(
             _ => deliveryRepository.recordAccepted(pushTarget)
           )
     }
+    val channel = dueDelivery.target match {
+      case DeliveryTarget.ByEmail(_)   => "email"
+      case DeliveryTarget.ByWebPush(_) => "web_push"
+    }
     sent.either.flatMap(result =>
       Clock.instant.flatMap(now =>
         result match {
-          case Right(_)      => deliveryRepository.recordDelivered(dueDelivery, now)
-          case Left(problem) => recordProblem(dueDelivery, problem, now)
+          case Right(_) =>
+            deliveryMetric(channel, "delivered").increment *>
+              deliveryRepository.recordDelivered(dueDelivery, now)
+          case Left(problem) => recordProblem(dueDelivery, channel, problem, now)
         }
       )
     )
@@ -136,25 +156,32 @@ final class DeliveryService(
         ZIO.unit
     }
 
-  private def recordProblem(dueDelivery: DueDelivery, problem: Problem, now: Instant): UIO[Unit] =
+  private def recordProblem(
+      dueDelivery: DueDelivery,
+      channel: String,
+      problem: Problem,
+      now: Instant
+  ): UIO[Unit] =
     Waits.lift(dueDelivery.attempts - 1).filter(_ => problem.isTemporary) match {
       case Some(wait) =>
-        Random
-          .nextDoubleBetween(0.75, 1.25)
-          .flatMap(factor =>
-            deliveryRepository
-              .recordRetry(
-                dueDelivery,
-                problem.text,
-                now.plusMillis((wait.toMillis * factor).toLong)
-              )
-          )
+        deliveryMetric(channel, "retried").increment *>
+          Random
+            .nextDoubleBetween(0.75, 1.25)
+            .flatMap(factor =>
+              deliveryRepository
+                .recordRetry(
+                  dueDelivery,
+                  problem.text,
+                  now.plusMillis((wait.toMillis * factor).toLong)
+                )
+            )
       case None =>
-        ZIO.logWarning("Notification not delivered") @@ LogContext.details(
-          "deliveryId" -> dueDelivery.id.value,
-          "problem"    -> problem.text,
-          "attempts"   -> dueDelivery.attempts
-        ) *> deliveryRepository.recordFailed(dueDelivery, problem.text, now)
+        deliveryMetric(channel, "failed").increment *>
+          ZIO.logWarning("Notification not delivered") @@ LogContext.details(
+            "deliveryId" -> dueDelivery.id.value,
+            "problem"    -> problem.text,
+            "attempts"   -> dueDelivery.attempts
+          ) *> deliveryRepository.recordFailed(dueDelivery, problem.text, now)
     }
 
 }
@@ -175,6 +202,19 @@ object DeliveryService {
   // One less than DeliveryRepository.MaxAttempts: about a day in all
   private val Waits =
     List(5.seconds, 30.seconds, 2.minutes, 10.minutes, 1.hour, 6.hours, 16.hours)
+
+  private val pendingDeliveriesGauge = Metric.gauge("notification_deliveries_pending")
+  private val oldestPendingAgeGauge  = Metric.gauge("notification_oldest_pending_age_seconds")
+
+  private def deliveryMetric(channel: String, outcome: String) =
+    Metric
+      .counterInt("notification_deliveries_total")
+      .tagged(MetricLabel("channel", channel), MetricLabel("outcome", outcome))
+
+  private def emailCodeMetric(outcome: String) =
+    Metric
+      .counterInt("notification_email_codes_total")
+      .tagged(MetricLabel("outcome", outcome))
 
   private final case class Problem(text: String, isTemporary: Boolean)
 

@@ -5,7 +5,7 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.attachments.AttachmentStorage
+import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.{AttachmentId, AttachmentMediaType, FileName}
 import moneystack.repository.budget.AttachmentRepository
 import moneystack.service.budget.AttachmentService
@@ -39,8 +39,8 @@ object AttachmentSpec extends ZIOSpecDefault {
 
     private val check = ZIO.fail(RuntimeException("down")).whenZIO(down.get).unit
 
-    def store(attachmentId: AttachmentId, content: Chunk[Byte], mediaType: String) =
-      check *> storage.store(attachmentId, content, mediaType) *> ids.update(_ + attachmentId.value)
+    def store(attachmentId: AttachmentId, upload: StagedUpload, mediaType: String) =
+      check *> storage.store(attachmentId, upload, mediaType) *> ids.update(_ + attachmentId.value)
 
     def load(attachmentId: AttachmentId) = check *> storage.load(attachmentId)
 

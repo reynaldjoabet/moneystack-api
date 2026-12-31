@@ -70,6 +70,7 @@ spec:
             except:
               - 10.0.0.0/8
               - 100.64.0.0/10
+              - 168.63.129.16/32 # Azure's platform service
               - 169.254.0.0/16 # the cloud's metadata service, which gives out credentials
               - 172.16.0.0/12
               - 192.168.0.0/16

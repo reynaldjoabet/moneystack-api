@@ -33,12 +33,24 @@ final class S3RequestSigner(s3Config: S3Config) {
       content: Array[Byte],
       now: Instant,
       headers: Map[String, String] = Map.empty
+  ): Map[String, String] =
+    headersWithHash(method, url, hex(sha256(content)), now, headers)
+
+  /**
+    * Signs using a pre-computed lowercase hex SHA-256 hash so large payloads can be streamed
+    * without holding the full byte array in heap.
+    */
+  def headersWithHash(
+      method: String,
+      url: HttpsUrl,
+      contentHash: String,
+      now: Instant,
+      headers: Map[String, String] = Map.empty
   ): Map[String, String] = {
     val address        = URI.create(url)
     val signingTimeUtc = now.atZone(ZoneOffset.UTC)
     val time           = Time.format(signingTimeUtc)
     val day            = Day.format(signingTimeUtc)
-    val contentHash    = hex(sha256(content))
     val sent           = headers ++ Map("x-amz-content-sha256" -> contentHash, "x-amz-date" -> time)
     val signed         =
       (sent + ("host" -> address.getRawAuthority)).toList.sortBy((headerName, _) => headerName)

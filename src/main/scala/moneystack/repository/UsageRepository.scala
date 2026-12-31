@@ -37,13 +37,11 @@ final class UsageRepository(database: CommonDatabase) {
             UNION ALL SELECT count(*) * 100 FROM investment_account
             UNION ALL SELECT count(*) * 100 FROM asset
             UNION ALL SELECT count(*) * 100 FROM liability
-            UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
-                             + coalesce(sum(cardinality(tags) + cardinality(excluded_budgets)), 0) / 10
-              FROM budget.transactions WHERE account_id = ANY(ARRAY(SELECT id FROM budget_account))
-            UNION ALL SELECT count(*) + coalesce(sum(octet_length(s.note)), 0) / 1000
-                             + coalesce(sum(cardinality(s.tags)), 0) / 10
-              FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-              WHERE t.account_id = ANY(ARRAY(SELECT id FROM budget_account))
+            UNION ALL SELECT tx_count + tx_note_bytes / 1000 + tx_array_items / 10
+                             + split_count + split_note_bytes / 1000 + split_tag_items / 10
+              FROM budget.user_heavy_storage WHERE owner_id = $user
+            UNION ALL SELECT activity_count + activity_note_bytes / 1000 + quote_count
+              FROM portfolio.user_heavy_storage WHERE owner_id = $user
             UNION ALL SELECT count(*) + coalesce(sum(pg_column_size(data)), 0) / 1000
               FROM budget.transaction_trash WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM budget.attachments WHERE owner_id = $user
@@ -74,22 +72,23 @@ final class UsageRepository(database: CommonDatabase) {
               FROM budget.budget_periods p JOIN budget.budgets b ON b.id = p.budget_id WHERE b.owner_id = $user
             UNION ALL SELECT count(*) * 50 + coalesce(sum(octet_length(conditions) + octet_length(actions)), 0) / 100
               FROM budget.rules WHERE owner_id = $user
-            UNION ALL SELECT count(*) + coalesce(sum(octet_length(note)), 0) / 1000
-              FROM portfolio.activities WHERE account_id IN (SELECT id FROM investment_account)
             UNION ALL SELECT count(*) FROM portfolio.balance_snapshots
-              WHERE account_id IN (SELECT id FROM investment_account)
-            UNION ALL SELECT count(*) FROM portfolio.alt_valuations WHERE asset_id IN (SELECT id FROM asset)
-            UNION ALL SELECT count(*) FROM portfolio.liability_statements WHERE liability_id IN (SELECT id FROM liability)
-            UNION ALL SELECT count(*) FROM portfolio.loan_payments WHERE liability_id IN (SELECT id FROM liability)
+              WHERE account_id = ANY(ARRAY(SELECT id FROM investment_account))
+            UNION ALL SELECT count(*) FROM portfolio.alt_valuations
+              WHERE asset_id = ANY(ARRAY(SELECT id FROM asset))
+            UNION ALL SELECT count(*) FROM portfolio.liability_statements
+              WHERE liability_id = ANY(ARRAY(SELECT id FROM liability))
+            UNION ALL SELECT count(*) FROM portfolio.loan_payments
+              WHERE liability_id = ANY(ARRAY(SELECT id FROM liability))
             UNION ALL SELECT count(*) * 10 FROM portfolio.venture_platforms WHERE owner_id = $user
             UNION ALL SELECT count(*) * 100 FROM venture_deal
             UNION ALL SELECT count(*) + coalesce(sum(octet_length(notes)), 0) / 1000
-              FROM portfolio.venture_events WHERE deal_id IN (SELECT id FROM venture_deal)
+              FROM portfolio.venture_events WHERE deal_id = ANY(ARRAY(SELECT id FROM venture_deal))
             UNION ALL SELECT count(*) * 10 FROM own_asset
-            UNION ALL SELECT count(*) FROM portfolio.quotes WHERE asset_id IN (SELECT asset_id FROM own_asset)
-            UNION ALL SELECT count(*) FROM portfolio.price_sources WHERE asset_id IN (SELECT asset_id FROM own_asset)
+            UNION ALL SELECT count(*) FROM portfolio.price_sources
+              WHERE asset_id = ANY(ARRAY(SELECT asset_id FROM own_asset))
             UNION ALL SELECT count(*) FROM portfolio.classifications
-              WHERE asset_id IN (SELECT asset_id FROM own_asset)
+              WHERE asset_id = ANY(ARRAY(SELECT asset_id FROM own_asset))
             UNION ALL SELECT count(*) FROM portfolio.allocation_targets WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM portfolio.watchlist WHERE owner_id = $user
             UNION ALL SELECT count(*) FROM portfolio.price_alerts WHERE owner_id = $user

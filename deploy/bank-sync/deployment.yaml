@@ -1,0 +1,93 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: moneystack-api-bank-sync
+  namespace: moneystack-api-bank-sync
+spec:
+  # Multiple replicas are safe: each reserves due connections with SKIP LOCKED
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moneystack-api
+      app.kubernetes.io/component: bank-sync
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: moneystack-api
+        app.kubernetes.io/component: bank-sync
+    spec:
+      serviceAccountName: default
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bank-sync
+          image: moneystack-api # set in ../image
+          ports:
+            - name: metrics
+              containerPort: 9464
+          command:
+            - java
+            - -XX:MaxRAMPercentage=60
+            - -XX:+ExitOnOutOfMemoryError
+            - --enable-native-access=ALL-UNNAMED
+            - --sun-misc-unsafe-memory-access=allow
+            - -cp
+            - /opt/docker/lib/*
+            - moneystack.job.BankSyncWorker
+          env:
+            - name: DATABASE_HOST
+              value: db.internal.example.com
+            - name: DATABASE_NAME
+              value: moneystack_api
+            - name: DATABASE_USER
+              value: moneystack_api_bank_sync
+            - name: DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: moneystack-api-bank-sync
+                  key: database-password
+            - name: BANK_TOKENS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: moneystack-api-bank-sync
+                  key: bank-tokens-key
+            # Only there while BANK_TOKENS_KEY is being rotated
+            - name: BANK_TOKENS_PREVIOUS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: moneystack-api-bank-sync
+                  key: bank-tokens-previous-key
+                  optional: true
+            - name: MAX_STORED_PER_USER
+              value: "25000"
+          livenessProbe:
+            httpGet:
+              path: /health/live
+              port: metrics
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

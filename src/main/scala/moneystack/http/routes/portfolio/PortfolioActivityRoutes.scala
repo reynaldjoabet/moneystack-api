@@ -1,0 +1,174 @@
+package moneystack.http.routes.portfolio
+
+import java.util.UUID
+
+import zio.*
+import zio.http.*
+
+import moneystack.http.request.portfolio.{given, *}
+import moneystack.http.request.QueryReader
+import moneystack.http.response.portfolio.given
+import moneystack.http.JsonBody
+import moneystack.model.portfolio.*
+import moneystack.service.portfolio.PortfolioService
+import resourceserver.model.token.AccessTokenClaims
+
+/**
+  * Portfolio activities, CSV import, valuation read models, allocation targets/rebalancing, and
+  * contribution limits.
+  */
+private[portfolio] final class PortfolioActivityRoutes(
+    helpers: PortfolioRouteHelpers,
+    portfolio: PortfolioService
+) {
+
+  import helpers.*
+  import helpers.support.*
+
+  private val activityList = Routes(
+    Method.GET / "portfolio" / "activities" -> handler((req: Request) =>
+      withUser(user =>
+        for {
+          ids        <- accountFilter(req)
+          (from, to) <- QueryReader.period(req)
+          limit      <- QueryReader.limit(req)
+          activities <-
+            portfolio.activities(user, ids.flatMap(_.headOption), from, to, limit)
+        } yield JsonBody.ok(activities)
+      )
+    )
+  )
+
+  private val targets = Routes(
+    Method.PUT / "portfolio" / "targets" / string("taxonomy") -> handler(
+      (taxonomyText: String, req: Request) =>
+        taxonomy(taxonomyText).flatMap(taxonomy =>
+          withBody[List[CategoryWeight], List[AllocationTarget]](req)((user, categoryWeights) =>
+            portfolio.setTargets(
+              user,
+              taxonomy,
+              categoryWeights.map(c => c.category -> c.weightBps)
+            )
+          )
+        )
+    )
+  )
+
+  private val limits = Routes(
+    Method.POST / "portfolio" / "limits" -> handler((req: Request) =>
+      withBody[NewLimit, ContributionLimit](req, Status.Created)((user, newLimit) =>
+        portfolio.createLimit(user, newLimit)
+      )
+    ),
+    Method.DELETE / "portfolio" / "limits" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => portfolio.deleteLimit(user, LimitId.assume(id)))
+    )
+  )
+
+  private val activityChanges = Routes(
+    Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
+      withBody[NewActivity, Activity](req, Status.Created)((user, newActivity) =>
+        portfolio.addActivity(user, newActivity)
+      )
+    ),
+    Method.PUT / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, req: Request) =>
+      withBody[NewActivity, Activity](req)((user, newActivity) =>
+        portfolio.updateActivity(user, ActivityId.assume(id), newActivity)
+      )
+    ),
+    Method.DELETE / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, _: Request) =>
+      noContent(user => portfolio.deleteActivity(user, ActivityId.assume(id)))
+    )
+  )
+
+  private val readModels = Routes(
+    Method.GET / "portfolio" / "holdings" -> handler((req: Request) =>
+      withUser(user =>
+        for {
+          ids <- accountFilter(req)
+          day <- QueryReader.asOf(req)
+          ccy <- currency(req)
+          out <- portfolio.holdings(user, ids, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+        } yield out
+      )
+    ),
+    Method.GET / "portfolio" / "history" -> handler((req: Request) =>
+      reportForPeriod(req)(portfolio.history)
+    ),
+    Method.GET / "portfolio" / "performance" -> handler((req: Request) =>
+      reportForPeriod(req)(portfolio.performance)
+    ),
+    Method.GET / "portfolio" / "income" -> handler((req: Request) =>
+      reportForPeriod(req)(portfolio.income)
+    ),
+    Method.GET / "portfolio" / "realized" -> handler((req: Request) =>
+      reportForPeriod(req)(portfolio.realized)
+    ),
+    Method.GET / "portfolio" / "allocation" -> handler((req: Request) =>
+      withUser(user =>
+        for {
+          taxonomyText <-
+            QueryReader.withDefault(req, "taxonomy", Analytics.AssetKindTaxonomy)(QueryReader.text)
+          day <- QueryReader.asOf(req)
+          ccy <- currency(req)
+          out <- portfolio
+                   .allocation(user, taxonomyText, day, ccy)
+                   .mapBoth(errorResponse, JsonBody.ok(_))
+        } yield out
+      )
+    )
+  )
+
+  val routes: Routes[AccessTokenClaims, Response] = activityList ++ targets ++ limits
+
+  val heavyRoutes: Routes[AccessTokenClaims, Response] = activityChanges ++ readModels ++ Routes(
+    Method.POST / "portfolio" / "accounts" / uuid("id") / "import" -> handler(
+      (id: UUID, req: Request) =>
+        withUser(user =>
+          for {
+            dry <- QueryReader.withDefault(req, "dryRun", false)(QueryReader.boolean)
+            csv <- bodyText(req)
+            out <- portfolio
+                     .importCsv(user, InvestmentAccountId.assume(id), csv, dry)
+                     .mapBoth(errorResponse, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "targets" / string("taxonomy") / "drift" -> handler(
+      (taxonomyText: String, req: Request) =>
+        withUser(user =>
+          for {
+            taxonomy <- taxonomy(taxonomyText)
+            day      <- QueryReader.asOf(req)
+            ccy      <- currency(req)
+            out      <- portfolio.drift(user, taxonomy, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "targets" / string("taxonomy") / "rebalance" -> handler(
+      (taxonomyText: String, req: Request) =>
+        withUser(user =>
+          for {
+            taxonomy      <- taxonomy(taxonomyText)
+            cash          <- QueryReader.withDefault(req, "cash", BigDecimal(0))(QueryReader.decimal)
+            rebalanceMode <-
+              QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
+            day <- QueryReader.asOf(req)
+            ccy <- currency(req)
+            out <-
+              portfolio
+                .rebalance(user, taxonomy, cash, rebalanceMode, day, ccy)
+                .mapBoth(errorResponse, JsonBody.ok(_))
+          } yield out
+        )
+    ),
+    Method.GET / "portfolio" / "limits" -> handler((req: Request) =>
+      withUser(user =>
+        currency(req).flatMap(ccy =>
+          portfolio.limits(user, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+        )
+      )
+    )
+  )
+
+}

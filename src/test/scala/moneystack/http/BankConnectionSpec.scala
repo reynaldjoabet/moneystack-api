@@ -7,13 +7,13 @@ import zio.test.*
 
 import moneystack.client.banks.{AccountStatement, BankStatements}
 import moneystack.client.banks.BankClient.Failure
-import moneystack.config.UsageConfig
+import moneystack.config.{BankTokenKey, UsageConfig}
 import moneystack.model.budget.*
 import moneystack.model.StorageUnits
 import moneystack.repository.budget.BankConnectionRepository
 import moneystack.repository.codecs.budget.bytes
 import moneystack.repository.UsageRepository
-import moneystack.service.budget.{BankConnectionService, MoneyService}
+import moneystack.service.budget.{BankConnectionService, BankTokenCipher, MoneyService}
 import moneystack.testkit.{TestApiServer, TestBankAccess, TestUser}
 import moneystack.FeatureLayers
 import resourceserver.infra.CommonDatabase
@@ -579,6 +579,72 @@ object BankConnectionSpec extends ZIOSpecDefault {
         asWanted >= 298L && asWanted <= 300L,
         field(listed, "problem").contains("unavailable"),
         ids(notifications).isEmpty
+      )
+    },
+    test("a provider 503 outage does not mark the first account as failed") {
+      for {
+        found     <- fixture
+        day       <- today
+        connected <- found.connect()
+        first     <- found.budgetAccount()
+        second    <- found.budgetAccount()
+        _         <- found.link(connected, "Checking", first)
+        _         <- found.link(connected, "Savings", second)
+        _         <- found.banks.answerWith((_, _, _) => ZIO.fail(Failure.Refused(503)))
+        _         <- found.sync
+        failed    <-
+          found.number("SELECT count(*) FROM budget.connected_bank_accounts WHERE failed")
+        _      <- found.banks.answerWith(TestBankAccess.all(transaction("1", day)))
+        _      <- found.sync
+        titles <- found.titles
+      } yield assertTrue(failed == 0L, titles == List("Title 1", "Title 1"))
+    },
+    test(
+      "tokens encrypted with a previous key are lazily re-encrypted under the active key on sync"
+    ) {
+      val newKey = BankTokenKey
+        .either(
+          java.util.Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 11 + 3).toByte))
+        )
+        .fold(problem => throw IllegalStateException(problem), identity)
+      val oldKey = BankTokenKey
+        .either(java.util.Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 7).toByte)))
+        .fold(problem => throw IllegalStateException(problem), identity)
+      for {
+        found     <- fixture
+        day       <- today
+        connected <- found.connect()
+        account   <- found.budgetAccount()
+        _         <- found.link(connected, "Checking", account)
+        _         <- found.banks.answerWith(TestBankAccess.all(transaction("1", day)))
+        rotating   = BankConnectionService(
+                     BankConnectionRepository(found.common),
+                     found.moneyService,
+                     UsageRepository(found.common),
+                     TestApiServer.Usage,
+                     Some(
+                       found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey, Some(oldKey)))
+                     )
+                   )
+        _ <- found.execute(
+               "UPDATE budget.bank_connections SET next_sync_at = now() - interval '1 second'"
+             )
+        _      <- rotating.syncDue
+        stored <- found.database.transact(
+                    sql"SELECT id, encrypted_tokens FROM budget.bank_connections"
+                      .query[(java.util.UUID, Array[Byte])]
+                      .run()
+                      .head
+                  )
+        (connUuid, bytes) = stored
+        newOnly           = BankTokenCipher(newKey)
+        titles           <- found.titles
+      } yield assertTrue(
+        titles == List("Title 1"),
+        newOnly
+          .decrypt(BankConnectionId(connUuid), bytes)
+          .map(_.token)
+          .contains("kept-secret-token")
       )
     },
     test("two servers never load the same connection at the same moment") {

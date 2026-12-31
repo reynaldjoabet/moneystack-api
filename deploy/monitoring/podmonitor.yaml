@@ -14,3 +14,39 @@ spec:
     - port: metrics
       path: /metrics
       interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: moneystack-api-notifications
+  namespace: moneystack-api
+spec:
+  namespaceSelector:
+    matchNames:
+      - moneystack-api-notifications
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moneystack-api
+      app.kubernetes.io/component: notifications
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: moneystack-api-bank-sync
+  namespace: moneystack-api
+spec:
+  namespaceSelector:
+    matchNames:
+      - moneystack-api-bank-sync
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: moneystack-api
+      app.kubernetes.io/component: bank-sync
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s

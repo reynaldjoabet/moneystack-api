@@ -80,5 +80,26 @@ BEGIN
     GRANT SELECT (id, symbol, currency) ON portfolio.assets TO "${api_user}_notifications";
     GRANT SELECT (asset_id, symbol) ON portfolio.own_assets TO "${api_user}_notifications";
   END IF;
+  -- The worker that synchronizes bank connections (deploy/bank-sync): no access to accounting or used_proof
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_bank_sync') THEN
+    GRANT USAGE ON SCHEMA budget, portfolio, notification TO "${api_user}_bank_sync";
+    GRANT SELECT ON ALL TABLES IN SCHEMA budget, portfolio TO "${api_user}_bank_sync";
+    GRANT INSERT, UPDATE, DELETE ON
+      budget.bank_connections,
+      budget.connected_bank_accounts,
+      budget.loaded_bank_transactions,
+      budget.transactions,
+      budget.transaction_splits,
+      budget.imports,
+      budget.import_transactions
+    TO "${api_user}_bank_sync";
+    GRANT UPDATE (match_count) ON budget.rules TO "${api_user}_bank_sync";
+    GRANT SELECT ON
+      notification.preferences,
+      notification.email_addresses,
+      notification.push_subscriptions
+    TO "${api_user}_bank_sync";
+    GRANT SELECT, INSERT ON notification.notifications, notification.deliveries TO "${api_user}_bank_sync";
+  END IF;
 END
 $$;

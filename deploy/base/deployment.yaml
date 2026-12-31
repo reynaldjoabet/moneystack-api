@@ -116,6 +116,13 @@ spec:
             #     secretKeyRef:
             #       name: moneystack-api
             #       key: bank-tokens-key
+            # Only there while BANK_TOKENS_KEY is being rotated
+            # - name: BANK_TOKENS_PREVIOUS_KEY
+            #   valueFrom:
+            #     secretKeyRef:
+            #       name: moneystack-api
+            #       key: bank-tokens-previous-key
+            #       optional: true
             # The real name of the database, because its certificate is checked against it
             - name: DATABASE_HOST
               value: db.internal.example.com
@@ -175,4 +182,5 @@ spec:
       volumes:
         - name: tmp
           emptyDir:
-            sizeLimit: 64Mi
+            # Native crypto library plus up to 8 concurrent 10 MB spooled attachment uploads
+            sizeLimit: 160Mi

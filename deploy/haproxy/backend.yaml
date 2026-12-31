@@ -37,7 +37,40 @@ spec:
   redispatch:
     enabled: enabled
     interval: 1
-  # Milliseconds. The server answers within 10 seconds, so the 15 are for a Pod that hangs
+  # Milliseconds. Longer than the server's 30s window for large streamed answers, so its answer comes first
   connect_timeout: 2000
   queue_timeout: 2000
-  server_timeout: 15000
+  server_timeout: 35000
+---
+# For attachments (up to 60s upload + 30s bucket) and bank-connection calls (up to 120s provider wait).
+apiVersion: gate.v3.haproxy.org/v3
+kind: Backend
+metadata:
+  name: moneystack-api-long
+  namespace: moneystack-api
+spec:
+  stick_table:
+    type: ipv6
+    size: 100000
+    expire: 20000
+    store: http_req_rate(10s)
+  http_request_rule_list:
+    - type: track-sc
+      track_sc_stick_counter: 0
+      track_sc_key: src
+    - type: deny
+      deny_status: 429
+      cond: if
+      cond_test: "{ sc_http_req_rate(0) gt 500 }"
+    - type: deny
+      deny_status: 404
+      cond: if
+      cond_test: "{ path,url_dec -m reg /health(/.*)?/(live|ready)/?$ }"
+  retry_on: conn-failure
+  retries: 2
+  redispatch:
+    enabled: enabled
+    interval: 1
+  connect_timeout: 2000
+  queue_timeout: 2000
+  server_timeout: 120000

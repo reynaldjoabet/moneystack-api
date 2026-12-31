@@ -29,6 +29,25 @@ spec:
           port: 80
     - matches:
         - path:
+            type: RegularExpression
+            value: ^/budget/transactions/[^/]+/attachments$
+        - path:
+            type: PathPrefix
+            value: /budget/attachments
+        - path:
+            type: PathPrefix
+            value: /budget/bank-connections
+      backendRefs:
+        - name: moneystack-api
+          port: 80
+          filters:
+            - type: ExtensionRef
+              extensionRef:
+                group: gate.v3.haproxy.org
+                kind: Backend
+                name: moneystack-api-long
+    - matches:
+        - path:
             type: PathPrefix
             value: /
       backendRefs:

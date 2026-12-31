@@ -100,6 +100,22 @@ final class BankConnectionRepository(database: CommonDatabase) {
     )
 
   /**
+    * Re-encrypts tokens under the active key during rotation without changing sync state, and
+    * without overwriting a concurrent token replacement.
+    */
+  def updateEncryptedTokens(
+      bankConnectionId: BankConnectionId,
+      previousEncrypted: Array[Byte],
+      encryptedTokens: Array[Byte]
+  ): UIO[Unit] =
+    database
+      .connect(
+        sql"""UPDATE budget.bank_connections SET encrypted_tokens = $encryptedTokens
+              WHERE id = $bankConnectionId AND encrypted_tokens = $previousEncrypted""".update.run()
+      )
+      .unit
+
+  /**
     * What the provider says now. An account that it doesn't name any more stays if it has a budget
     * account, because the bank may only be away for a while.
     */

@@ -155,18 +155,24 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
         wrong.forall((name, found) => found == List(name))
       )
     },
-    test("reads the key for the tokens of banks, and refuses one that is not random") {
-      val key = Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 5).toByte))
+    test("reads the key for the tokens of banks, with optional previous key for rotation") {
+      val key      = Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 5).toByte))
+      val previous = Base64.getEncoder.encodeToString(Array.tabulate(32)(n => (n * 9).toByte))
       for {
-        none  <- load(valid)
-        some  <- load(valid + ("BANK_TOKENS_KEY" -> key))
-        wrong <- ZIO.foreach(List("", "x", "A" * 43 + "="))(value =>
+        none     <- load(valid)
+        some     <- load(valid + ("BANK_TOKENS_KEY" -> key))
+        both     <- load(valid + ("BANK_TOKENS_KEY" -> key) + ("BANK_TOKENS_PREVIOUS_KEY" -> previous))
+        onlyPrev <- refused(valid + ("BANK_TOKENS_PREVIOUS_KEY" -> previous))
+        wrong    <- ZIO.foreach(List("", "x", "A" * 43 + "="))(value =>
                    refused(valid + ("BANK_TOKENS_KEY" -> value))
                  )
       } yield assertTrue(
-        none.bankTokenKey.isEmpty,
-        some.bankTokenKey.isDefined,
-        !some.toString.contains(key),
+        none.bankTokenKeys.isEmpty,
+        some.bankTokenKeys.exists(_.previousKey.isEmpty),
+        both.bankTokenKeys.exists(_.previousKey.isDefined),
+        !both.toString.contains(key),
+        !both.toString.contains(previous),
+        onlyPrev == List("BANK_TOKENS_PREVIOUS_KEY"),
         wrong.forall(_ == List("BANK_TOKENS_KEY"))
       )
     },

@@ -1,6 +1,7 @@
 package moneystack.attachments
 
 import zio.*
+import zio.stream.ZStream
 
 import moneystack.model.budget.AttachmentId
 
@@ -9,12 +10,13 @@ import moneystack.model.budget.AttachmentId
   */
 trait AttachmentStorage {
 
-  def store(attachmentId: AttachmentId, content: Chunk[Byte], mediaType: String): Task[Unit]
+  def store(attachmentId: AttachmentId, upload: StagedUpload, mediaType: String): Task[Unit]
 
   /**
-    * Fails when there is no such file.
+    * Verifies the file is available and returns a stream of its bytes. Fails eagerly when the file
+    * is missing or storage is unreachable.
     */
-  def load(attachmentId: AttachmentId): Task[Chunk[Byte]]
+  def load(attachmentId: AttachmentId): Task[ZStream[Any, Throwable, Byte]]
 
   /**
     * Also succeeds when there is no such file.

@@ -3,8 +3,10 @@ package moneystack.service.budget
 import java.util.UUID
 
 import zio.*
+import zio.metrics.{Metric, MetricLabel}
+import zio.stream.ZStream
 
-import moneystack.attachments.AttachmentStorage
+import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.*
 import moneystack.model.error.AttachmentError
 import moneystack.repository.budget.AttachmentRepository
@@ -27,38 +29,48 @@ final class AttachmentService(
   import AttachmentService.*
 
   /**
-    * @param readContent
-    *   gets the file from the client, only once it is clear that the user may add one
+    * @param stageContent
+    *   spools the file from the client to a temp file, only once it is clear that the user may add
+    *   one
     */
   def add(owner: Subject, transactionId: TransactionId, fileName: FileName)(
-      readContent: IO[AttachmentError, Chunk[Byte]]
+      stageContent: ZIO[Scope, AttachmentError, StagedUpload]
   ): IO[AttachmentError, Attachment] =
-    for {
-      _ <- attachmentRepository
-             .canChange(owner, transactionId)
-             .flatMap(check(_, AttachmentError.TransactionNotFound(transactionId)))
-      storage   <- storageOrFail
-      content   <- readContent
-      _         <- check(content.size <= MaxBytes, AttachmentError.TooLarge)
-      mediaType <- ZIO
-                     .fromOption(AttachmentMediaType.of(content.take(16).toArray))
-                     .orElseFail(AttachmentError.WrongMediaType)
-      now        <- Clock.instant
-      id         <- ZIO.succeed(AttachmentId(UUID.randomUUID()))
-      attachment <- attachmentRepository
-                      .reserve(
-                        owner,
-                        Attachment(id, transactionId, fileName, mediaType, content.size, now),
-                        MaxPerTransaction,
-                        MaxBytesPerUser
-                      )
-                      .someOrFail(AttachmentError.TooManyAttachments)
-      // It can be there although we got no answer, so its row stays until `removeAbandoned`
-      _ <- unlessUnavailable("store", id)(storage.store(id, content, mediaType.key))
-             .tapError(_ => attachmentRepository.markDeleted(owner, id, now))
-      stored <- Clock.instant.flatMap(attachmentRepository.markStored(id, _))
-      _      <- check(stored, AttachmentError.TransactionNotFound(transactionId))
-    } yield attachment
+    ZIO.scoped {
+      for {
+        _ <- attachmentRepository
+               .canChange(owner, transactionId)
+               .flatMap(check(_, AttachmentError.TransactionNotFound(transactionId)))
+        storage   <- storageOrFail
+        upload    <- stageContent
+        _         <- check(upload.sizeBytes <= MaxBytes.toLong, AttachmentError.TooLarge)
+        mediaType <- ZIO
+                       .fromOption(AttachmentMediaType.of(upload.magicHeader))
+                       .orElseFail(AttachmentError.WrongMediaType)
+        now        <- Clock.instant
+        id         <- ZIO.succeed(AttachmentId(UUID.randomUUID()))
+        attachment <- attachmentRepository
+                        .reserve(
+                          owner,
+                          Attachment(
+                            id,
+                            transactionId,
+                            fileName,
+                            mediaType,
+                            upload.sizeBytes.toInt,
+                            now
+                          ),
+                          MaxPerTransaction,
+                          MaxBytesPerUser
+                        )
+                        .someOrFail(AttachmentError.TooManyAttachments)
+        // It can be there although we got no answer, so its row stays until `removeAbandoned`
+        _ <- unlessUnavailable("store", id)(storage.store(id, upload, mediaType.key))
+               .tapError(_ => attachmentRepository.markDeleted(owner, id, now))
+        stored <- Clock.instant.flatMap(attachmentRepository.markStored(id, _))
+        _      <- check(stored, AttachmentError.TransactionNotFound(transactionId))
+      } yield attachment
+    }
 
   /**
     * Those of the transactions that `user` can see.
@@ -69,7 +81,7 @@ final class AttachmentService(
   def load(
       user: Subject,
       attachmentId: AttachmentId
-  ): IO[AttachmentError, (Attachment, Chunk[Byte])] =
+  ): IO[AttachmentError, (Attachment, ZStream[Any, Throwable, Byte])] =
     for {
       attachment <- attachmentRepository
                       .find(user, attachmentId)
@@ -98,7 +110,8 @@ final class AttachmentService(
         found <- attachmentRepository.abandoned(now.minus(AbandonedAfter), PageSize, now)
         _     <- ZIO.foreachDiscard(found)(remove(storage, _))
         // The rest comes in the next round
-        _ <- (ZIO.logInfo("Files deleted that nobody needs") @@
+        _ <- (abandonedDeletedMetric.incrementBy(found.size) *>
+               ZIO.logInfo("Files deleted that nobody needs") @@
                LogContext.details("count" -> found.size)).when(found.nonEmpty)
       } yield ()
     )
@@ -115,7 +128,8 @@ final class AttachmentService(
   ): IO[AttachmentError, A] =
     work
       .tapErrorCause(cause =>
-        ZIO.logErrorCause("The place for files failed", cause) @@
+        storageErrorMetric(action).increment *>
+          ZIO.logErrorCause("The place for files failed", cause) @@
           LogContext.details("action" -> action, "attachmentId" -> attachmentId.value)
       )
       .orElseFail(AttachmentError.StorageUnavailable)
@@ -135,6 +149,13 @@ object AttachmentService {
   // An upload that is not done by then broke off: one takes a minute at most
   private val AbandonedAfter = 1.day
   private val PageSize       = 500
+
+  private val abandonedDeletedMetric = Metric.counterInt("attachments_abandoned_deleted_total")
+
+  private def storageErrorMetric(action: String) =
+    Metric
+      .counterInt("attachments_storage_errors_total")
+      .tagged(MetricLabel("action", action))
 
   /**
     * Also deletes what nobody needs, every hour.

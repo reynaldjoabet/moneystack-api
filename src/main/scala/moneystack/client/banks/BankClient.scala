@@ -44,6 +44,13 @@ trait BankClient {
     */
   def pause: Duration
 
+  /**
+    * Whether [[transactions]] asks for only the first wanted account in each request. Multi-account
+    * providers (like SimpleFIN) report per-account failures in [[BankStatements.failedAccountIds]]
+    * instead.
+    */
+  def oneAccountPerRequest: Boolean = true
+
 }
 
 object BankClient {

@@ -1,0 +1,10 @@
+# Dedicated namespace for the background bank-sync worker, isolating outbound bank calls and
+# its database role from the API Pods and migrations.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: moneystack-api-bank-sync
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

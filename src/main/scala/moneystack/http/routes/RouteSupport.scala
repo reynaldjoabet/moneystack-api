@@ -141,8 +141,8 @@ object RouteSupport {
   // The code of PostgreSQL for a number that does not fit its type
   private val NumberOutOfRange = "22003"
 
-  // For a value that is there already, and for a row that is not there any more
-  private val Collisions = Set("23505", "23503")
+  // Unique violation, foreign key violation, serialization failure, and deadlock detected
+  private val Collisions = Set("23505", "23503", "40001", "40P01")
 
   // For a statement that was ended by statement_timeout
   private val QueryCanceled = "57014"

@@ -36,13 +36,33 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
                             .map(keys => keys -> WebPushClient.withLimits(client, keys))
                         )
       reminderService = ReminderService(ReminderRepository(database))
-      _              <- ZIO.logInfo("Sending notifications") @@ LogContext.details(
+      workerServer   <- WorkerServer.start(
+                        notificationConfig.metrics,
+                        Map(
+                          "deliver"  -> 5.minutes,
+                          "remind"   -> 45.minutes,
+                          "clean up" -> 3.hours
+                        )
+                      )
+      _ <- ZIO.logInfo("Sending notifications") @@ LogContext.details(
              "email"   -> notificationConfig.resend.isDefined,
              "webPush" -> notificationConfig.vapidKeys.isDefined
            )
-      _ <- repeated("deliver", 10.seconds)(deliveryService.deliver)
-             .zipParLeft(repeated("remind", 15.minutes)(reminderService.remind))
-             .zipParLeft(repeated("clean up", 1.hour)(deliveryService.cleanUp.as(0)))
+      _ <- repeated("deliver", 10.seconds)(
+             deliveryService.deliver <* deliveryService.refreshBacklogMetrics <* workerServer.beat(
+               "deliver"
+             )
+           )
+             .zipParLeft(
+               repeated("remind", 15.minutes)(
+                 reminderService.remind <* workerServer.beat("remind")
+               )
+             )
+             .zipParLeft(
+               repeated("clean up", 1.hour)(
+                 (deliveryService.cleanUp *> workerServer.beat("clean up")).as(0)
+               )
+             )
     } yield ()
 
   // After that something is wrong that a new start, or somebody who sees it, may put right
