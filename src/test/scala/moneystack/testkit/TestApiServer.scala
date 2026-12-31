@@ -32,7 +32,8 @@ object TestApiServer {
       vapidPublicKey: Option[VapidPublicKey] = Some(TestPushKeys.vapidPublicKey),
       attachmentStorage: Option[AttachmentStorage] = None,
       bankAccess: Option[BankAccess] = None,
-      cacheTtl: NonNegativeDuration = NonNegativeDuration(0, SECONDS)
+      cacheTtl: NonNegativeDuration = NonNegativeDuration(0, SECONDS),
+      marketDataClientIds: Option[Set[String]] = None
   ): RIO[Scope, TestResourceServer] =
     ZIO.withClock(NanosecondCheck.clock)(
       TestResourceServer.start(
@@ -45,7 +46,8 @@ object TestApiServer {
             vapidPublicKey,
             attachmentStorage,
             bankAccess,
-            _
+            _,
+            marketDataClientIds
           )
           .map(NanosecondCheck.refusing)
       )

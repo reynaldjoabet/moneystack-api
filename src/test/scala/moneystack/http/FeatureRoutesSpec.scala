@@ -103,11 +103,21 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         onlyRead.forall(_.body.contains("insufficient_scope"))
       )
     },
-    test("bank and shared market writes recheck revocation after a cached budget read") {
-      def check(method: String, path: String) = for {
-        server <- TestApiServer.start(cacheTtl = NonNegativeDuration(10, SECONDS))
-        token  <- server.newToken(_ + ("scope" -> "\"budget:read budget:write market-data:write\""))
-        send    = (verb: String, target: String, nonce: Option[String]) =>
+    test(
+      "bank, accounting, notification-target and shared market writes recheck revocation after a cached read"
+    ) {
+      def check(method: String, path: String, body: String) = for {
+        database <- TestDatabase.scoped()
+        _        <- isAccountant(database, "user-1")
+        server   <- TestApiServer.start(
+                    database = Some(database),
+                    cacheTtl = NonNegativeDuration(10, SECONDS)
+                  )
+        token <-
+          server.newToken(
+            _ + ("scope" -> "\"budget:read budget:write accounting:read accounting:write notifications:read notifications:write market-data:write\"")
+          )
+        send = (verb: String, target: String, nonce: Option[String], payload: String) =>
                  server
                    .newProof(
                      token,
@@ -122,22 +132,32 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
                        server.port,
                        target,
                        List("Authorization" -> s"DPoP $token", "DPoP" -> proof),
-                       verb
+                       verb,
+                       payload
                      )
                    )
-        challenge <- send("GET", "/budget/accounts", None)
+        challenge <- send("GET", "/budget/accounts", None, "")
         nonce      = challenge.headers.get("dpop-nonce")
-        read      <- send("GET", "/budget/accounts", nonce)
+        read      <- send("GET", "/budget/accounts", nonce, "")
         _         <- ZIO.succeed(server.authorizationServer.revoke(token))
-        cached    <- send("GET", "/budget/accounts", nonce)
-        denied    <- send(method, path, nonce)
+        cached    <- send("GET", "/budget/accounts", nonce, "")
+        denied    <- send(method, path, nonce, body)
       } yield assertTrue(
         read.status == 200,
         cached.status == 200,
         denied.status == 401,
         denied.body.contains("invalid_token")
       )
-      check("POST", "/budget/bank-connections").zipWith(check("PUT", "/budget/fx-rates"))(_ && _)
+      ZIO
+        .foreach(
+          List(
+            ("POST", "/budget/bank-connections", ""),
+            ("PUT", "/budget/fx-rates", budgetRate),
+            ("POST", "/accountant/contacts", customer),
+            ("PUT", "/notifications/email", """{"email":"a@example.com"}""")
+          )
+        )(check(_, _, _))
+        .map(_.reduce(_ && _))
     },
     test("a stalled revocation check fails closed while liveness remains available") {
       for {
@@ -179,6 +199,48 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         refused.forall(_.body.contains("insufficient_scope")),
         (saved.status, saved.body) == (200, """{"saved":1}"""),
         (saved2.status, saved2.body) == (200, """{"saved":1}""")
+      )
+    },
+    test(
+      "market-data client allowlist blocks non-allowlisted clients even with market-data:write"
+    ) {
+      def callAs(server: TestResourceServer, clientId: String) = for {
+        token <- server.newToken(
+                   _ ++ Map(
+                     "scope"     -> "\"market-data:write\"",
+                     "client_id" -> s"\"$clientId\""
+                   )
+                 )
+        send = (nonce: Option[String]) =>
+                 server
+                   .newProof(
+                     token,
+                     nonce,
+                     _ ++ Map(
+                       "htm" -> "\"PUT\"",
+                       "htu" -> "\"https://api.example/v1/budget/fx-rates\""
+                     )
+                   )
+                   .flatMap(proof =>
+                     TestHttpClient.send(
+                       server.port,
+                       "/budget/fx-rates",
+                       List("Authorization" -> s"DPoP $token", "DPoP" -> proof),
+                       "PUT",
+                       budgetRate
+                     )
+                   )
+        challenge <- send(None)
+        reply     <- send(challenge.headers.get("dpop-nonce"))
+      } yield reply
+      for {
+        server  <- TestApiServer.start(marketDataClientIds = Some(Set("market-loader")))
+        denied  <- callAs(server, "user-web-app")
+        allowed <- callAs(server, "market-loader")
+      } yield assertTrue(
+        denied.status == 403,
+        allowed.status == 200,
+        allowed.body == """{"saved":1}"""
       )
     },
     test("the books are for accountants only, whatever the scope says, until they are removed") {

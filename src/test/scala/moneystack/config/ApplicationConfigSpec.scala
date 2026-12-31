@@ -205,6 +205,19 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
         wrong.forall(_ == List("BANK_TOKENS_KEY"))
       )
     },
+    test("reads optional market-data client allowlist and refuses empty entries") {
+      for {
+        none  <- load(valid)
+        many  <- load(valid + ("MARKET_DATA_CLIENT_IDS" -> " loader-a , loader-b "))
+        wrong <- ZIO.foreach(List("", " ", "loader-a,", ",loader-b", "a,,b"))(value =>
+                   refused(valid + ("MARKET_DATA_CLIENT_IDS" -> value))
+                 )
+      } yield assertTrue(
+        none.marketDataClientIds.isEmpty,
+        many.marketDataClientIds.contains(Set("loader-a", "loader-b")),
+        wrong.forall(_ == List("MARKET_DATA_CLIENT_IDS"))
+      )
+    },
     test("reports mistakes in our settings and in those of the server at once") {
       refused(valid - "ISSUER" ++ Map("PORT" -> "x", "BASE_CURRENCY" -> "x") ++ owner).map(found =>
         assertTrue(found.toSet == Set("ISSUER", "PORT", "BASE_CURRENCY") ++ owner.keySet)

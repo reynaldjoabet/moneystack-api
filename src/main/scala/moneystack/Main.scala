@@ -22,7 +22,7 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
       attachmentStorage <- ZIO.foreach(applicationConfig.attachments)(attachmentStorage)
       _                 <- StagedUpload.monitorDisk.when(attachmentStorage.isDefined)
       bankAccess        <- ZIO.foreach(applicationConfig.bankTokenKeys)(BankAccess.scoped)
-      apiDefinition <- FeatureLayers.api(
+      apiDefinition     <- FeatureLayers.api(
                          applicationConfig.money,
                          applicationConfig.usage,
                          applicationConfig.vapidPublicKey,

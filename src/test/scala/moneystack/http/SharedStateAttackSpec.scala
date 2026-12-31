@@ -415,6 +415,9 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
           reply.headers
             .get("content-security-policy")
             .contains("default-src 'none'; frame-ancestors 'none'")
+      ),
+      List(own, csv).forall(reply =>
+        reply.headers.get("cache-control").exists(_.toLowerCase.contains("no-store"))
       )
     )
   }
