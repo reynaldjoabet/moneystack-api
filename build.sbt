@@ -59,5 +59,3 @@ lazy val bench = (project in file("bench"))
     run / javaOptions ++= Seq("-Xms2g", "-Xmx2g", "--enable-native-access=ALL-UNNAMED"),
     Jmh / javaOptions  += "--enable-native-access=ALL-UNNAMED"
   )
-
-// See https://www.scala-sbt.org/1.x/docs/Using-Sonatype.html for instructions on how to publish to Sonatype.

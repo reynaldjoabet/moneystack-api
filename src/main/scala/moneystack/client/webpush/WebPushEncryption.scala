@@ -18,11 +18,6 @@ import javax.crypto.spec.{GCMParameterSpec, SecretKeySpec}
   */
 object WebPushEncryption {
 
-  /**
-    * The longest message that every push service takes (RFC 8291 section 4).
-    */
-  val MaxMessageBytes = 3993
-
   private val RecordSize = 4096
   private val SaltBytes  = 16
   private val PointBytes = 65

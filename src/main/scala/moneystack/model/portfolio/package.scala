@@ -117,9 +117,7 @@ object Taxonomy extends RefinedType[String, TaxonomyConstraint] {
 
   given CanEqual[T, T] = CanEqual.derived
 
-  val AssetClass: Taxonomy = Taxonomy("asset_class")
-  val Sector: Taxonomy     = Taxonomy("sector")
-  val Region: Taxonomy     = Taxonomy("region")
+  val Region: Taxonomy = Taxonomy("region")
 
 }
 

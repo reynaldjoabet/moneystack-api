@@ -38,11 +38,8 @@ object AmountMinor extends RefinedType[Long, Pure] {
     inline def minus(otherMinor: AmountMinor): AmountMinor =
       assume(Math.subtractExact(amount.value, otherMinor.value))
 
-    inline def negate: AmountMinor = assume(Math.negateExact(amount.value))
-
     inline def isZero: Boolean     = amount.value == 0L
     inline def isPositive: Boolean = amount.value > 0L
-    inline def isNegative: Boolean = amount.value < 0L
 
   }
 

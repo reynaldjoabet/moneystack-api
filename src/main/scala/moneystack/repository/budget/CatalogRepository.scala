@@ -143,12 +143,6 @@ final class CatalogRepository(database: PostgresDatabase) {
         .toList
     )
 
-  def updatePayee(payee: Payee): UIO[Option[Payee]] =
-    database.connectOrDie(
-      sql"""UPDATE budget.payees SET ($PayeeColumns) = ($payee) WHERE id = ${payee.id} AND owner_id = ${payee.ownerId}
-            RETURNING $PayeeColumns""".returning[Payee].run().headOption
-    )
-
   def createTag(tag: Tag): UIO[Tag] =
     database.connectOrDie(
       sql"INSERT INTO budget.tags ($TagColumns) VALUES ($tag) RETURNING $TagColumns"

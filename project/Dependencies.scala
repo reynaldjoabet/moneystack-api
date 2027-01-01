@@ -16,8 +16,7 @@ object Dependencies {
 
   }
 
-  // Keep the runtime, stream operators and test runner on the same ZIO release even when
-  // the locally published resource server was compiled against an older binary-compatible ZIO.
+  // All on the same release. The resource server brings ZIO too, and sbt takes the newer of the two
   lazy val zioModules = Seq(
     "dev.zio" %% "zio"          % Version.zio,
     "dev.zio" %% "zio-streams"  % Version.zio,
