@@ -32,7 +32,8 @@ final class InsightService(loader: BudgetDataLoader) {
       currency: CurrencyCode,
       starts: List[LocalDate],
       budgetAccounts: Option[List[BudgetAccountId]] = None,
-      tags: Boolean = false
+      tags: Boolean = false,
+      categories: Boolean = true
   ): IO[BudgetError, (BudgetSnapshot, List[Entry])] =
     loader
       .loadSnapshot(user, List(currency), period)
@@ -42,7 +43,7 @@ final class InsightService(loader: BudgetDataLoader) {
             budgetSnapshot,
             period,
             currency,
-            EntryGroups(EntryDays.From(starts), tags),
+            EntryGroups(EntryDays.From(starts), tags, categories = categories),
             budgetAccounts
           )
           .map(budgetSnapshot -> _)
@@ -56,7 +57,7 @@ final class InsightService(loader: BudgetDataLoader) {
   ): IO[BudgetError, Summary] =
     for {
       (budgetSnapshot, foundEntries) <-
-        entries(user, period, currency, List(period.from), budgetAccounts)
+        entries(user, period, currency, List(period.from), budgetAccounts, categories = false)
       recorded <- loader.transactionCounts(budgetSnapshot, period, budgetAccounts)
     } yield Reports.summary(foundEntries, period, currency, recorded.values.sum)
 
@@ -100,14 +101,17 @@ final class InsightService(loader: BudgetDataLoader) {
                     column,
                     budgetAccountIds
                   )
-      inside    <- amounts(Some(lineDimension), Some(columnDimension))
-      ofLines   <- amounts(Some(lineDimension), None)
-      ofColumns <- amounts(None, Some(columnDimension))
-      ofAll     <- amounts(None, None)
-      ids        = (pivotDimension: PivotDimension) =>
-              (Option.when(lineDimension == pivotDimension)(ofLines.flatMap(_.lineKey)).toList ++
+      inside <- amounts(Some(lineDimension), Some(columnDimension))
+      // Without tags all totals come from `inside`, which saves reading the same transactions again
+      withoutTag = (pivotDimension: PivotDimension) =>
+                     Option.when(pivotDimension != PivotDimension.Tag)(pivotDimension)
+      countedOnce <- if (List(lineDimension, columnDimension).contains(PivotDimension.Tag))
+                       amounts(withoutTag(lineDimension), withoutTag(columnDimension))
+                     else ZIO.succeed(inside)
+      ids = (pivotDimension: PivotDimension) =>
+              (Option.when(lineDimension == pivotDimension)(inside.flatMap(_.lineKey)).toList ++
                 Option
-                  .when(columnDimension == pivotDimension)(ofColumns.flatMap(_.columnKey))
+                  .when(columnDimension == pivotDimension)(inside.flatMap(_.columnKey))
                   .toList).flatten.distinct
                 .map(UUID.fromString)
       names <- loader.namesOf(
@@ -124,7 +128,7 @@ final class InsightService(loader: BudgetDataLoader) {
                         columnDimension,
                         period,
                         currency,
-                        PivotAmounts(inside, ofLines, ofColumns, ofAll),
+                        PivotAmounts(inside, countedOnce),
                         names ++ ownNames
                       )
                     )
@@ -139,7 +143,7 @@ final class InsightService(loader: BudgetDataLoader) {
   ): IO[BudgetError, List[TrendPoint]] = {
     // The first bucket can begin before the period
     val starts = Reports.trend(Nil, period, bucket).map(_.start).drop(1)
-    entries(user, period, currency, period.from :: starts, budgetAccounts)
+    entries(user, period, currency, period.from :: starts, budgetAccounts, categories = false)
       .map((_, found) => Reports.trend(found, period, bucket))
   }
 

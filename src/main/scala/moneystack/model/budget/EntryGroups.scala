@@ -1,11 +1,13 @@
 package moneystack.model.budget
 
 /**
-  * What the sums of a report are kept apart by, besides account, kind, category and the budgets
-  * that don't count them. Without `tags` the entries have none.
+  * What the sums of a report are kept apart by, besides account and kind. Without `tags` the
+  * entries have none, and without `categories` neither a category nor the budgets that don't count
+  * them.
   */
 final case class EntryGroups(
     days: EntryDays,
     tags: Boolean = false,
-    transactions: Boolean = false
+    transactions: Boolean = false,
+    categories: Boolean = true
 )

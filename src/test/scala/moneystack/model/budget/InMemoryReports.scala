@@ -3,6 +3,7 @@ package moneystack.model.budget
 import moneystack.http.request.budget.Filter
 import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxTable}
+import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 
 /**
@@ -131,6 +132,24 @@ object InMemoryReports {
             )
           )
       }
+
+  /**
+    * The transactions of `owner` that can become one side of a transfer.
+    */
+  def transferCandidates(
+      owner: Subject,
+      transactions: List[Transaction]
+  ): List[TransferCandidate] = {
+    val refunded = transactions.flatMap(_.refunded).toSet
+    transactions
+      .filter(t =>
+        t.ownerId == owner && t.kind != TransactionKind.Transfer && t.refunded.isEmpty && !refunded(
+          t.id
+        ) && t.splits.isEmpty && t.recurringTransactionId.isEmpty && t.objectiveId.isEmpty
+      )
+      .sortBy(t => (t.date, t.createdAt))
+      .map(t => TransferCandidate(t.id, t.budgetAccountId, t.kind, t.amountMinor, t.date))
+  }
 
   /**
     * Those of `transactions` that `filter` lets through, newest first, at most its limit.

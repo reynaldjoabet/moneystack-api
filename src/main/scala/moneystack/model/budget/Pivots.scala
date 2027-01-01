@@ -61,10 +61,13 @@ object Pivots {
       case Some(month) if pivotDimension == PivotDimension.Month => month
       case Some(id)                                              => names.getOrElse(id, "")
     }
-    val lineName     = nameOf(lineDimension)
-    val columnName   = nameOf(columnDimension)
-    val lineTotals   = added(pivotAmounts.ofLines, _.lineKey)
-    val columnTotals = added(pivotAmounts.ofColumns, _.columnKey)
+    val lineName   = nameOf(lineDimension)
+    val columnName = nameOf(columnDimension)
+    // A total of one tag has all that is inside; one over all tags counts each entry once
+    def amountsFor(pivotDimension: PivotDimension) =
+      if (pivotDimension == PivotDimension.Tag) pivotAmounts.inside else pivotAmounts.countedOnce
+    val lineTotals   = added(amountsFor(lineDimension), _.lineKey)
+    val columnTotals = added(amountsFor(columnDimension), _.columnKey)
     val lineKeys     = ordered(lineDimension, period, lineTotals, lineName)
     val columnKeys   = ordered(columnDimension, period, columnTotals, columnName)
     Either.cond(
@@ -87,7 +90,7 @@ object Pivots {
               columnKeys.map(columnKey => inside.getOrElse((key, columnKey), 0L))
             )
           ),
-          pivotAmounts.ofAll.map(_.amountMinor).foldLeft(0L)(Math.addExact)
+          pivotAmounts.countedOnce.map(_.amountMinor).foldLeft(0L)(Math.addExact)
         )
       },
       tooLarge

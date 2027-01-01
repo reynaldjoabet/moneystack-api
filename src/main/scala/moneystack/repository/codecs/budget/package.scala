@@ -113,6 +113,7 @@ given entrySum: DbCodec[EntrySum]                                 = DbCodec.deri
 given objectiveSum: DbCodec[ObjectiveSum]                         = DbCodec.derived
 given repeatedTransactionGroup: DbCodec[RepeatedTransactionGroup] = DbCodec.derived
 given pivotSum: DbCodec[PivotSum]                                 = DbCodec.derived
+given transferCandidate: DbCodec[TransferCandidate]               = DbCodec.derived
 given largestExpense: DbCodec[LargestExpense]                     = DbCodec.derived
 
 given budgetAccount: DbCodec[BudgetAccount]                               = DbCodec.derived

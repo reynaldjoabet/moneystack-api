@@ -119,3 +119,30 @@ Later, on another day, old and new measured in turn (old, new, new, old):
   data has none, so check such a user too when that query changes.
 - What is left of recording a transaction is mostly `/me` (5 ms) and adding up what the user has stored, which reads
   all of the user's transactions. A remembered total would be faster, but several servers could then pass the limit.
+
+Later again, one second for each request, the old and the new code on the same day. All 26 answers are byte for byte the
+same:
+
+| Request | Before | After | Memory before | Memory after |
+|---|---|---|---|---|
+| Performance over 5 years | 239 ms | 126 ms | 361 MB | 204 MB |
+| Net worth over 5 years | 84 ms | 36 ms | 71 MB | 34 MB |
+| Trend over 5 years | 64 ms | 46 ms | 28 MB | 17 MB |
+| Portfolio history of a year | 58 ms | 41 ms | 85 MB | 52 MB |
+| Pivot table of a year | 49 ms | 19 ms | 7 MB | 3 MB |
+| Suggestions for transfers | 44 ms | 27 ms | 32 MB | 14 MB |
+| Holdings | 27 ms | 19 ms | 23 MB | 15 MB |
+
+- The prices were read for one asset after the other. The prices of a day are next to each other in the table, those of
+  an asset are not: 52,040 pages for 40 assets, and 1,607 when all are asked for at once.
+- The net worth of 60 month ends read the prices of every day in between. One old transfer of shares made even the
+  holdings of today read all prices since then. Now a report reads the prices of the days it asks for (`ValuedDays`).
+- Each position was converted on each day by itself, with a rate of 34 digits. Now what is in the same currency is added
+  up first. Prices and quantities are multiplied without the zeros at their end, because Java is much faster with a
+  number that fits in a `long`.
+- A pivot table read the same transactions four times, for the cells and three kinds of totals. The totals are the sums
+  of the cells, except with tags, which needs two queries.
+- The trend sorted by category, which it doesn't show.
+- The search for transfers loaded all transactions whole. Now only the five columns it compares, and the whole ones of
+  the pairs that are shown.
+- What is left of the trend and of the suggestions for recurring transactions is nearly all in the database.

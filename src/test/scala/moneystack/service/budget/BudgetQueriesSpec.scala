@@ -38,6 +38,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
   private val spring = Period(LocalDate.of(2026, 2, 10), LocalDate.of(2026, 5, 20))
 
   private final case class World(
+      transactionRepository: TransactionRepository,
       money: MoneyService,
       plans: BudgetPlanService,
       insights: InsightService,
@@ -241,6 +242,7 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
             .mapError(e => new AssertionError(e.toString))
         )
     } yield World(
+      transactionRepository,
       moneyService,
       BudgetPlanService(database, loader, budgetAccountRepository, catalog, planRepository),
       InsightService(loader),
@@ -470,6 +472,96 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
                     ).collect { case (name, false) => s"$name $user $currency $period" }
                   }
       } yield assertTrue(checks.flatten.isEmpty)
+    },
+    test("a pivot table of any two dimensions has the sums of the single transactions") {
+      val parents                                                                    = (world: World) => world.categories.map(c => c.id -> c.parentId).toMap
+      def keysOf(world: World, entry: Entry): PivotDimension => List[Option[String]] = {
+        case PivotDimension.Category       => List(entry.categoryId.map(_.value.toString))
+        case PivotDimension.ParentCategory =>
+          List(
+            entry.categoryId.map(id => parents(world).get(id).flatten.getOrElse(id).value.toString)
+          )
+        case PivotDimension.Payee => List(None)
+        case PivotDimension.Tag   =>
+          if (entry.tags.isEmpty) List(None)
+          else entry.tags.distinct.map(tagId => Some(tagId.value.toString))
+        case PivotDimension.BudgetAccount => List(Some(entry.budgetAccountId.value.toString))
+        case PivotDimension.Month         => List(Some(YearMonth.from(entry.date).toString))
+      }
+      def sums[Key](keyed: List[(Key, Long)]): Map[Key, Long] =
+        keyed
+          .groupMapReduce((key, _) => key)((_, amount) => amount)(_ + _)
+          .filter((_, sum) => sum != 0L)
+      val dimensions = PivotDimension.values.toList
+      for {
+        world <- world
+        wrong <-
+          ZIO.filter(
+            for {
+              user         <- List(eve, anna)
+              currency     <- List(usd, eur)
+              categoryKind <- CategoryKind.values.toList
+              line         <- dimensions
+              column       <- dimensions
+              if line != column
+            } yield (user, currency, categoryKind, line, column)
+          ) { (user, currency, categoryKind, line, column) =>
+            val entries = world
+              .entries(user, currency)
+              .map((_, entry) => entry)
+              .filter(entry => entry.kind == categoryKind && spring.contains(entry.date))
+            val ofLines   = sums(entries.flatMap(e => keysOf(world, e)(line).map(_ -> e.amountMinor)))
+            val ofColumns =
+              sums(entries.flatMap(e => keysOf(world, e)(column).map(_ -> e.amountMinor)))
+            val inside = sums(
+              for {
+                entry     <- entries
+                lineKey   <- keysOf(world, entry)(line)
+                columnKey <- keysOf(world, entry)(column)
+              } yield (lineKey, columnKey) -> entry.amountMinor
+            )
+            world.insights
+              .pivot(user, line, column, spring, categoryKind, currency, None)
+              .map { pivotTable =>
+                val cells = for {
+                  pivotLine             <- pivotTable.lines
+                  (pivotColumn, amount) <- pivotTable.columns.zip(pivotLine.amountsMinor)
+                } yield (pivotLine.key, pivotColumn.key) -> amount
+                sums(pivotTable.lines.map(l => l.key -> l.totalMinor)) != ofLines ||
+                sums(pivotTable.columns.map(c => c.key -> c.totalMinor)) != ofColumns ||
+                sums(cells) != inside ||
+                pivotTable.totalMinor != entries.map(_.amountMinor).sum
+              }
+          }
+      } yield assertTrue(wrong.isEmpty)
+    },
+    test("transfers are suggested among all that can be one, with the whole transactions") {
+      for {
+        world      <- world
+        found      <- world.money.transferSuggestions(eve, year, 0, 1000)
+        firstOnes  <- world.money.transferSuggestions(eve, year, 0, 2)
+        ofMember   <- world.money.transferSuggestions(anna, year, 0, 1000)
+        candidates <-
+          world.transactionRepository.transferCandidates(eve, world.budgetAccounts.map(_.id), year)
+        byId               = world.transactions.map(t => t.id -> t).toMap
+        expectedCandidates = InMemoryReports.transferCandidates(eve, world.transactions)
+        expected           = Transfers
+                     .suggest(
+                       expectedCandidates,
+                       world.byId(eve),
+                       world.fx,
+                       Set.empty,
+                       0
+                     )
+                     .map(s => TransferMatch(byId(s.expense.id), byId(s.income.id), s.score))
+      } yield assertTrue(
+        candidates.sizeIs > 100,
+        candidates == expectedCandidates,
+        expected.sizeIs >= 3,
+        found == expected,
+        firstOnes == expected.take(2),
+        ofMember.isEmpty
+      )
     },
     test("budgets, objectives and the calendar are those of the single transactions") {
       for {

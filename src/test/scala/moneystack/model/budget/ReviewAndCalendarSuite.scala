@@ -319,7 +319,15 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       rejected: Set[(TransactionId, TransactionId)] = Set.empty,
       minScore: Int = 0
   ) =
-    Transfers.suggest(transactions, budgetAccounts, fx, Set.empty, rejected, minScore)
+    Transfers.suggest(
+      transactions.map(t =>
+        TransferCandidate(t.id, t.budgetAccountId, t.kind, t.amountMinor, t.date)
+      ),
+      budgetAccounts,
+      fx,
+      rejected,
+      minScore
+    )
 
   test("the closest income of the same amount in another account is suggested, once") {
     val sameDay           = transaction(savings, TransactionKind.Income, 5_000, date(3, 1))
@@ -343,10 +351,10 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       List
         .fill(5_000)(List(out, transaction(savings, TransactionKind.Income, 5_000, date(3, 1))))
         .flatten
-    val foundTransferMatches =
+    val foundSuggestions =
       suggest(many.map(t => t.copy(id = TransactionId.assume(java.util.UUID.randomUUID))))
-    assert(foundTransferMatches.nonEmpty)
-    assertEquals(foundTransferMatches.map(_.expense.id).distinct.size, foundTransferMatches.size)
+    assert(foundSuggestions.nonEmpty)
+    assertEquals(foundSuggestions.map(_.expense.id).distinct.size, foundSuggestions.size)
   }
 
   test("not suggested: another amount, the same account, too many days apart, a rejected pair") {

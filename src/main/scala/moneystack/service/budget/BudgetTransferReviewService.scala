@@ -64,6 +64,7 @@ private[budget] final class BudgetTransferReviewService(
       budgetAccounts <- budgetAccountRepository.owned(owner)
       waiting        <- transactionRepository.awaitingReviewCount(owner, budgetAccounts.map(_.id))
       transactions   <- transactionRepository.awaitingReview(owner, budgetAccounts.map(_.id), limit)
+      listed          = transactions.map(_.id).toSet
       near           <- if (transactions.isEmpty) ZIO.succeed(Nil)
               else
                 suggestions(
@@ -75,6 +76,12 @@ private[budget] final class BudgetTransferReviewService(
                   ),
                   0
                 )
+                  .map(
+                    _.filter(suggestion =>
+                      listed(suggestion.expense.id) || listed(suggestion.income.id)
+                    )
+                  )
+                  .flatMap(transferMatches(owner, _))
       byTx = near.flatMap(m => List(m.expense.id -> m, m.income.id -> m)).toMap
     } yield Review(
       waiting,
@@ -123,21 +130,37 @@ private[budget] final class BudgetTransferReviewService(
       budgetAccounts: List[BudgetAccount],
       period: Period,
       minScore: Int
-  ): UIO[List[TransferMatch]] =
+  ): UIO[List[TransferSuggestion]] =
     for {
-      transactions <-
-        transactionRepository.between(owner, budgetAccounts.map(_.id), period.from, period.to)
-      refunded <- transactionRepository.refundedAmong(owner, transactions.map(_.id))
+      transferCandidates <-
+        transactionRepository.transferCandidates(owner, budgetAccounts.map(_.id), period)
       rejected <- transactionRepository.rejectedTransfers(owner, MaxRejectedKept)
       fxTable  <- catalog.rates(budgetAccounts.map(_.currency), period)
     } yield Transfers.suggest(
-      transactions.filter(_.ownerId == owner),
+      transferCandidates,
       budgetAccounts.map(a => a.id -> a).toMap,
       fxTable,
-      refunded,
       rejected.map((e, i, _) => (e, i)).toSet,
       minScore
     )
+
+  /**
+    * With the whole transactions, which are only loaded for the suggestions that are shown.
+    */
+  private def transferMatches(
+      owner: Subject,
+      transferSuggestions: List[TransferSuggestion]
+  ): UIO[List[TransferMatch]] =
+    transactionRepository
+      .byIds(owner, transferSuggestions.flatMap(s => List(s.expense.id, s.income.id)))
+      .map { transactions =>
+        val transactionsById = transactions.map(t => t.id -> t).toMap
+        for {
+          suggestion <- transferSuggestions
+          expense    <- transactionsById.get(suggestion.expense.id)
+          income     <- transactionsById.get(suggestion.income.id)
+        } yield TransferMatch(expense, income, suggestion.score)
+      }
 
   def transferSuggestions(
       owner: Subject,
@@ -148,7 +171,7 @@ private[budget] final class BudgetTransferReviewService(
     budgetAccountRepository
       .owned(owner)
       .flatMap(budgetAccounts => suggestions(owner, budgetAccounts, period, minScore))
-      .map(_.take(limit))
+      .flatMap(found => transferMatches(owner, found.take(limit)))
 
   private def checkPairs(transferPairs: List[TransferPair]): IO[BudgetError, List[TransferPair]] =
     check(transferPairs.nonEmpty, BudgetError.Invalid("pairs must not be empty")) *>

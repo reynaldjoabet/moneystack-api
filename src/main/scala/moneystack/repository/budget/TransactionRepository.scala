@@ -4,8 +4,8 @@ import java.time.{Instant, LocalDate}
 
 import zio.*
 
+import moneystack.model.{Period, StorageUnits}
 import moneystack.model.budget.*
-import moneystack.model.StorageUnits
 import moneystack.repository.codecs.budget.{transactionJson, given}
 import moneystack.repository.codecs.given
 import moneystack.repository.UserDatabase
@@ -280,6 +280,29 @@ final class TransactionRepository(database: UserDatabase) {
           .query[TransactionId]
           .run()
           .toSet
+      )
+
+  /**
+    * The income and expenses of `owner` that can become one side of a transfer. Left out is what
+    * `Transfers.merge` refuses: refunds and what has one, what is split, and what belongs to a
+    * recurring transaction or an objective.
+    */
+  def transferCandidates(
+      owner: Subject,
+      budgetAccountIds: List[BudgetAccountId],
+      period: Period
+  ): UIO[List[TransferCandidate]] =
+    if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
+    else
+      database.readAs(owner)(
+        sql"""SELECT t.id, t.account_id, t.kind, t.amount_minor, t.tx_date FROM budget.transactions t
+              WHERE t.account_id = ANY($budgetAccountIds) AND t.tx_date BETWEEN ${period.from} AND ${period.to}
+                AND t.owner_id = $owner AND t.kind <> 'transfer' AND t.refund_of IS NULL
+                AND t.recurring_transaction_id IS NULL AND t.objective_id IS NULL
+                AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits s WHERE s.transaction_id = t.id)
+                AND NOT EXISTS (SELECT 1 FROM budget.transactions refund WHERE refund.refund_of = t.id)
+                AND NOT EXISTS (SELECT 1 FROM budget.transaction_splits refund WHERE refund.refund_of = t.id)
+              ORDER BY t.tx_date, t.created_at""".query[TransferCandidate].run().toList
       )
 
   /**

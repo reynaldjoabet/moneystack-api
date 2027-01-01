@@ -23,9 +23,9 @@ final class EntryRepository(database: UserDatabase) {
   import EntryRepository.*
 
   /**
-    * The sums for each account, kind, category and set of excluded budgets, and for what `by` asks.
-    * An amount that has to be converted to `currency` is not added to others: each is converted and
-    * rounded by itself, as it always was.
+    * The sums for each account and kind, and for what `by` asks. An amount that has to be converted
+    * to `currency` is not added to others: each is converted and rounded by itself, as it always
+    * was.
     */
   def sums(
       user: Subject,
@@ -40,13 +40,17 @@ final class EntryRepository(database: UserDatabase) {
         case EntryDays.Each         => sql"e.tx_date"
         case EntryDays.From(starts) => sql"($starts)[width_bucket(e.tx_date, $starts)]"
       }
+      // Fewer columns to sort by, which is much of the work
+      val (category, excludedBudgets) =
+        if (by.categories) (SqlLiteral("e.category_id"), SqlLiteral("e.excluded_budgets"))
+        else (SqlLiteral("NULL::uuid"), SqlLiteral("'{}'::uuid[]"))
       val tags        = if (by.tags) SqlLiteral("e.tags") else SqlLiteral("'{}'::uuid[]")
       val transaction = if (by.transactions) SqlLiteral("e.id") else SqlLiteral("NULL::uuid")
       database.readAs(user)(
         sql"""SELECT transaction, day, account_id, kind, category_id, excluded_budgets, tags, currency,
                      rate_day, single, sum(amount)::int8, count(*)::int8
-              FROM (SELECT $transaction AS transaction, $day AS day, e.account_id, e.kind, e.category_id,
-                           e.excluded_budgets, $tags AS tags, e.currency, e.amount,
+              FROM (SELECT $transaction AS transaction, $day AS day, e.account_id, e.kind,
+                           $category AS category_id, $excludedBudgets AS excluded_budgets, $tags AS tags, e.currency, e.amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day,
                            CASE WHEN e.currency <> $currency THEN e.amount END AS single
                     FROM (${entries(budgetAccountIds, period)}) AS e) AS grouped

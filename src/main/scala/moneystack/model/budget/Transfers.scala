@@ -3,7 +3,7 @@ package moneystack.model.budget
 import java.time.temporal.ChronoUnit
 import java.time.LocalDate
 
-import moneystack.model.money.FxTable
+import moneystack.model.money.{CurrencyCode, FxTable}
 
 /**
   * Turning income and expenses that only move money between one's own accounts into transfers.
@@ -36,7 +36,7 @@ object Transfers {
 
   /**
     * What keeps `transaction` from becoming one side of a transfer; `refunded` are the purchases
-    * that have a refund.
+    * that have a refund. `TransactionRepository.transferCandidates` has the same rules in SQL.
     */
   private def blocked(
       transaction: Transaction,
@@ -138,10 +138,10 @@ object Transfers {
     * too far apart to be one transfer.
     */
   private def score(
-      expense: Transaction,
-      income: Transaction,
+      expense: TransferCandidate,
+      income: TransferCandidate,
       budgetAccounts: Map[BudgetAccountId, BudgetAccount],
-      fxTable: FxTable
+      sentMinorIn: Map[CurrencyCode, Long]
   ): Option[Int] = {
     val days = ChronoUnit.DAYS.between(expense.date, income.date).abs
     for {
@@ -152,63 +152,95 @@ object Transfers {
         if (fromBudgetAccount.currency == toBudgetAccount.currency)
           Option.when(expense.amountMinor == income.amountMinor)(BigDecimal(0))
         else
-          Reports
-            .convert(
-              fxTable,
-              expense.amountMinor,
-              fromBudgetAccount.currency,
-              toBudgetAccount.currency,
-              expense.date
-            )
-            .toOption
-            .filter(_ > 0)
-            .map(sent => BigDecimal((income.amountMinor - sent).abs) * 100 / sent)
+          sentMinorIn
+            .get(toBudgetAccount.currency)
+            .filter(sentMinor => mayBeClose(sentMinor, income.amountMinor))
+            .map(sentMinor => BigDecimal((income.amountMinor - sentMinor).abs) * 100 / sentMinor)
             .filter(_ <= MaxRateGapPct)
             .map(gap => gap * 5 + 10)
     } yield (BigDecimal(100) - days * 6 - lost).setScale(0, BigDecimal.RoundingMode.HALF_EVEN).toInt
   }
 
   /**
-    * The likely transfers among `transactions`, best first, each transaction in at most one;
+    * False for nearly all pairs that are too far apart, without the slow exact calculation. It lets
+    * through a little more than [[MaxRateGapPct]], so that its own rounding never decides.
+    */
+  private def mayBeClose(sentMinor: Long, receivedMinor: Long): Boolean =
+    (receivedMinor.toDouble - sentMinor.toDouble).abs * 100 <= sentMinor.toDouble * (MaxRateGapPct + 1)
+
+  /**
+    * What `expense` sent, in each of `currencies` that has a rate, at the rate of its day.
+    */
+  private def sentMinor(
+      expense: TransferCandidate,
+      currencies: List[CurrencyCode],
+      budgetAccounts: Map[BudgetAccountId, BudgetAccount],
+      fxTable: FxTable
+  ): Map[CurrencyCode, Long] =
+    (for {
+      fromBudgetAccount <- budgetAccounts.get(expense.budgetAccountId).toList
+      currency          <- currencies
+      if currency != fromBudgetAccount.currency
+      amountMinor <- Reports
+                       .convert(
+                         fxTable,
+                         expense.amountMinor,
+                         fromBudgetAccount.currency,
+                         currency,
+                         expense.date
+                       )
+                       .toOption
+      if amountMinor > 0
+    } yield currency -> amountMinor).toMap
+
+  /**
+    * The likely transfers among `transferCandidates`, best first, each of them in at most one;
     * `rejected` pairs are left out.
     */
   def suggest(
-      transactions: List[Transaction],
+      transferCandidates: List[TransferCandidate],
       budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable,
-      refunded: Set[TransactionId],
       rejected: Set[(TransactionId, TransactionId)],
       minScore: Int
-  ): List[TransferMatch] = {
-    val openTransactions                           = transactions.filter(blocked(_, refunded).isEmpty)
-    val incomes: Map[LocalDate, List[Transaction]] =
-      openTransactions.filter(_.kind == TransactionKind.Income).groupBy(_.date)
+  ): List[TransferSuggestion] = {
+    val incomes: Map[LocalDate, List[TransferCandidate]] =
+      transferCandidates.filter(_.kind == TransactionKind.Income).groupBy(_.date)
+    val expensesByDate =
+      transferCandidates.filter(_.kind == TransactionKind.Expense).groupBy(_.date)
+    // What is the same for all expenses of a day, or for all incomes of an expense, is calculated once
     val compared = for {
-      expense <-
-        openTransactions.filter(_.kind == TransactionKind.Expense).sortBy(_.date).reverseIterator
-      days   <- (-MaxDaysApart to MaxDaysApart).iterator
-      income <- incomes.getOrElse(expense.date.plusDays(days.toLong), Nil).iterator
-    } yield (expense, income)
+      (date, expenses) <- expensesByDate.toList.sortBy((date, _) => date).reverseIterator
+      nearIncomes       = (-MaxDaysApart to MaxDaysApart).toList
+                      .flatMap(days => incomes.getOrElse(date.plusDays(days.toLong), Nil))
+      currencies = nearIncomes
+                     .flatMap(income => budgetAccounts.get(income.budgetAccountId))
+                     .map(_.currency)
+                     .distinct
+      expense    <- expenses.reverseIterator
+      sentMinorIn = sentMinor(expense, currencies, budgetAccounts, fxTable)
+      income     <- nearIncomes.iterator
+    } yield (expense, income, sentMinorIn)
     val pairs = compared
       .take(MaxCompared)
-      .filterNot((expense, income) => rejected((expense.id, income.id)))
-      .flatMap((expense, income) =>
-        score(expense, income, budgetAccounts, fxTable)
+      .filterNot((expense, income, _) => rejected((expense.id, income.id)))
+      .flatMap((expense, income, sentMinorIn) =>
+        score(expense, income, budgetAccounts, sentMinorIn)
           .filter(_ >= minScore)
-          .map(TransferMatch(expense, income, _))
+          .map(TransferSuggestion(expense, income, _))
       )
       .take(MaxKept)
       .toList
     // The id breaks ties, so that the same data always gives the same pairs.
-    val (selectedMatches, _) = pairs
+    val (selectedSuggestions, _) = pairs
       .sortBy(m => (-m.score, m.expense.date, m.expense.id.value, m.income.id.value))
-      .foldLeft((List.empty[TransferMatch], Set.empty[TransactionId])) {
-        case ((keptTransferMatches, usedTransactionIds), m) =>
+      .foldLeft((List.empty[TransferSuggestion], Set.empty[TransactionId])) {
+        case ((keptTransferSuggestions, usedTransactionIds), m) =>
           if (usedTransactionIds(m.expense.id) || usedTransactionIds(m.income.id))
-            (keptTransferMatches, usedTransactionIds)
-          else (m :: keptTransferMatches, usedTransactionIds + m.expense.id + m.income.id)
+            (keptTransferSuggestions, usedTransactionIds)
+          else (m :: keptTransferSuggestions, usedTransactionIds + m.expense.id + m.income.id)
       }
-    selectedMatches.reverse
+    selectedSuggestions.reverse
   }
 
 }
