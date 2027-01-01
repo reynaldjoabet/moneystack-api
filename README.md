@@ -385,8 +385,10 @@ The library is published locally. CI uses the newest `main` of it, so do the sam
 RELEASE_VERSION=0.1.0 sbt publishLocal
 ```
 
-It brings its own libraries, such as ZIO and zio-http, and its test kit (`resourceserver.testkit`). Only the
-native crypto library is listed here, because its jar is a different one for each platform.
+The library brings zio-http and the test kit (`resourceserver.testkit`). Both projects use Scala 3.9 LTS.
+MoneyStack also declares ZIO, Streams and the ZIO test modules together in `project/Dependencies.scala`
+so they resolve to the same release. Check the [ZIO release notes](https://github.com/zio/zio/releases)
+for behavior changes when upgrading. The native crypto jar is selected separately for each platform.
 
 - After a change there, publish it again. The version stays the same, and sbt finds the new code.
 - After a change to the libraries it uses, also stop sbt here (`sbt --client shutdown`) and delete `target` and

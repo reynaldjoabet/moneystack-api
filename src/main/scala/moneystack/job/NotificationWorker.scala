@@ -1,7 +1,5 @@
 package moneystack.job
 
-import java.util.concurrent.TimeoutException
-
 import zio.*
 import zio.http.Client
 
@@ -50,56 +48,21 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
              "email"   -> notificationConfig.resend.isDefined,
              "webPush" -> notificationConfig.vapidKeys.isDefined
            )
-      _ <- repeated("deliver", 10.seconds, DeliveryRepository.ReservationTime)(
-             deliveryService.deliver <* deliveryService.refreshBacklogMetrics <* workerServer.beat(
-               "deliver"
-             )
-           )
-             .zipParLeft(
-               repeated("remind", 15.minutes, 5.minutes)(
-                 reminderService.remind <* workerServer.beat("remind")
-               )
-             )
-             .zipParLeft(
-               repeated("clean up", 1.hour, 10.minutes)(
-                 (deliveryService.cleanUp *> workerServer.beat("clean up")).as(0)
-               )
-             )
+      _ <-
+        deliveries
+          .batches(DeliveryService.BatchSize, Duration.Zero)(
+            deliveryService.deliver <* deliveryService.refreshBacklogMetrics <* workerServer.beat(
+              "deliver"
+            )
+          )
+          .zipParLeft(reminders.scheduled(reminderService.remind <* workerServer.beat("remind")))
+          .zipParLeft(cleanup.scheduled(deliveryService.cleanUp *> workerServer.beat("clean up")))
     } yield ()
 
-  // After that something is wrong that a new start, or somebody who sees it, may put right
-  private val MaxFailures = 10
+  private[job] val deliveries =
+    WorkerLoop("deliver", 10.seconds, DeliveryRepository.ReservationTime)
 
-  /**
-    * One round after the other. The next one follows at once while there is as much to do as one
-    * round can hold.
-    *
-    * @param maxRound
-    *   a round that takes longer is interrupted, and counts as failed
-    * @param round
-    *   answers how much it did
-    */
-  private[moneystack] def repeated(
-      name: String,
-      pause: Duration,
-      maxRound: Duration
-  )(round: UIO[Int]): Task[Nothing] = {
-    def next(failures: Int): Task[Nothing] =
-      round.disconnect
-        .timeoutFail(TimeoutException(s"$name round timed out after $maxRound"))(maxRound)
-        .foldCauseZIO(
-          cause =>
-            if (cause.isInterruptedOnly) ZIO.refailCause(cause)
-            else if (failures + 1 >= MaxFailures)
-              ZIO.refailCause(cause) // JobApp logs it
-            else
-              ZIO.logErrorCause("A round failed", cause) @@ LogContext.details("round" -> name) *>
-                // Longer than usual, for a database that is starting again
-                ZIO.sleep(pause.max(30.seconds)) *> next(failures + 1),
-          count =>
-            ZIO.sleep(if (count >= DeliveryService.BatchSize) Duration.Zero else pause) *> next(0)
-        )
-    next(0)
-  }
+  private[job] val reminders = WorkerLoop("remind", 15.minutes, 5.minutes)
+  private val cleanup        = WorkerLoop("clean up", 1.hour, 10.minutes)
 
 }

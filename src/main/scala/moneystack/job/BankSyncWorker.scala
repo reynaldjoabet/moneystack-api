@@ -1,7 +1,5 @@
 package moneystack.job
 
-import java.util.concurrent.TimeoutException
-
 import zio.*
 
 import moneystack.config.BankSyncConfig
@@ -55,28 +53,8 @@ object BankSyncWorker extends JobApp(BankSyncConfig.config) {
       _ <- repeated(bankAccess.pause, 10.minutes)(service.syncDue <* workerServer.beat("sync"))
     } yield ()
 
-  private val MaxFailures = 10
-
-  private[moneystack] def repeated(
-      pause: Duration,
-      maxRound: Duration
-  )(round: UIO[Int]): Task[Nothing] = {
-    def next(failures: Int): Task[Nothing] =
-      round.disconnect
-        .timeoutFail(TimeoutException(s"bank sync round timed out after $maxRound"))(maxRound)
-        .foldCauseZIO(
-          cause =>
-            if (cause.isInterruptedOnly) ZIO.refailCause(cause)
-            else if (failures + 1 >= MaxFailures) ZIO.refailCause(cause)
-            else
-              ZIO.logErrorCause("A bank sync round failed", cause) *>
-                ZIO.sleep(pause.max(30.seconds)) *> next(failures + 1),
-          count =>
-            ZIO.sleep(
-              if (count >= BankConnectionService.ConnectionsAtOnce) 1.second else pause
-            ) *> next(0)
-        )
-    next(0)
-  }
+  private[job] def repeated(pause: Duration, maxRound: Duration)(round: UIO[Int]): Task[Nothing] =
+    WorkerLoop("bank sync", pause, maxRound)
+      .batches(BankConnectionService.ConnectionsAtOnce, 1.second)(round)
 
 }

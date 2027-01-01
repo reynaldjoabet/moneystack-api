@@ -46,6 +46,25 @@ sbt --client "bench/Jmh/run -f 1 -wi 3 -i 3 -w 1 -r 1 -prof gc"
 `PortfolioBench` values five years of an account, `StatementBench` reads the files of banks. For a number to rely
 on, leave the arguments out: that takes many minutes.
 
+## Attachment staging
+
+```
+sbt "bench/Jmh/run -f 1 -wi 3 -i 4 -w 1 -r 1 -prof gc UploadBench"
+```
+
+`UploadBench` stages a 1 MiB stream, computes the digest and removes the temporary file on every
+iteration of the benchmark method. It uses prebuilt input chunks and excludes the HTTP and S3 calls.
+Compare `gc.alloc.rate.norm` (bytes allocated per upload) and average time on the same filesystem.
+
+In a short local run on JDK 25 and ZIO 2.2.0, batching writes in one 64 KiB buffer reduced allocations
+across all three input sizes. The timing estimates varied between iterations, especially for small chunks.
+
+| Input chunk | Before (KiB allocated per upload) | Buffered (KiB allocated per upload) |
+|---|---:|---:|
+| 1 KiB | 3,375 | 996 |
+| 8 KiB | 1,351 | 225 |
+| 64 KiB | 1,098 | 129 |
+
 ## What was found
 
 On an Apple M1, one caller, the middle of all answers:

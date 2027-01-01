@@ -42,6 +42,33 @@ object StagedUploadSpec extends ZIOSpecDefault {
         !left
       )
     },
+    test("keeps the exact bytes and digest across partial, full and oversized chunks") {
+      val content = bytes(3 * 65536 + 39)
+      val stream  = ZStream.fromChunks(content.take(3), content.slice(3, 65538), content.drop(65538))
+      for {
+        upload <- StagedUpload.fromStream(stream, ByteLimit.assume(content.size))
+        stored <- ZIO.attemptBlocking(Chunk.fromArray(Files.readAllBytes(upload.path)))
+        hash    = HexFormat.of.formatHex(MessageDigest.getInstance("SHA-256").digest(content.toArray))
+      } yield assertTrue(
+        stored == content,
+        upload.sha256Hex == hash,
+        upload.sizeBytes == content.size.toLong,
+        Chunk.fromArray(upload.magicHeader) == content.take(16)
+      )
+    },
+    test("interruption while waiting for input releases the stream") {
+      for {
+        waiting  <- Promise.make[Nothing, Unit]
+        released <- Promise.make[Nothing, Unit]
+        stream    =
+          (ZStream.fromChunk(bytes(5)) ++
+            ZStream.fromZIO(waiting.succeed(()) *> ZIO.never)).ensuring(released.succeed(()).unit)
+        fiber  <- ZIO.scoped(StagedUpload.fromStream(stream, Limit)).fork
+        _      <- waiting.await
+        exit   <- fiber.interrupt
+        closed <- released.isDone
+      } yield assertTrue(exit.isInterrupted, closed)
+    },
     test("refuses one byte more, and reads nothing after that") {
       for {
         readOn <- Ref.make(false)
