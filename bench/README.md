@@ -66,6 +66,16 @@ sbt --client "bench/Jmh/run -f 1 -wi 3 -i 3 -w 1 -r 1 -prof gc"
 `PortfolioBench` values five years of an account, `StatementBench` reads the files of banks. For a number to rely
 on, leave the arguments out: that takes many minutes.
 
+## JSON imports
+
+```
+sbt "bench/Jmh/run -f 2 -wi 3 -i 5 -w 1 -r 1 -prof gc JsonImportBench"
+```
+
+`JsonImportBench` compares the request decoder with the previous tree-based validation and typed
+decoding on the same arrays of 1 and 1,000 closing prices. It checks that the results agree before
+timing. Throughput counts complete arrays per second. The benchmark excludes HTTP and PostgreSQL.
+
 ## Attachment staging
 
 ```
