@@ -17,11 +17,15 @@ import moneystack.model.budget.*
   *
   * @param pause
   *   between two looks for connections whose turn it is
+  * @param connectTime
+  *   for all calls together that connect a bank. Less than the time limit of these routes in
+  *   [[moneystack.http.routes.FeatureRoutes]], so that the user gets the connection as an answer
   */
 final case class BankAccess(
     cipher: BankTokenCipher,
     clients: BankProvider => BankClient,
-    pause: Duration = 15.seconds
+    pause: Duration = 15.seconds,
+    connectTime: Duration = 2.minutes
 )
 
 object BankAccess {

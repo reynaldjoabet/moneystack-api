@@ -64,6 +64,27 @@ final class TestBankAccess private (
     pause = 1.day
   )
 
+  /**
+    * The same providers, but each call first waits.
+    */
+  def slow(connectDelay: Duration, accountsDelay: Duration): BankAccess =
+    bankAccess.copy(clients = provider => {
+      val bankClient = bankAccess.clients(provider)
+      new BankClient {
+        val pause: Duration = bankClient.pause
+
+        def connect(bankTokens: BankTokens) = bankClient.connect(bankTokens).delay(connectDelay)
+
+        def accounts(bankTokens: BankTokens) = bankClient.accounts(bankTokens).delay(accountsDelay)
+
+        def transactions(
+            bankTokens: BankTokens,
+            wanted: List[WantedAccount],
+            now: Instant
+        ) = bankClient.transactions(bankTokens, wanted, now)
+      }
+    })
+
 }
 
 object TestBankAccess {

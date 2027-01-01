@@ -221,6 +221,28 @@ object BankConnectionSpec extends ZIOSpecDefault {
         count == 10L
       )
     },
+    test("a provider too slow with the accounts doesn't lose the connection, or its new tokens") {
+      for {
+        database  <- TestDatabase.scoped()
+        banks     <- TestBankAccess.make
+        slow       = banks.slow(Duration.Zero, 1.minute).copy(connectTime = 1.second)
+        server    <- TestApiServer.start(Some(database), bankAccess = Some(slow))
+        anna       = TestUser(server, "anna", "budget:read budget:write")
+        connected <-
+          anna("POST", "/budget/bank-connections", """{"provider":"simplefin","token":"a"}""")
+        replaced <- anna(
+                      "PUT",
+                      s"/budget/bank-connections/${id(connected)}/tokens",
+                      """{"token":"b"}"""
+                    )
+        listed <- anna("GET", "/budget/bank-connections")
+      } yield assertTrue(
+        connected.status == 201,
+        replaced.status == 200,
+        // Only that of the connection, and none of an account
+        ids(listed) == List(id(connected))
+      )
+    },
     test("without a key for the tokens nobody can connect a bank") {
       for {
         database <- TestDatabase.scoped()

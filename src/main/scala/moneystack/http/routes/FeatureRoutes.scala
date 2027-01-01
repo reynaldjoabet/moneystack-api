@@ -68,22 +68,29 @@ final class FeatureRoutes(
         )
     }
 
+  private def budgetAccess(auth: AuthMiddleware)(
+      routes: Routes[AccessTokenClaims, Response]
+  ): ApiRoutes =
+    auth.protect(Scope(BudgetRead), Scope(BudgetWrite))(limitRequests(limitStorage(routes)))
+
+  private def bankWrite(auth: AuthMiddleware)(
+      routes: Routes[AccessTokenClaims, Response]
+  ): ApiRoutes =
+    auth.protectWithFreshCheck(Scope(BudgetWrite))(limitRequests(limitStorage(routes)))
+
   def protectedBy(authMiddleware: AuthMiddleware): ApiRoutes =
     authMiddleware.protect(Scope(PortfolioRead), Scope(PortfolioWrite))(
       limitRequests(limitStorage(portfolio.routes ++ limitHeavy(portfolio.heavyRoutes)))
     ) ++
-      authMiddleware.protect(Scope(BudgetRead), Scope(BudgetWrite))(
-        limitRequests(
-          limitStorage(
-            budget.routes ++ attachments.routes ++ bankConnections.readRoutes ++ limitHeavy(
-              budget.heavyRoutes
-            )
-          )
+      budgetAccess(authMiddleware)(
+        budget.routes ++ attachments.routes ++ bankConnections.readRoutes ++ limitHeavy(
+          budget.heavyRoutes
         )
       ) ++
-      authMiddleware.protectWithFreshCheck(Scope(BudgetWrite))(
-        limitRequests(limitStorage(bankConnections.writeRoutes))
-      ) ++
+      budgetAccess(authMiddleware)(attachments.uploads).withRequestTimeout(95.seconds) ++
+      budgetAccess(authMiddleware)(attachments.downloads).withRequestTimeout(45.seconds) ++
+      bankWrite(authMiddleware)(bankConnections.writeRoutes) ++
+      bankWrite(authMiddleware)(bankConnections.providerRoutes).withRequestTimeout(130.seconds) ++
       authMiddleware.protect(Scope(AccountingRead))(
         limitRequests(accounting.readRoutes)
       ) ++

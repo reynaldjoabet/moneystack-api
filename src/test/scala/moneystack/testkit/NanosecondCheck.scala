@@ -3,7 +3,7 @@ package moneystack.testkit
 import zio.*
 import zio.http.*
 
-import resourceserver.http.{ApiDefinition, ApiRoutes}
+import resourceserver.http.ApiDefinition
 
 /**
   * Finds answers with a time that PostgreSQL never stored. It keeps microseconds, and the clock of
@@ -29,13 +29,8 @@ object NanosecondCheck {
     * The same API, but an answer in JSON with nanoseconds becomes an error 500 that shows it.
     */
   def refusing(apiDefinition: ApiDefinition): ApiDefinition =
-    apiDefinition.copy(routes =
-      auth =>
-        // They are protected already
-        ApiRoutes.public(
-          apiDefinition.routes(auth).routes.transform[Any](_.mapZIO(checked))
-        )
-    )
+    // Keeps the time limits of the routes, unlike making new ApiRoutes
+    apiDefinition.copy(routes = auth => apiDefinition.routes(auth).mapResponses(checked))
 
   private def checked(response: Response): UIO[Response] =
     if (!response.header(Header.ContentType).exists(_.mediaType.subType == "json"))

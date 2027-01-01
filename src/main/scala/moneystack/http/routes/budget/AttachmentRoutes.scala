@@ -63,7 +63,7 @@ final class AttachmentRoutes(
     )
   )
 
-  private val files = Routes(
+  private val upload = Routes(
     // The body is the file itself
     Method.POST / "budget" / "transactions" / uuid("id") / "attachments" -> handler(
       (id: UUID, req: Request) =>
@@ -78,7 +78,10 @@ final class AttachmentRoutes(
               )
             )
         )
-    ),
+    )
+  )
+
+  private val download = Routes(
     Method.GET / "budget" / "attachments" / uuid("id") -> handler((id: UUID, _: Request) =>
       withUser(user =>
         attachmentService
@@ -121,8 +124,13 @@ final class AttachmentRoutes(
     )
   }
 
-  val routes: Routes[AccessTokenClaims, Response] =
-    list ++ userLimit.limitRequests(files @@ fileLimit.limitConcurrency)
+  val routes: Routes[AccessTokenClaims, Response] = list
+
+  val uploads: Routes[AccessTokenClaims, Response] =
+    userLimit.limitRequests(upload @@ fileLimit.limitConcurrency)
+
+  val downloads: Routes[AccessTokenClaims, Response] =
+    userLimit.limitRequests(download @@ fileLimit.limitConcurrency)
 
 }
 

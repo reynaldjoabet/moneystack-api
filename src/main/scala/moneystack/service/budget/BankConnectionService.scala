@@ -51,11 +51,12 @@ final class BankConnectionService(
       bankTokens: BankTokens
   ): IO[BankConnectionError, BankConnectionView] =
     for {
-      access <- accessOrFail
-      room   <- bankConnectionRepository.hasRoom(owner)
-      _      <- ZIO.fail(BankConnectionError.TooManyBankConnections).unless(room)
-      client  = access.clients(provider)
-      id     <- ZIO.succeed(BankConnectionId(UUID.randomUUID()))
+      access       <- accessOrFail
+      room         <- bankConnectionRepository.hasRoom(owner)
+      _            <- ZIO.fail(BankConnectionError.TooManyBankConnections).unless(room)
+      client        = access.clients(provider)
+      startedNanos <- Clock.nanoTime
+      id           <- ZIO.succeed(BankConnectionId(UUID.randomUUID()))
       // From the answer of the provider until it is stored nothing can interrupt it
       connectedProvider <- ZIO.uninterruptibleMask(restore =>
                              for {
@@ -82,7 +83,7 @@ final class BankConnectionService(
                                       .unless(created)
                              } yield connectedProvider
                            )
-      _                  <- saveAccounts(id, provider, client, connectedProvider)
+      _                  <- saveAccounts(id, provider, access, startedNanos, connectedProvider)
       bankConnectionView <- found(owner, id)
     } yield bankConnectionView
 
@@ -98,6 +99,7 @@ final class BankConnectionService(
       access            <- accessOrFail
       (provider, _)     <- storedTokens(owner, bankConnectionId)
       client             = access.clients(provider)
+      startedNanos      <- Clock.nanoTime
       connectedProvider <-
         ZIO.uninterruptibleMask(restore =>
           for {
@@ -109,20 +111,33 @@ final class BankConnectionService(
             _ <- notFound(bankConnectionId).unless(replaced)
           } yield connectedProvider
         )
-      _                  <- saveAccounts(bankConnectionId, provider, client, connectedProvider)
+      _                  <- saveAccounts(bankConnectionId, provider, access, startedNanos, connectedProvider)
       bankConnectionView <- found(owner, bankConnectionId)
     } yield bankConnectionView
 
-  // What could not be asked for now, the user can ask for with `refresh`
+  /**
+    * The connection is stored already, and its token may be used up. So the accounts only get the
+    * time that is left: otherwise the request could be cut off, and the user would see an error for
+    * a connection that exists. What is missing, they can ask for with `refresh`.
+    */
   private def saveAccounts(
       bankConnectionId: BankConnectionId,
       provider: BankProvider,
-      client: BankClient,
+      access: BankAccess,
+      startedNanos: Long,
       connectedProvider: ConnectedProvider
-  ): UIO[Unit] =
+  ): UIO[Unit] = {
+    val askProvider = Clock.nanoTime.flatMap { nowNanos =>
+      val timeLeft = access.connectTime.minusNanos(nowNanos - startedNanos).max(Duration.Zero)
+      access
+        .clients(provider)
+        .accounts(connectedProvider.bankTokens)
+        .disconnect
+        .timeoutFail(Failure.Unreachable(HttpClient.Failure.TimedOut))(timeLeft)
+    }
     ZIO
       .fromOption(connectedProvider.accounts)
-      .orElse(client.accounts(connectedProvider.bankTokens))
+      .orElse(askProvider)
       .foldZIO(
         failure => logFailure("The accounts of a bank connection are missing", provider, failure),
         providerAccounts =>
@@ -130,6 +145,7 @@ final class BankConnectionService(
             bankConnectionRepository.saveAccounts(bankConnectionId, providerAccounts, _)
           )
       )
+  }
 
   /**
     * Asks the provider which accounts there are, and for their balances.

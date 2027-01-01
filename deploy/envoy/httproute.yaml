@@ -27,41 +27,57 @@ spec:
       backendRefs:
         - name: moneystack-api
           port: 80
+    # A client has up to 60s to send the file and the bucket can take another 30s to store it.
+    # The handler gives up after 95s. Leave it time to send its own error before the gateway closes the connection.
     - matches:
-        - path:
+        - method: POST
+          path:
             type: RegularExpression
-            value: ^/budget/transactions/[^/]+/attachments$
-      # Up to 60s upload plus 30s to store in the bucket
+            value: ^/budget/transactions/[^/]+/attachments/?$
       timeouts:
-        request: 90s
+        request: 105s
       backendRefs:
         - name: moneystack-api
           port: 80
+    # Fetching a file from the bucket can take 30s. After the handler opens the stream, the client still has
+    # up to 10 MB to download. Listing the files or deleting one goes through the ordinary rule below.
     - matches:
-        - path:
-            type: PathPrefix
-            value: /budget/attachments
-      # Up to 30s from the bucket plus downloading up to 10 MB
+        - method: GET
+          path:
+            type: RegularExpression
+            value: ^/budget/attachments/[^/]+/?$
       timeouts:
         request: 60s
       backendRefs:
         - name: moneystack-api
           port: 80
+    # Creating a connection, replacing its tokens and refreshing it can wait up to 120s for SimpleFIN.
+    # The handler allows 130s. Match the collection path exactly so a POST to /{id}/sync, which only queues
+    # work for a background worker, keeps the ordinary deadline.
     - matches:
-        - path:
-            type: PathPrefix
+        - method: POST
+          path:
+            type: Exact
             value: /budget/bank-connections
-      # Connecting or refreshing can wait for a bank provider (SimpleFIN up to 120s)
+        - method: PUT
+          path:
+            type: RegularExpression
+            value: ^/budget/bank-connections/[^/]+/tokens/?$
+        - method: POST
+          path:
+            type: RegularExpression
+            value: ^/budget/bank-connections/[^/]+/refresh/?$
       timeouts:
-        request: 120s
+        request: 140s
       backendRefs:
         - name: moneystack-api
           port: 80
+    # Ordinary handlers have 10s to produce an answer. Allow longer for the client to receive a large
+    # streamed response, since the handler can finish before the last bytes have been sent.
     - matches:
         - path:
             type: PathPrefix
             value: /
-      # Longer than the server's 30s window for large streamed answers, so its answer comes first
       timeouts:
         request: 35s
       backendRefs:

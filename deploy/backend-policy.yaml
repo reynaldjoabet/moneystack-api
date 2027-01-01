@@ -1,0 +1,43 @@
+# How HAProxy calls the Pods, and how much a single client can ask for.
+apiVersion: gate.v3.haproxy.org/v3
+kind: Backend
+metadata:
+  name: shared-policy
+spec:
+  # platform/hugconf.yaml has to list this namespace, or HAProxy leaves out the table and the rules.
+  #
+  # Kustomize gives each Backend its own table. A client can make 50 requests in 10 seconds to each slow
+  # backend. For ordinary requests kustomization.yaml raises this to 500 in 10 seconds, so 50 per second
+  # with room for a short burst. Refused requests count too, so a client must slow down to get through again.
+  #
+  # Each HAProxy Pod counts on its own. A client reaching several replicas can use the allowance on each.
+  # HAProxy needs the real client address or everyone behind the load balancer shares one allowance. See
+  # platform/values.yaml for when to use the PROXY protocol. These are starting values to check against traffic.
+  stick_table:
+    type: ipv6 # also holds IPv4 addresses
+    size: 100000
+    expire: 20000 # milliseconds, longer than the 10 seconds
+    store: http_req_rate(10s)
+  http_request_rule_list:
+    - type: track-sc
+      track_sc_stick_counter: 0
+      track_sc_key: src
+    - type: deny
+      deny_status: 429
+      cond: if
+      cond_test: "{ sc_http_req_rate(0) gt 50 }"
+    # The rule for /health in httproute.yaml only sees the path as it was sent, but the server also takes //health/live
+    # and /%68ealth/live for the health routes
+    - type: deny
+      deny_status: 404
+      cond: if
+      cond_test: "{ path,url_dec -m reg /health(/.*)?/(live|ready)/?$ }"
+  # Only what never reached the server, and then with another Pod. A request that did has used its DPoP proof, so a
+  # second try is always refused
+  retry_on: conn-failure
+  retries: 2
+  redispatch:
+    enabled: enabled
+    interval: 1
+  connect_timeout: 2000
+  queue_timeout: 2000

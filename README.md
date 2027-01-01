@@ -91,7 +91,8 @@ If the keys, the authorization server or the database cannot be reached, request
   `GET /budget/transactions`. For older ones, ask again with an earlier `to`.
 - An answer over 64 KB is sent in pieces, and until the client has taken it, it counts as one of the
   user's requests. All of them together take at most 64 MB (`MAX_UNSENT_BYTES`), and one more gets
-  503. One that takes longer than 30 seconds to send is cut off.
+  503. One that takes longer than 135 seconds to send is cut off: 5 more than the longest time limit of a
+  route. A client that reads slowly keeps its share of the 64 MB for that long.
 - `GET /budget/export` also has what others share with the user, and holds at most 25,000 transactions
   (`MaxExport`). A split counts as one more, and so do each 1000 bytes of notes and each 10 tags.
   Above that it answers 400, so ask for a shorter period.
@@ -204,7 +205,7 @@ If the keys, the authorization server or the database cannot be reached, request
 ## Adding a route
 
 ```scala
-val routes: ApiRoutes = authMiddleware.protect(Scope(ScopeToken("accounts:read")))(Routes(
+val routes: ApiRoutes = authMiddleware.protect(OAuthScope(ScopeToken("accounts:read")))(Routes(
   Method.GET / "accounts" -> handler { (_: Request) =>
     ZIO.serviceWith[AccessTokenClaims](claims => Response.text(claims.sub))
   }
@@ -619,6 +620,29 @@ Change these before the first time:
 5. The namespace of your Prometheus, if it is not `monitoring`, in `deploy/base/networkpolicy.yaml`.
    The API cannot reach private addresses on port 443. If the authorization server or the bucket has one, add it
    there.
+
+For HAProxy, follow `deploy/platform/kustomization.yaml` before installing the controller. Allow only TCP 80
+and 443 at the public load balancer firewall. The chart also publishes stats on 31024. The gateway NetworkPolicy
+requires an enforcing network plugin and allows stats and metrics from the `monitoring` namespace. Adjust that
+namespace if needed. Check the public firewall independently, including any NodePorts.
+
+How long a request can take:
+
+| | Handler | HAProxy | Envoy |
+| --- | --- | --- | --- |
+| Ordinary requests | 10s | 35s | 35s |
+| Uploading a file | 95s | 35s | 105s |
+| Downloading a file | 45s | 60s | 60s |
+| Connecting a bank, replacing its tokens, refreshing it | 130s | 140s | 140s |
+
+The handler's time ends when its answer starts, so sending a file is not part of it. HAProxy counts the time in which
+the server sends nothing after it has the whole request. Envoy counts the whole request. A rolling shutdown can
+interrupt long requests.
+
+HAProxy counts the requests of an IP address separately for downloads, for changes to bank connections (50 per 10s
+each) and for everything else (500 per 10s), and each replica counts on its own. Envoy has one limit for everything.
+Tune these starting values against traffic. After an upgrade, when the new routes are accepted, delete the unused
+HAProxy Backend `moneystack-api-long` in the namespace of the API.
 
 Then once, in this order. The gateway also needs the secret `wildcard-moneystack-com` with the TLS
 certificate, in the namespace `infra`:

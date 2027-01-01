@@ -1,45 +1,13 @@
 # How HAProxy calls the Pods, and how much a single client can ask for.
+# Apply with kubectl apply -k deploy. backend-policy.yaml supplies retries, health protection and
+# a separate per-IP budget of 50 requests per 10s on each slow backend. Ordinary traffic gets 500.
 apiVersion: gate.v3.haproxy.org/v3
 kind: Backend
 metadata:
   name: moneystack-api
   namespace: moneystack-api
 spec:
-  # platform/hugconf.yaml has to list this namespace, or HAProxy leaves out the table and the rules.
-  #
-  # For each client address: 500 requests in 10 seconds, so 50 per second with room for a short burst. The server itself
-  # only limits all requests together, so without this one client could take every place. Refused requests count too, so
-  # a client has to slow down to get through again. Each HAProxy Pod counts on its own, so the real limit is this times
-  # the replicas. It needs the real addresses of the clients: see platform/values.yaml. A starting value, not measured
-  stick_table:
-    type: ipv6 # also holds IPv4 addresses
-    size: 100000
-    expire: 20000 # milliseconds, longer than the 10 seconds
-    store: http_req_rate(10s)
-  http_request_rule_list:
-    - type: track-sc
-      track_sc_stick_counter: 0
-      track_sc_key: src
-    - type: deny
-      deny_status: 429
-      cond: if
-      cond_test: "{ sc_http_req_rate(0) gt 500 }"
-    # The rule for /health in httproute.yaml only sees the path as it was sent, but the server also takes //health/live
-    # and /%68ealth/live for the health routes
-    - type: deny
-      deny_status: 404
-      cond: if
-      cond_test: "{ path,url_dec -m reg /health(/.*)?/(live|ready)/?$ }"
-  # Only what never reached the server, and then with another Pod. A request that did has used its DPoP proof, so a
-  # second try is always refused
-  retry_on: conn-failure
-  retries: 2
-  redispatch:
-    enabled: enabled
-    interval: 1
-  # Milliseconds. Longer than the server's 30s window for large streamed answers, so its answer comes first
-  connect_timeout: 2000
-  queue_timeout: 2000
+  # Server inactivity in milliseconds, including gaps between chunks of a streamed response.
   server_timeout: 35000
   # Requests that each HAProxy Pod has open to one API Pod at the same time. One more waits for queue_timeout, and then gets
   # 503. As many as the server takes by itself (MAX_CONCURRENT_REQUESTS), so that the server normally refuses first: its
@@ -47,38 +15,25 @@ spec:
   default_server:
     maxconn: 200
 ---
-# For attachments (up to 60s upload + 30s bucket) and bank-connection calls (up to 120s provider wait).
+# Connections per HAProxy Pod to each API Pod: 18 for downloads and 16 for bank calls. Counted apart, so a slow
+# provider cannot fill the places for files. These are starting values to revisit once we have measured how long each
+# operation takes. Uploads have no backend of their own: see httproute.yaml.
 apiVersion: gate.v3.haproxy.org/v3
 kind: Backend
 metadata:
-  name: moneystack-api-long
+  name: moneystack-api-download
   namespace: moneystack-api
 spec:
-  stick_table:
-    type: ipv6
-    size: 100000
-    expire: 20000
-    store: http_req_rate(10s)
-  http_request_rule_list:
-    - type: track-sc
-      track_sc_stick_counter: 0
-      track_sc_key: src
-    - type: deny
-      deny_status: 429
-      cond: if
-      cond_test: "{ sc_http_req_rate(0) gt 500 }"
-    - type: deny
-      deny_status: 404
-      cond: if
-      cond_test: "{ path,url_dec -m reg /health(/.*)?/(live|ready)/?$ }"
-  retry_on: conn-failure
-  retries: 2
-  redispatch:
-    enabled: enabled
-    interval: 1
-  connect_timeout: 2000
-  queue_timeout: 2000
-  server_timeout: 120000
-  # Counted apart from the others. Fewer, because these can take two minutes
+  server_timeout: 60000
   default_server:
-    maxconn: 50
+    maxconn: 18
+---
+apiVersion: gate.v3.haproxy.org/v3
+kind: Backend
+metadata:
+  name: moneystack-api-provider
+  namespace: moneystack-api
+spec:
+  server_timeout: 140000
+  default_server:
+    maxconn: 16

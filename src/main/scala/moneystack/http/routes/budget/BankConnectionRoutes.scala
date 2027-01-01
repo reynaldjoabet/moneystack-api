@@ -84,7 +84,10 @@ final class BankConnectionRoutes(
   )
 
   val writeRoutes: Routes[AccessTokenClaims, Response] =
-    withoutProvider ++ withProvider @@ providerLimit.limitConcurrency
+    withoutProvider
+
+  val providerRoutes: Routes[AccessTokenClaims, Response] =
+    withProvider @@ providerLimit.limitConcurrency
 
 }
 

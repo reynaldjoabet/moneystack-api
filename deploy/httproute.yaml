@@ -27,14 +27,54 @@ spec:
       backendRefs:
         - name: moneystack-api
           port: 80
+    # No RegularExpression in this file. HAProxy Unified Gateway (1.1.5) looks for an exact path, then for a prefix, and
+    # only then for a regular expression. The rule for / always matches, so a regular expression would never be used,
+    # although the route is reported as accepted.
+    #
+    # The list of files is an ordinary request
     - matches:
-        - path:
-            type: RegularExpression
-            value: ^/budget/transactions/[^/]+/attachments$
-        - path:
+        - method: GET
+          path:
+            type: Exact
+            value: /budget/attachments
+      backendRefs:
+        - name: moneystack-api
+          port: 80
+          filters:
+            - type: ExtensionRef
+              extensionRef:
+                group: gate.v3.haproxy.org
+                kind: Backend
+                name: moneystack-api
+    # Fetching a file from the bucket can take 30s, and the handler gives up after 45s. Then the client still has up to
+    # 10 MB to download. Deleting a file goes through the ordinary rule below.
+    #
+    # Uploads go there too, because no prefix is theirs alone. Its 35s are enough: HAProxy counts them from when the
+    # client has sent the whole file, and then the bucket can take 30s
+    - matches:
+        - method: GET
+          path:
             type: PathPrefix
             value: /budget/attachments
-        - path:
+      backendRefs:
+        - name: moneystack-api
+          port: 80
+          filters:
+            - type: ExtensionRef
+              extensionRef:
+                group: gate.v3.haproxy.org
+                kind: Backend
+                name: moneystack-api-download
+    # Creating a connection, replacing its tokens and refreshing it can wait up to 120s for SimpleFIN, and the handler
+    # gives up after 130s. Starting a sync and linking an account have the same prefix. They are quick, and seldom enough
+    # for the lower limit
+    - matches:
+        - method: POST
+          path:
+            type: PathPrefix
+            value: /budget/bank-connections
+        - method: PUT
+          path:
             type: PathPrefix
             value: /budget/bank-connections
       backendRefs:
@@ -45,7 +85,9 @@ spec:
               extensionRef:
                 group: gate.v3.haproxy.org
                 kind: Backend
-                name: moneystack-api-long
+                name: moneystack-api-provider
+    # Ordinary handlers have 10s to produce an answer. Allow longer for the client to receive a large
+    # streamed response, since the handler can finish before the last bytes have been sent.
     - matches:
         - path:
             type: PathPrefix
@@ -53,7 +95,6 @@ spec:
       backendRefs:
         - name: moneystack-api
           port: 80
-          # The limit for each client, the retries and the time limit
           filters:
             - type: ExtensionRef
               extensionRef:

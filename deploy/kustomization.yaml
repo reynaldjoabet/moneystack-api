@@ -11,3 +11,18 @@ resources:
   - backend.yaml
 components:
   - image
+patches:
+  - target:
+      group: gate.v3.haproxy.org
+      kind: Backend
+    path: backend-policy.yaml
+  # Only the ordinary backend gets the higher limit. The second rule in backend-policy.yaml is the 429
+  # response, after the first rule has counted the request. Keep this index in step with that list.
+  - target:
+      group: gate.v3.haproxy.org
+      kind: Backend
+      name: moneystack-api
+    patch: |-
+      - op: replace
+        path: /spec/http_request_rule_list/1/cond_test
+        value: "{ sc_http_req_rate(0) gt 500 }"
