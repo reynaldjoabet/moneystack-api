@@ -10,8 +10,9 @@ import scala.util.Try
 
 import zio.*
 import zio.http.{Body, Client, Headers}
-import zio.json.{jsonField, DeriveJsonDecoder, JsonDecoder}
 
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
+import com.github.plokhotnyuk.jsoniter_scala.macros.named
 import moneystack.client.banks.{
   AccountStatement,
   BankClient,
@@ -23,6 +24,7 @@ import moneystack.client.banks.{
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.money.DecimalText
+import moneystack.model.JsonCodecs
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -185,12 +187,12 @@ object SimpleFinClient {
 
   private final case class Problem(
       code: String,
-      @jsonField("msg") message: String,
-      @jsonField("conn_id") connectionId: Option[String],
-      @jsonField("account_id") accountId: Option[String]
+      @named("msg") message: String,
+      @named("conn_id") connectionId: Option[String],
+      @named("account_id") accountId: Option[String]
   )
 
-  private final case class Connection(@jsonField("conn_id") id: String, name: String)
+  private final case class Connection(@named("conn_id") id: String, name: String)
 
   private final case class SimpleFinTransaction(
       id: String,
@@ -199,14 +201,14 @@ object SimpleFinClient {
       description: Option[String],
       // Not in the protocol, but the SimpleFIN Bridge has it
       payee: Option[String],
-      @jsonField("transacted_at") transactedAt: Option[Long],
+      @named("transacted_at") transactedAt: Option[Long],
       pending: Option[Boolean]
   )
 
   private final case class SimpleFinAccount(
       id: String,
       name: String,
-      @jsonField("conn_id") connectionId: Option[String],
+      @named("conn_id") connectionId: Option[String],
       currency: String,
       balance: String,
       transactions: Option[List[SimpleFinTransaction]]
@@ -220,11 +222,7 @@ object SimpleFinClient {
     def errors: List[Problem] = errlist.getOrElse(Nil)
   }
 
-  private given JsonDecoder[Problem]              = DeriveJsonDecoder.gen[Problem]
-  private given JsonDecoder[Connection]           = DeriveJsonDecoder.gen[Connection]
-  private given JsonDecoder[SimpleFinTransaction] = DeriveJsonDecoder.gen[SimpleFinTransaction]
-  private given JsonDecoder[SimpleFinAccount]     = DeriveJsonDecoder.gen[SimpleFinAccount]
-  private given JsonDecoder[AccountSet]           = DeriveJsonDecoder.gen[AccountSet]
+  private given accountSetDecoder: JsonValueCodec[AccountSet] = JsonCodecs.decoder[AccountSet]
 
   /**
     * None for an account in something that is no currency, which SimpleFIN allows.

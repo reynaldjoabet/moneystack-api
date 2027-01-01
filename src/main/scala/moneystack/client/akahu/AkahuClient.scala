@@ -9,8 +9,10 @@ import scala.util.Try
 
 import zio.*
 import zio.http.{Client, Headers}
-import zio.json.{jsonField, DeriveJsonDecoder, JsonDecoder}
 
+import moneystack.model.JsonCodecs.decimal
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
+import com.github.plokhotnyuk.jsoniter_scala.macros.named
 import moneystack.client.banks.{
   AccountStatement,
   BankClient,
@@ -21,6 +23,7 @@ import moneystack.client.banks.{
 }
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
+import moneystack.model.JsonCodecs
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -92,7 +95,7 @@ final class AkahuClient(httpClient: HttpClient, address: HttpsUrl = AkahuClient.
     )
   }
 
-  private def load[A: JsonDecoder](bankTokens: BankTokens, path: String): IO[Failure, A] =
+  private def load[A: JsonValueCodec](bankTokens: BankTokens, path: String): IO[Failure, A] =
     ZIO
       .fromOption(bankTokens.appToken)
       .orElseFail(Failure.TokensRefused)
@@ -127,7 +130,7 @@ object AkahuClient {
   private final case class Balance(current: Option[BigDecimal], currency: Option[String])
 
   private final case class AkahuAccount(
-      @jsonField("_id") id: String,
+      @named("_id") id: String,
       name: String,
       status: String,
       balance: Balance,
@@ -135,7 +138,7 @@ object AkahuClient {
   )
 
   private final case class AkahuTransaction(
-      @jsonField("_id") id: String,
+      @named("_id") id: String,
       date: String,
       description: Option[String],
       amount: BigDecimal,
@@ -145,17 +148,11 @@ object AkahuClient {
   private final case class Cursor(next: Option[String])
   private final case class Page[A](items: List[A], cursor: Option[Cursor])
 
-  private given JsonDecoder[Named]            = DeriveJsonDecoder.gen[Named]
-  private given JsonDecoder[Balance]          = DeriveJsonDecoder.gen[Balance]
-  private given JsonDecoder[Cursor]           = DeriveJsonDecoder.gen[Cursor]
-  private given JsonDecoder[AkahuAccount]     = DeriveJsonDecoder.gen[AkahuAccount]
-  private given JsonDecoder[AkahuTransaction] = DeriveJsonDecoder.gen[AkahuTransaction]
+  private given accountPageDecoder: JsonValueCodec[Page[AkahuAccount]] =
+    JsonCodecs.decoder[Page[AkahuAccount]]
 
-  private given accountPage: JsonDecoder[Page[AkahuAccount]] =
-    DeriveJsonDecoder.gen[Page[AkahuAccount]]
-
-  private given transactionPage: JsonDecoder[Page[AkahuTransaction]] =
-    DeriveJsonDecoder.gen[Page[AkahuTransaction]]
+  private given transactionPageDecoder: JsonValueCodec[Page[AkahuTransaction]] =
+    JsonCodecs.decoder[Page[AkahuTransaction]]
 
   private def providerAccount(akahuAccount: AkahuAccount) =
     for {

@@ -5,9 +5,10 @@ import java.time.Instant
 import java.util.UUID
 
 import zio.*
-import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
 import zio.metrics.{Metric, MetricLabel}
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToArray, JsonValueCodec}
+import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 import moneystack.client.resend.ResendClient
 import moneystack.client.webpush.{VapidKeys, WebPushClient}
 import moneystack.model.notification.*
@@ -240,16 +241,20 @@ object DeliveryService {
       subjectId: Option[UUID]
   )
 
-  private given JsonEncoder[PushMessage] = DeriveJsonEncoder.gen[PushMessage]
+  private given JsonValueCodec[PushMessage] = JsonCodecMaker.make[PushMessage](
+    CodecMakerConfig.withEncodingOnly(true).withTransientEmpty(false)
+  )
 
   // A title has at most 300 characters and a body 500, so it always fits into a push message
   private def message(dueDelivery: DueDelivery): Array[Byte] =
-    PushMessage(
-      dueDelivery.notificationId.value.toString,
-      dueDelivery.kind.key,
-      dueDelivery.title,
-      dueDelivery.body,
-      dueDelivery.subjectId
-    ).toJson.getBytes(UTF_8)
+    writeToArray(
+      PushMessage(
+        dueDelivery.notificationId.value.toString,
+        dueDelivery.kind.key,
+        dueDelivery.title,
+        dueDelivery.body,
+        dueDelivery.subjectId
+      )
+    )
 
 }

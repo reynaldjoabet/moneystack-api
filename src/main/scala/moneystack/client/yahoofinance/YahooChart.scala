@@ -3,12 +3,12 @@ package moneystack.client.yahoofinance
 import java.math.MathContext
 import java.time.{DateTimeException, Instant, LocalDate, ZoneId}
 
-import zio.json.{DeriveJsonDecoder, JsonDecoder}
-
+import moneystack.model.JsonCodecs.decimal
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import moneystack.client.prices.PriceClient.Failure
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.ClosePrice
-import resourceserver.model.JsonReader
+import moneystack.model.JsonCodecs
 
 /**
   * The document with which Yahoo Finance answers. Only what we need of it, as plain values: Yahoo
@@ -21,7 +21,7 @@ object YahooChart {
 
   private final case class Series(
       meta: Meta,
-      timestamp: Option[List[Long]],
+      timestamp: Option[Array[Long]],
       events: Option[Events],
       indicators: Indicators
   )
@@ -30,16 +30,9 @@ object YahooChart {
   private final case class Events(splits: Option[Map[String, Split]])
   private final case class Split(date: Long, numerator: BigDecimal, denominator: BigDecimal)
   private final case class Indicators(quote: List[Closes])
-  private final case class Closes(close: Option[List[Option[BigDecimal]]])
+  private final case class Closes(close: Option[Array[Option[BigDecimal]]])
 
-  private given JsonDecoder[Closes]     = DeriveJsonDecoder.gen[Closes]
-  private given JsonDecoder[Indicators] = DeriveJsonDecoder.gen[Indicators]
-  private given JsonDecoder[Split]      = DeriveJsonDecoder.gen[Split]
-  private given JsonDecoder[Events]     = DeriveJsonDecoder.gen[Events]
-  private given JsonDecoder[Meta]       = DeriveJsonDecoder.gen[Meta]
-  private given JsonDecoder[Series]     = DeriveJsonDecoder.gen[Series]
-  private given JsonDecoder[Chart]      = DeriveJsonDecoder.gen[Chart]
-  private given JsonDecoder[Document]   = DeriveJsonDecoder.gen[Document]
+  private given documentDecoder: JsonValueCodec[Document] = JsonCodecs.decoder[Document]
 
   // Some exchanges name their prices in the hundredth of the currency
   private val Hundredths = Map("GBp" -> "GBP", "GBX" -> "GBP", "ZAc" -> "ZAR", "ILA" -> "ILS")
@@ -53,7 +46,7 @@ object YahooChart {
     */
   def read(document: Array[Byte], currency: CurrencyCode): Either[Failure, List[ClosePrice]] =
     for {
-      parsed <- JsonReader.read[Document](document).left.map(Failure.Malformed(_))
+      parsed <- JsonCodecs.provider[Document](document).left.map(Failure.Malformed(_))
       series <- parsed.chart.result.flatMap(_.headOption).toRight(Failure.UnknownSymbol)
       name    = series.meta.currency.getOrElse("")
       _      <- Either.cond(
@@ -65,9 +58,11 @@ object YahooChart {
               catch {
                 case _: DateTimeException => Left(Failure.Malformed("An unknown time zone"))
               }
-      times  = series.timestamp.getOrElse(Nil)
-      closes = series.indicators.quote.headOption.flatMap(_.close).getOrElse(Nil)
-      _     <- Either.cond(
+      times  = series.timestamp.getOrElse(Array.emptyLongArray)
+      closes = series.indicators.quote.headOption
+                 .flatMap(_.close)
+                 .getOrElse(Array.empty[Option[BigDecimal]])
+      _ <- Either.cond(
              times.size == closes.size,
              (),
              Failure.Malformed("Not as many prices as days")
@@ -82,14 +77,17 @@ object YahooChart {
       def day(second: Long): LocalDate = Instant.ofEpochSecond(second).atZone(zone).toLocalDate
       val splitDays                    =
         splits.map(split => day(split.date) -> split.numerator / split.denominator)
-      times.zip(closes).collect { case (second, Some(close)) =>
-        val date     = day(second)
-        val adjusted = splitDays.collect {
-          case (splitDay, ratio) if splitDay.isAfter(date) => ratio
-        }.product
-        val price = close.round(Precision) * adjusted
-        ClosePrice(date, if (Hundredths.contains(name)) price / 100 else price)
-      }
+      times.iterator
+        .zip(closes.iterator)
+        .collect { case (second, Some(close)) =>
+          val date     = day(second)
+          val adjusted = splitDays.collect {
+            case (splitDay, ratio) if splitDay.isAfter(date) => ratio
+          }.product
+          val price = close.round(Precision) * adjusted
+          ClosePrice(date, if (Hundredths.contains(name)) price / 100 else price)
+        }
+        .toList
     }
 
 }

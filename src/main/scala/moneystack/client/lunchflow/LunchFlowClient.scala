@@ -7,8 +7,10 @@ import scala.util.Try
 
 import zio.*
 import zio.http.{Client, Headers}
-import zio.json.{jsonField, DeriveJsonDecoder, JsonDecoder}
 
+import moneystack.model.JsonCodecs.decimal
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
+import com.github.plokhotnyuk.jsoniter_scala.macros.named
 import moneystack.client.banks.{
   AccountStatement,
   BankClient,
@@ -19,6 +21,7 @@ import moneystack.client.banks.{
 }
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
+import moneystack.model.JsonCodecs
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -69,7 +72,7 @@ final class LunchFlowClient(
       )
       .map(BankStatements(_))
 
-  private def load[A: JsonDecoder](bankTokens: BankTokens, path: String): IO[Failure, A] =
+  private def load[A: JsonValueCodec](bankTokens: BankTokens, path: String): IO[Failure, A] =
     BankClient.read[A](
       httpClient.get(HttpsUrl.assume(address + path), Headers("x-api-key" -> bankTokens.token))
     )
@@ -92,7 +95,7 @@ object LunchFlowClient {
   private final case class LunchFlowAccount(
       id: Long,
       name: String,
-      @jsonField("institution_name") institutionName: Option[String],
+      @named("institution_name") institutionName: Option[String],
       currency: Option[String]
   )
 
@@ -108,10 +111,8 @@ object LunchFlowClient {
   private final case class Accounts(accounts: List[LunchFlowAccount])
   private final case class Transactions(transactions: List[LunchFlowTransaction])
 
-  private given JsonDecoder[LunchFlowAccount]     = DeriveJsonDecoder.gen[LunchFlowAccount]
-  private given JsonDecoder[LunchFlowTransaction] = DeriveJsonDecoder.gen[LunchFlowTransaction]
-  private given JsonDecoder[Accounts]             = DeriveJsonDecoder.gen[Accounts]
-  private given JsonDecoder[Transactions]         = DeriveJsonDecoder.gen[Transactions]
+  private given accountsDecoder: JsonValueCodec[Accounts]         = JsonCodecs.decoder[Accounts]
+  private given transactionsDecoder: JsonValueCodec[Transactions] = JsonCodecs.decoder[Transactions]
 
   private def providerAccount(lunchFlowAccount: LunchFlowAccount) =
     for {

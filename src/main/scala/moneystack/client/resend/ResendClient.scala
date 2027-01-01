@@ -5,8 +5,9 @@ import java.util.UUID
 
 import zio.*
 import zio.http.{Body, Client, Headers}
-import zio.json.{DeriveJsonEncoder, EncoderOps, JsonEncoder}
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToArray, JsonValueCodec}
+import com.github.plokhotnyuk.jsoniter_scala.macros.{CodecMakerConfig, JsonCodecMaker}
 import moneystack.model.Email
 import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -36,7 +37,7 @@ final class ResendClient(
     httpClient
       .post(
         HttpsUrl.assume(s"$address/emails"),
-        Body.fromString(EmailMessage(from, List(to), subject, text).toJson),
+        Body.fromArray(writeToArray(EmailMessage(from, List(to), subject, text))),
         Headers(
           "Authorization"   -> s"Bearer ${apiKey.stringValue}",
           "Content-Type"    -> "application/json",
@@ -74,7 +75,9 @@ object ResendClient {
       text: String
   )
 
-  private given JsonEncoder[EmailMessage] = DeriveJsonEncoder.gen[EmailMessage]
+  private given JsonValueCodec[EmailMessage] = JsonCodecMaker.make[EmailMessage](
+    CodecMakerConfig.withEncodingOnly(true).withTransientEmpty(false)
+  )
 
   private val Address: HttpsUrl = HttpsUrl("https://api.resend.com")
 

@@ -8,12 +8,14 @@ import java.util.concurrent.TimeUnit.SECONDS
 
 import zio.*
 import zio.http.{Client, Headers}
-import zio.json.{DeriveJsonDecoder, JsonDecoder}
 
+import moneystack.model.JsonCodecs.decimal
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import moneystack.client.prices.PriceClient
 import moneystack.model.portfolio.{ClosePrice, PriceRequest}
+import moneystack.model.JsonCodecs
 import resourceserver.infra.HttpClient
-import resourceserver.model.{ByteLimit, HttpsUrl, JsonReader, NonNegativeDuration}
+import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 
 /**
   * Loads the prices of crypto currencies from CoinGecko, at most those of the last year: older ones
@@ -83,7 +85,7 @@ object CoinGeckoClient {
 
   // Pairs of a time in milliseconds and the price then
   private final case class MarketChart(prices: List[(BigDecimal, Option[BigDecimal])])
-  private given JsonDecoder[MarketChart] = DeriveJsonDecoder.gen[MarketChart]
+  private given marketChartDecoder: JsonValueCodec[MarketChart] = JsonCodecs.decoder[MarketChart]
 
   // PostgreSQL keeps 10 decimals
   private val Decimals = 10
@@ -92,8 +94,8 @@ object CoinGeckoClient {
     * The price at midnight is the last one of the day before. The newest one is of now.
     */
   private def read(document: Array[Byte]): Either[PriceClient.Failure, List[ClosePrice]] =
-    JsonReader
-      .read[MarketChart](document)
+    JsonCodecs
+      .provider[MarketChart](document)
       .left
       .map(PriceClient.Failure.Malformed(_))
       .map(_.prices.collect { case (millis, Some(price)) =>

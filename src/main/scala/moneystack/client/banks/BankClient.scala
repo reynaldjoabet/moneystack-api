@@ -5,13 +5,13 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.time.Instant
 
 import zio.*
-import zio.json.JsonDecoder
 
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import moneystack.model.budget.{ProviderAccount, ProviderAccountId}
 import moneystack.model.money.{CurrencyCode, DecimalText}
+import moneystack.model.JsonCodecs
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
-import resourceserver.model.JsonReader
 
 /**
   * Asks one provider for the accounts and transactions of a user's banks.
@@ -80,7 +80,7 @@ object BankClient {
   /**
     * The document of an answer with the status 200.
     */
-  def read[A: JsonDecoder](
+  def read[A: JsonValueCodec](
       answer: IO[HttpClient.Failure, HttpClient.HttpResponse]
   ): IO[Failure, A] =
     answer
@@ -88,7 +88,7 @@ object BankClient {
       .flatMap(found =>
         ZIO.fromEither(found.status match {
           case 200 =>
-            JsonReader.read[A](found.body.toArray).left.map(Failure.Malformed(_))
+            JsonCodecs.provider[A](found.body.toArray).left.map(Failure.Malformed(_))
           case status => Left(refusal(status, found.retryAfter))
         })
       )

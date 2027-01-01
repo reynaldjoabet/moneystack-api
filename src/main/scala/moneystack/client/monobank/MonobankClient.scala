@@ -9,8 +9,8 @@ import scala.util.Try
 
 import zio.*
 import zio.http.{Client, Headers}
-import zio.json.{DeriveJsonDecoder, JsonDecoder}
 
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import moneystack.client.banks.{
   AccountStatement,
   BankClient,
@@ -22,6 +22,7 @@ import moneystack.client.banks.{
 import moneystack.client.banks.BankClient.Failure
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
+import moneystack.model.JsonCodecs
 import moneystack.model.Title
 import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -87,7 +88,7 @@ final class MonobankClient(
     }
   }
 
-  private def load[A: JsonDecoder](bankTokens: BankTokens, path: String): IO[Failure, A] =
+  private def load[A: JsonValueCodec](bankTokens: BankTokens, path: String): IO[Failure, A] =
     BankClient.read[A](
       httpClient.get(HttpsUrl.assume(address + path), Headers("X-Token" -> bankTokens.token))
     )
@@ -134,9 +135,10 @@ object MonobankClient {
       comment: Option[String]
   )
 
-  private given JsonDecoder[MonobankAccount]     = DeriveJsonDecoder.gen[MonobankAccount]
-  private given JsonDecoder[ClientInfo]          = DeriveJsonDecoder.gen[ClientInfo]
-  private given JsonDecoder[MonobankTransaction] = DeriveJsonDecoder.gen[MonobankTransaction]
+  private given clientInfoDecoder: JsonValueCodec[ClientInfo] = JsonCodecs.decoder[ClientInfo]
+
+  private given transactionsDecoder: JsonValueCodec[List[MonobankTransaction]] =
+    JsonCodecs.decoder[List[MonobankTransaction]]
 
   // The numbers of ISO 4217. Without those that an old and a new currency share
   private val currencyCodes: Map[Int, CurrencyCode] =

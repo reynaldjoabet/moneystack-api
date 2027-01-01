@@ -63,6 +63,11 @@ class YahooChartSuite extends FunSuite {
     assertEquals(closes(chart("[40,41,42,43]", events = events)).map(_.head), Right(BigDecimal(10)))
   }
 
+  test("a split ratio can have a non-terminating decimal expansion") {
+    val events = s""""events":${split(1717767000L, "\"numerator\":1,\"denominator\":3")},"""
+    assertEquals(closes(chart("[1,2,3,4]", events = events)).map(_.head), Right(BigDecimal(1) / 3))
+  }
+
   test("turns pence into pounds") {
     assertEquals(
       closes(chart("[127.05,1,1,1]", "\"GBp\""), CurrencyCode.GBP).map(_.head),
@@ -112,6 +117,12 @@ class YahooChartSuite extends FunSuite {
       )
     ).foreach(document => assert(malformed(document), document))
     assertEquals(read("""{"chart":{"result":null}}"""), Left(Failure.UnknownSymbol))
+  }
+
+  test("invalid UTF-8 in a skipped provider field is refused") {
+    val bytes = chart("[1,2,3,4]").getBytes(UTF_8)
+    bytes(bytes.indexOf('X'.toByte)) = 0xff.toByte
+    assert(YahooChart.read(bytes, CurrencyCode.USD).isLeft)
   }
 
 }
