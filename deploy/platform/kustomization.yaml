@@ -7,8 +7,8 @@
 #     --namespace haproxy-unified-gateway --create-namespace -f deploy/platform/values.yaml
 #   kubectl apply -k deploy/platform
 #
-# It has the same names as moneystack's deploy/platform, so in a cluster that has that one, compare the two and
-# keep only one.
+# The separate project `moneystack` (not this API) has a deploy/platform with the same names. In a cluster that has
+# both projects, compare the two folders and apply only one.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
