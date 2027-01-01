@@ -6,7 +6,7 @@ import java.util.UUID
 import zio.json.*
 import zio.json.ast.Json
 
-import moneystack.http.request.budget.{Filter, NewTransaction}
+import moneystack.http.request.budget.{Filter, SaveTransactionRequest}
 import moneystack.model.{Frequency, Period, Title}
 import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
@@ -126,7 +126,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
 
   private def request(transactionKind: TransactionKind, amount: Long) =
-    NewTransaction(
+    SaveTransactionRequest(
       checking.id,
       transactionKind,
       amount,
@@ -145,18 +145,26 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
 
   private def draft(
-      newTransaction: NewTransaction,
+      saveTransactionRequest: SaveTransactionRequest,
       ownedEntities: OwnedEntities = owned(),
       old: Option[Transaction] = None
   ) =
-    TransactionDrafts.transaction(owner, id, newTransaction, ownedEntities, Instant.EPOCH, old)
+    TransactionDrafts.transaction(
+      owner,
+      id,
+      saveTransactionRequest,
+      ownedEntities,
+      Instant.EPOCH,
+      old
+    )
 
   test("a new transaction starts with its category's default tags, unless it names its own") {
-    val ownedEntities  = owned(categories = List(tagged, fun))
-    val newTransaction = request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
-    assertEquals(draft(newTransaction, ownedEntities).map(_.tags), Right(List(work.id)))
+    val ownedEntities          = owned(categories = List(tagged, fun))
+    val saveTransactionRequest =
+      request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
+    assertEquals(draft(saveTransactionRequest, ownedEntities).map(_.tags), Right(List(work.id)))
     assertEquals(
-      draft(newTransaction.copy(tags = Some(Nil)), ownedEntities).map(_.tags),
+      draft(saveTransactionRequest.copy(tags = Some(Nil)), ownedEntities).map(_.tags),
       Right(Nil)
     )
     val newSplitTransaction = request(TransactionKind.Expense, 100)
@@ -180,15 +188,16 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("refused: an archived category on a new transaction; an edit may keep it") {
-    val ownedEntities  = owned(categories = List(food.copy(archived = true)))
-    val newTransaction = request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
+    val ownedEntities          = owned(categories = List(food.copy(archived = true)))
+    val saveTransactionRequest =
+      request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
     assertEquals(
-      draft(newTransaction, ownedEntities).map(_.categoryId),
+      draft(saveTransactionRequest, ownedEntities).map(_.categoryId),
       Left(BudgetError.Invalid("category Food is archived"))
     )
     assertEquals(
       draft(
-        newTransaction,
+        saveTransactionRequest,
         ownedEntities,
         Some(transaction(checking, TransactionKind.Expense, 100, date(2, 1), Some(food)))
       )

@@ -5,13 +5,12 @@ import java.time.LocalDate
 import zio.{Tag as _, *}
 
 import moneystack.http.request.budget.{
+  CreateBudgetAccountRequest,
+  CreateCategoryRequest,
+  CreatePayeeRequest,
+  CreateRuleRequest,
   Filter,
-  NewBudgetAccount,
-  NewCategory,
-  NewPayee,
-  NewRule,
-  NewTransaction,
-  TransferPair
+  SaveTransactionRequest
 }
 import moneystack.http.response.budget.{
   BudgetAccountView,
@@ -78,8 +77,11 @@ final class MoneyService(
   def budgetAccounts(user: Subject): UIO[List[BudgetAccountView]] =
     accountsCatalog.budgetAccounts(user)
 
-  def createBudgetAccount(owner: Subject, newBudgetAccount: NewBudgetAccount): UIO[BudgetAccount] =
-    accountsCatalog.createBudgetAccount(owner, newBudgetAccount)
+  def createBudgetAccount(
+      owner: Subject,
+      createBudgetAccountRequest: CreateBudgetAccountRequest
+  ): UIO[BudgetAccount] =
+    accountsCatalog.createBudgetAccount(owner, createBudgetAccountRequest)
 
   def setBudgetAccountArchived(
       owner: Subject,
@@ -110,8 +112,11 @@ final class MoneyService(
 
   def categories(owner: Subject): UIO[List[Category]] = accountsCatalog.categories(owner)
 
-  def createCategory(owner: Subject, newCategory: NewCategory): IO[BudgetError, Category] =
-    accountsCatalog.createCategory(owner, newCategory)
+  def createCategory(
+      owner: Subject,
+      createCategoryRequest: CreateCategoryRequest
+  ): IO[BudgetError, Category] =
+    accountsCatalog.createCategory(owner, createCategoryRequest)
 
   def setCategoryArchived(
       owner: Subject,
@@ -130,8 +135,8 @@ final class MoneyService(
 
   def payees(owner: Subject): UIO[List[Payee]] = accountsCatalog.payees(owner)
 
-  def createPayee(owner: Subject, newPayee: NewPayee): IO[BudgetError, Payee] =
-    accountsCatalog.createPayee(owner, newPayee)
+  def createPayee(owner: Subject, createPayeeRequest: CreatePayeeRequest): IO[BudgetError, Payee] =
+    accountsCatalog.createPayee(owner, createPayeeRequest)
 
   def tags(owner: Subject): UIO[List[Tag]] = accountsCatalog.tags(owner)
 
@@ -207,7 +212,7 @@ final class MoneyService(
 
   private def ownedBy(
       owner: Subject,
-      newTransaction: Option[NewTransaction]
+      saveTransactionRequest: Option[SaveTransactionRequest]
   ): UIO[OwnedEntities] =
     for {
       budgetAccounts       <- budgetAccountRepository.owned(owner)
@@ -217,8 +222,11 @@ final class MoneyService(
       objectives           <- plans.objectives(owner)
       rules                <- plans.rules(owner)
       refundedTransactions <-
-        transactionRepository.byIds(owner, newTransaction.fold(Nil)(TransactionDrafts.refunded))
-      budgets <- if (newTransaction.exists(_.excludedBudgets.exists(_.nonEmpty)))
+        transactionRepository.byIds(
+          owner,
+          saveTransactionRequest.fold(Nil)(TransactionDrafts.refunded)
+        )
+      budgets <- if (saveTransactionRequest.exists(_.excludedBudgets.exists(_.nonEmpty)))
                    plans.budgets(owner)
                  else ZIO.succeed(Nil)
     } yield OwnedEntities(
@@ -232,37 +240,60 @@ final class MoneyService(
       budgets.map(_.id).toSet
     )
 
-  private def draft(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
+  private def draft(
+      owner: Subject,
+      saveTransactionRequest: SaveTransactionRequest
+  ): IO[BudgetError, Transaction] =
     for {
       id            <- newId
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(newTransaction))
+      ownedEntities <- ownedBy(owner, Some(saveTransactionRequest))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
-            .transaction(owner, TransactionId.assume(id), newTransaction, ownedEntities, now, None)
+            .transaction(
+              owner,
+              TransactionId.assume(id),
+              saveTransactionRequest,
+              ownedEntities,
+              now,
+              None
+            )
         )
     } yield transaction
 
-  def checkTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Unit] =
-    draft(owner, newTransaction).unit
+  def checkTransaction(
+      owner: Subject,
+      saveTransactionRequest: SaveTransactionRequest
+  ): IO[BudgetError, Unit] =
+    draft(owner, saveTransactionRequest).unit
 
-  def addTransaction(owner: Subject, newTransaction: NewTransaction): IO[BudgetError, Transaction] =
-    draft(owner, newTransaction).flatMap(transactionRepository.insert)
+  def addTransaction(
+      owner: Subject,
+      saveTransactionRequest: SaveTransactionRequest
+  ): IO[BudgetError, Transaction] =
+    draft(owner, saveTransactionRequest).flatMap(transactionRepository.insert)
 
   def updateTransaction(
       owner: Subject,
       transactionId: TransactionId,
-      newTransaction: NewTransaction
+      saveTransactionRequest: SaveTransactionRequest
   ): IO[BudgetError, Transaction] =
     for {
       old           <- transfersReview.findOwned(owner, transactionId)
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(newTransaction))
+      ownedEntities <- ownedBy(owner, Some(saveTransactionRequest))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
-            .transaction(owner, transactionId, newTransaction, ownedEntities, now, Some(old))
+            .transaction(
+              owner,
+              transactionId,
+              saveTransactionRequest,
+              ownedEntities,
+              now,
+              Some(old)
+            )
         )
       savedTransaction <-
         transactionRepository
@@ -353,8 +384,8 @@ final class MoneyService(
 
   def rules(owner: Subject): UIO[List[Rule]] = rulesAndImports.rules(owner)
 
-  def createRule(owner: Subject, newRule: NewRule): IO[BudgetError, Rule] =
-    rulesAndImports.createRule(owner, newRule)
+  def createRule(owner: Subject, createRuleRequest: CreateRuleRequest): IO[BudgetError, Rule] =
+    rulesAndImports.createRule(owner, createRuleRequest)
 
   def deleteRule(owner: Subject, ruleId: RuleId): IO[BudgetError, Unit] =
     rulesAndImports.deleteRule(owner, ruleId)

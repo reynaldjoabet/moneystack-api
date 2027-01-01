@@ -7,13 +7,13 @@ import zio.*
 import zio.test.*
 
 import moneystack.http.request.budget.{
+  CreateBudgetAccountRequest,
+  CreateCategoryRequest,
+  CreatePayeeRequest,
+  CreateTransactionTemplateRequest,
   Filter,
-  NewBudgetAccount,
-  NewCategory,
-  NewPayee,
-  NewTransaction,
-  NewTransactionTemplate,
-  TemplateUse
+  SaveTransactionRequest,
+  UseTemplateRequest
 }
 import moneystack.model.{Period, Title}
 import moneystack.model.budget.*
@@ -32,7 +32,7 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
   private def date(month: Int, day: Int) = LocalDate.of(2026, month, day)
   private def newUser                    = Subject.assume(UUID.randomUUID().toString)
   private val quarter                    = Period(date(1, 1), date(3, 31))
-  private val nothingElse                = TemplateUse(None, None, None)
+  private val nothingElse                = UseTemplateRequest(None, None, None)
 
   private val module = ZIO.service[BudgetServices]
 
@@ -40,17 +40,20 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
     module.flatMap(
       _.money.createBudgetAccount(
         owner,
-        NewBudgetAccount(name, BudgetAccountKind.Checking, currency, None)
+        CreateBudgetAccountRequest(name, BudgetAccountKind.Checking, currency, None)
       )
     )
 
   private def category(owner: Subject, name: Title, parent: Option[Category] = None) =
     module.flatMap(
-      _.money.createCategory(owner, NewCategory(name, CategoryKind.Expense, parent.map(_.id), None))
+      _.money.createCategory(
+        owner,
+        CreateCategoryRequest(name, CategoryKind.Expense, parent.map(_.id), None)
+      )
     )
 
   private def spent(budgetAccount: BudgetAccount, amountMinor: Long, on: LocalDate) =
-    NewTransaction(
+    SaveTransactionRequest(
       budgetAccount.id,
       TransactionKind.Expense,
       amountMinor,
@@ -68,18 +71,19 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       None
     )
 
-  private def newTemplate(name: Title, budgetAccount: BudgetAccount) = NewTransactionTemplate(
-    name,
-    budgetAccount.id,
-    TransactionKind.Expense,
-    Some(450),
-    Title("Coffee"),
-    None,
-    None,
-    None,
-    None,
-    None
-  )
+  private def newTemplate(name: Title, budgetAccount: BudgetAccount) =
+    CreateTransactionTemplateRequest(
+      name,
+      budgetAccount.id,
+      TransactionKind.Expense,
+      Some(450),
+      Title("Coffee"),
+      None,
+      None,
+      None,
+      None,
+      None
+    )
 
   private def pivot(
       user: Subject,
@@ -113,7 +117,12 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
         usual   <- services.templates.use(testUser, template.id, nothingElse, date(2, 3))
         special <-
           services.templates
-            .use(testUser, template.id, TemplateUse(Some(date(1, 9)), Some(700), None), date(2, 3))
+            .use(
+              testUser,
+              template.id,
+              UseTemplateRequest(Some(date(1, 9)), Some(700), None),
+              date(2, 3)
+            )
         open <- services.templates
                   .create(testUser, newTemplate(Title("Any amount"), main).copy(amountMinor = None))
         refused <- services.templates.use(testUser, open.id, nothingElse, date(2, 3)).flip
@@ -140,10 +149,11 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
         main       <- account(testUser, Title("Main"))
         euros      <- account(testUser, Title("Euros"), eur)
         theirs     <- account(other, Title("Theirs"))
-        theirPayee <- services.money.createPayee(other, NewPayee(Title("Cafe"), None, None))
-        create      = services.templates.create(testUser, _)
-        foreign    <- create(newTemplate(Title("A"), theirs)).flip
-        payee      <-
+        theirPayee <-
+          services.money.createPayee(other, CreatePayeeRequest(Title("Cafe"), None, None))
+        create   = services.templates.create(testUser, _)
+        foreign <- create(newTemplate(Title("A"), theirs)).flip
+        payee   <-
           create(newTemplate(Title("A"), main).copy(payeeId = Some(theirPayee.id))).flip
         zero    <- create(newTemplate(Title("A"), main).copy(amountMinor = Some(0))).flip
         noWhere <-
@@ -153,8 +163,9 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
                         .copy(kind = TransactionKind.Transfer, toBudgetAccountId = Some(euros.id))
                     )
         unknownRate <- services.templates.use(testUser, exchange.id, nothingElse, date(1, 1)).flip
-        exchanged   <- services.templates
-                       .use(testUser, exchange.id, TemplateUse(None, None, Some(400)), date(1, 1))
+        exchanged   <-
+          services.templates
+            .use(testUser, exchange.id, UseTemplateRequest(None, None, Some(400)), date(1, 1))
         again    <- create(newTemplate(Title("Exchange"), main)).flip
         stranger <- services.templates.use(other, exchange.id, nothingElse, date(1, 1)).flip
         deleted  <- services.templates.delete(other, exchange.id).flip
@@ -184,11 +195,12 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
         goes     <- account(testUser, Title("Main again"))
         food     <- category(testUser, Title("Eating"))
         out      <- category(testUser, Title("Eating out"))
-        cafe     <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
-        coffee   <- services.money.createPayee(testUser, NewPayee(Title("Coffee"), None, None))
-        trip     <- services.money.createTag(testUser, Title("trip"))
-        travel   <- services.money.createTag(testUser, Title("travel"))
-        _        <- services.templates.create(
+        cafe     <- services.money.createPayee(testUser, CreatePayeeRequest(Title("Cafe"), None, None))
+        coffee   <-
+          services.money.createPayee(testUser, CreatePayeeRequest(Title("Coffee"), None, None))
+        trip   <- services.money.createTag(testUser, Title("trip"))
+        travel <- services.money.createTag(testUser, Title("travel"))
+        _      <- services.templates.create(
                testUser,
                newTemplate(Title("Morning"), goes).copy(
                  categoryId = Some(out.id),
@@ -263,7 +275,7 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
       for {
         services <- module
         main     <- account(testUser, Title("Main"))
-        cafe     <- services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
+        cafe     <- services.money.createPayee(testUser, CreatePayeeRequest(Title("Cafe"), None, None))
         trip     <- services.money.createTag(testUser, Title("trip"))
         work     <- services.money.createTag(testUser, Title("work"))
         add       = services.money.addTransaction(testUser, _)

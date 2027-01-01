@@ -4,7 +4,7 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.portfolio.NewPriceAlert
+import moneystack.http.request.portfolio.CreatePriceAlertRequest
 import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{MarketRepository, PriceAlertRepository}
@@ -20,14 +20,17 @@ final class PriceAlertService(
 
   def list(owner: Subject): UIO[List[PriceAlert]] = priceAlertRepository.list(owner)
 
-  def create(owner: Subject, newPriceAlert: NewPriceAlert): IO[PortfolioError, PriceAlert] =
+  def create(
+      owner: Subject,
+      createPriceAlertRequest: CreatePriceAlertRequest
+  ): IO[PortfolioError, PriceAlert] =
     for {
       _ <- check(
-             newPriceAlert.price > 0 && newPriceAlert.price.bigDecimal.stripTrailingZeros.scale <= 10,
+             createPriceAlertRequest.price > 0 && createPriceAlertRequest.price.bigDecimal.stripTrailingZeros.scale <= 10,
              PortfolioError.InvalidInput("price should be positive, with 10 decimals at most")
            )
-      assets     <- marketRepository.assetsById(owner, List(newPriceAlert.assetId))
-      _          <- check(assets.nonEmpty, PortfolioError.AssetNotFound(newPriceAlert.assetId))
+      assets     <- marketRepository.assetsById(owner, List(createPriceAlertRequest.assetId))
+      _          <- check(assets.nonEmpty, PortfolioError.AssetNotFound(createPriceAlertRequest.assetId))
       now        <- Clock.instant
       id         <- ZIO.succeed(PriceAlertId.assume(UUID.randomUUID()))
       priceAlert <- priceAlertRepository
@@ -35,9 +38,9 @@ final class PriceAlertService(
                         owner,
                         PriceAlert(
                           id,
-                          newPriceAlert.assetId,
-                          newPriceAlert.direction,
-                          newPriceAlert.price,
+                          createPriceAlertRequest.assetId,
+                          createPriceAlertRequest.direction,
+                          createPriceAlertRequest.price,
                           now,
                           None
                         )

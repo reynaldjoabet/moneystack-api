@@ -6,6 +6,7 @@ import java.util.UUID
 import zio.*
 
 import moneystack.client.banks.BankTokens
+import moneystack.http.request.budget.LinkBankAccountRequest
 import moneystack.model.budget.*
 import moneystack.model.error.BankConnectionError
 import moneystack.model.Title
@@ -88,24 +89,24 @@ final class BankConnectionService(
       owner: Subject,
       bankConnectionId: BankConnectionId,
       connectedBankAccountId: ConnectedBankAccountId,
-      bankAccountLink: BankAccountLink
+      linkBankAccountRequest: LinkBankAccountRequest
   ): IO[BankConnectionError, BankConnectionView] =
     for {
       _        <- cipherOrFail
       provider <- storedProvider(owner, bankConnectionId)
       now      <- Clock.instant
       today     = now.atZone(ZoneOffset.UTC).toLocalDate
-      since     = bankAccountLink.since
+      since     = linkBankAccountRequest.since
                 .filter(_.isAfter(today.minusDays(OldestDays)))
                 .getOrElse(
-                  if (bankAccountLink.since.isDefined) today.minusDays(OldestDays)
+                  if (linkBankAccountRequest.since.isDefined) today.minusDays(OldestDays)
                   else today.minusDays(FirstDays)
                 )
       _ <- bankConnectionRepository.link(
              owner,
              bankConnectionId,
              connectedBankAccountId,
-             bankAccountLink.budgetAccountId,
+             linkBankAccountRequest.budgetAccountId,
              since,
              Ordering[Instant].min(BankSyncService.startOf(since), now),
              now.plus(provider.pause)

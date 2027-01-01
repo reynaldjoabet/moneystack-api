@@ -5,7 +5,7 @@ import java.util.UUID
 import zio.*
 import zio.http.*
 
-import moneystack.http.request.{ActiveBody, QueryReader}
+import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
 import moneystack.http.response.accounting.given
 import moneystack.http.JsonBody
@@ -27,26 +27,17 @@ final class LedgerRoutes(ledger: LedgerService) {
       respond(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
-      withBody[CreateLedgerAccountBody, LedgerAccount](req, Status.Created)(
-        (_, createLedgerAccountBody) =>
-          ledger.createLedgerAccount(
-            NewLedgerAccount(
-              createLedgerAccountBody.code,
-              createLedgerAccountBody.name,
-              createLedgerAccountBody.accountType,
-              createLedgerAccountBody.currency,
-              createLedgerAccountBody.parentId
-            )
-          )
+      withBody[CreateLedgerAccountRequest, LedgerAccount](req, Status.Created)(
+        (_, createLedgerAccountRequest) => ledger.createLedgerAccount(createLedgerAccountRequest)
       )
     ),
     Method.POST / "accountant" / "ledger" / "accounts" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(_ =>
           JsonBody
-            .read[ActiveBody](req)
-            .flatMap(body =>
-              ledger.setActive(LedgerAccountId.assume(id), body.active).map(orNotFound)
+            .read[SetActiveRequest](req)
+            .flatMap(setActiveRequest =>
+              ledger.setActive(LedgerAccountId.assume(id), setActiveRequest.active).map(orNotFound)
             )
         )
     )
@@ -67,24 +58,15 @@ final class LedgerRoutes(ledger: LedgerService) {
         withUser(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
-      withBody[PostJournalBody, JournalEntry](req, Status.Created)((user, postJournalBody) =>
-        ledger.post(
-          NewJournalEntry(
-            postJournalBody.date,
-            postJournalBody.reference,
-            postJournalBody.memo,
-            postJournalBody.currency,
-            postJournalBody.exchangeRate,
-            postJournalBody.lines
-          ),
-          user
-        )
+      withBody[PostJournalEntryRequest, JournalEntry](req, Status.Created)(
+        (user, postJournalEntryRequest) => ledger.post(postJournalEntryRequest, user)
       )
     ),
     Method.POST / "accountant" / "ledger" / "entries" / uuid("id") / "reverse" -> handler(
       (id: UUID, req: Request) =>
-        withBody[DateBody, JournalEntry](req, Status.Created)((user, dateBody) =>
-          ledger.reverse(JournalEntryId.assume(id), dateBody.date, user)
+        withBody[ReversePostingRequest, JournalEntry](req, Status.Created)(
+          (user, reversePostingRequest) =>
+            ledger.reverse(JournalEntryId.assume(id), reversePostingRequest.date, user)
         )
     )
   )
@@ -93,10 +75,16 @@ final class LedgerRoutes(ledger: LedgerService) {
     Method.PUT / "accountant" / "ledger" / "rates" -> handler((req: Request) =>
       withUser(_ =>
         JsonBody
-          .read[SetRateBody](req)
-          .flatMap(setRateBody =>
+          .read[SetExchangeRateRequest](req)
+          .flatMap(setExchangeRateRequest =>
             ledger
-              .setRate(FxRate(setRateBody.currency, setRateBody.date, setRateBody.rate))
+              .setRate(
+                FxRate(
+                  setExchangeRateRequest.currency,
+                  setExchangeRateRequest.date,
+                  setExchangeRateRequest.rate
+                )
+              )
               .as(Response.status(Status.NoContent))
           )
       )
@@ -118,8 +106,8 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.PUT / "accountant" / "ledger" / "lock" -> handler((req: Request) =>
       withUser(user =>
-        JsonBody.read[SetLockBody](req).flatMap { b =>
-          (b.unlockFrom, b.unlockTo) match {
+        JsonBody.read[SetLedgerLockRequest](req).flatMap { setLedgerLockRequest =>
+          (setLedgerLockRequest.unlockFrom, setLedgerLockRequest.unlockTo) match {
             case (Some(f), Some(t)) if f.isAfter(t) =>
               ZIO.fail(QueryReader.badRequest("unlockFrom must not be after unlockTo"))
             case (Some(_), None) | (None, Some(_)) =>
@@ -129,7 +117,14 @@ final class LedgerRoutes(ledger: LedgerService) {
                 now        <- Clock.instant
                 ledgerLock <-
                   ledger.setLock(
-                    LedgerLock(b.lockThrough, b.unlockFrom, b.unlockTo, b.reason, user, now)
+                    LedgerLock(
+                      setLedgerLockRequest.lockThrough,
+                      setLedgerLockRequest.unlockFrom,
+                      setLedgerLockRequest.unlockTo,
+                      setLedgerLockRequest.reason,
+                      user,
+                      now
+                    )
                   )
               } yield JsonBody.ok(ledgerLock)
           }

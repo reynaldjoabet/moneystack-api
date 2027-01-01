@@ -7,14 +7,14 @@ import zio.*
 import zio.test.*
 
 import moneystack.http.request.accounting.{
-  NewAdjustment,
+  CreateAdjustmentRequest,
+  CreateContactRequest,
+  CreateItemRequest,
+  CreateSettlementRequest,
+  CreateTaxRateRequest,
   NewAllocation,
-  NewContact,
-  NewDocument,
-  NewItem,
   NewLine,
-  NewSettlement,
-  NewTaxRate
+  SaveDocumentRequest
 }
 import moneystack.model.{FreeText, Title}
 import moneystack.model.accounting.*
@@ -46,13 +46,13 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       currency: CurrencyCode = CurrencyCode.USD
   ) =
     books.flatMap(
-      _.catalog.createContact(NewContact(contactKind, name, None, Some(currency)))
+      _.catalog.createContact(CreateContactRequest(contactKind, name, None, Some(currency)))
     )
 
   private def stockItem(sku: Sku, sell: Long, cost: Long) =
     books.flatMap(
       _.catalog.createItem(
-        NewItem(
+        CreateItemRequest(
           sku,
           Title("Stock item"),
           ItemKind.Inventory,
@@ -68,7 +68,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
   private def serviceItem(sku: Sku, sell: Long) =
     books.flatMap(
       _.catalog.createItem(
-        NewItem(
+        CreateItemRequest(
           sku,
           Title("Service"),
           ItemKind.Service,
@@ -98,7 +98,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     books.flatMap(
       _.trade.createDocument(
         documentKind,
-        NewDocument(contact.id, date, None, None, None, None, newLine.toList),
+        SaveDocumentRequest(contact.id, date, None, None, None, None, newLine.toList),
         accountant
       )
     )
@@ -113,7 +113,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     books.flatMap(
       _.trade.settle(
         documentKind,
-        NewSettlement(
+        CreateSettlementRequest(
           contact.id,
           date,
           SystemAccounts.Cash.id,
@@ -164,7 +164,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
         customer           <- contact(ContactKind.Customer, Title("Acme"))
         widget             <- stockItem(Sku("W-1"), sell = 2_500, cost = 1_000)
         vat                <- accountingServices.catalog.createTaxRate(
-                 NewTaxRate(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
+                 CreateTaxRateRequest(TaxCode("VAT20"), Title("VAT 20%"), Bps(2_000))
                )
         bill1 <-
           createDocument(
@@ -347,7 +347,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
       def adjust(item: Item, quantity: String, value: Option[Long]) =
         books.flatMap(
           _.trade.adjustStock(
-            NewAdjustment(
+            CreateAdjustmentRequest(
               item.id,
               date(5, 1),
               BigDecimal(quantity),

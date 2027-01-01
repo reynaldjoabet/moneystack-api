@@ -4,7 +4,11 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{NewMovement, NewReconciliation, NewTransfer}
+import moneystack.http.request.accounting.{
+  CreateMovementRequest,
+  CreateReconciliationRequest,
+  CreateTransferRequest
+}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, WorkflowRepository}
@@ -37,7 +41,7 @@ final class CashService(database: UserDatabase, posting: PostingService) {
     )
 
   private def movement(
-      newMovement: NewMovement,
+      createMovementRequest: CreateMovementRequest,
       by: Subject,
       inbound: Boolean
   ): IO[LedgerError, JournalEntry] =
@@ -45,8 +49,8 @@ final class CashService(database: UserDatabase, posting: PostingService) {
       database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
-          cashAccount <- moneyAccount(chart, newMovement.accountId)
-          counter     <- ledgerAccount(chart, newMovement.counterAccountId)
+          cashAccount <- moneyAccount(chart, createMovementRequest.accountId)
+          counter     <- ledgerAccount(chart, createMovementRequest.counterAccountId)
           _           <- check(
                  !counter.accountType.isMoney,
                  LedgerError.WrongAccountType(
@@ -54,15 +58,16 @@ final class CashService(database: UserDatabase, posting: PostingService) {
                    "a non-money account (use a transfer between money accounts)"
                  )
                )
-          _ <- newMovement.contactId.traverse_(c =>
+          _ <- createMovementRequest.contactId.traverse_(c =>
                  ContactRepository.find(c).toRight(LedgerError.UnknownContact(c))
                )
-          ccy           = newMovement.currency.getOrElse(cashAccount.currency)
-          exchangeRate <- posting.rate(ccy, newMovement.exchangeRate, newMovement.date)
-          header        = posting.header(
-                     newMovement.date,
-                     newMovement.reference,
-                     newMovement.memo,
+          ccy           = createMovementRequest.currency.getOrElse(cashAccount.currency)
+          exchangeRate <-
+            posting.rate(ccy, createMovementRequest.exchangeRate, createMovementRequest.date)
+          header = posting.header(
+                     createMovementRequest.date,
+                     createMovementRequest.reference,
+                     createMovementRequest.memo,
                      ccy,
                      exchangeRate,
                      if (inbound) JournalSource.MoneyIn else JournalSource.MoneyOut,
@@ -73,42 +78,65 @@ final class CashService(database: UserDatabase, posting: PostingService) {
           journalLines =
             if (inbound)
               List(
-                JournalLine(cashAccount.id, Side.Debit, newMovement.amountMinor, None),
-                JournalLine(counter.id, Side.Credit, newMovement.amountMinor, newMovement.contactId)
+                JournalLine(cashAccount.id, Side.Debit, createMovementRequest.amountMinor, None),
+                JournalLine(
+                  counter.id,
+                  Side.Credit,
+                  createMovementRequest.amountMinor,
+                  createMovementRequest.contactId
+                )
               )
             else
               List(
-                JournalLine(counter.id, Side.Debit, newMovement.amountMinor, newMovement.contactId),
-                JournalLine(cashAccount.id, Side.Credit, newMovement.amountMinor, None)
+                JournalLine(
+                  counter.id,
+                  Side.Debit,
+                  createMovementRequest.amountMinor,
+                  createMovementRequest.contactId
+                ),
+                JournalLine(cashAccount.id, Side.Credit, createMovementRequest.amountMinor, None)
               )
           journalEntry <- posting.post(header, journalLines, chart)
         } yield journalEntry
       }
     }
 
-  def moneyIn(newMovement: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
-    movement(newMovement, by, inbound = true)
+  def moneyIn(
+      createMovementRequest: CreateMovementRequest,
+      by: Subject
+  ): IO[LedgerError, JournalEntry] =
+    movement(createMovementRequest, by, inbound = true)
 
-  def moneyOut(newMovement: NewMovement, by: Subject): IO[LedgerError, JournalEntry] =
-    movement(newMovement, by, inbound = false)
+  def moneyOut(
+      createMovementRequest: CreateMovementRequest,
+      by: Subject
+  ): IO[LedgerError, JournalEntry] =
+    movement(createMovementRequest, by, inbound = false)
 
-  def transfer(newTransfer: NewTransfer, by: Subject): IO[LedgerError, JournalEntry] =
+  def transfer(
+      createTransferRequest: CreateTransferRequest,
+      by: Subject
+  ): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
-          fromAccount <- moneyAccount(chart, newTransfer.fromAccountId)
-          toAccount   <- moneyAccount(chart, newTransfer.toAccountId)
+          fromAccount <- moneyAccount(chart, createTransferRequest.fromAccountId)
+          toAccount   <- moneyAccount(chart, createTransferRequest.toAccountId)
           _           <- check(
                  fromAccount.id != toAccount.id,
                  LedgerError.InvalidDraft("a transfer needs two different accounts")
                )
           exchangeRate <-
-            posting.rate(fromAccount.currency, newTransfer.exchangeRate, newTransfer.date)
+            posting.rate(
+              fromAccount.currency,
+              createTransferRequest.exchangeRate,
+              createTransferRequest.date
+            )
           header = posting.header(
-                     newTransfer.date,
-                     newTransfer.reference,
-                     newTransfer.memo,
+                     createTransferRequest.date,
+                     createTransferRequest.reference,
+                     createTransferRequest.memo,
                      fromAccount.currency,
                      exchangeRate,
                      JournalSource.Transfer,
@@ -119,11 +147,16 @@ final class CashService(database: UserDatabase, posting: PostingService) {
           journalEntry <- posting.post(
                             header,
                             List(
-                              JournalLine(toAccount.id, Side.Debit, newTransfer.amountMinor, None),
+                              JournalLine(
+                                toAccount.id,
+                                Side.Debit,
+                                createTransferRequest.amountMinor,
+                                None
+                              ),
                               JournalLine(
                                 fromAccount.id,
                                 Side.Credit,
-                                newTransfer.amountMinor,
+                                createTransferRequest.amountMinor,
                                 None
                               )
                             ),
@@ -156,7 +189,7 @@ final class CashService(database: UserDatabase, posting: PostingService) {
       }
 
   def startReconciliation(
-      newReconciliation: NewReconciliation,
+      createReconciliationRequest: CreateReconciliationRequest,
       by: Subject
   ): IO[LedgerError, ReconciliationView] =
     Clock.instant.flatMap { now =>
@@ -164,44 +197,49 @@ final class CashService(database: UserDatabase, posting: PostingService) {
         val stillOpen =
           LedgerError.InvalidDraft("finish the open reconciliation on this account first")
         for {
-          _ <- moneyAccount(posting.chart, newReconciliation.accountId)
+          _ <- moneyAccount(posting.chart, createReconciliationRequest.accountId)
           _ <- check(
-                 !newReconciliation.periodEnd.isBefore(newReconciliation.periodStart),
+                 !createReconciliationRequest.periodEnd.isBefore(
+                   createReconciliationRequest.periodStart
+                 ),
                  LedgerError.InvalidPeriod(
-                   newReconciliation.periodStart,
-                   newReconciliation.periodEnd
+                   createReconciliationRequest.periodStart,
+                   createReconciliationRequest.periodEnd
                  )
                )
           _ <- check(
                  !WorkflowRepository
-                   .reconciliations(newReconciliation.accountId)
+                   .reconciliations(createReconciliationRequest.accountId)
                    .exists(_.status == ReconciliationStatus.Open),
                  stillOpen
                )
-          lastReconciliation = WorkflowRepository.lastClosed(newReconciliation.accountId)
+          lastReconciliation = WorkflowRepository.lastClosed(createReconciliationRequest.accountId)
           _                 <- check(
-                 lastReconciliation.forall(_.periodEnd.isBefore(newReconciliation.periodStart)),
+                 lastReconciliation.forall(
+                   _.periodEnd.isBefore(createReconciliationRequest.periodStart)
+                 ),
                  LedgerError.InvalidPeriod(
-                   newReconciliation.periodStart,
-                   newReconciliation.periodEnd
+                   createReconciliationRequest.periodStart,
+                   createReconciliationRequest.periodEnd
                  )
                )
-          reconciliation <- WorkflowRepository
-                              .createReconciliation(
-                                Reconciliation(
-                                  ReconciliationId.assume(UUID.randomUUID()),
-                                  newReconciliation.accountId,
-                                  newReconciliation.periodStart,
-                                  newReconciliation.periodEnd,
-                                  lastReconciliation.fold(0L)(_.closingMinor),
-                                  newReconciliation.closingMinor,
-                                  ReconciliationStatus.Open,
-                                  by,
-                                  now,
-                                  None
-                                )
-                              )
-                              .toRight(stillOpen) // started at the same moment by another request
+          reconciliation <-
+            WorkflowRepository
+              .createReconciliation(
+                Reconciliation(
+                  ReconciliationId.assume(UUID.randomUUID()),
+                  createReconciliationRequest.accountId,
+                  createReconciliationRequest.periodStart,
+                  createReconciliationRequest.periodEnd,
+                  lastReconciliation.fold(0L)(_.closingMinor),
+                  createReconciliationRequest.closingMinor,
+                  ReconciliationStatus.Open,
+                  by,
+                  now,
+                  None
+                )
+              )
+              .toRight(stillOpen) // started at the same moment by another request
           shown <- view(reconciliation)
         } yield shown
       }

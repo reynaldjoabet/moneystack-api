@@ -8,12 +8,14 @@ import moneystack.model.notification.*
 import moneystack.model.JsonCodecs.keyed
 import io.github.iltotore.iron.zioJson.given
 
-given RequestDecoder[NotificationPreference] = RequestDecoder.derived[NotificationPreference]
+given RequestDecoder[UpdateNotificationPreferenceRequest] =
+  RequestDecoder.derived[UpdateNotificationPreferenceRequest]
 
 given JsonDecoder[PushSubscriptionKeys] = DeriveJsonDecoder.gen[PushSubscriptionKeys]
 
-given RequestDecoder[NewPushSubscription] = RequestDecoder.derived[NewPushSubscription]
+given RequestDecoder[CreatePushSubscriptionRequest] =
+  RequestDecoder.derived[CreatePushSubscriptionRequest]
 
-given RequestDecoder[EmailBody] = RequestDecoder.derived[EmailBody]
+given RequestDecoder[SetEmailRequest] = RequestDecoder.derived[SetEmailRequest]
 
-given RequestDecoder[EmailCodeBody] = RequestDecoder.derived[EmailCodeBody]
+given RequestDecoder[VerifyEmailRequest] = RequestDecoder.derived[VerifyEmailRequest]

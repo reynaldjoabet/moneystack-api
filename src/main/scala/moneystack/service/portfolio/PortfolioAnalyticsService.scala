@@ -6,7 +6,7 @@ import scala.collection.immutable.SortedSet
 
 import zio.*
 
-import moneystack.http.request.portfolio.NewLimit
+import moneystack.http.request.portfolio.CreateLimitRequest
 import moneystack.http.response.portfolio.{Holdings, PerformanceReport, RealizedReport}
 import moneystack.model.{Period, Title}
 import moneystack.model.error.PortfolioError
@@ -233,22 +233,25 @@ private[portfolio] final class PortfolioAnalyticsService(
 
   // ---- contribution limits ----
 
-  def createLimit(owner: Subject, newLimit: NewLimit): IO[PortfolioError, ContributionLimit] =
+  def createLimit(
+      owner: Subject,
+      createLimitRequest: CreateLimitRequest
+  ): IO[PortfolioError, ContributionLimit] =
     for {
       _ <- check(
-             newLimit.year >= 1900 && newLimit.year <= 2200,
+             createLimitRequest.year >= 1900 && createLimitRequest.year <= 2200,
              PortfolioError.InvalidInput("the year must be from 1900 to 2200")
            )
       _ <- check(
-             isPositiveAmount(newLimit.limitAmount),
+             isPositiveAmount(createLimitRequest.limitAmount),
              PortfolioError.InvalidInput("the limit must be positive")
            )
       _ <- check(
-             newLimit.accountIds.nonEmpty,
+             createLimitRequest.accountIds.nonEmpty,
              PortfolioError.InvalidInput("a limit needs at least one account")
            )
       allInvestmentAccounts <- accountRepository.list(owner)
-      _                     <- ZIO.foreachDiscard(newLimit.accountIds.distinct)(id =>
+      _                     <- ZIO.foreachDiscard(createLimitRequest.accountIds.distinct)(id =>
              found(allInvestmentAccounts.find(_.id == id), PortfolioError.AccountNotFound(id))
            )
       id                       <- newId
@@ -256,13 +259,13 @@ private[portfolio] final class PortfolioAnalyticsService(
                                     ContributionLimit(
                                       LimitId.assume(id),
                                       owner,
-                                      newLimit.name,
-                                      newLimit.year,
-                                      newLimit.limitAmount,
-                                      newLimit.currency,
-                                      newLimit.accountIds.distinct,
-                                      newLimit.startDate,
-                                      newLimit.endDate
+                                      createLimitRequest.name,
+                                      createLimitRequest.year,
+                                      createLimitRequest.limitAmount,
+                                      createLimitRequest.currency,
+                                      createLimitRequest.accountIds.distinct,
+                                      createLimitRequest.startDate,
+                                      createLimitRequest.endDate
                                     )
                                   )
     } yield createdContributionLimit

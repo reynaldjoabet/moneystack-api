@@ -7,13 +7,13 @@ import zio.*
 import zio.test.*
 
 import moneystack.http.request.portfolio.{
+  CreateAltAssetRequest,
+  CreateAssetRequest,
+  CreateInvestmentAccountRequest,
+  CreateLiabilityRequest,
+  CreateLoanPaymentRequest,
   NetWorthExclusions,
-  NewActivity,
-  NewAltAsset,
-  NewAsset,
-  NewInvestmentAccount,
-  NewLiability,
-  NewLoanPayment
+  SaveActivityRequest
 }
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxQuote}
@@ -39,12 +39,20 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     portfolio.flatMap(
       _.createAccount(
         owner,
-        NewInvestmentAccount(name, AccountKind.Brokerage, Some(Tracking.Activities), usd, None)
+        CreateInvestmentAccountRequest(
+          name,
+          AccountKind.Brokerage,
+          Some(Tracking.Activities),
+          usd,
+          None
+        )
       )
     )
 
   private def asset(symbol: Symbol, assetKind: AssetKind, currency: CurrencyCode) =
-    portfolio.flatMap(_.createSharedAsset(NewAsset(symbol, Title("Asset"), assetKind, currency)))
+    portfolio.flatMap(
+      _.createSharedAsset(CreateAssetRequest(symbol, Title("Asset"), assetKind, currency))
+    )
 
   private def activity(
       investmentAccount: InvestmentAccount,
@@ -56,7 +64,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       amount: Option[String] = None,
       fee: Option[String] = None
   ) =
-    NewActivity(
+    SaveActivityRequest(
       investmentAccount.id,
       asset.map(_.id),
       None,
@@ -334,12 +342,12 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
     test("recorded loan payments lower the balance by their principal; another user can't add or delete them") {
       val (testUser, you)                   = (newUser, newUser)
       def pay(date: LocalDate, amount: Int) =
-        NewLoanPayment(date, BigDecimal(amount), None, None, None)
+        CreateLoanPaymentRequest(date, BigDecimal(amount), None, None, None)
       for {
         netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         loan     <- netWorth.createLiability(
                   testUser,
-                  NewLiability(
+                  CreateLiabilityRequest(
                     LiabilityKind.Personal,
                     Title("Loan"),
                     usd,
@@ -407,7 +415,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         netWorth <- ZIO.serviceWith[PortfolioServices](_.netWorth)
         _        <- netWorth.createAltAsset(
                testUser,
-               NewAltAsset(
+               CreateAltAssetRequest(
                  AltAssetKind.RealEstate,
                  Title("Flat"),
                  usd,

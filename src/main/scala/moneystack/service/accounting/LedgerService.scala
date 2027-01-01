@@ -5,7 +5,7 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{NewJournalEntry, NewLedgerAccount}
+import moneystack.http.request.accounting.{CreateLedgerAccountRequest, PostJournalEntryRequest}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.CurrencyCode
@@ -56,16 +56,18 @@ final class LedgerService(database: UserDatabase, posting: PostingService) {
 
   def accounts: UIO[List[LedgerAccount]] = database.connectWithoutUser(LedgerAccountRepository.list)
 
-  def createLedgerAccount(newLedgerAccount: NewLedgerAccount): IO[LedgerError, LedgerAccount] =
+  def createLedgerAccount(
+      createLedgerAccountRequest: CreateLedgerAccountRequest
+  ): IO[LedgerError, LedgerAccount] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         val existingLedgerAccounts = LedgerAccountRepository.list
         for {
           _ <- check(
-                 !existingLedgerAccounts.exists(_.code == newLedgerAccount.code),
-                 LedgerError.DuplicateAccountCode(newLedgerAccount.code)
+                 !existingLedgerAccounts.exists(_.code == createLedgerAccountRequest.code),
+                 LedgerError.DuplicateAccountCode(createLedgerAccountRequest.code)
                )
-          parent <- newLedgerAccount.parentId match {
+          parent <- createLedgerAccountRequest.parentId match {
                       case None      => Right(None)
                       case Some(pid) =>
                         existingLedgerAccounts
@@ -74,27 +76,32 @@ final class LedgerService(database: UserDatabase, posting: PostingService) {
                           .map(Some(_))
                     }
           _ <- parent
-                 .filter(_.accountType.root != newLedgerAccount.accountType.root)
+                 .filter(_.accountType.root != createLedgerAccountRequest.accountType.root)
                  .map(pa =>
                    LedgerError
-                     .ParentTypeMismatch(pa.accountType.root, newLedgerAccount.accountType.root)
+                     .ParentTypeMismatch(
+                       pa.accountType.root,
+                       createLedgerAccountRequest.accountType.root
+                     )
                  )
                  .toLeft(())
           createdLedgerAccount <- LedgerAccountRepository
                                     .create(
                                       LedgerAccount(
                                         LedgerAccountId.assume(UUID.randomUUID()),
-                                        newLedgerAccount.code,
-                                        newLedgerAccount.name,
-                                        newLedgerAccount.accountType,
-                                        newLedgerAccount.currency.getOrElse(base),
-                                        newLedgerAccount.parentId,
+                                        createLedgerAccountRequest.code,
+                                        createLedgerAccountRequest.name,
+                                        createLedgerAccountRequest.accountType,
+                                        createLedgerAccountRequest.currency.getOrElse(base),
+                                        createLedgerAccountRequest.parentId,
                                         active = true,
                                         now
                                       )
                                     )
                                     .toRight(
-                                      LedgerError.DuplicateAccountCode(newLedgerAccount.code)
+                                      LedgerError.DuplicateAccountCode(
+                                        createLedgerAccountRequest.code
+                                      )
                                     ) // created at the same moment by another request
         } yield createdLedgerAccount
       }
@@ -103,24 +110,31 @@ final class LedgerService(database: UserDatabase, posting: PostingService) {
   def setActive(ledgerAccountId: LedgerAccountId, active: Boolean): UIO[Option[LedgerAccount]] =
     database.connectWithoutUser(LedgerAccountRepository.setActive(ledgerAccountId, active))
 
-  def post(newJournalEntry: NewJournalEntry, by: Subject): IO[LedgerError, JournalEntry] =
+  def post(
+      postJournalEntryRequest: PostJournalEntryRequest,
+      by: Subject
+  ): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         posting
-          .rate(newJournalEntry.currency, newJournalEntry.exchangeRate, newJournalEntry.date)
+          .rate(
+            postJournalEntryRequest.currency,
+            postJournalEntryRequest.exchangeRate,
+            postJournalEntryRequest.date
+          )
           .flatMap { exchangeRate =>
             val header = posting.header(
-              newJournalEntry.date,
-              newJournalEntry.reference,
-              newJournalEntry.memo,
-              newJournalEntry.currency,
+              postJournalEntryRequest.date,
+              postJournalEntryRequest.reference,
+              postJournalEntryRequest.memo,
+              postJournalEntryRequest.currency,
               exchangeRate,
               JournalSource.Manual,
               None,
               Some(by),
               now
             )
-            posting.post(header, newJournalEntry.lines, posting.chart)
+            posting.post(header, postJournalEntryRequest.lines, posting.chart)
           }
       }
     }

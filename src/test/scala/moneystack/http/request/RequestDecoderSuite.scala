@@ -3,7 +3,7 @@ package moneystack.http.request
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.LocalDate
 
-import moneystack.http.request.portfolio.{CategoryWeight, NewActivity, given}
+import moneystack.http.request.portfolio.{CategoryWeight, SaveActivityRequest, given}
 import moneystack.model.{InputLimits, JsonCodecs}
 import moneystack.model.portfolio.{ActivityType, ClosePrice}
 import resourceserver.model.JsonReader
@@ -89,7 +89,7 @@ class RequestDecoderSuite extends munit.FunSuite {
   test(
     "keyed enums, optional fields, Iron constraints and case-insensitive names survive decoding"
   ) {
-    val activity                               = summon[RequestDecoder[NewActivity]]
+    val activity                               = summon[RequestDecoder[SaveActivityRequest]]
     def decode(currency: String, kind: String) = activity.read(
       s"""{"accountId":"00000000-0000-0000-0000-000000000001","date":"2026-01-01","currency":"$currency","kind":"$kind","note":null}"""
         .getBytes(UTF_8)
@@ -111,8 +111,8 @@ class RequestDecoderSuite extends munit.FunSuite {
   }
 
   test("accounting drafts keep positive rates and quantities across both readers") {
-    import moneystack.http.request.accounting.{DocumentPayload, NewDocument, given}
-    val decoder                               = summon[RequestDecoder[NewDocument]]
+    import moneystack.http.request.accounting.{DocumentPayload, SaveDocumentRequest, given}
+    val decoder                               = summon[RequestDecoder[SaveDocumentRequest]]
     def draft(rate: String, quantity: String) =
       s"""{"contactId":"00000000-0000-0000-0000-000000000001","date":"2026-01-01","exchangeRate":$rate,"lines":[{"quantity":$quantity}]}"""
     val text  = draft("1.2345678901", "2.5")
@@ -134,10 +134,10 @@ class RequestDecoderSuite extends munit.FunSuite {
   }
 
   test("null and malformed rule conditions cannot reach the service") {
-    import moneystack.http.request.budget.{NewRule, given}
+    import moneystack.http.request.budget.{CreateRuleRequest, given}
     for (condition <- List("null", "{}", """{"field":"account"}""")) {
       val text = s"""{"name":"A","conditions":[$condition],"actions":[]}"""
-      assert(summon[RequestDecoder[NewRule]].read(text.getBytes(UTF_8)).isLeft)
+      assert(summon[RequestDecoder[CreateRuleRequest]].read(text.getBytes(UTF_8)).isLeft)
     }
   }
 

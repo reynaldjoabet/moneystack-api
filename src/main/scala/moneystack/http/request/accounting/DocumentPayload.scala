@@ -24,16 +24,16 @@ object DocumentPayload {
 
   private given JsonCodec[NewLine] = DeriveJsonCodec.gen[NewLine]
 
-  val codec: JsonCodec[NewDocument] = DeriveJsonCodec.gen[NewDocument]
+  val codec: JsonCodec[SaveDocumentRequest] = DeriveJsonCodec.gen[SaveDocumentRequest]
 
-  private given JsonValueCodec[NewDocument] = JsonCodecs.stored[NewDocument]
+  private given JsonValueCodec[SaveDocumentRequest] = JsonCodecs.stored[SaveDocumentRequest]
 
-  def write(newDocument: NewDocument): String =
-    writeToString(newDocument)
+  def write(saveDocumentRequest: SaveDocumentRequest): String =
+    writeToString(saveDocumentRequest)
 
-  def read(text: String): Either[LedgerError, NewDocument] =
+  def read(text: String): Either[LedgerError, SaveDocumentRequest] =
     JsonCodecs
-      .readStored[NewDocument](text)
+      .readStored[SaveDocumentRequest](text)
       .orElse(codec.decoder.decodeJson(text))
       .left
       .map(LedgerError.InvalidDraft(_))

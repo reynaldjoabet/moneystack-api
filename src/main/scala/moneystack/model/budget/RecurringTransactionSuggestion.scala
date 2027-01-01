@@ -6,8 +6,9 @@ import moneystack.model.{Frequency, Title}
 import moneystack.model.money.CurrencyCode
 
 /**
-  * A recurring transaction the user may want to make: it has what `NewRecurringTransaction` asks
-  * for, and starts on `nextDue`. `transactionIds` can be its `pastTransactionIds`.
+  * A recurring transaction the user may want to make: it has what
+  * `CreateRecurringTransactionRequest` asks for, and starts on `nextDue`. `transactionIds` can be
+  * its `pastTransactionIds`.
   */
 final case class RecurringTransactionSuggestion(
     budgetAccountId: BudgetAccountId,

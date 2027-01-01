@@ -4,7 +4,10 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.http.request.budget.{NewRecurringTransaction, NewRejectedRecurringTransaction}
+import moneystack.http.request.budget.{
+  CreateRecurringTransactionRequest,
+  CreateRejectedRecurringTransactionRequest
+}
 import moneystack.http.response.budget.{
   RecurringTransactionView,
   SubscriptionCost,
@@ -42,65 +45,68 @@ private[budget] final class RecurringTransactionService(
 
   def createRecurringTransaction(
       owner: Subject,
-      newRecurringTransaction: NewRecurringTransaction
+      createRecurringTransactionRequest: CreateRecurringTransactionRequest
   ): IO[BudgetError, RecurringTransaction] =
     for {
       ownBudgetAccounts <- budgetAccounts.owned(owner)
       categories        <- catalog.categories(owner)
       payees            <- catalog.payees(owner)
       _                 <- check(
-             ownBudgetAccounts.exists(_.id == newRecurringTransaction.budgetAccountId),
-             BudgetError.BudgetAccountNotFound(newRecurringTransaction.budgetAccountId)
+             ownBudgetAccounts.exists(_.id == createRecurringTransactionRequest.budgetAccountId),
+             BudgetError.BudgetAccountNotFound(createRecurringTransactionRequest.budgetAccountId)
            )
       _ <- check(
-             newRecurringTransaction.txKind != TransactionKind.Transfer,
+             createRecurringTransactionRequest.txKind != TransactionKind.Transfer,
              BudgetError.Invalid("recurring transactions record income or expenses")
            )
       _ <- check(
-             newRecurringTransaction.amountMinor > 0,
+             createRecurringTransactionRequest.amountMinor > 0,
              BudgetError.Invalid("the amount must be positive")
            )
       _ <- check(
-             newRecurringTransaction.interval.forall(i => i >= 1 && i <= 366),
+             createRecurringTransactionRequest.interval.forall(i => i >= 1 && i <= 366),
              BudgetError.Invalid("the interval must be 1-366")
            )
       _ <- check(
-             newRecurringTransaction.maxOccurrences.forall(_ > 0),
+             createRecurringTransactionRequest.maxOccurrences.forall(_ > 0),
              BudgetError.Invalid("max occurrences must be positive")
            )
       _ <- check(
-             newRecurringTransaction.endDate.forall(!_.isBefore(newRecurringTransaction.startDate)),
+             createRecurringTransactionRequest.endDate.forall(
+               !_.isBefore(createRecurringTransactionRequest.startDate)
+             ),
              BudgetError.Invalid("the end date is before the start")
            )
       _ <- check(
-             newRecurringTransaction.remindDaysBefore.forall(d => d >= 0 && d <= 60),
+             createRecurringTransactionRequest.remindDaysBefore.forall(d => d >= 0 && d <= 60),
              BudgetError.Invalid("reminders are 0-60 days ahead")
            )
       _ <-
-        ZIO.foreachDiscard(newRecurringTransaction.categoryId)(c =>
+        ZIO.foreachDiscard(createRecurringTransactionRequest.categoryId)(c =>
           check(
             categories.exists(x =>
-              x.id == c && (x.kind == CategoryKind.Income) == (newRecurringTransaction.txKind == TransactionKind.Income)
+              x.id == c && (x.kind == CategoryKind.Income) == (createRecurringTransactionRequest.txKind == TransactionKind.Income)
             ),
             BudgetError.CategoryNotFound(c)
           )
         )
       _ <- ZIO.foreachDiscard(
-             newRecurringTransaction.categoryId.flatMap(c => categories.find(_.id == c))
+             createRecurringTransactionRequest.categoryId.flatMap(c => categories.find(_.id == c))
            )(c => ZIO.fromEither(TransactionDrafts.usable(c)))
       _ <- check(
-             !newRecurringTransaction.lastDayOfMonth.contains(
+             !createRecurringTransactionRequest.lastDayOfMonth.contains(
                true
-             ) || newRecurringTransaction.frequency == Frequency.Monthly || newRecurringTransaction.frequency == Frequency.Yearly,
+             ) || createRecurringTransactionRequest.frequency == Frequency.Monthly || createRecurringTransactionRequest.frequency == Frequency.Yearly,
              BudgetError.Invalid(
                "the last day of the month is for monthly and yearly recurring transactions"
              )
            )
-      _ <- ZIO.foreachDiscard(newRecurringTransaction.payeeId)(p =>
+      _ <- ZIO.foreachDiscard(createRecurringTransactionRequest.payeeId)(p =>
              check(payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
            )
-      pastTransactionIds = newRecurringTransaction.pastTransactionIds.getOrElse(Nil).distinct
-      _                 <- check(
+      pastTransactionIds =
+        createRecurringTransactionRequest.pastTransactionIds.getOrElse(Nil).distinct
+      _ <- check(
              pastTransactionIds.sizeIs <= RecurringTransactionSuggestions.MaxTransactions,
              BudgetError.Invalid(
                s"at most ${RecurringTransactionSuggestions.MaxTransactions} past transactions"
@@ -112,25 +118,29 @@ private[budget] final class RecurringTransactionService(
                                      RecurringTransaction(
                                        RecurringTransactionId.assume(id),
                                        owner,
-                                       newRecurringTransaction.kind,
-                                       newRecurringTransaction.title,
-                                       newRecurringTransaction.budgetAccountId,
-                                       newRecurringTransaction.txKind,
-                                       newRecurringTransaction.amountMinor,
-                                       newRecurringTransaction.categoryId,
-                                       newRecurringTransaction.payeeId,
-                                       newRecurringTransaction.note,
-                                       newRecurringTransaction.frequency,
-                                       newRecurringTransaction.interval.getOrElse(1),
-                                       newRecurringTransaction.startDate,
-                                       newRecurringTransaction.endDate,
-                                       newRecurringTransaction.maxOccurrences,
-                                       newRecurringTransaction.autoPay.getOrElse(false),
-                                       newRecurringTransaction.remindDaysBefore.getOrElse(3),
+                                       createRecurringTransactionRequest.kind,
+                                       createRecurringTransactionRequest.title,
+                                       createRecurringTransactionRequest.budgetAccountId,
+                                       createRecurringTransactionRequest.txKind,
+                                       createRecurringTransactionRequest.amountMinor,
+                                       createRecurringTransactionRequest.categoryId,
+                                       createRecurringTransactionRequest.payeeId,
+                                       createRecurringTransactionRequest.note,
+                                       createRecurringTransactionRequest.frequency,
+                                       createRecurringTransactionRequest.interval.getOrElse(1),
+                                       createRecurringTransactionRequest.startDate,
+                                       createRecurringTransactionRequest.endDate,
+                                       createRecurringTransactionRequest.maxOccurrences,
+                                       createRecurringTransactionRequest.autoPay.getOrElse(false),
+                                       createRecurringTransactionRequest.remindDaysBefore.getOrElse(
+                                         3
+                                       ),
                                        0,
                                        active = true,
                                        now,
-                                       newRecurringTransaction.lastDayOfMonth.getOrElse(false)
+                                       createRecurringTransactionRequest.lastDayOfMonth.getOrElse(
+                                         false
+                                       )
                                      ),
                                      pastTransactionIds
                                    )
@@ -216,9 +226,9 @@ private[budget] final class RecurringTransactionService(
 
   def rejectRecurringTransaction(
       owner: Subject,
-      newRejectedRecurringTransaction: NewRejectedRecurringTransaction
+      createRejectedRecurringTransactionRequest: CreateRejectedRecurringTransactionRequest
   ): IO[BudgetError, RejectedRecurringTransaction] = {
-    import newRejectedRecurringTransaction.*
+    import createRejectedRecurringTransactionRequest.*
     for {
       ownBudgetAccounts <- budgetAccounts.owned(owner)
       payees            <- catalog.payees(owner)

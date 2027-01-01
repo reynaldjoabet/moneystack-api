@@ -7,10 +7,10 @@ import zio.*
 import zio.test.*
 
 import moneystack.http.request.portfolio.{
-  NetWorthExclusions,
-  NewVentureDeal,
-  NewVentureEvent,
-  NewVenturePlatform
+  CreateVentureDealRequest,
+  CreateVentureEventRequest,
+  CreateVenturePlatformRequest,
+  NetWorthExclusions
 }
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxQuote}
@@ -33,7 +33,7 @@ object VentureSpec extends ZIOSpecDefault {
 
   private val module = ZIO.service[PortfolioServices]
 
-  private def newDeal(currency: CurrencyCode = usd) = NewVentureDeal(
+  private def newDeal(currency: CurrencyCode = usd) = CreateVentureDealRequest(
     None,
     Title("Fund"),
     VentureStructure.MultiCompany,
@@ -56,7 +56,7 @@ object VentureSpec extends ZIOSpecDefault {
       amount: Option[Int] = None,
       valueAfter: Option[Int] = None,
       manualCarry: Option[Int] = None
-  ) = NewVentureEvent(
+  ) = CreateVentureEventRequest(
     kind,
     date,
     amount.map(BigDecimal(_)),
@@ -82,7 +82,7 @@ object VentureSpec extends ZIOSpecDefault {
         ventures        <- module.map(_.ventures)
         venturePlatform <- ventures.createPlatform(
                              testUser,
-                             NewVenturePlatform(
+                             CreateVenturePlatformRequest(
                                Title("Syndicate"),
                                Some(Bps(500)),
                                Some(Bps(200)),
@@ -181,12 +181,13 @@ object VentureSpec extends ZIOSpecDefault {
                        newDeal().copy(expectedExit = Some(date(1, 9)))
                      )
                    )(ventures.createDeal(testUser, _).flip)
-        platform <- ventures
-                      .createPlatform(
-                        testUser,
-                        NewVenturePlatform(Title("P"), None, None, None, Some(Bps(10_001)), None)
-                      )
-                      .flip
+        platform <-
+          ventures
+            .createPlatform(
+              testUser,
+              CreateVenturePlatformRequest(Title("P"), None, None, None, Some(Bps(10_001)), None)
+            )
+            .flip
         deals <- ventures.deals(testUser, date(6, 1))
       } yield assertTrue(refused.forall(isInvalid), isInvalid(platform), deals.isEmpty)
     },

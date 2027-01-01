@@ -42,8 +42,9 @@ final class NotificationRoutes(notificationService: NotificationService) {
       withUser(user => notificationService.preferences(user).map(JsonBody.ok(_)))
     ),
     Method.PUT / "notifications" / "preferences" -> handler((req: Request) =>
-      withBody[NotificationPreference, NotificationPreference](req)(
-        notificationService.savePreference
+      withBody[UpdateNotificationPreferenceRequest, NotificationPreference](req)(
+        (user, updateNotificationPreferenceRequest) =>
+          notificationService.savePreference(user, updateNotificationPreferenceRequest.preference)
       )
     )
   )
@@ -56,17 +57,17 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val emailWrites = Routes(
     Method.PUT / "notifications" / "email" -> handler((req: Request) =>
-      withBody[EmailBody, EmailAddress](req)((user, emailBody) =>
-        notificationService.setEmail(user, emailBody.email)
+      withBody[SetEmailRequest, EmailAddress](req)((user, setEmailRequest) =>
+        notificationService.setEmail(user, setEmailRequest.email)
       )
     ),
     Method.POST / "notifications" / "email" / "verification" -> handler((req: Request) =>
       withUser(user =>
         JsonBody
-          .read[EmailCodeBody](req)
-          .flatMap(emailCodeBody =>
+          .read[VerifyEmailRequest](req)
+          .flatMap(verifyEmailRequest =>
             notificationService
-              .verifyEmail(user, emailCodeBody.code)
+              .verifyEmail(user, verifyEmailRequest.code)
               .mapBoth(errorResponse, _ => Response.status(Status.NoContent))
           )
       )
@@ -87,7 +88,10 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val pushWrites = Routes(
     Method.POST / "notifications" / "push-subscriptions" -> handler((req: Request) =>
-      withBody[NewPushSubscription, PushDevice](req, Status.Created)(notificationService.subscribe)
+      withBody[CreatePushSubscriptionRequest, PushDevice](req, Status.Created)(
+        (user, createPushSubscriptionRequest) =>
+          notificationService.subscribe(user, createPushSubscriptionRequest.subscription)
+      )
     ),
     Method.DELETE / "notifications" / "push-subscriptions" / uuid("id") -> handler(
       (id: UUID, _: Request) =>

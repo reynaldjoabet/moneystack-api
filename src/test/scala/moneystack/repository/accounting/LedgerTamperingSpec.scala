@@ -7,7 +7,11 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.accounting.{NewLedgerAccount, NewMovement, NewReconciliation}
+import moneystack.http.request.accounting.{
+  CreateLedgerAccountRequest,
+  CreateMovementRequest,
+  CreateReconciliationRequest
+}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
@@ -47,7 +51,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
   private def received(ledgerAccountId: LedgerAccountId, amount: Long) =
     books.flatMap(
       _.cash.moneyIn(
-        NewMovement(
+        CreateMovementRequest(
           ledgerAccountId,
           SystemAccounts.Sales.id,
           PriceMinor.assume(amount),
@@ -64,7 +68,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
 
   private def bank = books.flatMap(
     _.ledger.createLedgerAccount(
-      NewLedgerAccount(
+      CreateLedgerAccountRequest(
         AccountCode("1050"),
         Title("Bank"),
         AccountType.Bank,
@@ -147,7 +151,7 @@ object LedgerTamperingSpec extends ZIOSpecDefault {
         line           = List(journalEntry.header.id -> 1)
         database      <- ZIO.service[PostgresDatabase]
         opened        <- accounting.cash.startReconciliation(
-                    NewReconciliation(ledgerAccount.id, day, day, 100L),
+                    CreateReconciliationRequest(ledgerAccount.id, day, day, 100L),
                     eve
                   )
         reconciliationId = opened.reconciliation.id

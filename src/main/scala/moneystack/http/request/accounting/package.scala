@@ -52,53 +52,61 @@ given JsonDecoder[Quantity] = JsonDecoder.scalaBigDecimal.mapOrFail(Quantity.pos
 
 given JsonDecoder[BankRuleCondition] = DeriveJsonDecoder.gen[BankRuleCondition]
 
-given RequestDecoder[CreateLedgerAccountBody] = RequestDecoder.derived[CreateLedgerAccountBody]
+given RequestDecoder[CreateLedgerAccountRequest] =
+  RequestDecoder.derived[CreateLedgerAccountRequest]
 
-given RequestDecoder[DateBody] = RequestDecoder.derived[DateBody]
+given RequestDecoder[ReversePostingRequest] = RequestDecoder.derived[ReversePostingRequest]
 
 given JsonDecoder[JournalLine] = DeriveJsonDecoder.gen[JournalLine]
 
-given RequestDecoder[PostJournalBody] = RequestDecoder.derived[PostJournalBody]
+given RequestDecoder[PostJournalEntryRequest] = RequestDecoder.derived[PostJournalEntryRequest]
 
-given RequestDecoder[SetRateBody] = RequestDecoder.derived[SetRateBody]
+given RequestDecoder[SetExchangeRateRequest] = RequestDecoder.derived[SetExchangeRateRequest]
 
-given RequestDecoder[SetLockBody] = RequestDecoder.derived[SetLockBody]
+given RequestDecoder[SetLedgerLockRequest] = RequestDecoder.derived[SetLedgerLockRequest]
 
-given RequestDecoder[NewContact] = RequestDecoder.derived[NewContact]
+given RequestDecoder[CreateContactRequest] = RequestDecoder.derived[CreateContactRequest]
 
-given RequestDecoder[NewTaxRate] = RequestDecoder.derived[NewTaxRate]
+given RequestDecoder[CreateTaxRateRequest] = RequestDecoder.derived[CreateTaxRateRequest]
 
-given RequestDecoder[NewItem] = RequestDecoder.derived[NewItem]
+given RequestDecoder[CreateItemRequest] = RequestDecoder.derived[CreateItemRequest]
 
-given JsonDecoder[NewDocument]    = DocumentPayload.codec.decoder
-given RequestDecoder[NewDocument] = RequestDecoder.direct(JsonCodecs.decoder[NewDocument])
+given JsonDecoder[SaveDocumentRequest] = DocumentPayload.codec.decoder
+
+given RequestDecoder[SaveDocumentRequest] =
+  RequestDecoder.direct(JsonCodecs.decoder[SaveDocumentRequest])
 
 given JsonDecoder[NewAllocation] = DeriveJsonDecoder.gen[NewAllocation]
 
-given RequestDecoder[NewSettlement] = RequestDecoder.derived[NewSettlement]
+given RequestDecoder[CreateSettlementRequest] = RequestDecoder.derived[CreateSettlementRequest]
 
-given RequestDecoder[NewAdjustment] = RequestDecoder.derived[NewAdjustment]
+given RequestDecoder[CreateAdjustmentRequest] = RequestDecoder.derived[CreateAdjustmentRequest]
 
-given RequestDecoder[NewBankRule] = RequestDecoder.derived[NewBankRule]
+given RequestDecoder[CreateBankRuleRequest] = RequestDecoder.derived[CreateBankRuleRequest]
 
 given JsonDecoder[NewBankTransaction] =
   DeriveJsonDecoder.gen[NewBankTransaction]
 
-given RequestDecoder[CategorizeBody] = RequestDecoder.derived[CategorizeBody]
+given RequestDecoder[CategorizeBankTransactionRequest] =
+  RequestDecoder.derived[CategorizeBankTransactionRequest]
 
-given RequestDecoder[NewRecurringDocument] = RequestDecoder.derived[NewRecurringDocument]
+given RequestDecoder[CreateRecurringDocumentRequest] =
+  RequestDecoder.derived[CreateRecurringDocumentRequest]
 
-given RequestDecoder[NewMovement] = RequestDecoder.derived[NewMovement]
+given RequestDecoder[CreateMovementRequest] = RequestDecoder.derived[CreateMovementRequest]
 
-given RequestDecoder[NewTransfer] = RequestDecoder.derived[NewTransfer]
+given RequestDecoder[CreateTransferRequest] = RequestDecoder.derived[CreateTransferRequest]
 
-given RequestDecoder[NewReconciliation] = RequestDecoder.derived[NewReconciliation]
+given RequestDecoder[CreateReconciliationRequest] =
+  RequestDecoder.derived[CreateReconciliationRequest]
 
-given RequestDecoder[NoteBody] = RequestDecoder.derived[NoteBody]
+given RequestDecoder[CreateDocumentEventRequest] =
+  RequestDecoder.derived[CreateDocumentEventRequest]
 
 given JsonDecoder[LineRef] = DeriveJsonDecoder.gen[LineRef]
 
-given RequestDecoder[ClearBody] = RequestDecoder.derived[ClearBody]
+given RequestDecoder[SetReconciliationLinesClearedRequest] =
+  RequestDecoder.derived[SetReconciliationLinesClearedRequest]
 
 given newBankTransactionRows: RequestDecoder[List[NewBankTransaction]] =
   RequestDecoder.direct(JsonCodecs.decoder[List[NewBankTransaction]])

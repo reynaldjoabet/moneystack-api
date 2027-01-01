@@ -2,7 +2,6 @@ package moneystack.service.budget
 
 import zio.*
 
-import moneystack.http.request.budget.TransferPair
 import moneystack.http.response.budget.{
   BulkTransfer,
   LinkedTransfers,

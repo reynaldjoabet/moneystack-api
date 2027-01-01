@@ -7,11 +7,11 @@ import scala.collection.immutable.SortedSet
 import zio.*
 
 import moneystack.http.request.portfolio.{
-  NewActivity,
-  NewAsset,
-  NewInvestmentAccount,
-  NewLimit,
-  NewPriceSource
+  CreateAssetRequest,
+  CreateInvestmentAccountRequest,
+  CreateLimitRequest,
+  SaveActivityRequest,
+  SetPriceSourceRequest
 }
 import moneystack.http.response.portfolio.{
   ActivityImportReport,
@@ -60,24 +60,25 @@ final class PortfolioService(
 
   def createAccount(
       owner: Subject,
-      newInvestmentAccount: NewInvestmentAccount
+      createInvestmentAccountRequest: CreateInvestmentAccountRequest
   ): UIO[InvestmentAccount] =
     for {
       id                       <- newId
       now                      <- Clock.instant
-      createdInvestmentAccount <- accountRepository.create(
-                                    InvestmentAccount(
-                                      InvestmentAccountId.assume(id),
-                                      owner,
-                                      newInvestmentAccount.name,
-                                      newInvestmentAccount.kind,
-                                      newInvestmentAccount.tracking.getOrElse(Tracking.Activities),
-                                      newInvestmentAccount.currency,
-                                      newInvestmentAccount.group,
-                                      active = true,
-                                      now
-                                    )
-                                  )
+      createdInvestmentAccount <-
+        accountRepository.create(
+          InvestmentAccount(
+            InvestmentAccountId.assume(id),
+            owner,
+            createInvestmentAccountRequest.name,
+            createInvestmentAccountRequest.kind,
+            createInvestmentAccountRequest.tracking.getOrElse(Tracking.Activities),
+            createInvestmentAccountRequest.currency,
+            createInvestmentAccountRequest.group,
+            active = true,
+            now
+          )
+        )
     } yield createdInvestmentAccount
 
   def setAccountActive(
@@ -127,11 +128,14 @@ final class PortfolioService(
   def unwatch(owner: Subject, assetId: AssetId): IO[PortfolioError, Unit] =
     marketService.unwatch(owner, assetId)
 
-  def createOwnAsset(owner: Subject, requestedAsset: NewAsset): IO[PortfolioError, Asset] =
-    marketService.createOwnAsset(owner, requestedAsset)
+  def createOwnAsset(
+      owner: Subject,
+      createAssetRequest: CreateAssetRequest
+  ): IO[PortfolioError, Asset] =
+    marketService.createOwnAsset(owner, createAssetRequest)
 
-  def createSharedAsset(requestedAsset: NewAsset): IO[PortfolioError, Asset] =
-    marketService.createSharedAsset(requestedAsset)
+  def createSharedAsset(createAssetRequest: CreateAssetRequest): IO[PortfolioError, Asset] =
+    marketService.createSharedAsset(createAssetRequest)
 
   def classifyShared(
       assetId: AssetId,
@@ -163,16 +167,16 @@ final class PortfolioService(
 
   def setSharedPriceSource(
       assetId: AssetId,
-      newPriceSource: NewPriceSource
+      setPriceSourceRequest: SetPriceSourceRequest
   ): IO[PortfolioError, PriceSource] =
-    marketService.setSharedPriceSource(assetId, newPriceSource)
+    marketService.setSharedPriceSource(assetId, setPriceSourceRequest)
 
   def setOwnPriceSource(
       owner: Subject,
       assetId: AssetId,
-      newPriceSource: NewPriceSource
+      setPriceSourceRequest: SetPriceSourceRequest
   ): IO[PortfolioError, PriceSource] =
-    marketService.setOwnPriceSource(owner, assetId, newPriceSource)
+    marketService.setOwnPriceSource(owner, assetId, setPriceSourceRequest)
 
   def deleteSharedPriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
     marketService.deleteSharedPriceSource(assetId)
@@ -296,19 +300,19 @@ final class PortfolioService(
   private def buildActivity(
       owner: Subject,
       activityId: ActivityId,
-      newActivity: NewActivity,
+      saveActivityRequest: SaveActivityRequest,
       createdAt: Instant
   ): IO[PortfolioError, Activity] =
     for {
-      investmentAccount <- ownedAccount(owner, newActivity.accountId)
+      investmentAccount <- ownedAccount(owner, saveActivityRequest.accountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Activities,
              PortfolioError.WrongTracking(investmentAccount.id, "activities")
            )
       _ <-
         check(investmentAccount.active, PortfolioError.InvalidActivity("the account is inactive"))
-      _     <- ZIO.foreachDiscard(newActivity.counterAccountId)(ownedAccount(owner, _))
-      asset <- (newActivity.assetId, newActivity.symbol) match {
+      _     <- ZIO.foreachDiscard(saveActivityRequest.counterAccountId)(ownedAccount(owner, _))
+      asset <- (saveActivityRequest.assetId, saveActivityRequest.symbol) match {
                  case (Some(a), _)         => ZIO.some(a)
                  case (None, Some(symbol)) =>
                    market
@@ -324,18 +328,18 @@ final class PortfolioService(
                }
     } yield Activity(
       activityId,
-      newActivity.accountId,
+      saveActivityRequest.accountId,
       asset,
-      newActivity.kind,
-      newActivity.date,
-      newActivity.quantity,
-      newActivity.unitPrice,
-      newActivity.amount,
-      newActivity.fee.getOrElse(BigDecimal(0)),
-      newActivity.currency,
-      newActivity.external.getOrElse(false),
-      newActivity.counterAccountId,
-      newActivity.note,
+      saveActivityRequest.kind,
+      saveActivityRequest.date,
+      saveActivityRequest.quantity,
+      saveActivityRequest.unitPrice,
+      saveActivityRequest.amount,
+      saveActivityRequest.fee.getOrElse(BigDecimal(0)),
+      saveActivityRequest.currency,
+      saveActivityRequest.external.getOrElse(false),
+      saveActivityRequest.counterAccountId,
+      saveActivityRequest.note,
       None,
       createdAt
     )
@@ -372,11 +376,14 @@ final class PortfolioService(
         }(write)
     }
 
-  def addActivity(owner: Subject, newActivity: NewActivity): IO[PortfolioError, Activity] =
+  def addActivity(
+      owner: Subject,
+      saveActivityRequest: SaveActivityRequest
+  ): IO[PortfolioError, Activity] =
     for {
       id             <- newId
       now            <- Clock.instant
-      activity       <- buildActivity(owner, ActivityId.assume(id), newActivity, now)
+      activity       <- buildActivity(owner, ActivityId.assume(id), saveActivityRequest, now)
       storedActivity <- changeActivities(owner, activity.accountId, _ :+ activity)(
                           Right(ActivityRepository.insert(activity))
                         )
@@ -385,11 +392,11 @@ final class PortfolioService(
   def updateActivity(
       owner: Subject,
       activityId: ActivityId,
-      newActivity: NewActivity
+      saveActivityRequest: SaveActivityRequest
   ): IO[PortfolioError, Activity] =
     for {
       existingActivity <- findActivity(owner, activityId)
-      built            <- buildActivity(owner, activityId, newActivity, existingActivity.createdAt)
+      built            <- buildActivity(owner, activityId, saveActivityRequest, existingActivity.createdAt)
       updatedActivity   = built.copy(importKey = existingActivity.importKey)
       _                <- check(
              updatedActivity.accountId == existingActivity.accountId,
@@ -611,8 +618,11 @@ final class PortfolioService(
   ): IO[PortfolioError, List[RebalanceTrade]] =
     analyticsService.rebalance(owner, taxonomy, newCash, rebalanceMode, asOf, base)
 
-  def createLimit(owner: Subject, newLimit: NewLimit): IO[PortfolioError, ContributionLimit] =
-    analyticsService.createLimit(owner, newLimit)
+  def createLimit(
+      owner: Subject,
+      createLimitRequest: CreateLimitRequest
+  ): IO[PortfolioError, ContributionLimit] =
+    analyticsService.createLimit(owner, createLimitRequest)
 
   def deleteLimit(owner: Subject, limitId: LimitId): IO[PortfolioError, Unit] =
     analyticsService.deleteLimit(owner, limitId)

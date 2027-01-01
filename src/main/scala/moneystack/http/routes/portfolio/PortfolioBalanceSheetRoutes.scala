@@ -5,7 +5,7 @@ import java.util.UUID
 import zio.*
 import zio.http.*
 
-import moneystack.http.request.{ActiveBody, QueryReader}
+import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.portfolio.{given, *}
 import moneystack.http.response.portfolio.given
 import moneystack.http.JsonBody
@@ -29,8 +29,8 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
 
   private val planningRoutes = Routes(
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>
-      withBody[NewGoal, Goal](req, Status.Created)((user, newGoal) =>
-        planning.createGoal(user, newGoal)
+      withBody[CreateGoalRequest, Goal](req, Status.Created)((user, createGoalRequest) =>
+        planning.createGoal(user, createGoalRequest)
       )
     ),
     Method.DELETE / "portfolio" / "goals" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -38,16 +38,17 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.POST / "portfolio" / "planning" / "save-up" -> handler((req: Request) =>
       withUser(_ =>
-        (JsonBody.read[SaveUpInput](req) <*> QueryReader.asOf(req)).map((saveUpInput, day) =>
-          eitherResponse(planning.saveUp(saveUpInput, day))
+        (JsonBody.read[CalculateSaveUpRequest](req) <*> QueryReader.asOf(req)).map(
+          (calculateSaveUpRequest, day) =>
+            eitherResponse(planning.saveUp(calculateSaveUpRequest.input, day))
         )
       )
     ),
     Method.POST / "portfolio" / "planning" / "fire" -> handler((req: Request) =>
       withUser(_ =>
         JsonBody
-          .read[FireBody](req)
-          .map(body => eitherResponse(planning.fire(body.input)))
+          .read[SimulateFireRequest](req)
+          .map(simulateFireRequest => eitherResponse(planning.fire(simulateFireRequest.input)))
       )
     )
   )
@@ -56,32 +57,32 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     Method.GET / "portfolio" / "alt-assets" ->
       handler((_: Request) => withUser(user => netWorth.altAssets(user).map(JsonBody.ok(_)))),
     Method.POST / "portfolio" / "alt-assets" -> handler((req: Request) =>
-      withBody[NewAltAsset, AltAsset](req, Status.Created)((user, newAltAsset) =>
-        netWorth.createAltAsset(user, newAltAsset)
+      withBody[CreateAltAssetRequest, AltAsset](req, Status.Created)(
+        (user, createAltAssetRequest) => netWorth.createAltAsset(user, createAltAssetRequest)
       )
     ),
     Method.POST / "portfolio" / "alt-assets" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[ActiveBody](req)
-            .flatMap(activeBody =>
+            .read[SetActiveRequest](req)
+            .flatMap(setActiveRequest =>
               netWorth
-                .setAltAssetActive(user, AltAssetId.assume(id), activeBody.active)
+                .setAltAssetActive(user, AltAssetId.assume(id), setActiveRequest.active)
                 .map(orNotFound)
             )
         )
     ),
     Method.PUT / "portfolio" / "alt-assets" / uuid("id") / "valuations" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ValuationBody, AltValuation](req)((user, valuationBody) =>
+        withBody[AddAssetValuationRequest, AltValuation](req)((user, addAssetValuationRequest) =>
           netWorth.addValuation(
             user,
             AltValuation(
               AltAssetId.assume(id),
-              valuationBody.date,
-              valuationBody.value,
-              valuationBody.source.getOrElse(Title("manual"))
+              addAssetValuationRequest.date,
+              addAssetValuationRequest.value,
+              addAssetValuationRequest.source.getOrElse(Title("manual"))
             )
           )
         )
@@ -99,30 +100,35 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
       )
     ),
     Method.POST / "portfolio" / "liabilities" -> handler((req: Request) =>
-      withBody[NewLiability, Liability](req, Status.Created)((user, newLiability) =>
-        netWorth.createLiability(user, newLiability)
+      withBody[CreateLiabilityRequest, Liability](req, Status.Created)(
+        (user, createLiabilityRequest) => netWorth.createLiability(user, createLiabilityRequest)
       )
     ),
     Method.POST / "portfolio" / "liabilities" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[ActiveBody](req)
-            .flatMap(activeBody =>
+            .read[SetActiveRequest](req)
+            .flatMap(setActiveRequest =>
               netWorth
-                .setLiabilityActive(user, LiabilityId.assume(id), activeBody.active)
+                .setLiabilityActive(user, LiabilityId.assume(id), setActiveRequest.active)
                 .map(orNotFound)
             )
         )
     ),
     Method.PUT / "portfolio" / "liabilities" / uuid("id") / "statements" -> handler(
       (id: UUID, req: Request) =>
-        withBody[StatementBody, LiabilityStatement](req)((user, statementBody) =>
-          netWorth
-            .addStatement(
-              user,
-              LiabilityStatement(LiabilityId.assume(id), statementBody.date, statementBody.balance)
-            )
+        withBody[AddLiabilityStatementRequest, LiabilityStatement](req)(
+          (user, addLiabilityStatementRequest) =>
+            netWorth
+              .addStatement(
+                user,
+                LiabilityStatement(
+                  LiabilityId.assume(id),
+                  addLiabilityStatementRequest.date,
+                  addLiabilityStatementRequest.balance
+                )
+              )
         )
     ),
     Method.GET / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler(
@@ -130,8 +136,9 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.POST / "portfolio" / "liabilities" / uuid("id") / "payments" -> handler(
       (id: UUID, req: Request) =>
-        withBody[NewLoanPayment, LoanPayment](req, Status.Created)((user, newLoanPayment) =>
-          netWorth.addPayment(user, LiabilityId.assume(id), newLoanPayment)
+        withBody[CreateLoanPaymentRequest, LoanPayment](req, Status.Created)(
+          (user, createLoanPaymentRequest) =>
+            netWorth.addPayment(user, LiabilityId.assume(id), createLoanPaymentRequest)
         )
     ),
     Method.DELETE / "portfolio" / "liabilities" / uuid("id") / "payments" / uuid("payment") ->
@@ -149,8 +156,9 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     Method.GET / "portfolio" / "venture-platforms" ->
       handler((_: Request) => withUser(user => ventures.platforms(user).map(JsonBody.ok(_)))),
     Method.POST / "portfolio" / "venture-platforms" -> handler((req: Request) =>
-      withBody[NewVenturePlatform, VenturePlatform](req, Status.Created)(
-        (user, newVenturePlatform) => ventures.createPlatform(user, newVenturePlatform)
+      withBody[CreateVenturePlatformRequest, VenturePlatform](req, Status.Created)(
+        (user, createVenturePlatformRequest) =>
+          ventures.createPlatform(user, createVenturePlatformRequest)
       )
     ),
     Method.DELETE / "portfolio" / "venture-platforms" / uuid("id") -> handler(
@@ -163,8 +171,8 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
       )
     ),
     Method.POST / "portfolio" / "ventures" -> handler((req: Request) =>
-      withBody[NewVentureDeal, VentureDeal](req, Status.Created)((user, newVentureDeal) =>
-        ventures.createDeal(user, newVentureDeal)
+      withBody[CreateVentureDealRequest, VentureDeal](req, Status.Created)(
+        (user, createVentureDealRequest) => ventures.createDeal(user, createVentureDealRequest)
       )
     ),
     Method.GET / "portfolio" / "ventures" / uuid("id") -> handler((id: UUID, req: Request) =>
@@ -179,8 +187,9 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.POST / "portfolio" / "ventures" / uuid("id") / "events" -> handler(
       (id: UUID, req: Request) =>
-        withBody[NewVentureEvent, VentureEvent](req, Status.Created)((user, newVentureEvent) =>
-          ventures.addEvent(user, VentureDealId.assume(id), newVentureEvent)
+        withBody[CreateVentureEventRequest, VentureEvent](req, Status.Created)(
+          (user, createVentureEventRequest) =>
+            ventures.addEvent(user, VentureDealId.assume(id), createVentureEventRequest)
         )
     ),
     Method.DELETE / "portfolio" / "ventures" / uuid("id") / "events" / uuid("event") -> handler(

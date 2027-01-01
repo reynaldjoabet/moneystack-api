@@ -11,7 +11,7 @@ import io.github.iltotore.iron.zioJson.given
 
 given JsonDecoder[BalanceSnapshot] = DeriveJsonDecoder.gen[BalanceSnapshot]
 
-given RequestDecoder[NewPriceAlert] = RequestDecoder.derived[NewPriceAlert]
+given RequestDecoder[CreatePriceAlertRequest] = RequestDecoder.derived[CreatePriceAlertRequest]
 
 given JsonDecoder[Quote] = DeriveJsonDecoder.gen[Quote]
 
@@ -21,43 +21,47 @@ given JsonDecoder[AltValuation] = DeriveJsonDecoder.gen[AltValuation]
 
 given JsonDecoder[LiabilityStatement] = DeriveJsonDecoder.gen[LiabilityStatement]
 
-given RequestDecoder[NewInvestmentAccount] = RequestDecoder.derived[NewInvestmentAccount]
+given RequestDecoder[CreateInvestmentAccountRequest] =
+  RequestDecoder.derived[CreateInvestmentAccountRequest]
 
-given RequestDecoder[NewAsset] = RequestDecoder.derived[NewAsset]
+given RequestDecoder[CreateAssetRequest] = RequestDecoder.derived[CreateAssetRequest]
 
-given RequestDecoder[NewPriceSource] = RequestDecoder.derived[NewPriceSource]
+given RequestDecoder[SetPriceSourceRequest] = RequestDecoder.derived[SetPriceSourceRequest]
 
 given JsonDecoder[ClosePrice] = DeriveJsonDecoder.gen[ClosePrice]
 
-given RequestDecoder[NewActivity] = RequestDecoder.derived[NewActivity]
+given RequestDecoder[SaveActivityRequest] = RequestDecoder.derived[SaveActivityRequest]
 
-given RequestDecoder[NewLimit] = RequestDecoder.derived[NewLimit]
+given RequestDecoder[CreateLimitRequest] = RequestDecoder.derived[CreateLimitRequest]
 
-given RequestDecoder[NewGoal] = RequestDecoder.derived[NewGoal]
+given RequestDecoder[CreateGoalRequest] = RequestDecoder.derived[CreateGoalRequest]
 
-given RequestDecoder[SaveUpInput] = RequestDecoder.derived[SaveUpInput]
+given RequestDecoder[CalculateSaveUpRequest] = RequestDecoder.derived[CalculateSaveUpRequest]
 
-given RequestDecoder[NewAltAsset] = RequestDecoder.derived[NewAltAsset]
+given RequestDecoder[CreateAltAssetRequest] = RequestDecoder.derived[CreateAltAssetRequest]
 
-given RequestDecoder[NewLiability] = RequestDecoder.derived[NewLiability]
+given RequestDecoder[CreateLiabilityRequest] = RequestDecoder.derived[CreateLiabilityRequest]
 
-given RequestDecoder[NewLoanPayment] = RequestDecoder.derived[NewLoanPayment]
+given RequestDecoder[CreateLoanPaymentRequest] = RequestDecoder.derived[CreateLoanPaymentRequest]
 
-given RequestDecoder[NewVenturePlatform] = RequestDecoder.derived[NewVenturePlatform]
+given RequestDecoder[CreateVenturePlatformRequest] =
+  RequestDecoder.derived[CreateVenturePlatformRequest]
 
-given RequestDecoder[NewVentureDeal] = RequestDecoder.derived[NewVentureDeal]
+given RequestDecoder[CreateVentureDealRequest] = RequestDecoder.derived[CreateVentureDealRequest]
 
-given RequestDecoder[NewVentureEvent] = RequestDecoder.derived[NewVentureEvent]
+given RequestDecoder[CreateVentureEventRequest] = RequestDecoder.derived[CreateVentureEventRequest]
 
-given RequestDecoder[BalanceBody] = RequestDecoder.derived[BalanceBody]
+given RequestDecoder[RecordAccountBalanceRequest] =
+  RequestDecoder.derived[RecordAccountBalanceRequest]
 
 given JsonDecoder[CategoryWeight] = DeriveJsonDecoder.gen[CategoryWeight]
 
-given RequestDecoder[ValuationBody] = RequestDecoder.derived[ValuationBody]
+given RequestDecoder[AddAssetValuationRequest] = RequestDecoder.derived[AddAssetValuationRequest]
 
-given RequestDecoder[StatementBody] = RequestDecoder.derived[StatementBody]
+given RequestDecoder[AddLiabilityStatementRequest] =
+  RequestDecoder.derived[AddLiabilityStatementRequest]
 
-given RequestDecoder[FireBody] = RequestDecoder.derived[FireBody]
+given RequestDecoder[SimulateFireRequest] = RequestDecoder.derived[SimulateFireRequest]
 
 given categoryWeightRows: RequestDecoder[List[CategoryWeight]] =
   RequestDecoder.direct(JsonCodecs.decoder[List[CategoryWeight]])

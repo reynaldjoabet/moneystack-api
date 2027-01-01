@@ -6,7 +6,11 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{DocumentPayload, NewDocument, NewRecurringDocument}
+import moneystack.http.request.accounting.{
+  CreateRecurringDocumentRequest,
+  DocumentPayload,
+  SaveDocumentRequest
+}
 import moneystack.http.response.accounting.{DraftView, RecurringDocumentView, RunReport}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
@@ -39,13 +43,13 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
   def saveDraft(
       documentKind: DocumentKind,
       draftId: Option[DraftId],
-      newDocument: NewDocument,
+      saveDocumentRequest: SaveDocumentRequest,
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _             <- checkContact(documentKind, newDocument.contactId)
+          _             <- checkContact(documentKind, saveDocumentRequest.contactId)
           existingDraft <-
             draftId.traverse(i =>
               WorkflowRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
@@ -58,14 +62,14 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                          Draft(
                            existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
                            documentKind,
-                           newDocument.contactId,
-                           DocumentPayload.write(newDocument),
+                           saveDocumentRequest.contactId,
+                           DocumentPayload.write(saveDocumentRequest),
                            existingDraft.fold(by)(_.createdBy),
                            existingDraft.fold(now)(_.createdAt),
                            now
                          )
                        )
-        } yield DraftView(savedDraft, newDocument)
+        } yield DraftView(savedDraft, saveDocumentRequest)
       }
     }
 
@@ -90,9 +94,9 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          draft       <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
-          newDocument <- DocumentPayload.read(draft.payload)
-          issued      <- trade.createDocumentInTransaction(draft.kind, newDocument, by, now)
+          draft               <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
+          saveDocumentRequest <- DocumentPayload.read(draft.payload)
+          issued              <- trade.createDocumentInTransaction(draft.kind, saveDocumentRequest, by, now)
         } yield issued
       }
     }
@@ -156,39 +160,39 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
 
   def createRecurringDocument(
       documentKind: DocumentKind,
-      newRecurringDocument: NewRecurringDocument,
+      createRecurringDocumentRequest: CreateRecurringDocumentRequest,
       by: Subject
   ): IO[LedgerError, RecurringDocumentView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _ <- checkContact(documentKind, newRecurringDocument.document.contactId)
+          _ <- checkContact(documentKind, createRecurringDocumentRequest.document.contactId)
           _ <- check(
-                 newRecurringDocument.interval.forall(i => i >= 1 && i <= 366),
+                 createRecurringDocumentRequest.interval.forall(i => i >= 1 && i <= 366),
                  LedgerError.InvalidDraft("interval must be 1-366")
                )
           _ <- check(
-                 newRecurringDocument.maxOccurrences.forall(_ > 0),
+                 createRecurringDocumentRequest.maxOccurrences.forall(_ > 0),
                  LedgerError.InvalidDraft("max occurrences must be positive")
                )
           _ <- check(
-                 newRecurringDocument.endDate.forall(
-                   !_.isBefore(newRecurringDocument.document.date)
+                 createRecurringDocumentRequest.endDate.forall(
+                   !_.isBefore(createRecurringDocumentRequest.document.date)
                  ),
                  LedgerError.InvalidDraft("the end date is before the first issue")
                )
-          _                <- check(newRecurringDocument.document.lines.nonEmpty, LedgerError.NoLines)
+          _                <- check(createRecurringDocumentRequest.document.lines.nonEmpty, LedgerError.NoLines)
           recurringDocument = WorkflowRepository.createRecurringDocument(
                                 RecurringDocument(
                                   RecurringDocumentId.assume(UUID.randomUUID()),
                                   documentKind,
-                                  newRecurringDocument.document.contactId,
-                                  DocumentPayload.write(newRecurringDocument.document),
-                                  newRecurringDocument.every,
-                                  newRecurringDocument.interval.getOrElse(1),
-                                  newRecurringDocument.document.date,
-                                  newRecurringDocument.endDate,
-                                  newRecurringDocument.maxOccurrences,
+                                  createRecurringDocumentRequest.document.contactId,
+                                  DocumentPayload.write(createRecurringDocumentRequest.document),
+                                  createRecurringDocumentRequest.every,
+                                  createRecurringDocumentRequest.interval.getOrElse(1),
+                                  createRecurringDocumentRequest.document.date,
+                                  createRecurringDocumentRequest.endDate,
+                                  createRecurringDocumentRequest.maxOccurrences,
                                   0,
                                   active = true,
                                   by,
@@ -197,7 +201,7 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                               )
         } yield RecurringDocumentView(
           recurringDocument,
-          newRecurringDocument.document,
+          createRecurringDocumentRequest.document,
           recurringDocument.due(0)
         )
       }

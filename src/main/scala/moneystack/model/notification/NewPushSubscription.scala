@@ -3,8 +3,7 @@ package moneystack.model.notification
 import moneystack.model.Title
 
 /**
-  * What a browser gives a page that may show notifications, as in the JSON of its
-  * `PushSubscription`.
+  * A browser that a user wants push messages on, before it has an id.
   */
 final case class NewPushSubscription(
     endpoint: PushEndpoint,

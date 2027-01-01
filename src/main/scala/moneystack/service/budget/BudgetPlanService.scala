@@ -5,10 +5,10 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.http.request.budget.{
-  NewBudget,
-  NewObjective,
-  NewRecurringTransaction,
-  NewRejectedRecurringTransaction
+  CreateBudgetRequest,
+  CreateObjectiveRequest,
+  CreateRecurringTransactionRequest,
+  CreateRejectedRecurringTransactionRequest
 }
 import moneystack.http.response.budget.{
   BudgetView,
@@ -53,37 +53,46 @@ final class BudgetPlanService(
 
   // ---- budgets ----
 
-  def createBudget(owner: Subject, newBudget: NewBudget): IO[BudgetError, Budget] =
+  def createBudget(
+      owner: Subject,
+      createBudgetRequest: CreateBudgetRequest
+  ): IO[BudgetError, Budget] =
     for {
       ownBudgetAccounts <- budgetAccounts.owned(owner)
       categories        <- catalog.categories(owner)
-      len                = newBudget.periodLength.getOrElse(1)
-      _                 <- check(newBudget.amountMinor > 0, BudgetError.Invalid("the amount must be positive"))
-      _                 <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
+      len                = createBudgetRequest.periodLength.getOrElse(1)
       _                 <- check(
-             newBudget.recurrence != Recurrence.Custom || newBudget.endDate.isDefined,
-             BudgetError.Invalid("a custom budget needs an end date")
+             createBudgetRequest.amountMinor > 0,
+             BudgetError.Invalid("the amount must be positive")
            )
+      _ <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
+      _ <-
+        check(
+          createBudgetRequest.recurrence != Recurrence.Custom || createBudgetRequest.endDate.isDefined,
+          BudgetError.Invalid("a custom budget needs an end date")
+        )
       _ <- check(
-             newBudget.endDate.forall(!_.isBefore(newBudget.startDate)),
+             createBudgetRequest.endDate.forall(!_.isBefore(createBudgetRequest.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
-      _ <- ZIO.foreachDiscard(newBudget.budgetAccountIds.getOrElse(Nil))(budgetAccountId =>
-             check(
-               ownBudgetAccounts.exists(_.id == budgetAccountId),
-               BudgetError.BudgetAccountNotFound(budgetAccountId)
-             )
+      _ <- ZIO.foreachDiscard(createBudgetRequest.budgetAccountIds.getOrElse(Nil))(
+             budgetAccountId =>
+               check(
+                 ownBudgetAccounts.exists(_.id == budgetAccountId),
+                 BudgetError.BudgetAccountNotFound(budgetAccountId)
+               )
            )
       chosenCategoryIds =
-        newBudget.categoryIds.getOrElse(Nil) ++ newBudget.excludedCategoryIds.getOrElse(
-          Nil
-        ) ++ newBudget.categoryLimits.getOrElse(Nil).map(_.categoryId)
+        createBudgetRequest.categoryIds.getOrElse(Nil) ++ createBudgetRequest.excludedCategoryIds
+          .getOrElse(
+            Nil
+          ) ++ createBudgetRequest.categoryLimits.getOrElse(Nil).map(_.categoryId)
       _ <-
         ZIO.foreachDiscard(chosenCategoryIds)(c =>
           check(categories.exists(_.id == c), BudgetError.CategoryNotFound(c))
         )
       _ <- check(
-             newBudget.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
+             createBudgetRequest.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
              BudgetError.Invalid("category limits must be positive")
            )
       id          <- newId
@@ -92,20 +101,20 @@ final class BudgetPlanService(
                        Budget(
                          BudgetId.assume(id),
                          owner,
-                         newBudget.name,
-                         newBudget.amountMinor,
-                         newBudget.currency,
-                         newBudget.recurrence,
+                         createBudgetRequest.name,
+                         createBudgetRequest.amountMinor,
+                         createBudgetRequest.currency,
+                         createBudgetRequest.recurrence,
                          len,
-                         newBudget.startDate,
-                         newBudget.endDate,
-                         newBudget.budgetAccountIds.getOrElse(Nil).distinct,
-                         newBudget.categoryIds.getOrElse(Nil).distinct,
-                         newBudget.excludedCategoryIds.getOrElse(Nil).distinct,
-                         newBudget.income.getOrElse(false),
-                         newBudget.rollover.getOrElse(false),
-                         newBudget.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
-                         newBudget.pinned.getOrElse(false),
+                         createBudgetRequest.startDate,
+                         createBudgetRequest.endDate,
+                         createBudgetRequest.budgetAccountIds.getOrElse(Nil).distinct,
+                         createBudgetRequest.categoryIds.getOrElse(Nil).distinct,
+                         createBudgetRequest.excludedCategoryIds.getOrElse(Nil).distinct,
+                         createBudgetRequest.income.getOrElse(false),
+                         createBudgetRequest.rollover.getOrElse(false),
+                         createBudgetRequest.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
+                         createBudgetRequest.pinned.getOrElse(false),
                          archived = false,
                          now
                        )
@@ -433,9 +442,9 @@ final class BudgetPlanService(
 
   def createRecurringTransaction(
       owner: Subject,
-      newRecurringTransaction: NewRecurringTransaction
+      createRecurringTransactionRequest: CreateRecurringTransactionRequest
   ): IO[BudgetError, RecurringTransaction] =
-    recurring.createRecurringTransaction(owner, newRecurringTransaction)
+    recurring.createRecurringTransaction(owner, createRecurringTransactionRequest)
 
   def setRecurringTransactionActive(
       owner: Subject,
@@ -466,9 +475,9 @@ final class BudgetPlanService(
 
   def rejectRecurringTransaction(
       owner: Subject,
-      newRejectedRecurringTransaction: NewRejectedRecurringTransaction
+      createRejectedRecurringTransactionRequest: CreateRejectedRecurringTransactionRequest
   ): IO[BudgetError, RejectedRecurringTransaction] =
-    recurring.rejectRecurringTransaction(owner, newRejectedRecurringTransaction)
+    recurring.rejectRecurringTransaction(owner, createRejectedRecurringTransactionRequest)
 
   def rejectedRecurringTransactions(owner: Subject): UIO[List[RejectedRecurringTransaction]] =
     recurring.rejectedRecurringTransactions(owner)
@@ -506,21 +515,27 @@ final class BudgetPlanService(
 
   // ---- objectives ----
 
-  def createObjective(owner: Subject, newObjective: NewObjective): IO[BudgetError, Objective] =
+  def createObjective(
+      owner: Subject,
+      createObjectiveRequest: CreateObjectiveRequest
+  ): IO[BudgetError, Objective] =
     for {
-      _         <- check(newObjective.targetMinor > 0, BudgetError.Invalid("the target must be positive"))
+      _ <- check(
+             createObjectiveRequest.targetMinor > 0,
+             BudgetError.Invalid("the target must be positive")
+           )
       id        <- newId
       now       <- Clock.instant
       objective <- plans.createObjective(
                      Objective(
                        ObjectiveId.assume(id),
                        owner,
-                       newObjective.kind,
-                       newObjective.name,
-                       newObjective.targetMinor,
-                       newObjective.currency,
-                       newObjective.dueDate,
-                       newObjective.counterparty,
+                       createObjectiveRequest.kind,
+                       createObjectiveRequest.name,
+                       createObjectiveRequest.targetMinor,
+                       createObjectiveRequest.currency,
+                       createObjectiveRequest.dueDate,
+                       createObjectiveRequest.counterparty,
                        archived = false,
                        now
                      )

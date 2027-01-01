@@ -2,7 +2,7 @@ package moneystack.http.response.accounting
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.http.request.accounting.NewDocument
+import moneystack.http.request.accounting.SaveDocumentRequest
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.response.ResponseEncoder.keyed
 import moneystack.model.{FreeText, Frequency}
@@ -140,7 +140,7 @@ given ResponseEncoder[ImportResult] = {
 }
 
 // ---- workflow & cash ----
-given ResponseEncoder[NewDocument] = ResponseEncoder.derived[NewDocument]
+given ResponseEncoder[SaveDocumentRequest] = ResponseEncoder.derived[SaveDocumentRequest]
 
 private final case class DraftFields(
     id: DraftId,

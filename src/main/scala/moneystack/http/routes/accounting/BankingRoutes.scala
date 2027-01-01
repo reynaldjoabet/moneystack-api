@@ -5,7 +5,7 @@ import java.util.UUID
 import zio.*
 import zio.http.*
 
-import moneystack.http.request.{ActiveBody, QueryReader}
+import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
 import moneystack.http.response.accounting.{ImportResult, given}
 import moneystack.http.JsonBody
@@ -26,8 +26,8 @@ final class BankingRoutes(banking: BankingService) {
       respond(_ => banking.rules)
     ),
     Method.POST / "accountant" / "banking" / "rules" -> handler((req: Request) =>
-      withBody[NewBankRule, BankRule](req, Status.Created)((_, newBankRule) =>
-        banking.createRule(newBankRule)
+      withBody[CreateBankRuleRequest, BankRule](req, Status.Created)((_, createBankRuleRequest) =>
+        banking.createRule(createBankRuleRequest)
       )
     ),
     Method.POST / "accountant" / "banking" / "rules" / "run" -> handler((_: Request) =>
@@ -37,10 +37,10 @@ final class BankingRoutes(banking: BankingService) {
       (id: UUID, req: Request) =>
         withUser(_ =>
           JsonBody
-            .read[ActiveBody](req)
-            .flatMap(activeBody =>
+            .read[SetActiveRequest](req)
+            .flatMap(setActiveRequest =>
               banking
-                .setRuleActive(BankRuleId.assume(id), activeBody.active)
+                .setRuleActive(BankRuleId.assume(id), setActiveRequest.active)
                 .map(found => Response.status(if (found) Status.NoContent else Status.NotFound))
             )
         )
@@ -71,9 +71,15 @@ final class BankingRoutes(banking: BankingService) {
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "categorize" -> handler(
       (id: UUID, req: Request) =>
-        withBody[CategorizeBody, BankTransaction](req)((user, categorizeBody) =>
-          banking
-            .categorize(transaction(id), categorizeBody.accountId, categorizeBody.contactId, user)
+        withBody[CategorizeBankTransactionRequest, BankTransaction](req)(
+          (user, categorizeBankTransactionRequest) =>
+            banking
+              .categorize(
+                transaction(id),
+                categorizeBankTransactionRequest.accountId,
+                categorizeBankTransactionRequest.contactId,
+                user
+              )
         )
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid(

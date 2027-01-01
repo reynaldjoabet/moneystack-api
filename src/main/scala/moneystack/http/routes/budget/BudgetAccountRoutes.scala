@@ -32,18 +32,23 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => money.budgetAccounts(user))
     ),
     Method.POST / "budget" / "accounts" -> handler((req: Request) =>
-      withBody[NewBudgetAccount, BudgetAccount](req, Status.Created)((user, newBudgetAccount) =>
-        money.createBudgetAccount(user, newBudgetAccount)
+      withBody[CreateBudgetAccountRequest, BudgetAccount](req, Status.Created)(
+        (user, createBudgetAccountRequest) =>
+          money.createBudgetAccount(user, createBudgetAccountRequest)
       )
     ),
     Method.POST / "budget" / "accounts" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[ArchiveBody](req)
-            .flatMap(archiveBody =>
+            .read[SetArchivedRequest](req)
+            .flatMap(setArchivedRequest =>
               money
-                .setBudgetAccountArchived(user, BudgetAccountId.assume(id), archiveBody.archived)
+                .setBudgetAccountArchived(
+                  user,
+                  BudgetAccountId.assume(id),
+                  setArchivedRequest.archived
+                )
                 .map(orNotFound)
             )
         )
@@ -52,10 +57,14 @@ private[budget] final class BudgetAccountRoutes(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[ShareBody](req)
-            .flatMap(shareBody =>
+            .read[ShareBudgetAccountRequest](req)
+            .flatMap(shareBudgetAccountRequest =>
               money
-                .shareBudgetAccount(user, BudgetAccountId.assume(id), shareBody.userId)
+                .shareBudgetAccount(
+                  user,
+                  BudgetAccountId.assume(id),
+                  shareBudgetAccountRequest.userId
+                )
                 .mapBoth(errorResponse, _ => Response.status(Status.NoContent))
             )
         )
@@ -83,50 +92,51 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => money.categories(user))
     ),
     Method.POST / "budget" / "categories" -> handler((req: Request) =>
-      withBody[NewCategory, Category](req, Status.Created)((user, newCategory) =>
-        money.createCategory(user, newCategory)
+      withBody[CreateCategoryRequest, Category](req, Status.Created)(
+        (user, createCategoryRequest) => money.createCategory(user, createCategoryRequest)
       )
     ),
     Method.POST / "budget" / "categories" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
           JsonBody
-            .read[ArchiveBody](req)
-            .flatMap(archiveBody =>
+            .read[SetArchivedRequest](req)
+            .flatMap(setArchivedRequest =>
               money
-                .setCategoryArchived(user, CategoryId.assume(id), archiveBody.archived)
+                .setCategoryArchived(user, CategoryId.assume(id), setArchivedRequest.archived)
                 .map(orNotFound)
             )
         )
     ),
     Method.PUT / "budget" / "categories" / uuid("id") / "default-tags" -> handler(
       (id: UUID, req: Request) =>
-        withBody[DefaultTagsBody, DefaultTags](req)((user, defaultTagsBody) =>
-          money.setDefaultTags(
-            user,
-            CategoryId.assume(id),
-            defaultTagsBody.tags,
-            defaultTagsBody.applyToExisting.getOrElse(false)
-          )
+        withBody[SetCategoryDefaultTagsRequest, DefaultTags](req)(
+          (user, setCategoryDefaultTagsRequest) =>
+            money.setDefaultTags(
+              user,
+              CategoryId.assume(id),
+              setCategoryDefaultTagsRequest.tags,
+              setCategoryDefaultTagsRequest.applyToExisting.getOrElse(false)
+            )
         )
     ),
     Method.GET / "budget" / "payees" -> handler((_: Request) =>
       respond(user => money.payees(user))
     ),
     Method.POST / "budget" / "payees" -> handler((req: Request) =>
-      withBody[NewPayee, Payee](req, Status.Created)((user, newPayee) =>
-        money.createPayee(user, newPayee)
+      withBody[CreatePayeeRequest, Payee](req, Status.Created)((user, createPayeeRequest) =>
+        money.createPayee(user, createPayeeRequest)
       )
     ),
     Method.GET / "budget" / "tags"  -> handler((_: Request) => respond(user => money.tags(user))),
     Method.POST / "budget" / "tags" -> handler((req: Request) =>
-      withBody[TagBody, Tag](req, Status.Created)((user, tagBody) =>
-        money.createTag(user, tagBody.name)
+      withBody[CreateTagRequest, Tag](req, Status.Created)((user, createTagRequest) =>
+        money.createTag(user, createTagRequest.name)
       )
     ),
     Method.PUT / "budget" / "tags" / uuid("id") / "target" -> handler((id: UUID, req: Request) =>
-      withBody[TagTargetBody, Tag](req)((user, tagTargetBody) =>
-        money.setTagTarget(user, TagId.assume(id), tagTargetBody.targetPct)
+      withBody[SetTagTargetRequest, Tag](req)((user, setTagTargetRequest) =>
+        money.setTagTarget(user, TagId.assume(id), setTagTargetRequest.targetPct)
       )
     )
   )
@@ -134,28 +144,28 @@ private[budget] final class BudgetAccountRoutes(
   private val merging = Routes(
     Method.POST / "budget" / "categories" / uuid("id") / "merge" -> handler(
       (id: UUID, req: Request) =>
-        withBody[MergeCategoryBody, MergeReport](req)((user, mergeBody) =>
-          merges.mergeCategories(user, CategoryId.assume(id), mergeBody.into)
+        withBody[MergeCategoryRequest, MergeReport](req)((user, mergeCategoryRequest) =>
+          merges.mergeCategories(user, CategoryId.assume(id), mergeCategoryRequest.into)
         )
     ),
     Method.POST / "budget" / "payees" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
-      withBody[MergePayeeBody, MergeReport](req)((user, mergeBody) =>
-        merges.mergePayees(user, PayeeId.assume(id), mergeBody.into)
+      withBody[MergePayeeRequest, MergeReport](req)((user, mergePayeeRequest) =>
+        merges.mergePayees(user, PayeeId.assume(id), mergePayeeRequest.into)
       )
     ),
     Method.POST / "budget" / "tags" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
-      withBody[MergeTagBody, MergeReport](req)((user, mergeBody) =>
-        merges.mergeTags(user, TagId.assume(id), mergeBody.into)
+      withBody[MergeTagRequest, MergeReport](req)((user, mergeTagRequest) =>
+        merges.mergeTags(user, TagId.assume(id), mergeTagRequest.into)
       )
     ),
     Method.POST / "budget" / "accounts" / uuid("id") / "merge" -> handler(
       (id: UUID, req: Request) =>
-        withBody[MergeBudgetAccountBody, MergeReport](req)((user, mergeBody) =>
+        withBody[MergeBudgetAccountRequest, MergeReport](req)((user, mergeBudgetAccountRequest) =>
           merges.mergeBudgetAccounts(
             user,
             BudgetAccountId.assume(id),
-            mergeBody.into,
-            mergeBody.deleteTransfersBetween.getOrElse(false)
+            mergeBudgetAccountRequest.into,
+            mergeBudgetAccountRequest.deleteTransfersBetween.getOrElse(false)
           )
         )
     )
@@ -166,17 +176,18 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => templates.list(user))
     ),
     Method.POST / "budget" / "templates" -> handler((req: Request) =>
-      withBody[NewTransactionTemplate, TransactionTemplate](req, Status.Created)(
-        (user, newTransactionTemplate) => templates.create(user, newTransactionTemplate)
+      withBody[CreateTransactionTemplateRequest, TransactionTemplate](req, Status.Created)(
+        (user, createTransactionTemplateRequest) =>
+          templates.create(user, createTransactionTemplateRequest)
       )
     ),
     Method.DELETE / "budget" / "templates" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(user => templates.delete(user, TransactionTemplateId.assume(id)))
     ),
     Method.POST / "budget" / "templates" / uuid("id") / "use" -> handler((id: UUID, req: Request) =>
-      withBody[TemplateUse, Transaction](req, Status.Created)((user, templateUse) =>
+      withBody[UseTemplateRequest, Transaction](req, Status.Created)((user, useTemplateRequest) =>
         QueryReader.today.flatMap(
-          templates.use(user, TransactionTemplateId.assume(id), templateUse, _)
+          templates.use(user, TransactionTemplateId.assume(id), useTemplateRequest, _)
         )
       )
     )

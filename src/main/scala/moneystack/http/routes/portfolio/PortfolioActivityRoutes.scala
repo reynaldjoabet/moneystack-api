@@ -56,8 +56,8 @@ private[portfolio] final class PortfolioActivityRoutes(
 
   private val limits = Routes(
     Method.POST / "portfolio" / "limits" -> handler((req: Request) =>
-      withBody[NewLimit, ContributionLimit](req, Status.Created)((user, newLimit) =>
-        portfolio.createLimit(user, newLimit)
+      withBody[CreateLimitRequest, ContributionLimit](req, Status.Created)(
+        (user, createLimitRequest) => portfolio.createLimit(user, createLimitRequest)
       )
     ),
     Method.DELETE / "portfolio" / "limits" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -67,13 +67,13 @@ private[portfolio] final class PortfolioActivityRoutes(
 
   private val activityChanges = Routes(
     Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
-      withBody[NewActivity, Activity](req, Status.Created)((user, newActivity) =>
-        portfolio.addActivity(user, newActivity)
+      withBody[SaveActivityRequest, Activity](req, Status.Created)((user, saveActivityRequest) =>
+        portfolio.addActivity(user, saveActivityRequest)
       )
     ),
     Method.PUT / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, req: Request) =>
-      withBody[NewActivity, Activity](req)((user, newActivity) =>
-        portfolio.updateActivity(user, ActivityId.assume(id), newActivity)
+      withBody[SaveActivityRequest, Activity](req)((user, saveActivityRequest) =>
+        portfolio.updateActivity(user, ActivityId.assume(id), saveActivityRequest)
       )
     ),
     Method.DELETE / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, _: Request) =>

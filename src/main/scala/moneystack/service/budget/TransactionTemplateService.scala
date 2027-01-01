@@ -4,7 +4,11 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.http.request.budget.{NewTransaction, NewTransactionTemplate, TemplateUse}
+import moneystack.http.request.budget.{
+  CreateTransactionTemplateRequest,
+  SaveTransactionRequest,
+  UseTemplateRequest
+}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.repository.budget.TransactionTemplateRepository
@@ -20,12 +24,12 @@ final class TransactionTemplateService(
     money: MoneyService
 ) {
 
-  private def newTransaction(
+  private def saveTransactionRequest(
       transactionTemplate: TransactionTemplate,
       amountMinor: Long,
       toAmountMinor: Option[Long],
       date: LocalDate
-  ): NewTransaction = NewTransaction(
+  ): SaveTransactionRequest = SaveTransactionRequest(
     transactionTemplate.budgetAccountId,
     transactionTemplate.kind,
     amountMinor,
@@ -46,7 +50,7 @@ final class TransactionTemplateService(
 
   def create(
       owner: Subject,
-      newTransactionTemplate: NewTransactionTemplate
+      createTransactionTemplateRequest: CreateTransactionTemplateRequest
   ): IO[BudgetError, TransactionTemplate] =
     for {
       id                 <- newId
@@ -54,26 +58,26 @@ final class TransactionTemplateService(
       transactionTemplate = TransactionTemplate(
                               TransactionTemplateId.assume(id),
                               owner,
-                              newTransactionTemplate.name,
-                              newTransactionTemplate.budgetAccountId,
-                              newTransactionTemplate.kind,
-                              newTransactionTemplate.amountMinor,
-                              newTransactionTemplate.title,
-                              newTransactionTemplate.note,
-                              newTransactionTemplate.categoryId,
-                              newTransactionTemplate.payeeId,
-                              newTransactionTemplate.tags.getOrElse(Nil).distinct,
-                              newTransactionTemplate.toBudgetAccountId,
+                              createTransactionTemplateRequest.name,
+                              createTransactionTemplateRequest.budgetAccountId,
+                              createTransactionTemplateRequest.kind,
+                              createTransactionTemplateRequest.amountMinor,
+                              createTransactionTemplateRequest.title,
+                              createTransactionTemplateRequest.note,
+                              createTransactionTemplateRequest.categoryId,
+                              createTransactionTemplateRequest.payeeId,
+                              createTransactionTemplateRequest.tags.getOrElse(Nil).distinct,
+                              createTransactionTemplateRequest.toBudgetAccountId,
                               now
                             )
       // As if it was used now. What is only known then gets any amount
-      amountMinor = newTransactionTemplate.amountMinor.getOrElse(1L)
+      amountMinor = createTransactionTemplateRequest.amountMinor.getOrElse(1L)
       _          <- money.checkTransaction(
              owner,
-             newTransaction(
+             saveTransactionRequest(
                transactionTemplate,
                amountMinor,
-               newTransactionTemplate.toBudgetAccountId.map(_ => amountMinor),
+               createTransactionTemplateRequest.toBudgetAccountId.map(_ => amountMinor),
                LocalDate.EPOCH
              )
            )
@@ -99,12 +103,12 @@ final class TransactionTemplateService(
       .flatMap(check(_, BudgetError.TransactionTemplateNotFound(transactionTemplateId)))
 
   /**
-    * Records a transaction on `today`, unless `templateUse` has another day.
+    * Records a transaction on `today`, unless `useTemplateRequest` has another day.
     */
   def use(
       owner: Subject,
       transactionTemplateId: TransactionTemplateId,
-      templateUse: TemplateUse,
+      useTemplateRequest: UseTemplateRequest,
       today: LocalDate
   ): IO[BudgetError, Transaction] =
     for {
@@ -113,16 +117,16 @@ final class TransactionTemplateService(
           .find(owner, transactionTemplateId)
           .someOrFail(BudgetError.TransactionTemplateNotFound(transactionTemplateId))
       amountMinor <- found(
-                       templateUse.amountMinor.orElse(transactionTemplate.amountMinor),
+                       useTemplateRequest.amountMinor.orElse(transactionTemplate.amountMinor),
                        BudgetError.Invalid("the template has no amount, so amountMinor is needed")
                      )
       transaction <- money.addTransaction(
                        owner,
-                       newTransaction(
+                       saveTransactionRequest(
                          transactionTemplate,
                          amountMinor,
-                         templateUse.toAmountMinor,
-                         templateUse.date.getOrElse(today)
+                         useTemplateRequest.toAmountMinor,
+                         useTemplateRequest.date.getOrElse(today)
                        )
                      )
     } yield transaction

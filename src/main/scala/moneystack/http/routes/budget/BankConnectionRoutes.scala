@@ -36,12 +36,12 @@ final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
     ),
     Method.PUT / "budget" / "bank-connections" / uuid("id") / "accounts" / uuid("accountId") ->
       handler((id: UUID, accountId: UUID, req: Request) =>
-        withBody[BankAccountLink, BankConnectionView](req)((user, bankAccountLink) =>
+        withBody[LinkBankAccountRequest, BankConnectionView](req)((user, linkBankAccountRequest) =>
           bankConnectionService.link(
             user,
             BankConnectionId.assume(id),
             ConnectedBankAccountId.assume(accountId),
-            bankAccountLink
+            linkBankAccountRequest
           )
         )
       ),

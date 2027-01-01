@@ -65,13 +65,13 @@ private[budget] final class BudgetTransactionRoutes(
       )
     ),
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
-      withBody[NewTransaction, Transaction](req, Status.Created)((user, newTransaction) =>
-        money.addTransaction(user, newTransaction)
+      withBody[SaveTransactionRequest, Transaction](req, Status.Created)(
+        (user, saveTransactionRequest) => money.addTransaction(user, saveTransactionRequest)
       )
     ),
     Method.PUT / "budget" / "transactions" / uuid("id") -> handler((id: UUID, req: Request) =>
-      withBody[NewTransaction, Transaction](req)((user, newTransaction) =>
-        money.updateTransaction(user, TransactionId.assume(id), newTransaction)
+      withBody[SaveTransactionRequest, Transaction](req)((user, saveTransactionRequest) =>
+        money.updateTransaction(user, TransactionId.assume(id), saveTransactionRequest)
       )
     ),
     Method.GET / "budget" / "transactions" / uuid("id") / "refund-suggestions" -> handler(
@@ -87,10 +87,15 @@ private[budget] final class BudgetTransactionRoutes(
         )
     ),
     Method.POST / "budget" / "transactions" / "exclude-from-stats" -> handler((req: Request) =>
-      withBody[ExcludeFromStatsBody, Map[String, Int]](req)((user, excludeFromStatsBody) =>
-        money
-          .setExcludeFromStats(user, excludeFromStatsBody.ids, excludeFromStatsBody.excluded)
-          .map(n => Map("updated" -> n))
+      withBody[SetTransactionStatsExclusionRequest, Map[String, Int]](req)(
+        (user, setTransactionStatsExclusionRequest) =>
+          money
+            .setExcludeFromStats(
+              user,
+              setTransactionStatsExclusionRequest.ids,
+              setTransactionStatsExclusionRequest.excluded
+            )
+            .map(n => Map("updated" -> n))
       )
     ),
     Method.DELETE / "budget" / "transactions" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -105,31 +110,34 @@ private[budget] final class BudgetTransactionRoutes(
       )
     ),
     Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
-      withBody[ReviewedBody, Map[String, Int]](req)((user, reviewedBody) =>
-        money.markReviewed(user, reviewedBody.ids).map(updatedCount)
+      withBody[MarkTransactionsReviewedRequest, Map[String, Int]](req)(
+        (user, markTransactionsReviewedRequest) =>
+          money.markReviewed(user, markTransactionsReviewedRequest.ids).map(updatedCount)
       )
     ),
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
-      withBody[ToTransfersBody, BulkTransfer](req)((user, toTransfersBody) =>
+      withBody[ConvertToTransfersRequest, BulkTransfer](req)((user, convertToTransfersRequest) =>
         money.convertToTransfers(
           user,
-          toTransfersBody.ids,
-          toTransfersBody.budgetAccountId,
-          toTransfersBody.dryRun.getOrElse(false)
+          convertToTransfersRequest.ids,
+          convertToTransfersRequest.budgetAccountId,
+          convertToTransfersRequest.dryRun.getOrElse(false)
         )
       )
     ),
     Method.POST / "budget" / "transfers" / "link" -> handler((req: Request) =>
-      withBody[TransferPairsBody, LinkedTransfers](req)((user, transferPairsBody) =>
-        money.linkTransfers(user, transferPairsBody.pairs)
+      withBody[ReviewTransferPairsRequest, LinkedTransfers](req)(
+        (user, reviewTransferPairsRequest) =>
+          money.linkTransfers(user, reviewTransferPairsRequest.pairs)
       )
     ),
     Method.GET / "budget" / "transfers" / "rejected" -> handler((_: Request) =>
       respond(user => money.rejectedTransfers(user))
     ),
     Method.POST / "budget" / "transfers" / "rejected" -> handler((req: Request) =>
-      withBody[TransferPairsBody, Map[String, Int]](req)((user, transferPairsBody) =>
-        money.rejectTransfers(user, transferPairsBody.pairs).map(updatedCount)
+      withBody[ReviewTransferPairsRequest, Map[String, Int]](req)(
+        (user, reviewTransferPairsRequest) =>
+          money.rejectTransfers(user, reviewTransferPairsRequest.pairs).map(updatedCount)
       )
     ),
     Method.DELETE / "budget" / "transfers" / "rejected" / uuid("expense") / uuid("income") ->
@@ -146,8 +154,8 @@ private[budget] final class BudgetTransactionRoutes(
   private val rules = Routes(
     Method.GET / "budget" / "rules"  -> handler((_: Request) => respond(user => money.rules(user))),
     Method.POST / "budget" / "rules" -> handler((req: Request) =>
-      withBody[NewRule, Rule](req, Status.Created)((user, newRule) =>
-        money.createRule(user, newRule)
+      withBody[CreateRuleRequest, Rule](req, Status.Created)((user, createRuleRequest) =>
+        money.createRule(user, createRuleRequest)
       )
     ),
     Method.DELETE / "budget" / "rules" / uuid("id") -> handler((id: UUID, _: Request) =>

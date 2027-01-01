@@ -7,11 +7,10 @@ import zio.*
 import zio.test.*
 
 import moneystack.http.request.budget.{
+  CreateBudgetAccountRequest,
+  CreateRecurringTransactionRequest,
   Filter,
-  NewBudgetAccount,
-  NewRecurringTransaction,
-  NewTransaction,
-  TransferPair
+  SaveTransactionRequest
 }
 import moneystack.model.{Frequency, Period, Title}
 import moneystack.model.budget.*
@@ -36,12 +35,12 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     module.flatMap(
       _.money.createBudgetAccount(
         owner,
-        NewBudgetAccount(name, BudgetAccountKind.Checking, usd, Some(opening))
+        CreateBudgetAccountRequest(name, BudgetAccountKind.Checking, usd, Some(opening))
       )
     )
 
   private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
-    NewTransaction(
+    SaveTransactionRequest(
       budgetAccount.id,
       TransactionKind.Expense,
       amount,
@@ -87,10 +86,15 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         euros          <-
           budgetServices.money.createBudgetAccount(
             testUser,
-            NewBudgetAccount(Title("Euros"), BudgetAccountKind.Checking, CurrencyCode.EUR, None)
+            CreateBudgetAccountRequest(
+              Title("Euros"),
+              BudgetAccountKind.Checking,
+              CurrencyCode.EUR,
+              None
+            )
           )
-        add = (owner: Subject, newTransaction: NewTransaction) =>
-                budgetServices.money.addTransaction(owner, newTransaction)
+        add = (owner: Subject, saveTransactionRequest: SaveTransactionRequest) =>
+                budgetServices.money.addTransaction(owner, saveTransactionRequest)
         near <- add(testUser, expense(mine, 9_000, date(6, 9), Title("near")))
         same <- add(testUser, expense(mine, 5_000, date(3, 1), Title("same amount")))
         far  <- add(testUser, expense(mine, 9_000, date(5, 1), Title("far")))
@@ -229,7 +233,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         mainBudgetAccount    <- budgetAccount(testUser, Title("Main"))
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
                                   testUser,
-                                  NewRecurringTransaction(
+                                  CreateRecurringTransactionRequest(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
                                     mainBudgetAccount.id,
@@ -538,7 +542,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         mainBudgetAccount    <- budgetAccount(testUser, Title("Main"), opening = 10_000)
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
                                   testUser,
-                                  NewRecurringTransaction(
+                                  CreateRecurringTransactionRequest(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
                                     mainBudgetAccount.id,
@@ -584,24 +588,25 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     },
     test("due payments are recorded once each, 100 at most, also while the user pays by hand") {
       val testUser                                                     = newUser
-      def daily(title: String, budgetAccount: BudgetAccount, day: Int) = NewRecurringTransaction(
-        RecurringTransactionKind.Bill,
-        Title.assume(title),
-        budgetAccount.id,
-        TransactionKind.Expense,
-        1,
-        None,
-        None,
-        None,
-        Frequency.Daily,
-        None,
-        date(1, day),
-        None,
-        None,
-        Some(true),
-        None,
-        None
-      )
+      def daily(title: String, budgetAccount: BudgetAccount, day: Int) =
+        CreateRecurringTransactionRequest(
+          RecurringTransactionKind.Bill,
+          Title.assume(title),
+          budgetAccount.id,
+          TransactionKind.Expense,
+          1,
+          None,
+          None,
+          None,
+          Frequency.Daily,
+          None,
+          date(1, day),
+          None,
+          None,
+          Some(true),
+          None,
+          None
+        )
       val until = date(3, 11) // 70 days
       for {
         budgetServices    <- module
