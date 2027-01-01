@@ -966,7 +966,7 @@ It brings the tables up to date each time it starts, with the same files as the 
 migration only needs a restart. After you delete or rename one, run `sbt --client clean`, because sbt keeps the old
 file in its output.
 
-GitHub runs them on Java 21 and 25 for every push and pull request to `main`, and every night
+GitHub runs them on Java 21 and 25 for every push and pull request to `main`
 (`.github/workflows/ci.yml`). In the branch protection, require the check `CI passed`.
 
 Nothing warns about known vulnerabilities in the libraries: GitHub cannot read an sbt build. The scan of
