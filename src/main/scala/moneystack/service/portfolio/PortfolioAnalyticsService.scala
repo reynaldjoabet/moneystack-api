@@ -32,7 +32,7 @@ private[portfolio] final class PortfolioAnalyticsService(
         Subject,
         Option[List[InvestmentAccountId]],
         CurrencyCode,
-        Option[Period],
+        ValuedDays,
         List[CurrencyCode]
     ) => IO[PortfolioError, (ValuationScope, ReplayContext)],
     books: (ValuationScope, ReplayContext, LocalDate) => IO[PortfolioError, List[Book]]
@@ -49,13 +49,13 @@ private[portfolio] final class PortfolioAnalyticsService(
   ): IO[PortfolioError, Holdings] =
     for {
       (valuationScope, replayContext) <-
-        loadScope(owner, accounts, base, Some(Period(asOf, asOf)), Nil)
+        loadScope(owner, accounts, base, ValuedDays.On(SortedSet(asOf)), Nil)
       accountBooks <- books(valuationScope, replayContext, asOf)
       positions    <- fromEither(Valuation.holdings(accountBooks, replayContext, asOf))
-      day          <- fromEither(Valuation.dailyValues(valuationScope, replayContext, asOf, asOf))
+      total        <-
+        fromEither(Valuation.totalOn(valuationScope, accountBooks, replayContext, asOf))
     } yield {
       val invested = positions.map(_.marketValueBase).sum
-      val total    = day.lastOption.fold(BigDecimal(0))(_.total)
       Holdings(
         asOf,
         base,
@@ -78,7 +78,7 @@ private[portfolio] final class PortfolioAnalyticsService(
     for {
       _                               <- checkPeriod(from, to)
       (valuationScope, replayContext) <-
-        loadScope(owner, accounts, base, Some(Period(from, to)), Nil)
+        loadScope(owner, accounts, base, ValuedDays.EachOf(Period(from, to)), Nil)
       series <-
         PortfolioChecks.fromEither(Valuation.dailyValues(valuationScope, replayContext, from, to))
     } yield series
@@ -89,7 +89,7 @@ private[portfolio] final class PortfolioAnalyticsService(
       base: CurrencyCode
   ): IO[PortfolioError, Map[LocalDate, BigDecimal]] =
     for {
-      (valuationScope, replayContext) <- loadScope(owner, None, base, Period.around(dates), Nil)
+      (valuationScope, replayContext) <- loadScope(owner, None, base, ValuedDays.On(dates), Nil)
       values                          <-
         PortfolioChecks.fromEither(Valuation.dailyValuesOn(valuationScope, replayContext, dates))
     } yield values.map(value => value.date -> value.total).toMap
@@ -114,7 +114,7 @@ private[portfolio] final class PortfolioAnalyticsService(
   ): IO[PortfolioError, IncomeSummary] =
     for {
       _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base, None, Nil)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, ValuedDays.Never, Nil)
       accountBooks                    <- books(valuationScope, replayContext, LocalDate.MAX)
     } yield Analytics.income(accountBooks.flatMap(_.income), from, to, to)
 
@@ -127,7 +127,7 @@ private[portfolio] final class PortfolioAnalyticsService(
   ): IO[PortfolioError, RealizedReport] =
     for {
       _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base, None, Nil)
+      (valuationScope, replayContext) <- loadScope(owner, accounts, base, ValuedDays.Never, Nil)
       accountBooks                    <- books(valuationScope, replayContext, to)
     } yield {
       val disposals =
@@ -146,27 +146,21 @@ private[portfolio] final class PortfolioAnalyticsService(
       asOf: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, Map[InvestmentAccountId, BigDecimal]] =
-    loadScope(owner, None, base, Some(Period(asOf, asOf)), Nil).flatMap {
-      (valuationScope, replayContext) =>
-        ZIO
-          .foreach(valuationScope.accounts)(investmentAccount =>
-            fromEither(
-              Valuation
-                .dailyValues(
-                  ValuationScope(
-                    List(investmentAccount),
-                    valuationScope.activities,
-                    valuationScope.snapshots
-                  ),
-                  replayContext,
-                  asOf,
-                  asOf
+    for {
+      (valuationScope, replayContext) <-
+        loadScope(owner, None, base, ValuedDays.On(SortedSet(asOf)), Nil)
+      accountBooks <- books(valuationScope, replayContext, asOf)
+      totals       <- ZIO.foreach(valuationScope.accounts)(investmentAccount =>
+                  fromEither(
+                    Valuation.totalOn(
+                      valuationScope.copy(accounts = List(investmentAccount)),
+                      accountBooks.filter(_.accountId == investmentAccount.id),
+                      replayContext,
+                      asOf
+                    )
+                  ).map(investmentAccount.id -> _)
                 )
-            )
-              .map(series => investmentAccount.id -> series.lastOption.fold(BigDecimal(0))(_.total))
-          )
-          .map(_.toMap)
-    }
+    } yield totals.toMap
 
   // ---- allocation ----
 
@@ -282,7 +276,7 @@ private[portfolio] final class PortfolioAnalyticsService(
     for {
       contributionLimits              <- portfolioPlanRepository.limits(owner)
       (valuationScope, replayContext) <-
-        loadScope(owner, None, base, None, contributionLimits.map(_.currency))
+        loadScope(owner, None, base, ValuedDays.Never, contributionLimits.map(_.currency))
       accountBooks    <- books(valuationScope, replayContext, LocalDate.MAX)
       limitProgresses <-
         ZIO.foreach(contributionLimits)(contributionLimit =>

@@ -157,21 +157,41 @@ final class MarketRepository(database: UserDatabase) {
 
   /**
     * What a `PriceTable` needs for the days of `period`: the quotes of those days, and each asset's
-    * last one before them.
+    * last one before them. Without the zeros at the end of a price: a long report multiplies with
+    * each of them, which is much faster with few digits.
     */
   def quotes(assetIds: List[AssetId], period: Period): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
       database.transactWithoutUser(
-        sql"""SELECT needed.asset_id, needed.quote_date, needed.close FROM unnest($assetIds) AS asset(id)
+        // All assets at once. The quotes of a day are next to each other in the table, those of an asset are not, so
+        // asking for one asset after the other read the whole table again for each
+        sql"""SELECT asset_id, quote_date, trim_scale(close) FROM portfolio.quotes
+              WHERE asset_id = ANY($assetIds) AND quote_date BETWEEN ${period.from} AND ${period.to}
+              UNION ALL
+              SELECT previous.asset_id, previous.quote_date, trim_scale(previous.close) FROM unnest($assetIds) AS asset(id)
               CROSS JOIN LATERAL (
-                (SELECT asset_id, quote_date, close FROM portfolio.quotes
-                 WHERE asset_id = asset.id AND quote_date BETWEEN ${period.from} AND ${period.to})
-                UNION ALL
-                (SELECT asset_id, quote_date, close FROM portfolio.quotes
-                 WHERE asset_id = asset.id AND quote_date < ${period.from} ORDER BY quote_date DESC LIMIT 1)
-              ) AS needed""".query[Quote].run().toList
+                SELECT asset_id, quote_date, close FROM portfolio.quotes
+                WHERE asset_id = asset.id AND quote_date < ${period.from} ORDER BY quote_date DESC LIMIT 1
+              ) AS previous""".query[Quote].run().toList
       )
+
+  /**
+    * What a `PriceTable` needs for each of these assets on its day: the last quote until then.
+    */
+  def quotesOn(assetDays: List[(AssetId, LocalDate)]): UIO[List[Quote]] =
+    if (assetDays.isEmpty) ZIO.succeed(Nil)
+    else {
+      val (assetIds, days) = assetDays.unzip
+      database.transactWithoutUser(
+        sql"""SELECT DISTINCT latest.asset_id, latest.quote_date, latest.close
+              FROM unnest($assetIds, $days) AS asked(asset_id, day)
+              CROSS JOIN LATERAL (
+                SELECT asset_id, quote_date, close FROM portfolio.quotes
+                WHERE asset_id = asked.asset_id AND quote_date <= asked.day ORDER BY quote_date DESC LIMIT 1
+              ) AS latest""".query[Quote].run().toList
+      )
+    }
 
   /**
     * Each asset's latest `perAsset` quotes on or before `date`.

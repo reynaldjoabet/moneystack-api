@@ -135,7 +135,20 @@ object RatesAndQuotesOfPeriodSpec extends ZIOSpecDefault {
                      } yield (period, assetId, date)
                    }
                  )
-      } yield assertTrue(wrong.flatten.isEmpty)
+        // Each asset on other days, and one day twice
+        asked = for {
+                  (assetId, index) <- assetIds.zipWithIndex
+                  number           <- (-5 + index to 66 by 3).toList :+ (index - 5)
+                } yield assetId -> day(number)
+        latest    <- market.quotesOn(asked)
+        latestOnes = PriceTable(latest)
+      } yield assertTrue(
+        wrong.flatten.isEmpty,
+        asked.forall((assetId, date) =>
+          latestOnes.close(assetId, date) == all.close(assetId, date)
+        ),
+        latest.distinct.sizeIs == latest.size
+      )
     }
   ) @@ TestAspect.withLiveClock
 

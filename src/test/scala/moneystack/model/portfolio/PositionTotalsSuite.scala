@@ -180,6 +180,55 @@ class PositionTotalsSuite extends munit.FunSuite {
     }
   }
 
+  private def round2(amount: BigDecimal) = amount.setScale(2, BigDecimal.RoundingMode.HALF_EVEN)
+
+  test("a day is worth what each position and each cash balance is worth by itself") {
+    (1 to 20).foreach { seed =>
+      val (valuationScope, replayContext) = generate(seed)
+      val daily                           = Valuation.dailyValues(valuationScope, replayContext, start, last).toOption.get
+      daily.filter(_.date.getDayOfMonth % 5 == 0).foreach { dailyValue =>
+        val day                                                = dailyValue.date
+        def inBase(amount: BigDecimal, currency: CurrencyCode) =
+          replayContext.fx.convertOpt(amount, currency, usd, day).get
+        val books = valuationScope.activities.toList.map((investmentAccountId, activities) =>
+          ActivityReplay
+            .replay(investmentAccountId, activities.filter(!_.date.isAfter(day)), replayContext)
+            .toOption
+            .get
+        )
+        val positions   = books.flatMap(_.openPositions)
+        val marketValue = positions
+          .map(position =>
+            inBase(
+              position.quantity * Valuation.priceOf(position, replayContext, day).price,
+              position.currency
+            )
+          )
+          .sum
+        val cash    = books.flatMap(_.cash.toList).map((currency, held) => inBase(held, currency)).sum
+        val balance = valuationScope.accounts
+          .flatMap(account =>
+            valuationScope.snapshots
+              .getOrElse(account.id, Nil)
+              .filter(!_.date.isAfter(day))
+              .maxByOption(_.date)
+              .map(snapshot => inBase(snapshot.balance, account.currency))
+          )
+          .sum
+        val clue = s"seed $seed, $day"
+        assertEquals(dailyValue.investments, round2(marketValue + balance), clue)
+        assertEquals(dailyValue.cash, round2(cash), clue)
+        assertEquals(dailyValue.total, round2(marketValue + cash + balance), clue)
+        assertEquals(dailyValue.costBasis, round2(positions.map(_.costBase).sum), clue)
+        assertEquals(
+          Valuation.totalOn(valuationScope, books, replayContext, day),
+          Right(dailyValue.total),
+          clue
+        )
+      }
+    }
+  }
+
   test("the values on a few dates are those of the daily series") {
     (1 to 20).foreach { seed =>
       val (valuationScope, replayContext) = generate(seed)

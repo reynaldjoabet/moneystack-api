@@ -189,9 +189,8 @@ final class PortfolioService(
     * The owner's accounts (optionally a subset), their data, and the pricing context in `base`.
     * Only the assets, prices and exchange rates that are used are loaded, however many there are.
     *
-    * @param valuedIn
-    *   the days a caller values positions on. None when it only needs the books: those have the
-    *   prices that were paid
+    * @param valuedDays
+    *   the days a caller values positions on
     *
     * @param alsoIn
     *   currencies to convert to and from `base`, besides those of the data
@@ -200,7 +199,7 @@ final class PortfolioService(
       owner: Subject,
       subset: Option[List[InvestmentAccountId]],
       base: CurrencyCode,
-      valuedIn: Option[Period],
+      valuedDays: ValuedDays,
       alsoIn: List[CurrencyCode] = Nil
   ): IO[PortfolioError, (ValuationScope, ReplayContext)] =
     for {
@@ -214,16 +213,16 @@ final class PortfolioService(
       ids                      = chosenInvestmentAccounts.map(_.id)
       (activities, snapshots) <-
         activityRepository.forAccounts(owner, ids) <&> accountRepository.snapshots(owner, ids)
-      held              = activities.flatMap(_.assetId).distinct
-      valued            = valuedIn.toList.flatMap(period => List(period.from, period.to))
-      priced            = valued ++ activities.filter(ActivityReplay.needsQuote).map(_.date)
-      (assets, quotes) <-
-        market.assetsById(owner, held) <&>
-          Period.around(priced).fold(ZIO.succeed(Nil))(market.quotes(held, _))
-      currencies =
+      held         = activities.flatMap(_.assetId).distinct
+      transferDays = activities
+                       .filter(ActivityReplay.needsQuote)
+                       .flatMap(activity => activity.assetId.map(_ -> activity.date))
+      (assets, quotes) <- market.assetsById(owner, held) <&> quotes(held, valuedDays, transferDays)
+      currencies        =
         chosenInvestmentAccounts.map(_.currency) ++ activities.map(_.currency) ++ assets.map(
           _.currency
         ) ++ alsoIn
+      valued    = valuedDays.span.toList.flatMap(period => List(period.from, period.to))
       converted = valued ++ activities.map(_.date) ++ snapshots.map(_.date)
       fxTable  <- Period
                    .around(converted)
@@ -241,6 +240,24 @@ final class PortfolioService(
         base
       )
     )
+
+  /**
+    * The prices of `held` on `valuedDays`, and those of transfers on their own days. Only these:
+    * one transfer of ten years ago must not load the prices of all years since.
+    */
+  private def quotes(
+      held: List[AssetId],
+      valuedDays: ValuedDays,
+      transferDays: List[(AssetId, LocalDate)]
+  ): UIO[List[Quote]] = {
+    val (ofPeriod, assetDays) = valuedDays match {
+      case ValuedDays.Never          => (ZIO.succeed(Nil), Nil)
+      case ValuedDays.EachOf(period) => (market.quotes(held, period), Nil)
+      case ValuedDays.On(dates)      =>
+        (ZIO.succeed(Nil), held.flatMap(assetId => dates.toList.map(assetId -> _)))
+    }
+    ofPeriod.zipWith(market.quotesOn((assetDays ++ transferDays).distinct))(_ ++ _)
+  }
 
   private def books(
       valuationScope: ValuationScope,
@@ -336,7 +353,7 @@ final class PortfolioService(
       change: List[Activity] => List[Activity],
       createdAssets: List[Asset] = Nil
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD, None).flatMap {
+    loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD, ValuedDays.Never).flatMap {
       (_, replayContext) =>
         activityRepository.change(owner, investmentAccountId) { currentActivities =>
           val changedActivities = change(currentActivities)

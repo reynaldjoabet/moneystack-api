@@ -5,6 +5,7 @@ import java.time.LocalDate
 import scala.collection.immutable.{SortedSet, TreeMap}
 
 import moneystack.model.error.PortfolioError
+import moneystack.model.money.CurrencyCode
 
 object Valuation {
 
@@ -70,16 +71,8 @@ object Valuation {
           .groupBy(_.date)
       )
       .toMap
-    val snapshotsByAccount = balanceAccounts
-      .map(account =>
-        account.id -> TreeMap.from(
-          valuationScope.snapshots
-            .getOrElse(account.id, Nil)
-            .map(snapshot => snapshot.date -> snapshot)
-        )
-      )
-      .toMap
-    val eventDates = (activitiesByAccountAndDate.values.flatMap(_.keys) ++ snapshotsByAccount.values
+    val snapshotsByAccount = snapshotsByDate(balanceAccounts, valuationScope)
+    val eventDates         = (activitiesByAccountAndDate.values.flatMap(_.keys) ++ snapshotsByAccount.values
       .flatMap(_.keys))
       .filter(day => dates.lastOption.exists(!day.isAfter(_)))
 
@@ -153,34 +146,83 @@ object Valuation {
     }
   }
 
+  /**
+    * The total of [[dailyValues]] on `date`, from `books` that are replayed until then.
+    */
+  def totalOn(
+      valuationScope: ValuationScope,
+      books: List[Book],
+      replayContext: ReplayContext,
+      date: LocalDate
+  ): Either[PortfolioError, BigDecimal] = {
+    val balanceAccounts = valuationScope.accounts.filter(_.tracking == Tracking.Balances)
+    for {
+      positions <- positionTotals(books, replayContext, date)
+      cash      <- cashValue(books, replayContext, date)
+      snapshots <- snapshotTotals(
+                     balanceAccounts,
+                     snapshotsByDate(balanceAccounts, valuationScope),
+                     replayContext,
+                     date
+                   )
+    } yield round2(positions.marketValue + cash + snapshots.balance)
+  }
+
+  private def snapshotsByDate(
+      balanceAccounts: List[InvestmentAccount],
+      valuationScope: ValuationScope
+  ): Map[InvestmentAccountId, TreeMap[LocalDate, BalanceSnapshot]] =
+    balanceAccounts
+      .map(account =>
+        account.id -> TreeMap.from(
+          valuationScope.snapshots
+            .getOrElse(account.id, Nil)
+            .map(snapshot => snapshot.date -> snapshot)
+        )
+      )
+      .toMap
+
   private def positionTotals(
       books: List[Book],
       replayContext: ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, PositionTotals] = {
-    val positions = books.flatMap(_.openPositions)
-    // One look at the rates for each currency, and not for each position
-    replayContext.fx.ratesOn(positions.map(_.currency), replayContext.base, day).map { rates =>
-      val marketValues = positions.map(position =>
-        position.quantity * priceOf(position, replayContext, day).price * rates(position.currency)
+    val marketValues = books
+      .flatMap(_.openPositionsByCurrency)
+      .map((currency, positions) =>
+        currency -> positions.foldLeft(BigDecimal(0))((sum, position) =>
+          sum + position.valueAt(priceOf(position, replayContext, day).price)
+        )
       )
-      (marketValue = marketValues.sum, costBasis = positions.map(_.costBase).sum)
-    }
+    sumInBase(marketValues, replayContext, day).map(marketValue =>
+      (marketValue = marketValue, costBasis = books.map(_.openCostBase).sum)
+    )
   }
 
-  private def cashValue(
-      books: List[Book],
+  /**
+    * Adds up what is in the same currency before converting it. A rate through the euro has 34
+    * digits, so that converting each position by itself took most of the time of a long report.
+    */
+  private def sumInBase(
+      amounts: List[(CurrencyCode, BigDecimal)],
       replayContext: ReplayContext,
       day: LocalDate
   ): Either[PortfolioError, BigDecimal] =
-    books
-      .flatMap(_.cash.toList)
+    amounts
+      .groupMapReduce((currency, _) => currency)((_, amount) => amount)(_ + _)
       .foldLeft[Either[PortfolioError, BigDecimal]](Right(BigDecimal(0))) {
         case (acc, (currency, amount)) =>
           acc.flatMap(sum =>
             replayContext.fx.convert(amount, currency, replayContext.base, day).map(sum + _)
           )
       }
+
+  private def cashValue(
+      books: List[Book],
+      replayContext: ReplayContext,
+      day: LocalDate
+  ): Either[PortfolioError, BigDecimal] =
+    sumInBase(books.flatMap(_.cash), replayContext, day)
 
   /**
     * Latest snapshot value of balance accounts, and the change in invested amount on snapshot days.

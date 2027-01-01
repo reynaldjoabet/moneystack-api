@@ -14,7 +14,17 @@ final case class Book(
     flows: Vector[CashFlow]
 ) {
 
-  def openPositions: List[Position] = positions.values.filter(_.quantity > 0).toList
+  // Lazy, and not calculated again: a daily history asks an unchanged book for them on every day
+
+  lazy val openPositions: List[Position] = positions.values.filter(_.quantity > 0).toList
+
+  lazy val openPositionsByCurrency: Map[CurrencyCode, List[Position]] =
+    openPositions.groupBy(_.currency)
+
+  /**
+    * What the open positions cost, in base currency.
+    */
+  lazy val openCostBase: BigDecimal = openPositions.map(_.costBase).sum
 
   /**
     * External contributions to date: deposits less withdrawals, plus external transfers.
