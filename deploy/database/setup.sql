@@ -1,6 +1,6 @@
 -- Makes the database and its six users. Once, by an administrator, who is asked for the six new passwords:
 --
---   psql -h db.internal.example.com -U postgres -f deploy/database/setup.sql
+--   psql -h db.internal.moneystack.com -U postgres -f deploy/database/setup.sql
 \set ON_ERROR_STOP on
 
 -- Owns the tables and runs the migrations

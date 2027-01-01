@@ -46,7 +46,7 @@ spec:
             - name: METRICS_HOST
               value: "0.0.0.0"
             - name: DATABASE_HOST
-              value: db.internal.example.com
+              value: db.internal.moneystack.com
             - name: DATABASE_NAME
               value: moneystack_api
             # Sees what is due and where to send, but no transactions
@@ -59,7 +59,7 @@ spec:
                   key: database-password
             # Emails. Leave both out to send none
             - name: RESEND_FROM_EMAIL
-              value: notifications@example.com
+              value: notifications@moneystack.com
             - name: RESEND_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -75,7 +75,7 @@ spec:
                   key: vapid-private-key
             # Where Apple, Google, Microsoft and Mozilla can reach whoever runs this
             - name: VAPID_SUBJECT
-              value: mailto:operations@example.com
+              value: mailto:operations@moneystack.com
           livenessProbe:
             httpGet:
               path: /health/live

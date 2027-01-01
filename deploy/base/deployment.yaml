@@ -63,15 +63,15 @@ spec:
               value: "0.0.0.0"
             # The address that clients use. It has to be the host of ../httproute.yaml: every DPoP proof names it
             - name: PUBLIC_URL
-              value: https://api.example.com
+              value: https://api.moneystack.com
             - name: ISSUER
-              value: https://auth.example.com
+              value: https://auth.moneystack.com
             - name: AUDIENCE
-              value: https://api.example.com
+              value: https://api.moneystack.com
             - name: JWKS_URI
-              value: https://auth.example.com/jwks
+              value: https://auth.moneystack.com/jwks
             - name: INTROSPECTION_URI
-              value: https://auth.example.com/introspect
+              value: https://auth.moneystack.com/introspect
             # Optional per verified OAuth client ID. Size for all users of that client together.
             # - name: MAX_CONCURRENT_REQUESTS_PER_CLIENT
             #   value: "50"
@@ -134,7 +134,7 @@ spec:
             #       optional: true
             # The real name of the database, because its certificate is checked against it
             - name: DATABASE_HOST
-              value: db.internal.example.com
+              value: db.internal.moneystack.com
             - name: DATABASE_NAME
               value: moneystack_api
             - name: DATABASE_USER

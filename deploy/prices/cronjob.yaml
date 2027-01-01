@@ -46,7 +46,7 @@ spec:
                 - moneystack.job.PriceJob
               env:
                 - name: DATABASE_HOST
-                  value: db.internal.example.com
+                  value: db.internal.moneystack.com
                 - name: DATABASE_NAME
                   value: moneystack_api
                 # Can only add and correct prices, and is not the user of the API

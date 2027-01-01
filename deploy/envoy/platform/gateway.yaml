@@ -31,7 +31,7 @@ spec:
     - name: http
       protocol: HTTP
       port: 80
-      hostname: "*.example.com"
+      hostname: "*.moneystack.com"
       allowedRoutes:
         namespaces:
           from: Selector
@@ -41,12 +41,12 @@ spec:
     - name: https
       protocol: HTTPS
       port: 443
-      hostname: "*.example.com"
+      hostname: "*.moneystack.com"
       tls:
         mode: Terminate
         certificateRefs:
           - kind: Secret
-            name: wildcard-example-com # e.g. issued by cert-manager, kept in this namespace
+            name: wildcard-moneystack-com # e.g. issued by cert-manager, kept in this namespace
       allowedRoutes:
         namespaces:
           from: Selector

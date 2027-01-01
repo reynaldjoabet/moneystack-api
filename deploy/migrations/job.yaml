@@ -48,7 +48,7 @@ spec:
           env:
             # The certificate of the database is checked, with the authorities that Java trusts
             - name: FLYWAY_URL
-              value: "jdbc:postgresql://db.internal.example.com:5432/moneystack_api?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory"
+              value: "jdbc:postgresql://db.internal.moneystack.com:5432/moneystack_api?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory"
             # The owner of the tables, and not the user of the API
             - name: FLYWAY_USER
               value: moneystack_api_owner

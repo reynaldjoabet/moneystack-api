@@ -534,9 +534,9 @@ Tested with Keycloak 26.8.2. This server refuses the tokens that it makes by def
 A name such as `WrongType` is the `problem` in the log of this server. For a realm called `bank`:
 
 ```
-ISSUER=https://auth.example.com/realms/bank
-JWKS_URI=https://auth.example.com/realms/bank/protocol/openid-connect/certs
-INTROSPECTION_URI=https://auth.example.com/realms/bank/protocol/openid-connect/token/introspect
+ISSUER=https://auth.moneystack.com/realms/bank
+JWKS_URI=https://auth.moneystack.com/realms/bank/protocol/openid-connect/certs
+INTROSPECTION_URI=https://auth.moneystack.com/realms/bank/protocol/openid-connect/token/introspect
 ```
 
 With this profile, an app must also send a DPoP proof to Keycloak's revocation endpoint. Without one Keycloak answers
@@ -597,7 +597,7 @@ docker buildx imagetools inspect <image>   # shows the digest for deploy/image/k
 
 Change these before the first time:
 
-1. The host: `api.example.com` in the `httproute.yaml` of your gateway, and `PUBLIC_URL` and `AUDIENCE` in
+1. The host: `api.moneystack.com` in the `httproute.yaml` of your gateway, and `PUBLIC_URL` and `AUDIENCE` in
    `deploy/base/deployment.yaml`.
 2. The addresses of the authorization server and the database in `deploy/base/deployment.yaml`, and that
    of the database in the folders of the jobs and the worker too.
@@ -612,7 +612,7 @@ Change these before the first time:
    The API cannot reach private addresses on port 443. If the authorization server or the bucket has one, add it
    there.
 
-Then once, in this order. The gateway also needs the secret `wildcard-example-com` with the TLS
+Then once, in this order. The gateway also needs the secret `wildcard-moneystack-com` with the TLS
 certificate, in the namespace `infra`:
 
 ```

@@ -46,7 +46,7 @@ spec:
                 - moneystack.job.ReferenceRateJob
               env:
                 - name: DATABASE_HOST
-                  value: db.internal.example.com
+                  value: db.internal.moneystack.com
                 - name: DATABASE_NAME
                   value: moneystack_api
                 # Can only change exchange rates, and is not the user of the API

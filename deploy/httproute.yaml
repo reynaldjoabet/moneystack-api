@@ -1,4 +1,4 @@
-# api.example.com -> the API, on the shared Gateway, where TLS ends.
+# api.moneystack.com -> the API, on the shared Gateway, where TLS ends.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -10,7 +10,7 @@ spec:
       namespace: infra
       sectionName: https # HTTPS only; the platform's to-https route has port 80
   hostnames:
-    - api.example.com
+    - api.moneystack.com
   rules:
     # The health routes are for the cluster only. The Gateway API cannot refuse a request, so it gets a path that the
     # server answers with 404
