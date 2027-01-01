@@ -11,7 +11,8 @@ spec:
       name: moneystack-api
   # For each client address. The server itself only limits all requests together, so without this one client could take
   # every place. Each Envoy replica counts on its own, so the real limit is this times the replicas. It needs the real
-  # addresses of the clients: see clientIPDetection in platform/clienttraffic.yaml. A starting value, not measured
+  # addresses of the clients: see clientIPDetection in platform/clienttraffic.yaml. A starting value:
+  # about a tenth of what one API Pod answers, see "How much one server can do" in the README
   rateLimit:
     local:
       rules:

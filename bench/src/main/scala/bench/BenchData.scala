@@ -31,7 +31,7 @@ object BenchData {
   val InvestmentAccount: UUID = sameId("investment", "1")
 
   // As `id` below, which is for SQL
-  private def sameId(kind: String, number: String) = {
+  private[bench] def sameId(kind: String, number: String): UUID = {
     val hex = HexFormat
       .of()
       .formatHex(MessageDigest.getInstance("MD5").digest(s"$kind$number".getBytes(UTF_8)))

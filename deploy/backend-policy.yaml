@@ -6,13 +6,15 @@ metadata:
 spec:
   # platform/hugconf.yaml has to list this namespace, or HAProxy leaves out the table and the rules.
   #
-  # Kustomize gives each Backend its own table. A client can make 50 requests in 10 seconds to each slow
-  # backend. For ordinary requests kustomization.yaml raises this to 500 in 10 seconds, so 50 per second
+  # Kustomize gives each Backend its own table. A client can make 50 requests in 10 seconds to the slow
+  # backend for downloads. For ordinary requests kustomization.yaml raises this to 500 in 10 seconds, so 50 per second
   # with room for a short burst. Refused requests count too, so a client must slow down to get through again.
   #
   # Each HAProxy Pod counts on its own. A client reaching several replicas can use the allowance on each.
   # HAProxy needs the real client address or everyone behind the load balancer shares one allowance. See
-  # platform/values.yaml for when to use the PROXY protocol. These are starting values to check against traffic.
+  # platform/values.yaml for when to use the PROXY protocol. These are starting values to check against traffic:
+  # 50 per second are about a tenth of what one API Pod answers (see "How much one server can do" in the README), but how many
+  # people share an address is not known yet.
   stick_table:
     type: ipv6 # also holds IPv4 addresses
     size: 100000

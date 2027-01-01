@@ -1,6 +1,6 @@
 # Benchmarks
 
-Two kinds. Neither is part of the application or of the tests.
+Three kinds. None is part of the application or of the tests.
 
 ## The whole server
 
@@ -36,6 +36,26 @@ This also compares the answers, byte for byte. Do both runs on the same day: som
 sbt --client 'set bench / run / javaOptions += "-XX:StartFlightRecording=filename=/tmp/run.jfr,settings=profile"; bench/runMain bench.LoadTest 8 1 performance; session clear'
 jfr view hot-methods /tmp/run.jfr
 ```
+
+## How much one server can do
+
+```
+sbt --client 'set bench / run / javaOptions := Seq("-Xmx460m", "-XX:ActiveProcessorCount=2", "--enable-native-access=ALL-UNNAMED"); bench/runMain bench.LimitsTest 5 8 8,32,100,200,300 200 0; session clear'
+```
+
+Needs `wrk`. The arguments are the seconds for each line, the sizes of the connection pool, how many requests are sent at once,
+`MAX_CONCURRENT_REQUESTS` and `INTROSPECTION_CACHE_SECONDS`. This takes about a minute and a half, 30 seconds of it
+for the warm-up: with less, the first lines are much too slow.
+
+- 500 users send the requests of the ordinary pages, mixed. They are signed before, and `wrk` is a program of its own, so the
+  sender hardly slows the server down.
+- `-Xmx460m` is what Java gets in the Pod. `ActiveProcessorCount` only says how many threads Java starts. It is no limit, so
+  `CPUs` can be higher.
+- Below each line is why requests were refused. `concurrency` is any of our limits: all requests, those of one user, or
+  the heavy ones.
+- `CPU ms/ok` also has the work of the authorization server of the tests, which is in the same JVM. The real server needs less.
+
+The results are in the main README, under "How much one server can do".
 
 ## Single calculations
 

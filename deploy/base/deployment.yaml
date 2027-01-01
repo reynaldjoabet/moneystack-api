@@ -173,7 +173,9 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
           resources:
-            # No CPU limit: it would slow down the start and the garbage collector. Starting values, not measured
+            # No CPU limit: it would slow down the start and the garbage collector.
+            # 500m are enough for 100 to 250 requests a second, and the memory for the limits of the README. Both were
+            # measured on a laptop: see "How much one server can do" there
             requests:
               cpu: 500m
               memory: 768Mi
