@@ -141,6 +141,10 @@ object OwnershipSpec extends ZIOSpecDefault {
       )
     )
 
+  /**
+    * For one user after the other: the workers of two users at once take each other's bank
+    * connections, and then the accounts of one may not be there yet.
+    */
   private def make(
       server: TestResourceServer,
       database: TestDatabase,
@@ -224,15 +228,16 @@ object OwnershipSpec extends ZIOSpecDefault {
       bankConnection   <-
         created("/budget/bank-connections", """{"provider":"simplefin","token":"T"}""")
       _           <- TestBankAccess.make.flatMap(_.setup(database))
-      bankAccount <- database.transact(
-                       sql"""SELECT a.id::text FROM budget.connected_bank_accounts a
+      bankAccount <- database
+                       .transact(
+                         sql"""SELECT a.id::text FROM budget.connected_bank_accounts a
                              JOIN budget.bank_connections c ON c.id = a.bank_connection_id
                              WHERE c.owner_id = $user AND a.currency = 'USD' ORDER BY a.name"""
-                         .query[String]
-                         .run()
-                         .headOption
-                         .getOrElse("")
-                     )
+                           .query[String]
+                           .run()
+                           .headOption
+                       )
+                       .someOrFail(RuntimeException(s"The bank accounts of $user were not loaded"))
     } yield Belongings(
       account,
       asset,
@@ -717,7 +722,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         database                          <- TestDatabase.scoped()
         server                            <- start(database)
         (annasBelongings, bensBelongings) <-
-          make(server, database, "anna") <&> make(server, database, "ben")
+          make(server, database, "anna") <*> make(server, database, "ben")
         attacks = inTheAddress(annasBelongings, bensBelongings) ++ elsewhere(
                     annasBelongings,
                     bensBelongings
@@ -795,7 +800,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         database                          <- TestDatabase.scoped()
         server                            <- start(database)
         (annasBelongings, bensBelongings) <-
-          make(server, database, "anna") <&> make(server, database, "ben")
+          make(server, database, "anna") <*> make(server, database, "ben")
         hers    = inTheAddress(annasBelongings, bensBelongings)
         nobodys = inTheAddress(
                     nothing,
