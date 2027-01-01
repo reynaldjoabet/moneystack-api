@@ -17,14 +17,9 @@ spec:
     xForwardedFor:
       numTrustedHops: 1
   tls:
-    minVersion: "1.2"
-    # For TLS 1.2: only the four that BCP 195 recommends (RFC 9325, section 4.2), as FAPI 2.0 asks (section 5.2.2).
-    # So not ChaCha20, which only TLS 1.3 may still use.
-    ciphers:
-      - ECDHE-ECDSA-AES128-GCM-SHA256
-      - ECDHE-RSA-AES128-GCM-SHA256
-      - ECDHE-ECDSA-AES256-GCM-SHA384
-      - ECDHE-RSA-AES256-GCM-SHA384
+    # Our own rule: FAPI 2.0 also allows TLS 1.2, which never gets post-quantum key exchange (RFC 9851).
+    # No ciphers, because that list is for TLS 1.2 only.
+    minVersion: "1.3"
   path:
     # Keep slash merging enabled and reject escaped slashes so encoded/double-slash paths (e.g. //health/live)
     # cannot bypass HTTPRoute prefix rules.

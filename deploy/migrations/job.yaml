@@ -49,6 +49,9 @@ spec:
             # The certificate of the database is checked, with the authorities that Java trusts
             - name: FLYWAY_URL
               value: "jdbc:postgresql://db.internal.moneystack.com:5432/moneystack_api?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory"
+            # Options for the Java of Flyway: only TLS 1.3, as in the Dockerfile
+            - name: JAVA_ARGS
+              value: -Djdk.tls.client.protocols=TLSv1.3
             # The owner of the tables, and not the user of the API
             - name: FLYWAY_USER
               value: moneystack_api_owner

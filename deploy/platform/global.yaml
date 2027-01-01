@@ -6,9 +6,7 @@ metadata:
   namespace: haproxy-unified-gateway
 spec:
   merge_strategy: append
-  # Without this, HAProxy Unified Gateway (1.1.5) also accepts TLS 1.1 and old ciphers. For TLS 1.2, these are only
-  # the four that BCP 195 recommends (RFC 9325, section 4.2), as FAPI 2.0 asks (section 5.2.2). So not ChaCha20, which
-  # only TLS 1.3 may still use
+  # Without this, HAProxy Unified Gateway (1.1.5) also accepts TLS 1.1. Only 1.3 is our own rule: FAPI 2.0 also allows
+  # 1.2, which never gets post-quantum key exchange (RFC 9851). No default_bind_ciphers, because it is for TLS 1.2 only
   ssl_options:
-    default_bind_options: ssl-min-ver TLSv1.2 no-tls-tickets
-    default_bind_ciphers: ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384
+    default_bind_options: ssl-min-ver TLSv1.3 no-tls-tickets

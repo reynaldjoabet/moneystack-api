@@ -497,6 +497,9 @@ then the old one removed.
   `DROP INDEX CONCURRENTLY`, run `flyway repair`, and start the job again.
 - The certificates of the authorization server and the database must be trusted by the JVM. For a
   private authority, use `-Djavax.net.ssl.trustStore`.
+- Only TLS 1.3 is used: for clients at the gateway, and by the server, the jobs and the migrations for what they
+  call. So the authorization server, the database, the bank and price services and the collector must support it.
+  A new job in `deploy` needs `-Djdk.tls.client.protocols=TLSv1.3` in its own command.
 - ES256 and PS256 signatures are checked by Amazon's native crypto library. Its jar holds the library
   of one platform: that of the computer that builds, or in the image that of the image's processor. The
   library is unpacked into the temporary folder, which must be writable.
@@ -653,7 +656,8 @@ kubectl rollout status -n moneystack-api deployment/moneystack-api
 - With Envoy, use `deploy/envoy/platform` and `deploy/envoy` in these commands.
 - A changed secret is only read by new Pods: `kubectl rollout restart -n moneystack-api deployment/moneystack-api`.
 - For a private certificate authority, mount a trust store and name it in `JDK_JAVA_OPTIONS`
-  (`-Djavax.net.ssl.trustStore=...`), and for the job in `JAVA_ARGS`.
+  (`-Djavax.net.ssl.trustStore=...`), and for the migrations add it to what
+  `JAVA_ARGS` already has.
 - Between the gateway and the Pods requests are not encrypted: see [What is encrypted](#what-is-encrypted).
 - Each Pod opens up to `DATABASE_POOL_SIZE` connections, and `setup.sql` allows 48 together.
 
@@ -831,7 +835,7 @@ With the files in `deploy`, everything that leaves the cluster is encrypted. Ins
                                   │ Client                 │
                                   └────────────────────────┘
                                               │
-                                              │ 1  ENCRYPTED  TLS 1.2/1.3
+                                              │ 1  ENCRYPTED  TLS 1.3
                                               ▼
                                   ┌────────────────────────┐
                                   │ Load balancer          │

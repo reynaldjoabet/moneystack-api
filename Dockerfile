@@ -63,10 +63,13 @@ USER 1001:1001
 # Java is the first process, so it gets the signal to stop. More options go in JDK_JAVA_OPTIONS.
 # MaxRAMPercentage: of the memory limit. The rest is for threads, Netty's buffers and the native library
 # ExitOnOutOfMemoryError: to be started again, and not go on half working
+# tls.client.protocols: for all calls to other servers, the database included. The jobs in deploy have it in their own
+# commands
 # The last two are for the native library and Netty. Without them Java logs warnings, and a later version will refuse
 ENTRYPOINT ["java", \
     "-XX:MaxRAMPercentage=60", \
     "-XX:+ExitOnOutOfMemoryError", \
+    "-Djdk.tls.client.protocols=TLSv1.3", \
     "--enable-native-access=ALL-UNNAMED", \
     "--sun-misc-unsafe-memory-access=allow", \
     "-cp", "/opt/docker/lib/*", \

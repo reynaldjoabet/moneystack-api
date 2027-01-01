@@ -41,7 +41,9 @@ lazy val root = (project in file("."))
     // ZIO runs the tests at the same time within the JVM. `HeavySuite` also needs this
     Test / testTopology := TestTopology.subprojectExclusive,
     // The native crypto library. Without this, Java warns about it, and a later version will refuse it
-    Test / javaOptions += "--enable-native-access=ALL-UNNAMED"
+    Test / javaOptions += "--enable-native-access=ALL-UNNAMED",
+    // As in the Dockerfile. TlsVersionSpec tests it
+    Test / javaOptions += "-Djdk.tls.client.protocols=TLSv1.3"
   )
 
 // Measures the running server and single calculations. Not part of the application, see bench/README.md

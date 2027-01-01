@@ -39,6 +39,7 @@ spec:
                 - java
                 - -XX:MaxRAMPercentage=60
                 - -XX:+ExitOnOutOfMemoryError
+                - -Djdk.tls.client.protocols=TLSv1.3
                 - --enable-native-access=ALL-UNNAMED
                 - --sun-misc-unsafe-memory-access=allow
                 - -cp
