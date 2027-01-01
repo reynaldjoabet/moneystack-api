@@ -1,4 +1,4 @@
-# A name for the Pods inside the cluster. Envoy reads its list of Pods and connects to them directly. The metrics are
+# A name for the Pods inside the cluster. The gateway reads its list of Pods and connects to them directly. The metrics are
 # not in it: Prometheus reads those of each Pod.
 apiVersion: v1
 kind: Service

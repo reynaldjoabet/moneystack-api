@@ -1,0 +1,22 @@
+# The API behind Envoy Gateway, instead of the HAProxy of ../kustomization.yaml. Use one, not both. First the gateway itself,
+# once for each cluster: platform/kustomization.yaml. The rest is as with HAProxy, so the migrations run first:
+# "Kubernetes" in ../../README.md.
+#
+#   kubectl apply -k deploy/envoy
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../base
+  - httproute.yaml
+  - backendtraffic.yaml
+components:
+  - ../image
+patches:
+  # Requests come from the namespace of Envoy
+  - target:
+      kind: NetworkPolicy
+      name: moneystack-api
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from/0/namespaceSelector/matchLabels/kubernetes.io~1metadata.name
+        value: envoy-gateway-system

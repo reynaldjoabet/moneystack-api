@@ -23,11 +23,11 @@ spec:
       app.kubernetes.io/component: api
   policyTypes: [Ingress, Egress]
   ingress:
-    # The gateway. ../haproxy puts the namespace of HAProxy here
+    # The gateway. ../envoy puts the namespace of Envoy here
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: envoy-gateway-system
+              kubernetes.io/metadata.name: haproxy-unified-gateway
       ports:
         - port: http
     # The metrics have no login: only Prometheus. Change the name if yours runs in another namespace

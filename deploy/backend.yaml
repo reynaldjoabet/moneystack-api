@@ -41,6 +41,11 @@ spec:
   connect_timeout: 2000
   queue_timeout: 2000
   server_timeout: 35000
+  # Requests that each HAProxy Pod has open to one API Pod at the same time. One more waits for queue_timeout, and then gets
+  # 503. As many as the server takes by itself (MAX_CONCURRENT_REQUESTS), so that the server normally refuses first: its
+  # 503 says when to try again. This is for when it can't answer any more. A starting value, not measured
+  default_server:
+    maxconn: 200
 ---
 # For attachments (up to 60s upload + 30s bucket) and bank-connection calls (up to 120s provider wait).
 apiVersion: gate.v3.haproxy.org/v3
@@ -74,3 +79,6 @@ spec:
   connect_timeout: 2000
   queue_timeout: 2000
   server_timeout: 120000
+  # Counted apart from the others. Fewer, because these can take two minutes
+  default_server:
+    maxconn: 50

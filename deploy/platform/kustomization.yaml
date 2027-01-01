@@ -1,12 +1,16 @@
-# The shared part: one Gateway for all apps, and how its proxies run. Once for each cluster. It has the same names as
-# moneystack's deploy/platform, so in a cluster that has that one, compare the two and keep only one.
+# The shared part for HAProxy Unified Gateway. Once for each cluster, and HAProxy itself first:
 #
-#   helm install eg oci://docker.io/envoyproxy/gateway-helm --version v1.10.1 \
-#     -n envoy-gateway-system --create-namespace
+#   helm repo add haproxytech https://haproxytech.github.io/helm-charts
+#   helm upgrade --install haproxy-unified-gateway haproxytech/haproxy-unified-gateway --version 1.5.3 \
+#     --namespace haproxy-unified-gateway --create-namespace -f deploy/platform/values.yaml
 #   kubectl apply -k deploy/platform
+#
+# It has the same names as moneystack's deploy/platform, so in a cluster that has that one, compare the two and
+# keep only one.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - hugconf.yaml
   - gateway.yaml
-  - envoyproxy.yaml
-  - clienttraffic.yaml
+  - global.yaml
+  - frontend.yaml

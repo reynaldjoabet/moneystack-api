@@ -577,13 +577,13 @@ docker buildx imagetools inspect <image>   # shows the digest for deploy/image/k
 
 ### Kubernetes
 
-`deploy` has everything for a cluster with a shared gateway: [Envoy Gateway](https://gateway.envoyproxy.io),
-or [HAProxy Unified Gateway](https://github.com/haproxytech/haproxy-unified-gateway) in `deploy/haproxy`.
-Use one of them.
+`deploy` has everything for a cluster with a shared gateway:
+[HAProxy Unified Gateway](https://github.com/haproxytech/haproxy-unified-gateway), or
+[Envoy Gateway](https://gateway.envoyproxy.io) in `deploy/envoy`. Use one of them.
 
 | Folder | What is in it |
 |---|---|
-| `deploy` | The API and its route, for Envoy: 3 Pods, a limit for each client address, `/health` hidden from outside |
+| `deploy` | The API and its route, for HAProxy: 3 Pods, limits for each client address and for the requests to each Pod, `/health` hidden from outside |
 | `deploy/image` | Which version runs. The API and the jobs all use it |
 | `deploy/migrations` | A job that brings the tables up to date, with a database user and a namespace of its own |
 | `deploy/reference-rates` | Optional: a job that loads exchange rates every day, see [Exchange rates](#exchange-rates) |
@@ -592,8 +592,8 @@ Use one of them.
 | `deploy/bank-sync` | Optional: a worker that synchronizes linked bank connections in the background, see [Bank connections](#bank-connections) |
 | `deploy/database` | `setup.sql` makes the database and its users |
 | `deploy/monitoring` | For the Prometheus Operator: where the metrics are, and alerts |
-| `deploy/platform` | The shared Envoy Gateway. Once for each cluster, for all apps |
-| `deploy/haproxy` | The same API behind HAProxy, with its own `platform` folder. The rest is shared |
+| `deploy/platform` | The shared HAProxy. Once for each cluster, for all apps |
+| `deploy/envoy` | The same API behind Envoy, with its own `platform` folder. The rest is shared |
 
 Change these before the first time:
 
@@ -604,9 +604,10 @@ Change these before the first time:
 3. The image in `deploy/image/kustomization.yaml`, and the matching `DOCKER_REGISTRY` for publishing. See
    [Image](#image). If the registry is private, the Pods need an `imagePullSecret`,
    in every namespace.
-4. `numTrustedHops` in `deploy/platform/clienttraffic.yaml`: how many proxies are in front of Envoy. Too
-   high, and clients can choose the address that their limit counts for. HAProxy needs the PROXY protocol
-   instead: `deploy/haproxy/platform/values.yaml`.
+4. The PROXY protocol in `deploy/platform/values.yaml`, if your load balancer connects with its own address.
+   Without it all clients share one limit. Turn it on at the load balancer too: with only one of the two, no
+   connection works. Envoy has `numTrustedHops` in `deploy/envoy/platform/clienttraffic.yaml` instead: how many
+   proxies are in front of it. Too high, and clients can choose the address that their limit counts for.
 5. The namespace of your Prometheus, if it is not `monitoring`, in `deploy/base/networkpolicy.yaml`.
    The API cannot reach private addresses on port 443. If the authorization server or the bucket has one, add it
    there.
@@ -615,7 +616,7 @@ Then once, in this order. The gateway also needs the secret `wildcard-example-co
 certificate, in the namespace `infra`:
 
 ```
-kubectl apply -k deploy/platform            # after installing Envoy Gateway, see its kustomization.yaml
+kubectl apply -k deploy/platform            # after installing HAProxy, see its kustomization.yaml
 psql -h <database> -U postgres -f deploy/database/setup.sql
 kubectl apply -f deploy/base/namespace.yaml -f deploy/migrations/namespace.yaml
 kubectl create secret generic moneystack-api -n moneystack-api \
@@ -641,9 +642,10 @@ kubectl rollout status -n moneystack-api deployment/moneystack-api
   owns the tables. Whoever may start a Pod in a namespace can read every secret there, so with one namespace,
   rights for the API would also be rights to change the books. Give as few people and programs as possible
   rights there, ideally only the one that deploys. An administrator of the whole cluster can still read it.
-- With HAProxy, use `deploy/haproxy/platform` and `deploy/haproxy` in these commands. After a change, look
-  for `ERROR` and `WARN` in its log: when it refuses a configuration it goes on with the old one, and when a
-  namespace is not listed in `platform/hugconf.yaml` it leaves out the limit for each client.
+- After a change to the gateway, look for `ERROR` and `WARN` in the log of HAProxy: when it refuses a
+  configuration it goes on with the old one, and when a namespace is not listed in `platform/hugconf.yaml` it
+  leaves out the limit for each client.
+- With Envoy, use `deploy/envoy/platform` and `deploy/envoy` in these commands.
 - A changed secret is only read by new Pods: `kubectl rollout restart -n moneystack-api deployment/moneystack-api`.
 - For a private certificate authority, mount a trust store and name it in `JDK_JAVA_OPTIONS`
   (`-Djavax.net.ssl.trustStore=...`), and for the job in `JAVA_ARGS`.
@@ -835,7 +837,7 @@ With the files in `deploy`, everything that leaves the cluster is encrypted. Ins
                                               ▼
                                   ┌────────────────────────┐
                                   │ Gateway                │
-                                  │ Envoy or HAProxy       │
+                                  │ HAProxy or Envoy       │
                                   │ TLS ends here          │
                                   └────────────────────────┘
                                               │

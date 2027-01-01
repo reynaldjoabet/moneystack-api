@@ -147,7 +147,7 @@ spec:
             # What the books are kept in. It cannot change once the ledger is in use: the server then refuses to start
             - name: BASE_CURRENCY
               value: USD
-            # How long Envoy gets to notice that the Pod is stopping. It still answers in that time, so there is no
+            # How long the gateway gets to notice that the Pod is stopping. It still answers in that time, so there is no
             # preStop hook
             - name: SHUTDOWN_DRAIN_SECONDS
               value: "10"

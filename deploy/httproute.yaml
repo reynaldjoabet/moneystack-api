@@ -6,7 +6,7 @@ metadata:
   namespace: moneystack-api
 spec:
   parentRefs:
-    - name: public
+    - name: haproxy
       namespace: infra
       sectionName: https # HTTPS only; the platform's to-https route has port 80
   hostnames:
@@ -31,39 +31,32 @@ spec:
         - path:
             type: RegularExpression
             value: ^/budget/transactions/[^/]+/attachments$
-      # Up to 60s upload plus 30s to store in the bucket
-      timeouts:
-        request: 90s
-      backendRefs:
-        - name: moneystack-api
-          port: 80
-    - matches:
         - path:
             type: PathPrefix
             value: /budget/attachments
-      # Up to 30s from the bucket plus downloading up to 10 MB
-      timeouts:
-        request: 60s
-      backendRefs:
-        - name: moneystack-api
-          port: 80
-    - matches:
         - path:
             type: PathPrefix
             value: /budget/bank-connections
-      # Connecting or refreshing can wait for a bank provider (SimpleFIN up to 120s)
-      timeouts:
-        request: 120s
       backendRefs:
         - name: moneystack-api
           port: 80
+          filters:
+            - type: ExtensionRef
+              extensionRef:
+                group: gate.v3.haproxy.org
+                kind: Backend
+                name: moneystack-api-long
     - matches:
         - path:
             type: PathPrefix
             value: /
-      # Longer than the server's 30s window for large streamed answers, so its answer comes first
-      timeouts:
-        request: 35s
       backendRefs:
         - name: moneystack-api
           port: 80
+          # The limit for each client, the retries and the time limit
+          filters:
+            - type: ExtensionRef
+              extensionRef:
+                group: gate.v3.haproxy.org
+                kind: Backend
+                name: moneystack-api
