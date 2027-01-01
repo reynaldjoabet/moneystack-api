@@ -11,7 +11,7 @@ import moneystack.http.routes.portfolio.PortfolioRoutes
 import resourceserver.http.error.ApiError
 import resourceserver.http.middleware.{AuthMiddleware, ConcurrencyLimitMiddleware}
 import resourceserver.http.ApiRoutes
-import resourceserver.model.{ClientId, Scope, ScopeToken}
+import resourceserver.model.{ClientId, OAuthScope, ScopeToken}
 import resourceserver.model.token.AccessTokenClaims
 
 /**
@@ -71,15 +71,17 @@ final class FeatureRoutes(
   private def budgetAccess(auth: AuthMiddleware)(
       routes: Routes[AccessTokenClaims, Response]
   ): ApiRoutes =
-    auth.protect(Scope(BudgetRead), Scope(BudgetWrite))(limitRequests(limitStorage(routes)))
+    auth.protect(OAuthScope(BudgetRead), OAuthScope(BudgetWrite))(
+      limitRequests(limitStorage(routes))
+    )
 
   private def bankWrite(auth: AuthMiddleware)(
       routes: Routes[AccessTokenClaims, Response]
   ): ApiRoutes =
-    auth.protectWithFreshCheck(Scope(BudgetWrite))(limitRequests(limitStorage(routes)))
+    auth.protectWithFreshCheck(OAuthScope(BudgetWrite))(limitRequests(limitStorage(routes)))
 
   def protectedBy(authMiddleware: AuthMiddleware): ApiRoutes =
-    authMiddleware.protect(Scope(PortfolioRead), Scope(PortfolioWrite))(
+    authMiddleware.protect(OAuthScope(PortfolioRead), OAuthScope(PortfolioWrite))(
       limitRequests(limitStorage(portfolio.routes ++ limitHeavy(portfolio.heavyRoutes)))
     ) ++
       budgetAccess(authMiddleware)(
@@ -91,20 +93,20 @@ final class FeatureRoutes(
       budgetAccess(authMiddleware)(attachments.downloads).withRequestTimeout(45.seconds) ++
       bankWrite(authMiddleware)(bankConnections.writeRoutes) ++
       bankWrite(authMiddleware)(bankConnections.providerRoutes).withRequestTimeout(130.seconds) ++
-      authMiddleware.protect(Scope(AccountingRead))(
+      authMiddleware.protect(OAuthScope(AccountingRead))(
         limitRequests(accounting.readRoutes)
       ) ++
-      authMiddleware.protectWithFreshCheck(Scope(AccountingWrite))(
+      authMiddleware.protectWithFreshCheck(OAuthScope(AccountingWrite))(
         limitRequests(accounting.writeRoutes)
       ) ++
-      authMiddleware.protect(Scope(NotificationsRead), Scope(NotificationsWrite))(
+      authMiddleware.protect(OAuthScope(NotificationsRead), OAuthScope(NotificationsWrite))(
         limitRequests(notifications.routes)
       ) ++
-      authMiddleware.protectWithFreshCheck(Scope(NotificationsWrite))(
+      authMiddleware.protectWithFreshCheck(OAuthScope(NotificationsWrite))(
         limitRequests(notifications.sensitiveWriteRoutes)
       ) ++
       // Prices and rates change what every user sees, so the scope to write one's own data is not enough
-      authMiddleware.protectWithFreshCheck(Scope(MarketDataWrite))(
+      authMiddleware.protectWithFreshCheck(OAuthScope(MarketDataWrite))(
         limitRequests(restrictMarketDataClients(portfolio.sharedRoutes ++ budget.sharedRoutes))
       )
 

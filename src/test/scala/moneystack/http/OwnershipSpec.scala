@@ -771,7 +771,7 @@ object OwnershipSpec extends ZIOSpecDefault {
         asked                     <- Ref.make(List.empty[String])
         recording: RequestVerifier =
           (_, _, _, required) =>
-            asked.update(required.scope.toString :: _) *>
+            asked.update(required.scope.render :: _) *>
               ZIO.fail(RefusedRequest(AuthError.MissingOrUnsupportedCredentials, None))
         all     <- routes(database, recording)
         results <- ZIO.foreach(all.routes.map(_.routePattern).toList) { pattern =>
@@ -785,9 +785,7 @@ object OwnershipSpec extends ZIOSpecDefault {
                        )
                    }
         wrong =
-          results.filterNot((_, status, scopes, scope) =>
-            status == 401 && scopes == List(s"Scope(Set($scope))")
-          )
+          results.filterNot((_, status, scopes, scope) => status == 401 && scopes == List(scope))
       } yield assertTrue(wrong.isEmpty, results.size > 150)
     },
     test("the answer for something of somebody else is the one for something that is not there") {

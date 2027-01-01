@@ -21,7 +21,7 @@ import resourceserver.http.error.ApiError
 import resourceserver.model.error.AuthError
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
-import resourceserver.model.Scope as TokenScope
+import resourceserver.model.OAuthScope
 
 /**
   * Query-parameter parsing and response helpers shared by the budget sub-routes.
@@ -112,5 +112,5 @@ private[budget] final class BudgetRouteHelpers(
 }
 
 private[budget] object BudgetRouteHelpers {
-  private val PortfolioScope = TokenScope(FeatureRoutes.PortfolioRead)
+  private val PortfolioScope = OAuthScope(FeatureRoutes.PortfolioRead)
 }
