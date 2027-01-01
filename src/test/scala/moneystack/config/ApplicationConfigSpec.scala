@@ -8,7 +8,7 @@ import zio.test.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.StorageUnits
 import resourceserver.config.SettingReader
-import resourceserver.model.ConcurrentRequestLimit
+import resourceserver.model.{ClientId, ConcurrentRequestLimit}
 import resourceserver.testkit.TestCredentials.serverKey
 
 /**
@@ -214,7 +214,7 @@ object ApplicationConfigSpec extends ZIOSpecDefault {
                  )
       } yield assertTrue(
         none.marketDataClientIds.isEmpty,
-        many.marketDataClientIds.contains(Set("loader-a", "loader-b")),
+        many.marketDataClientIds.contains(Set(ClientId("loader-a"), ClientId("loader-b"))),
         wrong.forall(_ == List("MARKET_DATA_CLIENT_IDS"))
       )
     },

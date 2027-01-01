@@ -8,7 +8,7 @@ import zio.test.*
 import com.augustnagro.magnum.*
 import moneystack.http.routes.FeatureRoutes
 import moneystack.testkit.TestApiServer
-import resourceserver.model.NonNegativeDuration
+import resourceserver.model.{ClientId, NonNegativeDuration}
 import resourceserver.testkit.{TestDatabase, TestHttpClient, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 
@@ -234,7 +234,7 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
         reply     <- send(challenge.headers.get("dpop-nonce"))
       } yield reply
       for {
-        server  <- TestApiServer.start(marketDataClientIds = Some(Set("market-loader")))
+        server  <- TestApiServer.start(marketDataClientIds = Some(Set(ClientId("market-loader"))))
         denied  <- callAs(server, "user-web-app")
         allowed <- callAs(server, "market-loader")
       } yield assertTrue(
@@ -478,8 +478,9 @@ object FeatureRoutesSpec extends ZIOSpecDefault {
                 "transactionIds"
               )}}""".stripMargin
           )
-        none         <- call("GET", "/budget/recurring-transactions/suggestions", "")
-        transactions <- call("GET", "/budget/transactions", "")
+        none <- call("GET", "/budget/recurring-transactions/suggestions", "")
+        // Without `from` the list starts on 1 January, and in January some of them are older
+        transactions <- call("GET", s"/budget/transactions?from=${today.minusDays(21)}", "")
         listed       <- call("GET", "/budget/recurring-transactions/rejected", "")
         restored     <-
           call("DELETE", s"/budget/recurring-transactions/rejected/${field(rejected, "id")}", "")

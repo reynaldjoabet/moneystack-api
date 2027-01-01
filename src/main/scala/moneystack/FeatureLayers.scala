@@ -41,6 +41,7 @@ import resourceserver.http.middleware.ConcurrencyLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.PostgresDatabase
+import resourceserver.model.ClientId
 
 /**
   * Puts the parts of portfolio, budget and accounting together, over one database.
@@ -79,7 +80,7 @@ private[moneystack] object FeatureLayers {
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankAccess],
-      marketDataClientIds: Option[Set[String]] = None
+      marketDataClientIds: Option[Set[ClientId]]
   ): RLayer[PostgresDatabase, FeatureRoutes] =
     ZLayer(ZIO.serviceWithZIO[PostgresDatabase](_.requireTables(NeededTables))) >>>
       ZLayer.makeSome[PostgresDatabase, FeatureRoutes](
@@ -115,7 +116,7 @@ private[moneystack] object FeatureLayers {
       attachmentStorage: Option[AttachmentStorage],
       bankAccess: Option[BankAccess],
       database: Option[PostgresDatabase],
-      marketDataClientIds: Option[Set[String]] = None
+      marketDataClientIds: Option[Set[ClientId]]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
     case Some(found) =>
       layer(

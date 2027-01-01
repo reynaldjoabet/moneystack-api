@@ -422,6 +422,7 @@ mistake by name, and stops with status 1.
 | `DATABASE_POOL_SIZE` | `8` | Connections of each server. Not measured |
 | `DATABASE_OWNER`, `DATABASE_OWNER_PASSWORD` | none | The user that owns the tables. With both, the server runs the migrations when it starts. Only with `ENVIRONMENT=development`: in production the server refuses to start with them |
 | `BASE_CURRENCY` | `USD` | What the books are kept in, and what amounts are shown in unless a request names a currency. The server does not start when the books are kept in another one |
+| `MARKET_DATA_CLIENT_IDS` | none | The client ids that may change shared prices and rates, with commas between them. Any other client gets 403, also with the scope `market-data:write`. Without it, the scope is enough |
 | `VAPID_PUBLIC_KEY` | none | What browsers need to get push messages, the same as in `deploy/notifications`. Without it they can't subscribe |
 | `ATTACHMENTS_S3_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY_ID`, `_SECRET_ACCESS_KEY` | none | The bucket for files of transactions. All four, or none. The endpoint is an https address without a slash at the end |
 | `ATTACHMENTS_S3_REGION` | `auto` | The region of the bucket. `auto` is what Cloudflare R2 has |

@@ -252,8 +252,9 @@ object SharedStateAttackSpec extends ZIOSpecDefault {
                      s"/portfolio/own-assets/${id(shared)}/quotes",
                      """[{"date":"2026-01-03","close":9}]"""
                    )
-        bens  <- ben("GET", "/portfolio/activities")
-        annas <- anna("GET", "/portfolio/activities")
+        // Without `from` the list starts on 1 January of this year
+        bens  <- ben("GET", "/portfolio/activities?from=2026-01-01")
+        annas <- anna("GET", "/portfolio/activities?from=2026-01-01")
       } yield assertTrue(
         (shared.status, twice.status) == (201, 409),
         shared.body.contains("\"shared\":true"),

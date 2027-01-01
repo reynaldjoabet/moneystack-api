@@ -11,7 +11,7 @@ import moneystack.http.routes.portfolio.PortfolioRoutes
 import resourceserver.http.error.ApiError
 import resourceserver.http.middleware.{AuthMiddleware, ConcurrencyLimitMiddleware}
 import resourceserver.http.ApiRoutes
-import resourceserver.model.{Scope, ScopeToken}
+import resourceserver.model.{ClientId, Scope, ScopeToken}
 import resourceserver.model.token.AccessTokenClaims
 
 /**
@@ -26,7 +26,7 @@ final class FeatureRoutes(
     notifications: NotificationRoutes,
     usageLimits: UsageLimitMiddleware,
     heavyLimit: ConcurrencyLimitMiddleware,
-    marketDataClientIds: Option[Set[String]]
+    marketDataClientIds: Option[Set[ClientId]]
 ) {
 
   import FeatureRoutes.*
@@ -55,7 +55,7 @@ final class FeatureRoutes(
           Handler.scoped[AccessTokenClaims](
             Handler.fromFunctionZIO[Request](request =>
               ZIO.serviceWithZIO[AccessTokenClaims](claims =>
-                if (allowed.contains(claims.clientId.toString)) handler(request)
+                if (allowed.contains(claims.clientId)) handler(request)
                 else
                   ZIO.fail(
                     ApiError

@@ -11,7 +11,7 @@ import moneystack.model.notification.VapidPublicKey
 import moneystack.model.StorageUnits
 import moneystack.service.budget.BankAccess
 import moneystack.FeatureLayers
-import resourceserver.model.{ConcurrentRequestLimit, NonNegativeDuration}
+import resourceserver.model.{ClientId, ConcurrentRequestLimit, NonNegativeDuration}
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 
 /**
@@ -33,7 +33,7 @@ object TestApiServer {
       attachmentStorage: Option[AttachmentStorage] = None,
       bankAccess: Option[BankAccess] = None,
       cacheTtl: NonNegativeDuration = NonNegativeDuration(0, SECONDS),
-      marketDataClientIds: Option[Set[String]] = None
+      marketDataClientIds: Option[Set[ClientId]] = None
   ): RIO[Scope, TestResourceServer] =
     ZIO.withClock(NanosecondCheck.clock)(
       TestResourceServer.start(
