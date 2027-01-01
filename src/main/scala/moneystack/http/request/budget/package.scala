@@ -9,7 +9,6 @@ import moneystack.model.budget.*
 import moneystack.model.budget.RuleJson.given
 import moneystack.model.budget.SplitJson.given
 import moneystack.model.JsonCodecs.{decimal, keyed}
-import moneystack.model.Title
 import io.github.iltotore.iron.zioJson.given
 
 given JsonDecoder[TransferPair] = DeriveJsonDecoder.gen[TransferPair]
@@ -75,15 +74,6 @@ given RequestDecoder[TagBody] = RequestDecoder.derived[TagBody]
 given RequestDecoder[TagTargetBody] = RequestDecoder.derived[TagTargetBody]
 
 given RequestDecoder[PayBody] = RequestDecoder.derived[PayBody]
-
-private final case class NewBankConnectionBody(
-    provider: BankProvider,
-    name: Option[Title],
-    token: String,
-    appToken: Option[String]
-)
-
-private final case class BankTokensBody(token: String, appToken: Option[String])
 
 given RequestDecoder[BankAccountLink] = RequestDecoder.derived[BankAccountLink]
 
