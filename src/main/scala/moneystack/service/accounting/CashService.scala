@@ -8,7 +8,7 @@ import moneystack.http.request.accounting.{NewMovement, NewReconciliation, NewTr
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, WorkflowRepository}
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.{DbCon, DbTx}
@@ -17,7 +17,7 @@ import AccountingChecks.*
 /**
   * Money in, money out and transfers between money accounts, and bank reconciliations.
   */
-final class CashService(database: PostgresDatabase, posting: PostingService) {
+final class CashService(database: UserDatabase, posting: PostingService) {
 
   private def ledgerAccount(
       chart: Map[LedgerAccountId, LedgerAccount],
@@ -42,7 +42,7 @@ final class CashService(database: PostgresDatabase, posting: PostingService) {
       inbound: Boolean
   ): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
           cashAccount <- moneyAccount(chart, newMovement.accountId)
@@ -94,7 +94,7 @@ final class CashService(database: PostgresDatabase, posting: PostingService) {
 
   def transfer(newTransfer: NewTransfer, by: Subject): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
           fromAccount <- moneyAccount(chart, newTransfer.fromAccountId)
@@ -160,7 +160,7 @@ final class CashService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, ReconciliationView] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val stillOpen =
           LedgerError.InvalidDraft("finish the open reconciliation on this account first")
         for {
@@ -213,17 +213,17 @@ final class CashService(database: PostgresDatabase, posting: PostingService) {
       .toRight(LedgerError.ReconciliationNotFound(reconciliationId))
 
   def reconciliation(reconciliationId: ReconciliationId): IO[LedgerError, ReconciliationView] =
-    database.transactOrRollback(find(reconciliationId).flatMap(view))
+    database.transactOrRollbackWithoutUser(find(reconciliationId).flatMap(view))
 
   def reconciliations(ledgerAccountId: LedgerAccountId): UIO[List[Reconciliation]] =
-    database.connectOrDie(WorkflowRepository.reconciliations(ledgerAccountId))
+    database.connectWithoutUser(WorkflowRepository.reconciliations(ledgerAccountId))
 
   def setCleared(
       reconciliationId: ReconciliationId,
       lines: List[(JournalEntryId, Int)],
       cleared: Boolean
   ): IO[LedgerError, ReconciliationView] =
-    database.transactOrRollback {
+    database.transactOrRollbackWithoutUser {
       for {
         reconciliation            <- openReconciliation(reconciliationId)
         currentReconciliationView <- view(reconciliation)
@@ -241,7 +241,7 @@ final class CashService(database: PostgresDatabase, posting: PostingService) {
 
   def closeReconciliation(reconciliationId: ReconciliationId): IO[LedgerError, ReconciliationView] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           foundReconciliation <- openReconciliation(reconciliationId)
           shown               <- view(foundReconciliation)

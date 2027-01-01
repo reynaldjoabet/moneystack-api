@@ -5,14 +5,13 @@ import zio.*
 import com.augustnagro.magnum.*
 import moneystack.model.StorageUnits
 import moneystack.repository.codecs.given
-import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 
 /**
   * How much a user has stored. The reports read all of it into memory, so without a limit one user
   * could take that of the whole server.
   */
-final class UsageRepository(database: PostgresDatabase) {
+final class UsageRepository(database: UserDatabase) {
 
   /**
     * The weights are what a row costs when it is read and worked on, compared with a transaction. A
@@ -23,7 +22,7 @@ final class UsageRepository(database: PostgresDatabase) {
     */
   def storedBy(user: Subject): UIO[StorageUnits] =
     database
-      .connectOrDie(
+      .readAs(user)(
         sql"""
           WITH budget_account AS (SELECT id FROM budget.accounts WHERE owner_id = $user),
                investment_account AS (SELECT id FROM portfolio.accounts WHERE owner_id = $user),
@@ -101,5 +100,5 @@ final class UsageRepository(database: PostgresDatabase) {
 }
 
 object UsageRepository {
-  val layer: URLayer[PostgresDatabase, UsageRepository] = ZLayer.derive[UsageRepository]
+  val layer: URLayer[UserDatabase, UsageRepository] = ZLayer.derive[UsageRepository]
 }

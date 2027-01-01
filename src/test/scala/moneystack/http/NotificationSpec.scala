@@ -3,6 +3,7 @@ package moneystack.http
 import zio.*
 import zio.test.*
 
+import moneystack.model.notification.NotificationKind
 import moneystack.testkit.{TestApiServer, TestPushKeys, TestUser}
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
@@ -128,7 +129,8 @@ object NotificationSpec extends ZIOSpecDefault {
             """{"kind":"invitation","inApp":false,"email":false,"webPush":true}"""
           )
       } yield assertTrue(
-        usual.body.split(""""inApp":true,"email":true,"webPush":true""").length == 5,
+        usual.body.split(""""inApp":true,"email":true,"webPush":true""").length ==
+          NotificationKind.values.length + 1,
         silence.status == 200,
         none == 0,
         push.body.contains(""""inApp":true""")

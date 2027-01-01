@@ -68,7 +68,7 @@ private[portfolio] final class PortfolioMarketService(
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
-    allShared(List(assetId)) *> classify(assetId, taxonomy, categories)
+    allShared(List(assetId)) *> classify(None, assetId, taxonomy, categories)
 
   def classifyOwn(
       owner: Subject,
@@ -76,7 +76,7 @@ private[portfolio] final class PortfolioMarketService(
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
   ): IO[PortfolioError, List[Classification]] =
-    ownAsset(owner, assetId) *> classify(assetId, taxonomy, categories)
+    ownAsset(owner, assetId) *> classify(Some(owner), assetId, taxonomy, categories)
 
   private def allShared(assetIds: List[AssetId]): IO[PortfolioError, Unit] =
     market
@@ -91,6 +91,7 @@ private[portfolio] final class PortfolioMarketService(
     market.isOwn(owner, assetId).flatMap(check(_, PortfolioError.AssetNotFound(assetId)))
 
   private def classify(
+      owner: Option[Subject],
       assetId: AssetId,
       taxonomy: Taxonomy,
       categories: List[(Title, Bps)]
@@ -110,11 +111,11 @@ private[portfolio] final class PortfolioMarketService(
            )
       classifications =
         categories.map((category, weight) => Classification(assetId, taxonomy, category, weight))
-      _ <- market.classify(assetId, taxonomy, classifications)
+      _ <- market.classify(owner, assetId, taxonomy, classifications)
     } yield classifications
 
   def addSharedQuotes(quotes: List[Quote]): IO[PortfolioError, Int] =
-    allShared(quotes.map(_.assetId)) *> addQuotes(quotes)
+    allShared(quotes.map(_.assetId)) *> addQuotes(None, quotes)
 
   def addOwnQuotes(
       owner: Subject,
@@ -122,17 +123,18 @@ private[portfolio] final class PortfolioMarketService(
       prices: List[ClosePrice]
   ): IO[PortfolioError, Int] =
     ownAsset(owner, assetId) *> addQuotes(
+      Some(owner),
       prices.map(price => Quote(assetId, price.date, price.close))
     )
 
-  private def addQuotes(quotes: List[Quote]): IO[PortfolioError, Int] =
+  private def addQuotes(owner: Option[Subject], quotes: List[Quote]): IO[PortfolioError, Int] =
     for {
       _ <-
         check(
           !quotes.exists(_.close < 0),
           PortfolioError.InvalidInput("prices must not be negative")
         )
-      _ <- market.upsertQuotes(quotes)
+      _ <- market.upsertQuotes(owner, quotes)
     } yield quotes.size
 
   def priceSource(user: Subject, assetId: AssetId): UIO[Option[PriceSource]] =
@@ -181,13 +183,16 @@ private[portfolio] final class PortfolioMarketService(
     )
 
   def deleteSharedPriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
-    allShared(List(assetId)) *> deletePriceSource(assetId)
+    allShared(List(assetId)) *> deletePriceSource(None, assetId)
 
   def deleteOwnPriceSource(owner: Subject, assetId: AssetId): IO[PortfolioError, Unit] =
-    ownAsset(owner, assetId) *> deletePriceSource(assetId)
+    ownAsset(owner, assetId) *> deletePriceSource(Some(owner), assetId)
 
-  private def deletePriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
-    priceSources.delete(assetId).flatMap(check(_, PortfolioError.AssetNotFound(assetId)))
+  private def deletePriceSource(
+      owner: Option[Subject],
+      assetId: AssetId
+  ): IO[PortfolioError, Unit] =
+    priceSources.delete(owner, assetId).flatMap(check(_, PortfolioError.AssetNotFound(assetId)))
 
   def addFxRates(fxQuotes: List[FxQuote]): IO[PortfolioError, Int] =
     check(

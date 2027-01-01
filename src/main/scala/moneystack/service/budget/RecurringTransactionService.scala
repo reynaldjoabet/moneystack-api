@@ -20,7 +20,7 @@ import moneystack.repository.budget.{
   CatalogRepository,
   TransactionRepository
 }
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import BudgetChecks.*
@@ -31,7 +31,7 @@ import BudgetChecks.*
   * processing, and subscription cost.
   */
 private[budget] final class RecurringTransactionService(
-    database: PostgresDatabase,
+    database: UserDatabase,
     loader: BudgetDataLoader,
     budgetAccounts: BudgetAccountRepository,
     catalog: CatalogRepository,
@@ -300,7 +300,7 @@ private[budget] final class RecurringTransactionService(
             ),
           BudgetError.RecurringTransactionFinished(recurringTransaction.id)
         )
-      savedTransaction <- database.transactOrRollback {
+      savedTransaction <- database.transactOrRollbackAs(recurringTransaction.ownerId) {
                             val moved = BudgetPlanRepository
                               .advance(
                                 recurringTransaction.id,
@@ -337,7 +337,7 @@ private[budget] final class RecurringTransactionService(
              Periods.nextDue(recurringTransaction),
              BudgetError.RecurringTransactionFinished(recurringTransactionId)
            )
-      moved <- database.transactOrDie(
+      moved <- database.transactAs(owner)(
                  BudgetPlanRepository.advance(
                    recurringTransaction.id,
                    recurringTransaction.nextIndex,
@@ -385,7 +385,7 @@ private[budget] final class RecurringTransactionService(
             )
           paymentCount <- if (steps.isEmpty) ZIO.succeed(0)
                           else
-                            database.transactOrDie {
+                            database.transactAs(owner) {
                               val movedRecurringTransactionIds =
                                 BudgetPlanRepository.advanceAll(steps)
                               TransactionRepository.insertPayments(

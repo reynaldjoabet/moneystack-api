@@ -7,14 +7,14 @@ import zio.*
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Where the prices of assets come from, and the prices that were loaded from there.
   */
-final class PriceSourceRepository(database: PostgresDatabase) {
+final class PriceSourceRepository(database: UserDatabase) {
 
   import PriceSourceRepository.*
 
@@ -22,7 +22,7 @@ final class PriceSourceRepository(database: PostgresDatabase) {
     * None when the asset has no source.
     */
   def find(assetId: AssetId): UIO[Option[PriceSource]] =
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"SELECT $Columns FROM portfolio.price_sources WHERE asset_id = $assetId"
         .query[PriceSource]
         .run()
@@ -33,13 +33,13 @@ final class PriceSourceRepository(database: PostgresDatabase) {
     * Sets the source of an asset, or replaces it. What was loaded before stays.
     */
   def save(priceSource: PriceSource): UIO[Unit] =
-    database.connectOrDie(PriceSourceRepository.store(priceSource))
+    database.connectWithoutUser(PriceSourceRepository.store(priceSource))
 
   /**
     * As [[save]], for an asset of `owner`. False when that would be more than `limit` of theirs.
     */
   def saveOwn(owner: Subject, priceSource: PriceSource, limit: Int): UIO[Boolean] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('price_sources:' || $owner, 0))) AS l"
@@ -59,8 +59,8 @@ final class PriceSourceRepository(database: PostgresDatabase) {
   /**
     * False when it had none.
     */
-  def delete(assetId: AssetId): UIO[Boolean] =
-    database.connectOrDie(
+  def delete(owner: Option[Subject], assetId: AssetId): UIO[Boolean] =
+    database.transactForAsset(owner)(
       sql"DELETE FROM portfolio.price_sources WHERE asset_id = $assetId".update.run() > 0
     )
 
@@ -73,7 +73,7 @@ final class PriceSourceRepository(database: PostgresDatabase) {
     *   how many days are loaded again, because the newest price was from the middle of a day
     */
   def requests(overlapDays: Int, limit: Int): UIO[List[PriceRequest]] =
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"""SELECT s.provider, s.provider_symbol, a.currency, min(${neededFrom(overlapDays)})
             FROM portfolio.price_sources s JOIN portfolio.assets a ON a.id = s.asset_id
             GROUP BY s.provider, s.provider_symbol, a.currency
@@ -101,7 +101,7 @@ final class PriceSourceRepository(database: PostgresDatabase) {
     val newest = closePrices.map(_.date).maxOption
     val wanted =
       sql"${wanting(priceRequest)} AND ${neededFrom(overlapDays)} >= ${priceRequest.from}"
-    database.transactOrDie {
+    database.transactWithoutUser {
       val changed =
         sql"""INSERT INTO portfolio.quotes AS stored (asset_id, quote_date, close)
               SELECT s.asset_id, loaded.quote_date, loaded.close
@@ -125,7 +125,7 @@ final class PriceSourceRepository(database: PostgresDatabase) {
       at: Instant
   ): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""UPDATE portfolio.price_sources s SET checked_at = $at, problem = $priceProblem
               FROM portfolio.assets a WHERE a.id = s.asset_id AND ${wanting(priceRequest)}""".update
           .run()
@@ -156,6 +156,6 @@ object PriceSourceRepository {
                 checked_at = NULL, loaded_until = NULL, problem = NULL""".update.run()
   }
 
-  val layer: URLayer[PostgresDatabase, PriceSourceRepository] = ZLayer.derive[PriceSourceRepository]
+  val layer: URLayer[UserDatabase, PriceSourceRepository] = ZLayer.derive[PriceSourceRepository]
 
 }

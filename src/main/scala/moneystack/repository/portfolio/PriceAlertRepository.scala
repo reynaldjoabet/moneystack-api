@@ -7,19 +7,19 @@ import zio.*
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * The prices that users wait for. Scoped to an owner.
   */
-final class PriceAlertRepository(database: PostgresDatabase) {
+final class PriceAlertRepository(database: UserDatabase) {
 
   import PriceAlertRepository.*
 
   def list(owner: Subject): UIO[List[PriceAlert]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT $Columns FROM portfolio.price_alerts WHERE owner_id = $owner
             ORDER BY created_at DESC, id""".query[PriceAlert].run().toList
     )
@@ -28,7 +28,7 @@ final class PriceAlertRepository(database: PostgresDatabase) {
     * The alert as it was saved. None when the owner has as many as one may.
     */
   def create(owner: Subject, priceAlert: PriceAlert): UIO[Option[PriceAlert]] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('price_alerts:' || $owner, 0))) AS l"
@@ -41,7 +41,7 @@ final class PriceAlertRepository(database: PostgresDatabase) {
     }
 
   def delete(owner: Subject, priceAlertId: PriceAlertId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.price_alerts WHERE id = $priceAlertId AND owner_id = $owner".update
         .run() == 1
     )
@@ -77,6 +77,6 @@ object PriceAlertRepository {
           LEFT JOIN portfolio.own_assets o ON o.asset_id = a.id
           ORDER BY e.id""".query[ReachedPrice].run().toList
 
-  val layer: URLayer[PostgresDatabase, PriceAlertRepository] = ZLayer.derive[PriceAlertRepository]
+  val layer: URLayer[UserDatabase, PriceAlertRepository] = ZLayer.derive[PriceAlertRepository]
 
 }

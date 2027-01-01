@@ -8,6 +8,7 @@ import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.repository.codecs.budget.{transactionJson, given}
 import moneystack.repository.codecs.given
+import moneystack.repository.UserDatabase
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -21,7 +22,7 @@ import com.augustnagro.magnum.*
   * exception is an id in a list (tags, the filters of a budget), which no foreign key protects: a
   * request that checked it just before can still write it just after. Such an id matches nothing.
   */
-final class MergeRepository(database: PostgresDatabase) {
+final class MergeRepository(database: UserDatabase) {
 
   import MergeRepository.*
 
@@ -30,7 +31,7 @@ final class MergeRepository(database: PostgresDatabase) {
       from: CategoryId,
       into: CategoryId
   ): IO[BudgetError, MergeReport] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       val categories =
         sql"""SELECT id, owner_id, name, kind, parent_id, colour, archived, default_tags FROM budget.categories
               WHERE id = ANY(${List(from, into)}) AND owner_id = $owner ORDER BY id FOR UPDATE"""
@@ -93,7 +94,7 @@ final class MergeRepository(database: PostgresDatabase) {
     }
 
   def mergePayees(owner: Subject, from: PayeeId, into: PayeeId): IO[BudgetError, MergeReport] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       val payees =
         sql"""SELECT id, owner_id, name, aliases, default_category_id FROM budget.payees
               WHERE id = ANY(${List(from, into)}) AND owner_id = $owner ORDER BY id FOR UPDATE"""
@@ -133,7 +134,7 @@ final class MergeRepository(database: PostgresDatabase) {
     }
 
   def mergeTags(owner: Subject, from: TagId, into: TagId): IO[BudgetError, MergeReport] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       val tagIds =
         sql"SELECT id FROM budget.tags WHERE id = ANY(${List(from, into)}) AND owner_id = $owner ORDER BY id FOR UPDATE"
           .query[TagId]
@@ -189,7 +190,7 @@ final class MergeRepository(database: PostgresDatabase) {
       deleteTransfersBetween: Boolean,
       at: Instant
   ): IO[BudgetError, MergeReport] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       val budgetAccounts =
         sql"""SELECT id, owner_id, name, kind, currency, opening_balance_minor, archived, created_at FROM budget.accounts
               WHERE id = ANY(${List(from, into)}) AND owner_id = $owner ORDER BY id FOR UPDATE"""
@@ -347,6 +348,6 @@ object MergeRepository {
     }
   }
 
-  val layer: URLayer[PostgresDatabase, MergeRepository] = ZLayer.derive[MergeRepository]
+  val layer: URLayer[UserDatabase, MergeRepository] = ZLayer.derive[MergeRepository]
 
 }

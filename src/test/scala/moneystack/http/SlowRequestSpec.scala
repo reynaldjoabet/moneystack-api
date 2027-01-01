@@ -5,12 +5,12 @@ import zio.test.*
 
 import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.AttachmentId
-import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestBankAccess, TestUser}
+import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestUser}
 import resourceserver.testkit.TestDatabase
 import resourceserver.testkit.TestHttpClient.Reply
 
 /**
-  * The routes that wait for a bucket or a bank have more time than the 10 seconds of the others.
+  * The routes that wait for a bucket have more time than the 10 seconds of the others.
   */
 object SlowRequestSpec extends ZIOSpecDefault {
 
@@ -38,16 +38,14 @@ object SlowRequestSpec extends ZIOSpecDefault {
       .getOrElse("")
 
   def spec = suite("slow requests")(
-    test("files and banks can take longer than 10 seconds, and ordinary requests can't") {
+    test("files can take longer than 10 seconds, and ordinary requests can't") {
       for {
         database <- TestDatabase.scoped()
         folder   <- TestAttachmentStorage.scoped
         isSlow   <- Ref.make(false)
-        banks    <- TestBankAccess.make
         server   <- TestApiServer.start(
                     Some(database),
-                    attachmentStorage = Some(SlowStorage(folder, isSlow)),
-                    bankAccess = Some(banks.slow(Delay, Duration.Zero))
+                    attachmentStorage = Some(SlowStorage(folder, isSlow))
                   )
         anna     = TestUser(server, "anna", "budget:read budget:write")
         account <- anna(
@@ -69,15 +67,10 @@ object SlowRequestSpec extends ZIOSpecDefault {
                       List(
                         ("POST", files, "%PDF-1.7 third"),
                         ("GET", s"/budget/attachments/$first", ""),
-                        (
-                          "POST",
-                          "/budget/bank-connections",
-                          """{"provider":"simplefin","token":"a"}"""
-                        ),
                         ("DELETE", s"/budget/attachments/$second", "")
                       )
                     )((method, path, body) => anna(method, path, body).map(_.status))
-      } yield assertTrue(statuses == List(201, 200, 201, 503))
+      } yield assertTrue(statuses == List(201, 200, 503))
     }
   ) @@ TestAspect.timeout(1.minute) @@ TestAspect.withLiveClock @@ TestAspect.silentLogging
 

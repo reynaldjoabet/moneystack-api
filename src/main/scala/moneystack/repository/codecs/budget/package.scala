@@ -64,9 +64,6 @@ given categorySource: DbCodec[CategorySource] =
 
 given recurrence: DbCodec[Recurrence] = enumOf(Recurrence.parse, Recurrence.render)
 
-// Encrypted tokens. Otherwise Magnum takes the bytes for a list of numbers
-given bytes: DbCodec[Array[Byte]] = DbCodec.ByteArrayCodec
-
 given bankConnectionId: DbCodec[BankConnectionId] =
   uuidOf(BankConnectionId.assume, _.value)
 
@@ -85,10 +82,14 @@ given providerTransactionId: DbCodec[ProviderTransactionId] =
 given bankProvider: DbCodec[BankProvider] =
   enumOf(BankProvider.parse, BankProvider.render)
 
+given bankConnectionStatus: DbCodec[BankConnectionStatus] =
+  enumOf(BankConnectionStatus.parse, BankConnectionStatus.render)
+
 given bankConnectionProblem: DbCodec[BankConnectionProblem] =
   enumOf(BankConnectionProblem.parse, BankConnectionProblem.render)
 
 given bankConnection: DbCodec[BankConnection]             = DbCodec.derived
+given dueBankSetup: DbCodec[DueBankSetup]                 = DbCodec.derived
 given connectedBankAccount: DbCodec[ConnectedBankAccount] = DbCodec.derived
 
 given recurringTransactionKind: DbCodec[RecurringTransactionKind] =

@@ -8,6 +8,7 @@ import zio.test.*
 import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.{AttachmentId, AttachmentMediaType, FileName}
 import moneystack.repository.budget.AttachmentRepository
+import moneystack.repository.UserDatabase
 import moneystack.service.budget.AttachmentService
 import moneystack.testkit.{TestApiServer, TestAttachmentStorage, TestUser}
 import resourceserver.infra.PostgresDatabase
@@ -98,7 +99,7 @@ object AttachmentSpec extends ZIOSpecDefault {
       folder   <- TestAttachmentStorage.scoped
       storage  <- (Ref.make(Set.empty[UUID]) <*> Ref.make(false)).map(TestStorage(folder, _, _))
       server   <- TestApiServer.start(Some(database), attachmentStorage = Some(storage))
-      common   <- PostgresDatabase.scoped(database.config)
+      common   <- PostgresDatabase.scoped(database.config).flatMap(UserDatabase.make)
     } yield Fixture(
       database,
       server,

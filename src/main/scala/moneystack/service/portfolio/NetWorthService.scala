@@ -94,7 +94,7 @@ final class NetWorthService(
            )
       _ <-
         check(valuation.value >= 0, PortfolioError.InvalidInput("a valuation must not be negative"))
-      _ <- balanceSheet.upsertValuation(valuation)
+      _ <- balanceSheet.upsertValuation(owner, valuation)
     } yield valuation
 
   def liabilities(owner: Subject): UIO[List[Liability]] = balanceSheet.liabilities(owner)
@@ -162,7 +162,7 @@ final class NetWorthService(
            )
       _ <-
         check(statement.balance >= 0, PortfolioError.InvalidInput("a balance must not be negative"))
-      _ <- balanceSheet.upsertStatement(statement)
+      _ <- balanceSheet.upsertStatement(owner, statement)
     } yield statement
 
   private def liability(owner: Subject, liabilityId: LiabilityId): IO[PortfolioError, Liability] =
@@ -197,7 +197,7 @@ final class NetWorthService(
            )
       paymentId           <- newId
       now                 <- Clock.instant
-      recordedLoanPayment <- balanceSheet.addPayment(liabilityId) { (statements, payments) =>
+      recordedLoanPayment <- balanceSheet.addPayment(owner, liabilityId) { (statements, payments) =>
                                val owed = Amortization.owedBefore(
                                  loan,
                                  statements,

@@ -6,6 +6,7 @@ import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
+import moneystack.repository.UserDatabase
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -13,7 +14,7 @@ import com.augustnagro.magnum.*
 /**
   * Private investments, whom they were made through, and what happened to them. Scoped to an owner.
   */
-final class VentureRepository(database: PostgresDatabase) {
+final class VentureRepository(database: UserDatabase) {
 
   private val PlatformColumns = SqlLiteral(
     "id, owner_id, name, entry_fee_bps, management_fee_bps, carry_bps, hurdle_bps, notes, created_at"
@@ -29,7 +30,7 @@ final class VentureRepository(database: PostgresDatabase) {
   )
 
   def createPlatform(venturePlatform: VenturePlatform): UIO[VenturePlatform] =
-    database.connectOrDie(
+    database.transactAs(venturePlatform.ownerId)(
       sql"INSERT INTO portfolio.venture_platforms ($PlatformColumns) VALUES ($venturePlatform) RETURNING $PlatformColumns"
         .returning[VenturePlatform]
         .run()
@@ -37,7 +38,7 @@ final class VentureRepository(database: PostgresDatabase) {
     )
 
   def platforms(owner: Subject): UIO[List[VenturePlatform]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $PlatformColumns FROM portfolio.venture_platforms WHERE owner_id = $owner ORDER BY name, id"
         .query[VenturePlatform]
         .run()
@@ -48,13 +49,13 @@ final class VentureRepository(database: PostgresDatabase) {
     * Its deals stay, without a platform. False if `owner` has no such platform.
     */
   def deletePlatform(owner: Subject, venturePlatformId: VenturePlatformId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.venture_platforms WHERE id = $venturePlatformId AND owner_id = $owner".update
         .run() > 0
     )
 
   def createDeal(ventureDeal: VentureDeal): UIO[VentureDeal] =
-    database.connectOrDie(
+    database.transactAs(ventureDeal.ownerId)(
       sql"INSERT INTO portfolio.venture_deals ($DealColumns) VALUES ($ventureDeal) RETURNING $DealColumns"
         .returning[VentureDeal]
         .run()
@@ -62,7 +63,7 @@ final class VentureRepository(database: PostgresDatabase) {
     )
 
   def deals(owner: Subject): UIO[List[VentureDeal]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $DealColumns FROM portfolio.venture_deals WHERE owner_id = $owner ORDER BY name, id"
         .query[VentureDeal]
         .run()
@@ -70,7 +71,7 @@ final class VentureRepository(database: PostgresDatabase) {
     )
 
   def deal(owner: Subject, ventureDealId: VentureDealId): UIO[Option[VentureDeal]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $DealColumns FROM portfolio.venture_deals WHERE id = $ventureDealId AND owner_id = $owner"
         .query[VentureDeal]
         .run()
@@ -81,7 +82,7 @@ final class VentureRepository(database: PostgresDatabase) {
     * With its events. False if `owner` has no such deal.
     */
   def deleteDeal(owner: Subject, ventureDealId: VentureDealId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.venture_deals WHERE id = $ventureDealId AND owner_id = $owner".update
         .run() > 0
     )
@@ -90,7 +91,7 @@ final class VentureRepository(database: PostgresDatabase) {
     * The events of all of `owner`'s deals.
     */
   def events(owner: Subject): UIO[List[VentureEvent]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT e.id, e.deal_id, e.kind, e.event_date, e.amount, e.value_after, e.manual_carry, e.notes, e.created_at
             FROM portfolio.venture_events e JOIN portfolio.venture_deals d ON d.id = e.deal_id
             WHERE d.owner_id = $owner ORDER BY e.event_date, e.created_at, e.id"""
@@ -102,8 +103,8 @@ final class VentureRepository(database: PostgresDatabase) {
   /**
     * The events of a deal, whose owner the caller has checked.
     */
-  def eventsOf(ventureDealId: VentureDealId): UIO[List[VentureEvent]] =
-    database.connectOrDie(readEvents(ventureDealId))
+  def eventsOf(user: Subject, ventureDealId: VentureDealId): UIO[List[VentureEvent]] =
+    database.readAs(user)(readEvents(ventureDealId))
 
   private def readEvents(ventureDealId: VentureDealId)(using DbCon): List[VentureEvent] =
     sql"SELECT $EventColumns FROM portfolio.venture_events WHERE deal_id = $ventureDealId ORDER BY event_date, created_at, id"
@@ -150,7 +151,7 @@ final class VentureRepository(database: PostgresDatabase) {
   private def changeEvents[A](owner: Subject, ventureDealId: VentureDealId)(
       events: List[VentureEvent] => Either[PortfolioError, List[VentureEvent]]
   )(write: DbTx ?=> A): IO[PortfolioError, A] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       for {
         ventureDeal <-
           sql"SELECT $DealColumns FROM portfolio.venture_deals WHERE id = $ventureDealId AND owner_id = $owner FOR NO KEY UPDATE"
@@ -169,5 +170,5 @@ final class VentureRepository(database: PostgresDatabase) {
 }
 
 object VentureRepository {
-  val layer: URLayer[PostgresDatabase, VentureRepository] = ZLayer.derive[VentureRepository]
+  val layer: URLayer[UserDatabase, VentureRepository] = ZLayer.derive[VentureRepository]
 }

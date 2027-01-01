@@ -12,6 +12,7 @@ import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import com.augustnagro.magnum.*
 import moneystack.model.budget.*
+import moneystack.repository.UserDatabase
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import resourceserver.testkit.TestDatabase
@@ -62,7 +63,10 @@ object BudgetPlanRepositorySpec extends ZIOSpecDefault {
                      FROM generate_series(1, 6) AS month""".update.run()
           }
         budgetPlanRepository <-
-          PostgresDatabase.scoped(database.config).map(BudgetPlanRepository(_))
+          PostgresDatabase
+            .scoped(database.config)
+            .flatMap(UserDatabase.make)
+            .map(BudgetPlanRepository(_))
         groupsOf =
           (owner: Subject) =>
             budgetPlanRepository

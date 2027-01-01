@@ -25,6 +25,7 @@ If the keys, the authorization server or the database cannot be reached, request
 |---|---|---|---|
 | `/notifications` | What the user should know, and where to send it | `notifications:read`, `notifications:write` | The user's |
 | `/me` | Who the token is for | `profile:read` | The user's |
+| `/me/data` | [Deletes everything a user has stored](#deleting-the-data-of-a-user) | `user-data:delete` | The user's |
 | `/portfolio/...` | Accounts, trades, holdings, performance, goals, loans, net worth | `portfolio:read`, `portfolio:write` | The user's |
 | `/budget/...` | Accounts, transactions, budgets, recurring transactions, insights | `budget:read`, `budget:write` | The user's, and accounts of others that they accepted, to read |
 | `/accountant/...` | Ledger, invoices, bills, bank rules, stock, reports | `accounting:read`, `accounting:write` | The company's, for its accountants |
@@ -45,7 +46,7 @@ If the keys, the authorization server or the database cannot be reached, request
     `no_answer`.
   - One user can have the prices of 50 assets loaded. See [Prices](#prices) for the job that does it.
 - `/notifications` tells users of payments that are due soon (`remindDaysBefore` of the recurring transaction), of
-  invitations, and of prices that were reached (`POST /portfolio/price-alerts` with `assetId`, `direction` `above` or
+  invitations, of shared accounts that were deleted, and of prices that were reached (`POST /portfolio/price-alerts` with `assetId`, `direction` `above` or
   `below`, and `price`; at most 100).
   - `GET /notifications` answers the newest 50. They can be read (`POST /notifications/{id}/read`, or `/notifications/read`
     for all) or removed, and are deleted after 90 days.
@@ -56,7 +57,7 @@ If the keys, the authorization server or the database cannot be reached, request
   - For push messages, the page subscribes in the browser with the key of `GET /notifications/push-key`, and sends the
     `PushSubscription` to `POST /notifications/push-subscriptions`. The message is JSON with `id`, `kind`, `title`, `body`
     and `subjectId`. One user can have 10 browsers.
-  - All but invitations need the worker, and emails and push messages too: see [Notifications](#notifications).
+  - All but invitations and deleted accounts need the worker, and emails and push messages too: see [Notifications](#notifications).
 - The scope is not enough for the books: the `sub` of the user must also be in `accounting.accountant`.
   The server can only read that table, so an administrator adds people, and everyone else gets 403:
 
@@ -66,6 +67,8 @@ If the keys, the authorization server or the database cannot be reached, request
 - Nothing that was posted to the ledger can be changed or deleted, also not by the server's database
   user. The database also refuses lines that are added to an entry later, and entries that don't
   balance. A mistake is corrected with a reversal.
+- A request that makes something can be sent again without making it twice, with an `Idempotency-Key`: see
+  [Sending a request again](#sending-a-request-again).
 - A body has at most 64 KB, also a CSV file, except an [attachment](#attachments). Numbers must be below 100,000,000,000,000 and dates from
   1900 to 2200 (`InputLimits`). JSON has at most 32 levels (`JsonReader.readTree`).
 - Sharing an account only invites the other user. Nothing changes for them before they accept:
@@ -164,13 +167,18 @@ If the keys, the authorization server or the database cannot be reached, request
   | `monobank` | Monobank, Ukraine | `token`: a personal token of api.monobank.ua |
   | `akahu` | New Zealand | `token`: the user token, and `appToken`: that of the personal app |
 
-  - `POST` connects and answers the bank accounts. `PUT .../{id}/accounts/{accountId}` with `budgetAccountId` and `since`
+  - `POST` and `PUT .../{id}/tokens` store the token and answer 202. A worker shows it to the provider a few seconds
+    later. Until then `status` in `GET /budget/bank-connections` is `connecting`, and then `loading_accounts`. When it is
+    `ready`, the bank accounts are there, or `problem` says why not. The worker tries a provider that doesn't answer again
+    for about 10 hours.
+  - `PUT .../{id}/accounts/{accountId}` with `budgetAccountId` and `since`
     says where the transactions of one go: 180 days back without `since`, at most 2 years. The currencies have to be the
     same. `"budgetAccountId": null` stops it.
   - What was loaded waits for review, and is one import in `GET /budget/imports`, which can be undone. A transaction that
     the user deletes doesn't come back.
   - A purchase that is there already, from a file or typed in, is recorded a second time. Choose `since` after it.
-  - `POST .../{id}/sync` loads now, at most once an hour, and `POST .../{id}/refresh` asks for accounts and balances.
+  - `POST .../{id}/sync` loads now, at most once an hour, and `POST .../{id}/refresh` (202) asks for accounts
+    and balances.
   - `problem` says why something is missing: `tokens_refused` (send new ones to `PUT .../{id}/tokens`),
     `bank_login_needed` (at the provider), `storage_full` or `unavailable` (it is tried again). The user is told of the
     first three.
@@ -202,6 +210,67 @@ If the keys, the authorization server or the database cannot be reached, request
   ask again with the last symbol as `after`.
 - With `PROOF_STORE=memory` there is no database, so only `/me` is there.
 
+### Sending a request again
+
+When an answer gets lost on the way, a client can't know whether its payment was recorded. With an
+`Idempotency-Key` it can send the request again, and the server does the work only once:
+
+```
+POST /budget/transactions
+Idempotency-Key: "8e03978e-40d5-43e8-bc93-6894a57f9324"
+```
+
+The client makes a new key for each thing that it wants to do, and uses the same one each time it sends that again.
+Only the key and the request stay the same: each try needs a new DPoP proof.
+
+| The client sends | Answer |
+|---|---|
+| The same key and the same request | The first answer again, and nothing is done |
+| The same key with another request | 422 |
+| The same key while the first request is still being worked on | 409. Try again a little later |
+| The same key after the server stopped in the middle, or after an answer over 64 KB | 409. Look up whether the work was done |
+| The same key after the request was refused | It is worked on as if it were new, because nothing was done the first time |
+| A key without quotes, over 255 characters, or with other characters than printable ASCII | 400 |
+
+- It works for each `POST` of the features, except uploads of files, which answer 400. The key is optional.
+- `GET`, `PUT` and `DELETE` ignore it: sending those twice changes nothing more.
+- A key is kept for 24 hours. Two users can use the same one. Accounting retries require current accountant
+  membership, including when the server already has an answer.
+- The header follows a [draft of the IETF](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/)
+  (version 09), which is not finished. The limits of 24 hours, 255 characters and 64 KB are our own.
+
+### Deleting the data of a user
+
+`DELETE /me/data` deletes what the user has in the portfolio, the budget and the notifications, files included.
+
+- It answers 202, and the work starts two minutes later, in the background. `GET /me/data/deletion` answers 200 while it
+  goes on, and 404 once it is done or when nobody asked for it.
+- The user must have logged in less than 5 minutes ago, because this can't be undone. So the token needs the
+  claim `auth_time`. Without it, or when it is older, the answer is 401 with `insufficient_user_authentication`
+  (RFC 9470), and the app has to let the user log in again.
+- While deletion is pending, personal writes return 409. Reads, requests to check progress and repeat deletion
+  requests remain available. Accounting and shared market data have their own access rules.
+- V47 uses PostgreSQL transaction advisory locks. Writers for the same user can run together. A deletion
+  request waits for earlier writers, and subsequent writers check the deletion row after taking the lock
+  under READ COMMITTED. The two-minute delay also gives in-flight file uploads time to finish outside PostgreSQL.
+- Accounts that the user shared are deleted for the other members too. So the first answer is 409 with the error
+  `shared_accounts`, and a list of these accounts and their members in `sharedAccounts`. Show it to the user, and
+  send `DELETE /me/data?endSharing=true` if they agree. Invitations that nobody accepted are not in the list.
+- Each member gets a notification (`shared_accounts_deleted`), one for all accounts of that user. It has no name of an account or
+  a person, because it can also be an email, and the owner could write anything in the name.
+- Accounts that others shared with the user stay with their owner, and only the share ends.
+- The books of the company stay as they are, with the `sub` of who made an entry. They belong to the
+  company, and the law often says how long it must keep them.
+- Personal deletion removes personal request keys. Company accounting keys keep their normal expiry so a retry
+  cannot post the same entry twice. For keys written before V46, the server discards the answer and keeps the
+  key until expiry because the original feature is unknown. Such retries return 409 for a matching request.
+- Each worker reserves one deletion for 15 minutes and allows eight minutes for a batch, including at most
+  50 files. A worker must still own the reservation to change the schedule or finish the deletion.
+- The login itself is at the authorization server, and logs and backups keep what they have until they are deleted
+  themselves.
+- If the server stops or the storage of the files can't be reached, the work goes on later where it was. See
+  `user_deletions_failed_total` in [Metrics](#metrics).
+
 ## Adding a route
 
 ```scala
@@ -221,6 +290,12 @@ does that itself, see [Whose data is it](#whose-data-is-it).
 `BudgetRoutes` is an example. A new feature gets a folder with its name in each package that it needs, such as `http/routes/budget` for its routes, `http/request/budget` and `http/response/budget` for their JSON, `service/budget`, `repository/budget`, `repository/codecs/budget` and
 `model/budget`. Its errors go in `model/error`, and what a caller is told about them in `http/error`. Add its routes and scopes in `FeatureRoutes`, its layers in `FeatureLayers`, and the rights
 on its tables in `src/main/resources/db/migration/afterMigrate.sql`.
+
+A new table with data of users also needs:
+
+- a policy in its migration, see [What the database checks itself](#what-the-database-checks-itself),
+- a row in `RowsOfUser` in the tests. `RowLevelSecuritySpec` fails for a table without a policy,
+- a place in the `Parts` of `UserDeletionRepository`, so that it is deleted with the user.
 
 ### Whose data is it
 
@@ -337,6 +412,33 @@ Some other cases:
 So the whole rule is: take who is asking from the token, and look up in your own database what they may do
 with exactly this item. If an app may see less than its user, look that up too.
 
+#### What the database checks itself
+
+Every query has the user in its `WHERE`. If one is ever forgotten, PostgreSQL still shows only the rows of this
+user, with row-level security (`V41__row_level_security.sql`).
+
+`UserDatabase` is the only way to the database for the features. It tells PostgreSQL at the start of each transaction who
+is asking:
+
+| Method | For |
+|---|---|
+| `readAs(user)` | Read-only queries. PostgreSQL refuses writes in this transaction |
+| `transactAs(user)`, `transactOrRollbackAs(user)` | Personal writes, including bank imports. Take a shared transaction lock and refuse the change if deletion is pending |
+| `requestDeletion(user)` | Take the exclusive lock for the same user before checking shared accounts and recording deletion |
+| `maintainAs(user)` | Internal cleanup and settlement of existing retry keys |
+| `connectWithoutUser`, `transactWithoutUser` | Tables that belong to nobody, such as rates. A table with users then fails with `TN001`. It doesn't answer "nothing found", which would hide the mistake |
+| `transactForCleanup` | The few jobs that delete old rows of everybody |
+
+- These tables have no policy, because they don't belong to a user: exchange rates, the prices, classifications and sources of assets,
+  the used proofs, and the books. Who may see the books is in `accounting.accountant`. Everybody can read the list of
+  assets too, but the repositories show only shared ones and the user's own.
+- The policies don't hold for the owner of the tables, who runs the migrations and the triggers. So the server doesn't
+  start with a database user that the policies don't hold for.
+- The users of the jobs for prices, notifications and banks may see the rows of everybody, but only in the tables
+  that `afterMigrate.sql` gives them.
+- It costs time. Measured for a user with 50,000 transactions: the newest 50 took as long as before (9 ms), a sum of all
+  by account 7 ms instead of 5, and one of all with their splits 40 ms instead of 14.
+
 ## Where things are
 
 The server itself is a library, the project `zio-http-resource-server`, with the package `resourceserver`. It
@@ -350,13 +452,13 @@ what it is about, such as `http/routes/budget`, `service/budget` and `repository
 | Package | What is in it | Uses |
 |---|---|---|
 | `moneystack` | `Main`, which starts the server with our API. `Migrations` makes the tables in development. `FeatureLayers` puts the parts of the features together | all |
-| `job` | Programs with a process of their own (`JobApp`): `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices, `NotificationWorker` sends notifications and `BankSyncWorker` synchronizes bank connections. Long-running workers expose `/metrics` and `/health/live` via `WorkerServer` | `Main`, for the format of the logs, `service`, `repository`, `config`, `client`, `model` |
-| `http/routes` | The routes of `portfolio`, `budget`, `accounting` and `notification`, which `FeatureRoutes` protects | `service`, and the rest of `http` |
-| `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep | `repository`, `config` |
+| `job` | Programs with a process of their own (`JobApp`): `ReferenceRateJob` loads exchange rates, `PriceJob` loads prices, `NotificationWorker` sends notifications and `BankSyncWorker` connects banks and loads their transactions. Long-running workers expose `/metrics` and `/health/live` via `WorkerServer` | `Main`, for the format of the logs, `service`, `repository`, `config`, `client`, `model` |
+| `http/routes` | The routes of `portfolio`, `budget`, `accounting`, `notification` and `userdata` (deleting everything), which `FeatureRoutes` protects | `service`, and the rest of `http` |
+| `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep. `IdempotencyMiddleware`: answers a repeated request | `repository`, `config` |
 | `http/error` | What a caller is told for each error in `model/error`, with its HTTP status | `model` |
 | `service` | The rules of the features. `BankTokenCipher` encrypts the tokens of users' banks | `http/request`, `http/response`, `repository`, `client`, `attachments`, `config` |
 | `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. The services take and give these types too | `client/banks`, `model` |
-| `repository` | The data of the features, in PostgreSQL. How a type is stored is in `repository/codecs`: in the folder of its topic, such as `repository/codecs/budget`, or in the `package.scala` of `codecs` for the types that topics share | `model` |
+| `repository` | The data of the features, in PostgreSQL. All of it goes through `UserDatabase`, which says whose request it is. How a type is stored is in `repository/codecs`: in the folder of its topic, such as `repository/codecs/budget`, or in the `package.scala` of `codecs` for the types that topics share | `model` |
 | `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of the programs in `job`. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`, `MigrationConfig`, `AttachmentConfig` and `BankConfig`), read and checked at startup | `client`, `model` |
 | `client` | Calls other systems, each in a folder of its own | `infra` |
 | `client/europeancentralbank` | Loads the exchange rates of the European Central Bank | `model` |
@@ -422,7 +524,7 @@ mistake by name, and stops with status 1.
 | `DATABASE_HOST`, `_NAME`, `_USER`, `_PASSWORD` | | PostgreSQL, for the used proofs and the features |
 | `DATABASE_PORT` | `5432` | |
 | `DATABASE_TLS` | `verified` | The API and jobs accept `disabled` only with `ENVIRONMENT=development` |
-| `DATABASE_POOL_SIZE` | `8` | Connections of each server. Not measured |
+| `DATABASE_POOL_SIZE` | `8` | Connections of each server. 4 and 16 were not faster, see [How much one server can do](#how-much-one-server-can-do) |
 | `DATABASE_OWNER`, `DATABASE_OWNER_PASSWORD` | none | The user that owns the tables. With both, the server runs the migrations when it starts. Only with `ENVIRONMENT=development`: in production the server refuses to start with them |
 | `BASE_CURRENCY` | `USD` | What the books are kept in, and what amounts are shown in unless a request names a currency. The server does not start when the books are kept in another one |
 | `MARKET_DATA_CLIENT_IDS` | none | The client ids that may change shared prices and rates, with commas between them. Any other client gets 403, also with the scope `market-data:write`. Without it, the scope is enough |
@@ -435,14 +537,14 @@ mistake by name, and stops with status 1.
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | Where the server listens |
 | `METRICS_HOST`, `METRICS_PORT` | `127.0.0.1`, `9464` | Kubernetes sets `METRICS_HOST=0.0.0.0` for probes and Prometheus behind NetworkPolicy. The port must differ from `PORT` |
 | `MAX_CONCURRENT_REQUESTS_PER_CLIENT` | unset | Concurrent protected handlers per verified OAuth client ID on each API pod |
-| `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. Not measured |
+| `MAX_CONCURRENT_REQUESTS` | `200` | One more gets 503. At 200 the slowest 1% took less than half a second, see [How much one server can do](#how-much-one-server-can-do) |
 | `MAX_REQUESTS_PER_USER` | `6` | Requests of one user that each server works on at once. One more gets 503. Keep it below `DATABASE_POOL_SIZE`, or one user can take every connection |
 | `MAX_STORED_PER_USER` | `25000` | What one user can store. A transaction is 1, an account 100 (`UsageRepository`). Together with `MAX_HEAVY_REQUESTS` it decides how much memory reports need, see below |
 | `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. See below |
 | `MAX_UNSENT_BYTES` | `67108864` | How much of large answers can wait in memory for slow clients, all together. An answer that is larger by itself is never sent |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |
 | `TRACES_URL` | none | Where traces of requests are sent, such as `http://otel-collector:4318/v1/traces` (OTLP over HTTP). Nothing is traced without it. `deploy/base/networkpolicy.yaml` has to allow the connection |
-| `TRACES_SAMPLE_PERCENT` | `5` | How many of 100 requests are traced, 1 to 100. Not measured |
+| `TRACES_SAMPLE_PERCENT` | `5` | How many of 100 requests are traced, 1 to 100. A starting value: how many you need depends on your traffic |
 | `TRACES_SERVICE_NAME` | `resource-server` | The name of this API in the traces. Set it to `moneystack-api` |
 | `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` and `DATABASE_OWNER` |
 | `PROOF_STORE` | `postgres` | `memory` needs no database, but is only safe with a single server that never restarts |
@@ -460,6 +562,33 @@ time for reports over 100 years, and whose transactions and activities were each
 | 25,000 | 6, and no client read its answers | Went on |
 
 For more stored data, allow fewer heavy requests or give the Pod more memory.
+
+### How much one server can do
+
+Measured with `bench.LimitsTest`: 500 users who open the ordinary pages and sometimes record a transaction, all at the
+same moment. The server had two processors, the memory for Java of the Pod, and asked the authorization server about each request.
+A caller sends its next request as soon as it has an answer, or a second after a 503:
+
+| Requests at once | Answered per second | Half took less than | 99% took less than | Refused with 503 |
+|---|---|---|---|---|
+| 8 | 461 | 16 ms | 72 ms | none |
+| 32 | 535 | 41 ms | 117 ms | 2% |
+| 100 | 692 | 56 ms | 187 ms | 8% |
+| 200 | 697 | 97 ms | 313 ms | 15% |
+| 300 | 776 | 129 ms | 444 ms | 18% |
+
+- **`MAX_CONCURRENT_REQUESTS=200` is a good value.** With more callers than that the server still answers as many requests, and
+  none gets near its time limit of 10 seconds.
+- **`MAX_HEAVY_REQUESTS=8` is reached first**, long before 200: most of the refusals up to 100 come from it. About one in five
+  of these requests is a report of the portfolio. It protects the memory, so raise it only together with that.
+- **`DATABASE_POOL_SIZE=8` is enough.** In a second run, with 32 and 200 requests at once: 517 and 699 a second with 4
+  connections, 598 and 765 with 8, and 580 and 699 with 16.
+- **A request takes 2 to 5 ms of a processor.** So the 500m that a Pod asks for are enough for 100 to 250 requests a
+  second. It can use more when the node has some to spare.
+
+This was on a laptop (Apple M1), which the database and the senders shared. The database didn't wait for the disk, and there was no network. What people
+really open is a guess. So use the numbers to choose the limits, and not as a promise: measure again in your own
+cluster. `bench/README.md` says how.
 
 Changing the nonce key takes three deployments: the new key as the previous one, then the two swapped,
 then the old one removed.
@@ -482,6 +611,14 @@ then the old one removed.
   the full tables and can briefly contend with writes to the same owners. Allow time for this on large databases.
   V38 replaces most of these triggers with ones that change the counters once for each statement. It locks the
   counted tables for a moment, and gives up after 5 seconds if a long transaction is using them: then run it again.
+  Once V41 has run, a server of the version before it can't read the data of users any more, and answers with errors
+  until the new one has taken over. So deploy that version when few people use it. Going back to an older version
+  needs the policies switched off first.
+
+  Apply through V47 before starting this API version. If upgrading from a version that already runs personal deletions,
+  drain those API instances before resuming deletion work. Older workers ignore reservation IDs and remove
+  accounting keys along with personal keys.
+
   Check for discrepancies as the migration owner during low traffic. Both queries should return zero.
 
   ```sql
@@ -538,6 +675,7 @@ Tested with Keycloak 26.8.2. This server refuses the tokens that it makes by def
 | Each app | A mapper "Audience" with the client of this API (`CLIENT_ID`) as client audience | The introspection answers `active: false`: `Revoked` |
 | The client of this API | Login with a signed JWT, and the public key of `CLIENT_PRIVATE_KEY` | The introspection is refused: 503 |
 | Realm | A client scope for each scope of the routes, such as `profile:read` | 403 |
+| Client scope `user-data:delete` | Nothing more, but the token needs `auth_time`. Keycloak puts it there with the client scope `basic`, which new clients have | Nobody can delete their data: 401 |
 | Client scope `market-data:write` | A realm role under "Scope" (such as `market-data-editor`), given only to the service account of the program that loads prices and rates. Don't add the scope to apps for users | Keycloak gives it to every user whose app asks for it, and they can change the prices and rates of everybody |
 
 A name such as `WrongType` is the `problem` in the log of this server. For a realm called `bank`:
@@ -565,12 +703,11 @@ sbt --client Docker/publish        # for amd64 and arm64, and sends it to the re
 Set `RELEASE_VERSION` to the release tag and `DOCKER_REGISTRY` to the registry and optional namespace
 before starting sbt. Local builds default to `registry.example.com/moneystack-api:0.1.0-SNAPSHOT`. Check
 `sbt "show Docker/dockerAlias"` before publishing, especially if reusing a running sbt server. Log in with
-`docker login`, and look for known vulnerabilities before publishing. No workflow does that. The scan fails when a serious one has a fix:
+`docker login`, and look for known vulnerabilities before publishing. The scan fails when a serious one has a fix. CI
+scans the image of every push too, but not the one that you publish:
 
 ```
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 \
-  image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 <image>
+deploy/image/scan.sh <image>
 sbt --client Docker/publish
 docker buildx imagetools inspect <image>   # shows the digest for deploy/image/kustomization.yaml
 ```
@@ -598,7 +735,7 @@ docker buildx imagetools inspect <image>   # shows the digest for deploy/image/k
 | `deploy/reference-rates` | Optional: a job that loads exchange rates every day, see [Exchange rates](#exchange-rates) |
 | `deploy/prices` | Optional: a job that loads prices every day, see [Prices](#prices) |
 | `deploy/notifications` | Optional: a worker that sends emails and push messages, see [Notifications](#notifications) |
-| `deploy/bank-sync` | Optional: a worker that synchronizes linked bank connections in the background, see [Bank connections](#bank-connections) |
+| `deploy/bank-sync` | Optional: a worker that connects banks and loads their transactions, see [Bank connections](#bank-connections) |
 | `deploy/database` | `setup.sql` makes the database and its users |
 | `deploy/monitoring` | For the Prometheus Operator: where the metrics are, and alerts |
 | `deploy/platform` | The shared HAProxy. Once for each cluster, for all apps |
@@ -633,16 +770,15 @@ How long a request can take:
 | Ordinary requests | 10s | 35s | 35s |
 | Uploading a file | 95s | 35s | 105s |
 | Downloading a file | 45s | 60s | 60s |
-| Connecting a bank, replacing its tokens, refreshing it | 130s | 140s | 140s |
 
 The handler's time ends when its answer starts, so sending a file is not part of it. HAProxy counts the time in which
 the server sends nothing after it has the whole request. Envoy counts the whole request. A rolling shutdown can
 interrupt long requests.
 
-HAProxy counts the requests of an IP address separately for downloads, for changes to bank connections (50 per 10s
-each) and for everything else (500 per 10s), and each replica counts on its own. Envoy has one limit for everything.
+HAProxy counts the requests of an IP address separately for downloads (50 per 10s) and for everything else (500 per
+10s), and each replica counts on its own. Envoy has one limit for everything.
 Tune these starting values against traffic. After an upgrade, when the new routes are accepted, delete the unused
-HAProxy Backend `moneystack-api-long` in the namespace of the API.
+HAProxy Backends `moneystack-api-long` and `moneystack-api-provider` in the namespace of the API.
 
 Then once, in this order. The gateway also needs the secret `wildcard-moneystack-com` with the TLS
 certificate, in the namespace `infra`:
@@ -786,7 +922,29 @@ The files of transactions go into a bucket of any provider with the interface of
 
 ### Bank connections
 
-The API handles connecting, refreshing, and linking banks, while `moneystack.job.BankSyncWorker` (`deploy/bank-sync`) runs scheduled background synchronization in its own namespace and with a dedicated least-privilege database role (`moneystack_api_bank_sync`). Several worker replicas can run at once: each reserves due connections with `SKIP LOCKED`.
+The API stores what users enter and answers at once. Everything that needs a provider is done by
+`moneystack.job.BankSyncWorker` (`deploy/bank-sync`), in its own namespace and with a database user that can do less
+(`moneystack_api_bank_sync`). It looks every 5 seconds for a bank to connect, and loads the transactions twice a day.
+Without the worker no bank is connected. Several can run at once: each reserves its connections with `SKIP LOCKED`.
+
+```
+ User            API               PostgreSQL            Worker            Provider
+  |   token       |                    |                    |                  |
+  |-------------->|  encrypted token   |                    |                  |
+  |   202         |------------------->|                    |                  |
+  |<--------------|                    |  reserve           |                  |
+  |               |                    |<-------------------|  token           |
+  |               |                    |                    |----------------->|
+  |               |                    |  the new token     |  another token   |
+  |               |                    |<-------------------|<-----------------|
+  |   the list    |                    |  the accounts      |                  |
+  |-------------->|------------------->|<-------------------|                  |
+```
+
+- Some tokens work only once. So a worker that has to stop first stores what the provider answers, for which it gets
+  160 seconds (`terminationGracePeriodSeconds`). If a worker is killed in between, the provider refuses the token
+  afterwards, and the user is asked for a new one.
+- In an upgrade that changes both, start the new worker before the new API: until then new banks stay at `connecting`.
 
 ```
 KEY="$(openssl rand -base64 32)"
@@ -809,7 +967,7 @@ total connection budget before increasing the limit.
 
 - With a token, somebody can read the accounts of a user, but move no money. The tokens are encrypted with AES-256-GCM
   before they are stored, each for its own connection, and are in no answer and no log.
-- The address of a SimpleFIN server comes from the user, so the server only connects to public addresses for it.
+- The address of a SimpleFIN server comes from the user, so the worker only connects to public addresses for it.
   Use `PublicHttpClient` for every address that a user can choose, and never `HttpClient.verifying`.
 - A round loads what came since the last one and 14 days before that, because banks are sometimes late. The first one
   goes in parts: Monobank answers one request a minute, and one account for a month at a time.
@@ -899,7 +1057,7 @@ With the files in `deploy`, everything that leaves the cluster is encrypted. Ins
 | 3 | Metrics, no tokens | No | The network policy lets in only the namespace of Prometheus |
 | 4 | Health checks, no secrets | No | Stays on one machine |
 | 5 | Names of hosts | No | 6, 7 and 8 check certificates, so a false answer cannot impersonate those servers |
-| 6 | Tokens to check, signing keys | Yes | The certificate is checked. The bucket for [attachments](#attachments) and the providers of [bank connections](#bank-connections) are called in the same way |
+| 6 | Tokens to check, signing keys | Yes | The certificate is checked. The bucket for [attachments](#attachments) is called in the same way, and so are the providers of [bank connections](#bank-connections), by their worker |
 | 7 | Used proofs, database password | Yes | Verified in production. Only development allows `DATABASE_TLS=disabled` |
 | 8 | Tables, password of their owner | Yes | The certificate is checked. The job with the [exchange rates](#exchange-rates) connects to the database in the same way, and to the bank over HTTPS. So do those with the [prices](#prices) and the [notifications](#notifications) |
 
@@ -945,23 +1103,18 @@ tokens, and nothing that a client sent. They can still be read while the server 
 | `dependency_call_duration_seconds` | `dependency`, `result` | Calls to `database`, `introspection` and `signing_keys`: `ok`, `failed` or `cancelled` |
 | `signing_keys_loaded_timestamp_seconds` | | When the keys of the authorization server were last loaded |
 | `database_connections_active`, `_max` | | Use of the connection pool. Only with PostgreSQL |
+| `user_deletions_total`, `user_deletions_failed_total` | | Users whose data was deleted, and tries that failed and are made again after 15 minutes |
 | `jvm_*`, `process_*` | | Memory, garbage collection, threads and open files |
 
-Alerts to start with are in `deploy/monitoring/prometheusrule.yaml`. Their limits are not measured, so
+Alerts to start with are in `deploy/monitoring/prometheusrule.yaml`. Their limits are starting values, so
 adjust them to your traffic.
 
 Worker liveness measures loop progress. Compare `bank_sync_attempts_total` with
-`bank_sync_rounds_total` by provider and outcome to check actual processing. The staging alert assumes
+`bank_sync_rounds_total` by provider and outcome to check actual processing. `bank_setups_total` counts
+the connections that were made, by provider and outcome. The staging alert assumes
 a 160 MiB temporary volume. It measures upload files, including abandoned ones, every 30 seconds.
 
-Run the bank alert tests from the repository root with `promtool`:
-
-```sh
-rules_dir=$(mktemp -d)
-sed '1,/^spec:$/d;s/^  //' deploy/monitoring/prometheusrule.yaml > "$rules_dir/rules.yaml"
-cp deploy/monitoring/tests/bank-sync.yaml "$rules_dir/"
-(cd "$rules_dir" && promtool test rules bank-sync.yaml)
-```
+CI tests the alerts about banks and deletions. To run the tests yourself, with Docker: `deploy/monitoring/tests/run.sh`.
 
 The slowest 1% of the requests of each route:
 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))`.

@@ -19,8 +19,9 @@ import moneystack.repository.notification.{
   NotificationRepository,
   ReminderRepository
 }
+import moneystack.repository.UserDatabase
 import moneystack.testkit.{TestJobDatabase, TestPushKeys}
-import resourceserver.infra.{HttpClient, PostgresDatabase}
+import resourceserver.infra.HttpClient
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 import resourceserver.model.database.PoolSize
 import resourceserver.model.jose.Subject
@@ -41,17 +42,18 @@ object DeliverySpec extends ZIOSpecDefault {
 
   private final case class Fixture(
       made: TestJobDatabase,
+      job: UserDatabase,
+      api: UserDatabase,
       httpClient: HttpClient,
       address: String,
       status: Ref[Int],
       received: ConcurrentLinkedQueue[Received]
   ) {
 
-    val api: PostgresDatabase                          = made.api
     val notificationRepository: NotificationRepository = NotificationRepository(api)
 
     val deliveryService: DeliveryService = DeliveryService(
-      DeliveryRepository(made.job),
+      DeliveryRepository(job),
       Some(
         ResendClient(
           httpClient,
@@ -63,13 +65,13 @@ object DeliverySpec extends ZIOSpecDefault {
       Some(TestPushKeys.vapidKeys -> WebPushClient(httpClient, TestPushKeys.vapidKeys))
     )
 
-    val reminderService: ReminderService = ReminderService(ReminderRepository(made.job))
+    val reminderService: ReminderService = ReminderService(ReminderRepository(job))
 
     def execute(statement: String): UIO[Unit] =
-      api.transactOrDie { val _ = Frag(statement, Nil, FragWriter.empty).update.run() }
+      made.testDatabase.transact { val _ = Frag(statement, Nil, FragWriter.empty).update.run() }
 
     def rows(query: String): UIO[List[String]] =
-      api.transactOrDie(Frag(query, Nil, FragWriter.empty).query[String].run().toList)
+      made.testDatabase.transact(Frag(query, Nil, FragWriter.empty).query[String].run().toList)
 
     def count(from: String): UIO[Int] = rows(s"SELECT count(*)::text FROM $from").map(_.head.toInt)
 
@@ -97,7 +99,7 @@ object DeliverySpec extends ZIOSpecDefault {
       .unit
 
     def tell(names: String*): UIO[Int] = Clock.instant.flatMap(now =>
-      api.transactOrDie(
+      made.testDatabase.transact(
         NotificationRepository.add(
           names.toList.map(name =>
             NewNotification(anna, NotificationKind.PriceAlert, s"Title $name", None, None, name)
@@ -166,8 +168,12 @@ object DeliverySpec extends ZIOSpecDefault {
                   )
                 }
       client <- Live.live(HttpClient.verifying(server.trust).build)
+      job    <- UserDatabase.make(made.job)
+      api    <- UserDatabase.make(made.api)
     } yield Fixture(
       made,
+      job,
+      api,
       HttpClient(
         redirected(client.get[Client], server.port),
         NonNegativeDuration(5, SECONDS),
@@ -183,6 +189,21 @@ object DeliverySpec extends ZIOSpecDefault {
       ||| coalesce(last_error, '') FROM notification.deliveries ORDER BY id""".stripMargin
 
   def spec = suite("Sending notifications")(
+    test("a pending deletion stops the worker from recreating notifications") {
+      for {
+        found <- fixture
+        _     <-
+          found.execute("INSERT INTO user_deletions (user_id, requested_at, next_step_at) VALUES ('anna', now(), now())")
+        added <-
+          ReminderRepository(found.job).add(
+            List(
+              NewNotification(anna, NotificationKind.PriceAlert, "Title", None, None, "pending")
+            ),
+            start
+          )
+        rows <- found.count("notification.notifications")
+      } yield assertTrue(added == 0, rows == 0)
+    },
     test("is told once, and sent by email once, however many workers there are") {
       for {
         found  <- fixture
@@ -240,7 +261,7 @@ object DeliverySpec extends ZIOSpecDefault {
         _       <- found.reachable
         _       <- found.execute("DELETE FROM notification.push_subscriptions")
         _       <- found.tell("a")
-        lost     = DeliveryRepository(found.made.job)
+        lost     = DeliveryRepository(found.job)
         taken   <- lost.reserve(List(NotificationChannel.Email), None, 20, start)
         nothing <- found.deliveryService.deliver
         _       <- TestClock.adjust(121.seconds)

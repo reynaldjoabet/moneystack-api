@@ -89,3 +89,6 @@ given frequency: DbCodec[Frequency] = enumOf(Frequency.parse, Frequency.render)
 
 // Those of the types that only PostgreSQL has, such as arrays
 export com.augustnagro.magnum.pg.PgCodec.given
+
+// Encrypted tokens and hashes. Otherwise Magnum takes the bytes for a list of numbers
+given bytes: DbCodec[Array[Byte]] = DbCodec.ByteArrayCodec

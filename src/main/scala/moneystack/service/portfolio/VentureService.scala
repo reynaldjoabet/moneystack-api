@@ -82,7 +82,7 @@ final class VentureService(ventureRepository: VentureRepository) {
       ventureDeal <- ventureRepository
                        .deal(owner, ventureDealId)
                        .someOrFail(PortfolioError.VentureDealNotFound(ventureDealId))
-      ventureEvents <- ventureRepository.eventsOf(ventureDealId)
+      ventureEvents <- ventureRepository.eventsOf(owner, ventureDealId)
     } yield VentureReports.details(ventureDeal, ventureEvents, asOf)
 
   def createDeal(owner: Subject, newVentureDeal: NewVentureDeal): IO[PortfolioError, VentureDeal] =

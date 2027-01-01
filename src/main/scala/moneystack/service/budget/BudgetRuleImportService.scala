@@ -93,13 +93,14 @@ private[budget] final class BudgetRuleImportService(
             )
           )
       budgetAccounts     <- budgetAccountRepository.owned(owner)
-      transactions       <- transactionRepository.forBudgetAccounts(budgetAccounts.map(_.id))
+      transactions       <- transactionRepository.forBudgetAccounts(owner, budgetAccounts.map(_.id))
       holds               = Rules.matcher(rule)
       matched             = transactions.filter(t => t.ownerId == owner && holds(t))
       changedTransactions = matched.map(Rules.applyTo(rule, _)).zip(matched).collect {
                               case (after, before) if after != before => after
                             }
-      _ <- (transactionRepository.replaceAll(changedTransactions) *> plans.recordMatches(
+      _ <- (transactionRepository.replaceAll(owner, changedTransactions) *> plans.recordMatches(
+             owner,
              Map(rule.id -> changedTransactions.size.toLong)
            ))
              .when(apply)
@@ -138,7 +139,10 @@ private[budget] final class BudgetRuleImportService(
       missing = wanted.filterNot { case (n, k) =>
                   categories.exists(c => c.name.equalsIgnoreCase(n) && c.kind == k)
                 }
-      _                    <- accounts.newCategories(owner, missing).flatMap(catalog.ensureCategories).unless(dryRun)
+      _ <- accounts
+             .newCategories(owner, missing)
+             .flatMap(catalog.ensureCategories(owner, _))
+             .unless(dryRun)
       now                  <- Clock.instant
       transactions         <- importedTransactions(owner, targetBudgetAccount, freshStatementRows, now)
       recordedImportRecord <-
@@ -181,9 +185,11 @@ private[budget] final class BudgetRuleImportService(
       statementRows: List[StatementRow]
   ): UIO[List[StatementRow]] =
     for {
-      known         <- transactionRepository.importKeys(budgetAccount.id)
+      known         <- transactionRepository.importKeys(budgetAccount.ownerId, budgetAccount.id)
       keyAccountIds <-
-        budgetAccountRepository.mergedInto(budgetAccount.id).map(budgetAccount.id :: _)
+        budgetAccountRepository
+          .mergedInto(budgetAccount.ownerId, budgetAccount.id)
+          .map(budgetAccount.id :: _)
     } yield statementRows
       .distinctBy(_.key(budgetAccount.id))
       .filterNot(r => keyAccountIds.exists(id => known(r.key(id))))
@@ -209,13 +215,14 @@ private[budget] final class BudgetRuleImportService(
       owners          = budgetAccounts.map(_.ownerId).distinct
       transactions   <-
         transactionRepository
-          .betweenIfWithinLimit(budgetAccounts.map(_.id), from, to, MaxExport)
+          .betweenIfWithinLimit(user, budgetAccounts.map(_.id), from, to, MaxExport)
           .someOrFail(
             BudgetError.Invalid("too many transactions for one file, ask for a shorter period")
           )
-      categories <- catalog.categoriesAmong(owners, transactions.flatMap(_.categoryId).distinct)
-      payees     <- catalog.payeesAmong(owners, transactions.flatMap(_.payeeId).distinct)
-      tags       <- catalog.tagsAmong(owners, transactions.flatMap(_.allTags).distinct)
+      categories <-
+        catalog.categoriesAmong(user, owners, transactions.flatMap(_.categoryId).distinct)
+      payees <- catalog.payeesAmong(user, owners, transactions.flatMap(_.payeeId).distinct)
+      tags   <- catalog.tagsAmong(user, owners, transactions.flatMap(_.allTags).distinct)
     } yield BudgetCsv.write(
       transactions.map(_.seenBy(user, budgetAccounts.map(_.id).toSet)),
       budgetAccounts.map(a => a.id -> a).toMap,

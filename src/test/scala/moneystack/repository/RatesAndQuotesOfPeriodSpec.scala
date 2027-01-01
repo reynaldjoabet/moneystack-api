@@ -46,7 +46,10 @@ object RatesAndQuotesOfPeriodSpec extends ZIOSpecDefault {
   private def daysOf(period: Period) =
     List.tabulate(period.days.toInt)(n => period.from.plusDays(n.toLong))
 
-  private val database = TestDatabase.scoped().flatMap(made => PostgresDatabase.scoped(made.config))
+  private val database = TestDatabase
+    .scoped()
+    .flatMap(made => PostgresDatabase.scoped(made.config))
+    .flatMap(UserDatabase.make)
 
   def spec = suite("the rates and quotes of a period")(
     test("convert every amount as all rates would, in the budget and in the portfolio") {
@@ -80,7 +83,7 @@ object RatesAndQuotesOfPeriodSpec extends ZIOSpecDefault {
         _   <- CatalogRepository(api).upsertRates(fxQuotes)
         read = (from: Int, to: Int) =>
                  api
-                   .connect(
+                   .connectWithoutUser(
                      FxRateQuery.ratesFor(
                        FxRateQuery.BudgetRates,
                        List(eur -> usd, eur -> usd, eur -> eur),
@@ -121,7 +124,7 @@ object RatesAndQuotesOfPeriodSpec extends ZIOSpecDefault {
                  )
                )
              )
-        _     <- market.upsertQuotes(quotes)
+        _     <- market.upsertQuotes(None, quotes)
         wrong <- ZIO.foreach(periods)(period =>
                    market.quotes(assetIds, period).map { found =>
                      val prices = PriceTable(found)

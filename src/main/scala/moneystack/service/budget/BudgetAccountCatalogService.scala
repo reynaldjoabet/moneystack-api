@@ -71,7 +71,7 @@ private[budget] final class BudgetAccountCatalogService(
     )
 
   private def seedCategories(owner: Subject): UIO[Unit] =
-    newCategories(owner, MoneyService.DefaultCategories).flatMap(catalog.ensureCategories)
+    newCategories(owner, MoneyService.DefaultCategories).flatMap(catalog.ensureCategories(owner, _))
 
   def setBudgetAccountArchived(
       owner: Subject,
@@ -124,11 +124,11 @@ private[budget] final class BudgetAccountCatalogService(
   ): IO[BudgetError, Unit] =
     if (user == member)
       budgetAccountRepository
-        .unshare(budgetAccountId, user)
+        .unshare(user, budgetAccountId, user)
         .flatMap(left => check(left, BudgetError.BudgetAccountNotFound(budgetAccountId)))
     else
       ownedBudgetAccount(user, budgetAccountId) *> budgetAccountRepository
-        .unshare(budgetAccountId, member)
+        .unshare(user, budgetAccountId, member)
         .unit
 
   // ---- catalogue ----

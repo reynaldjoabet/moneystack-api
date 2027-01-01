@@ -9,14 +9,14 @@ import moneystack.model.notification.*
 import moneystack.model.Email
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.notification.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import com.augustnagro.magnum.*
 
 /**
   * The outbox: what the worker has to send. Two workers never send the same thing at the same
   * moment, but when one breaks off between sending and [[recordDelivered]], it is sent again.
   */
-final class DeliveryRepository(database: PostgresDatabase) {
+final class DeliveryRepository(database: UserDatabase) {
 
   import DeliveryRepository.*
 
@@ -39,7 +39,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     val reservedUntil = now.plus(ReservationTime)
     val oldest        = now.minus(MaxAge)
     database
-      .transactOrDie {
+      .transactWithoutUser {
         val _ =
           sql"""UPDATE notification.deliveries SET failed_at = $now, last_error = coalesce(last_error, 'too old')
                 WHERE id IN (
@@ -79,7 +79,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
 
   def recordDelivered(dueDelivery: DueDelivery, now: Instant): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""UPDATE notification.deliveries SET delivered_at = $now, last_error = NULL
               WHERE id = ${dueDelivery.id} AND attempts = ${dueDelivery.attempts} AND delivered_at IS NULL""".update
           .run()
@@ -88,7 +88,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
 
   def recordRetry(dueDelivery: DueDelivery, error: String, nextAttemptAt: Instant): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""UPDATE notification.deliveries SET next_attempt_at = $nextAttemptAt, last_error = ${error
             .take(200)}
               WHERE id = ${dueDelivery.id} AND attempts = ${dueDelivery.attempts} AND delivered_at IS NULL""".update
@@ -104,7 +104,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
 
   private def recordFailed(id: DeliveryId, attempts: Int, error: String, now: Instant): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""UPDATE notification.deliveries SET failed_at = $now, last_error = ${error.take(200)}
               WHERE id = $id AND attempts = $attempts AND delivered_at IS NULL""".update.run()
       )
@@ -115,7 +115,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     */
   def deletePushSubscription(pushTarget: PushTarget): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""DELETE FROM notification.push_subscriptions
               WHERE id = ${pushTarget.id} AND public_key = ${pushTarget.publicKey}""".update.run()
       )
@@ -125,7 +125,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     * Deletes the browser after [[MaxRejections]] in a row.
     */
   def recordRejection(pushTarget: PushTarget): UIO[Unit] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       val rejections =
         sql"""UPDATE notification.push_subscriptions SET rejections = rejections + 1
               WHERE id = ${pushTarget.id} AND public_key = ${pushTarget.publicKey} RETURNING rejections"""
@@ -139,7 +139,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
 
   def recordAccepted(pushTarget: PushTarget): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         sql"""UPDATE notification.push_subscriptions SET rejections = 0
               WHERE id = ${pushTarget.id} AND rejections > 0""".update.run()
       )
@@ -152,7 +152,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     */
   def reserveEmailCodes(limit: Int, now: Instant): UIO[List[DueEmailCode]] = {
     val reservedUntil = now.plus(ReservationTime)
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"""WITH due AS (
               SELECT user_id FROM notification.email_addresses
               WHERE code IS NOT NULL AND code_sent_at IS NULL AND next_attempt_at <= $now AND code_expires_at > $now
@@ -177,7 +177,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
       now: Instant
   ): UIO[Unit] =
     database
-      .connectOrDie(nextAttemptAt match {
+      .connectWithoutUser(nextAttemptAt match {
         case Some(at) =>
           sql"""UPDATE notification.email_addresses SET next_attempt_at = $at
                 WHERE user_id = ${dueEmailCode.userId} AND code = ${dueEmailCode.code}
@@ -195,7 +195,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     * Pending deliveries and the age in seconds of the oldest one, for Prometheus alerting.
     */
   def backlogStats(now: Instant): UIO[(Long, Double)] =
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"""SELECT count(*)::int8,
                    coalesce(extract(epoch FROM ($now::timestamptz - min(next_attempt_at))), 0.0)::float8
             FROM notification.deliveries
@@ -213,7 +213,7 @@ final class DeliveryRepository(database: PostgresDatabase) {
     *   how many were deleted, at most `limit`
     */
   def deleteBefore(before: Instant, limit: Int): UIO[Int] =
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"""DELETE FROM notification.notifications WHERE id IN (
               SELECT id FROM notification.notifications WHERE created_at < $before ORDER BY created_at LIMIT $limit)""".update
         .run()

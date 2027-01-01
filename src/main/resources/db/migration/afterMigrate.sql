@@ -1,6 +1,8 @@
 -- Flyway runs this after the migrations, as the owner of the tables. The user of the API gets only what it needs, and
 -- nothing on Flyway's own table.
-GRANT SELECT, INSERT, UPDATE, DELETE ON used_proof TO "${api_user}";
+GRANT SELECT, INSERT, UPDATE, DELETE ON used_proof, request_keys, user_deletions TO "${api_user}";
+GRANT EXECUTE ON FUNCTION public.begin_personal_write(TEXT, BOOLEAN) TO "${api_user}";
+GRANT EXECUTE ON FUNCTION forget_storage_counters() TO "${api_user}";
 
 -- Portfolio and budget: users add, change and delete their own rows
 GRANT USAGE ON SCHEMA portfolio, budget TO "${api_user}";
@@ -12,6 +14,7 @@ REVOKE INSERT, UPDATE, DELETE ON budget.user_heavy_storage, portfolio.user_heavy
 -- What users are told, with the outbox that the worker (deploy/notifications) sends
 GRANT USAGE ON SCHEMA notification TO "${api_user}";
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA notification TO "${api_user}";
+GRANT EXECUTE ON FUNCTION notification.release_push_endpoint(TEXT) TO "${api_user}";
 
 -- The books: the API can read everything, but it can't change or delete what was posted, nor decide who is an accountant
 GRANT USAGE ON SCHEMA accounting TO "${api_user}";
@@ -68,6 +71,10 @@ BEGIN
   -- The worker that sends notifications (deploy/notifications): it sees what is due soon and where to send, but no
   -- transaction, and can't change where a user's messages go
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_notifications') THEN
+    -- Reminders must not recreate personal notifications while a user is being deleted.
+    GRANT USAGE ON SCHEMA public TO "${api_user}_notifications";
+    GRANT EXECUTE ON FUNCTION public.begin_personal_write(TEXT, BOOLEAN) TO "${api_user}_notifications";
+    GRANT SELECT (user_id) ON public.user_deletions TO "${api_user}_notifications";
     GRANT USAGE ON SCHEMA notification, portfolio, budget TO "${api_user}_notifications";
     GRANT SELECT, INSERT, DELETE ON notification.notifications TO "${api_user}_notifications";
     GRANT SELECT ON notification.preferences TO "${api_user}_notifications";
@@ -85,6 +92,11 @@ BEGIN
   END IF;
   -- The worker that synchronizes bank connections (deploy/bank-sync): no access to accounting or used_proof
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = '${api_user}_bank_sync') THEN
+    -- The import takes the same lock as other personal writes. The worker can only
+    -- look up the current user's deletion marker, with the same row policy as the API.
+    GRANT USAGE ON SCHEMA public TO "${api_user}_bank_sync";
+    GRANT EXECUTE ON FUNCTION public.begin_personal_write(TEXT, BOOLEAN) TO "${api_user}_bank_sync";
+    GRANT SELECT (user_id) ON public.user_deletions TO "${api_user}_bank_sync";
     GRANT USAGE ON SCHEMA budget, portfolio, notification TO "${api_user}_bank_sync";
     GRANT SELECT ON ALL TABLES IN SCHEMA budget, portfolio TO "${api_user}_bank_sync";
     GRANT INSERT, UPDATE, DELETE ON
@@ -104,5 +116,27 @@ BEGIN
     TO "${api_user}_bank_sync";
     GRANT SELECT, INSERT ON notification.notifications, notification.deliveries TO "${api_user}_bank_sync";
   END IF;
+END
+$$;
+
+-- The jobs work for all users, so the policies of V41 don't hold for them: what they may read and change is in the
+-- rights above. A policy is added for each table on which a job has any right
+DO $$
+DECLARE
+  needed RECORD;
+BEGIN
+  FOR needed IN
+    SELECT c.oid::regclass AS table_name, r.rolname AS job_user
+    FROM pg_class c
+    CROSS JOIN pg_roles r
+    WHERE c.relkind = 'r' AND c.relrowsecurity
+      AND c.relnamespace::regnamespace::text IN ('budget', 'portfolio', 'notification')
+      AND r.rolname IN ('${api_user}_notifications', '${api_user}_bank_sync', '${api_user}_prices')
+      AND has_schema_privilege(r.oid, c.relnamespace, 'USAGE')
+      AND has_any_column_privilege(r.oid, c.oid, 'SELECT')
+      AND NOT EXISTS (SELECT FROM pg_policy p WHERE p.polrelid = c.oid AND p.polname = r.rolname)
+  LOOP
+    EXECUTE format('CREATE POLICY %I ON %s TO %I USING (true)', needed.job_user, needed.table_name, needed.job_user);
+  END LOOP;
 END
 $$;

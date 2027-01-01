@@ -12,7 +12,7 @@ import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.FreeText
 import moneystack.repository.accounting.{ContactRepository, DocumentRepository, WorkflowRepository}
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbCon
@@ -21,7 +21,7 @@ import AccountingChecks.*
 /**
   * Document drafts, history events and recurring documents.
   */
-final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
+final class WorkflowService(database: UserDatabase, trade: TradeService) {
 
   private def checkContact(documentKind: DocumentKind, contactId: ContactId)(using
       DbCon
@@ -43,7 +43,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           _             <- checkContact(documentKind, newDocument.contactId)
           existingDraft <-
@@ -74,12 +74,12 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
     */
   def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
     database
-      .connectOrDie(WorkflowRepository.drafts(documentKind))
+      .connectWithoutUser(WorkflowRepository.drafts(documentKind))
       .map(_.flatMap(d => view(d).toOption))
 
   def deleteDraft(draftId: DraftId): IO[LedgerError, Unit] =
     database
-      .connectOrDie(WorkflowRepository.deleteDraft(draftId))
+      .connectWithoutUser(WorkflowRepository.deleteDraft(draftId))
       .filterOrFail(identity)(LedgerError.DraftNotFound(draftId))
       .unit
 
@@ -88,7 +88,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
     */
   def issueDraft(draftId: DraftId, by: Subject): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           draft       <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
           newDocument <- DocumentPayload.read(draft.payload)
@@ -104,7 +104,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, DocumentEvent] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           document <-
             DocumentRepository.find(documentId).toRight(LedgerError.DocumentNotFound(documentId))
@@ -131,7 +131,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
     event(documentId, DocumentEventKind.Reminder, note, by)
 
   def history(documentId: DocumentId): IO[LedgerError, List[DocumentEvent]] =
-    database.transactOrRollback(
+    database.transactOrRollbackWithoutUser(
       DocumentRepository
         .find(documentId)
         .toRight(LedgerError.DocumentNotFound(documentId))
@@ -160,7 +160,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
       by: Subject
   ): IO[LedgerError, RecurringDocumentView] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           _ <- checkContact(documentKind, newRecurringDocument.document.contactId)
           _ <- check(
@@ -205,7 +205,7 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
 
   def recurringDocuments: UIO[List[RecurringDocumentView]] =
     database
-      .connectOrDie(WorkflowRepository.recurringDocuments)
+      .connectWithoutUser(WorkflowRepository.recurringDocuments)
       .map(_.flatMap(recurringDocumentView))
 
   def setRecurringDocumentActive(
@@ -213,7 +213,9 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
       active: Boolean
   ): UIO[Option[RecurringDocumentView]] =
     database
-      .connectOrDie(WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active))
+      .connectWithoutUser(
+        WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active)
+      )
       .map(_.flatMap(recurringDocumentView))
 
   /**
@@ -223,55 +225,58 @@ final class WorkflowService(database: PostgresDatabase, trade: TradeService) {
     * first failure, so no occurrence is skipped.
     */
   def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RunReport] =
-    database.connectOrDie(WorkflowRepository.recurringDocuments).flatMap { allRecurringDocuments =>
-      ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
-        DocumentPayload.read(r.payload) match {
-          case Left(ledgerError) =>
-            ZIO.succeed(runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString)))
-          case Right(template) =>
-            val terms = template.dueDate.map(d => ChronoUnit.DAYS.between(template.date, d))
+    database.connectWithoutUser(WorkflowRepository.recurringDocuments).flatMap {
+      allRecurringDocuments =>
+        ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
+          DocumentPayload.read(r.payload) match {
+            case Left(ledgerError) =>
+              ZIO.succeed(
+                runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString))
+              )
+            case Right(template) =>
+              val terms = template.dueDate.map(d => ChronoUnit.DAYS.between(template.date, d))
 
-            /**
-              * The next occurrence, issued; `None` when nothing more is due.
-              */
-            val issueNext: IO[LedgerError, Option[DocumentId]] =
-              Clock.instant.flatMap { now =>
-                database.transactOrRollback {
-                  WorkflowRepository
-                    .nextIndexForUpdate(r.id)
-                    .flatMap(n => r.due(n).filter(!_.isAfter(asOf)).map(n -> _)) match {
-                    case None            => Right(None)
-                    case Some((n, date)) =>
-                      trade
-                        .createDocumentInTransaction(
-                          r.kind,
-                          template.copy(date = date, dueDate = terms.map(date.plusDays)),
-                          by,
-                          now
-                        )
-                        .map { documentDetails =>
-                          WorkflowRepository.recordRun(r.id, n, documentDetails.document.id)
-                          Some(documentDetails.document.id)
-                        }
+              /**
+                * The next occurrence, issued; `None` when nothing more is due.
+                */
+              val issueNext: IO[LedgerError, Option[DocumentId]] =
+                Clock.instant.flatMap { now =>
+                  database.transactOrRollbackWithoutUser {
+                    WorkflowRepository
+                      .nextIndexForUpdate(r.id)
+                      .flatMap(n => r.due(n).filter(!_.isAfter(asOf)).map(n -> _)) match {
+                      case None            => Right(None)
+                      case Some((n, date)) =>
+                        trade
+                          .createDocumentInTransaction(
+                            r.kind,
+                            template.copy(date = date, dueDate = terms.map(date.plusDays)),
+                            by,
+                            now
+                          )
+                          .map { documentDetails =>
+                            WorkflowRepository.recordRun(r.id, n, documentDetails.document.id)
+                            Some(documentDetails.document.id)
+                          }
+                    }
                   }
                 }
-              }
 
-            def loop(runReportSoFar: RunReport): UIO[RunReport] =
-              issueNext.foldZIO(
-                err =>
-                  ZIO.succeed(
-                    runReportSoFar.copy(failed = runReportSoFar.failed :+ (r.id -> err.toString))
-                  ),
-                {
-                  case None     => ZIO.succeed(runReportSoFar)
-                  case Some(id) => loop(runReportSoFar.copy(issued = runReportSoFar.issued :+ id))
-                }
-              )
+              def loop(runReportSoFar: RunReport): UIO[RunReport] =
+                issueNext.foldZIO(
+                  err =>
+                    ZIO.succeed(
+                      runReportSoFar.copy(failed = runReportSoFar.failed :+ (r.id -> err.toString))
+                    ),
+                  {
+                    case None     => ZIO.succeed(runReportSoFar)
+                    case Some(id) => loop(runReportSoFar.copy(issued = runReportSoFar.issued :+ id))
+                  }
+                )
 
-            loop(runReport)
+              loop(runReport)
+          }
         }
-      }
     }
 
 }

@@ -27,7 +27,7 @@ import moneystack.repository.budget.{
   BudgetPlanRepository,
   CatalogRepository
 }
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import BudgetChecks.*
@@ -39,7 +39,7 @@ import BudgetChecks.*
   * `Reports` and `Periods`.
   */
 final class BudgetPlanService(
-    database: PostgresDatabase,
+    database: UserDatabase,
     loader: BudgetDataLoader,
     budgetAccounts: BudgetAccountRepository,
     catalog: CatalogRepository,
@@ -228,7 +228,7 @@ final class BudgetPlanService(
         text.forall(_.length <= 2000),
         BudgetError.Invalid("a note is at most 2000 characters")
       ) *>
-      plans.setPeriodNote(budgetId, start, text)
+      plans.setPeriodNote(owner, budgetId, start, text)
   }
 
   /**
@@ -240,7 +240,7 @@ final class BudgetPlanService(
       start: LocalDate,
       reset: Boolean
   ): IO[BudgetError, BudgetPeriodMark] =
-    periodOf(owner, budgetId, start) *> plans.setRolloverReset(budgetId, start, reset)
+    periodOf(owner, budgetId, start) *> plans.setRolloverReset(owner, budgetId, start, reset)
 
   def budgetHistory(
       owner: Subject,
@@ -332,9 +332,12 @@ final class BudgetPlanService(
         Reports
           .counted(currentBudget, entries.map((_, entry) => entry), p, budgetSnapshot.categories)
           .toSet
-      transactions <- loader.newestFirst(entries.collect {
-                        case (id, entry) if countedEntries(entry) => id
-                      })
+      transactions <- loader.newestFirst(
+                        owner,
+                        entries.collect {
+                          case (id, entry) if countedEntries(entry) => id
+                        }
+                      )
     } yield PeriodTransactions(p, transactions)
 
   /**
@@ -373,9 +376,12 @@ final class BudgetPlanService(
             budgetSnapshot.categories
           )
           .toSet
-      transactions <- loader.newestFirst(entries.collect {
-                        case (id, entry) if countedEntries(entry) => id
-                      })
+      transactions <- loader.newestFirst(
+                        owner,
+                        entries.collect {
+                          case (id, entry) if countedEntries(entry) => id
+                        }
+                      )
     } yield PeriodTransactions(period, transactions)
 
   /**
@@ -400,6 +406,7 @@ final class BudgetPlanService(
         loader.loadSnapshot(owner, currency :: loanPayments.map(_.currency).distinct, period)
       only   = Some(ownBudgetAccounts.map(_.id))
       moves <- loader.balanceChangesByDay(
+                 owner,
                  ownBudgetAccounts,
                  if (period.from.isBefore(today)) period.from else today,
                  period.to
@@ -560,7 +567,7 @@ object BudgetPlanService {
   val MaxAutoPaid = 100
 
   val layer: URLayer[
-    PostgresDatabase & BudgetDataLoader & BudgetAccountRepository & CatalogRepository &
+    UserDatabase & BudgetDataLoader & BudgetAccountRepository & CatalogRepository &
       BudgetPlanRepository,
     BudgetPlanService
   ] = ZLayer.derive[BudgetPlanService]

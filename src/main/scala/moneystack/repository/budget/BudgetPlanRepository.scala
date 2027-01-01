@@ -9,7 +9,7 @@ import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -17,7 +17,7 @@ import com.augustnagro.magnum.*
   * Budgets (with category limits), recurring transactions, objectives and automation rules, per
   * owner.
   */
-final class BudgetPlanRepository(database: PostgresDatabase) {
+final class BudgetPlanRepository(database: UserDatabase) {
 
   import BudgetPlanRepository.*
 
@@ -44,7 +44,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else {
       val (shortestGaps, longestGaps) = RecurringTransactionSuggestions.gapRanges.unzip
-      database.connectOrDie(
+      database.readAs(owner)(
         sql"""WITH unlinked AS (
                 SELECT t.id, t.account_id, t.kind, t.payee_id, t.title, t.category_id, t.amount_minor, t.tx_date,
                        CASE WHEN t.payee_id IS NULL THEN ${plainTitle(
@@ -161,7 +161,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
   def rejectRecurringTransaction(
       rejectedRecurringTransaction: RejectedRecurringTransaction
   ): UIO[RejectedRecurringTransaction] =
-    database.connectOrDie(
+    database.transactAs(rejectedRecurringTransaction.ownerId)(
       sql"""INSERT INTO budget.rejected_recurring_transactions ($RejectedRecurringTransactionColumns)
             VALUES ($rejectedRecurringTransaction)
             ON CONFLICT (account_id, tx_kind, payee_id, title, amount_minor) DO UPDATE SET title = EXCLUDED.title
@@ -178,7 +178,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       owner: Subject,
       limit: Int
   ): UIO[List[RejectedRecurringTransaction]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT $RejectedRecurringTransactionColumns FROM budget.rejected_recurring_transactions
             WHERE owner_id = $owner ORDER BY created_at DESC, id LIMIT $limit"""
         .query[RejectedRecurringTransaction]
@@ -193,13 +193,13 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       owner: Subject,
       rejectedRecurringTransactionId: RejectedRecurringTransactionId
   ): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"""DELETE FROM budget.rejected_recurring_transactions
             WHERE id = $rejectedRecurringTransactionId AND owner_id = $owner""".update.run() > 0
     )
 
   def createBudget(budget: Budget): UIO[Budget] =
-    database.transactOrDie {
+    database.transactAs(budget.ownerId) {
       val budgetRow      = BudgetRow.of(budget)
       val savedBudgetRow =
         sql"INSERT INTO budget.budgets ($BudgetColumns) VALUES ($budgetRow) RETURNING $BudgetColumns"
@@ -214,7 +214,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     }
 
   def budgets(owner: Subject): UIO[List[Budget]] =
-    database.transactOrDie {
+    database.readAs(owner) {
       val budgetRows =
         sql"SELECT $BudgetColumns FROM budget.budgets WHERE owner_id = $owner ORDER BY pinned DESC, name"
           .query[BudgetRow]
@@ -230,7 +230,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     }
 
   def deleteBudget(owner: Subject, budgetId: BudgetId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM budget.budgets WHERE id = $budgetId AND owner_id = $owner".update.run() > 0
     )
 
@@ -238,7 +238,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     * Notes and rollover resets of `owner`'s budgets.
     */
   def periodMarks(owner: Subject): UIO[List[BudgetPeriodMark]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT p.budget_id, p.period_start, p.note, p.rollover_reset FROM budget.budget_periods p
             JOIN budget.budgets b ON b.id = p.budget_id WHERE b.owner_id = $owner"""
         .query[BudgetPeriodMark]
@@ -250,11 +250,12 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     * Sets the note, keeping the rollover reset.
     */
   def setPeriodNote(
+      user: Subject,
       budgetId: BudgetId,
       start: LocalDate,
       note: Option[String]
   ): UIO[BudgetPeriodMark] =
-    database.connectOrDie(
+    database.transactAs(user)(
       sql"""INSERT INTO budget.budget_periods (budget_id, period_start, note) VALUES ($budgetId, $start, $note)
             ON CONFLICT (budget_id, period_start) DO UPDATE SET note = EXCLUDED.note RETURNING $PeriodMarkColumns"""
         .returning[BudgetPeriodMark]
@@ -266,11 +267,12 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     * Sets the rollover reset, keeping the note.
     */
   def setRolloverReset(
+      user: Subject,
       budgetId: BudgetId,
       start: LocalDate,
       reset: Boolean
   ): UIO[BudgetPeriodMark] =
-    database.connectOrDie(
+    database.transactAs(user)(
       sql"""INSERT INTO budget.budget_periods (budget_id, period_start, rollover_reset) VALUES ($budgetId, $start, $reset)
             ON CONFLICT (budget_id, period_start) DO UPDATE SET rollover_reset = EXCLUDED.rollover_reset
             RETURNING $PeriodMarkColumns""".returning[BudgetPeriodMark].run().head
@@ -284,7 +286,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       recurringTransaction: RecurringTransaction,
       pastTransactionIds: List[TransactionId]
   ): IO[BudgetError, RecurringTransaction] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(recurringTransaction.ownerId) {
       val savedRecurringTransaction =
         sql"INSERT INTO budget.recurring_transactions ($RecurringTransactionColumns) VALUES ($recurringTransaction) RETURNING $RecurringTransactionColumns"
           .returning[RecurringTransaction]
@@ -295,7 +297,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     }
 
   def recurringTransactions(owner: Subject): UIO[List[RecurringTransaction]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $RecurringTransactionColumns FROM budget.recurring_transactions WHERE owner_id = $owner ORDER BY title"
         .query[RecurringTransaction]
         .run()
@@ -307,7 +309,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       recurringTransactionId: RecurringTransactionId,
       active: Boolean
   ): UIO[Option[RecurringTransaction]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE budget.recurring_transactions SET active = $active WHERE id = $recurringTransactionId AND owner_id = $owner RETURNING $RecurringTransactionColumns"
         .returning[RecurringTransaction]
         .run()
@@ -324,7 +326,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       index: Int,
       to: Option[LocalDate]
   ): UIO[Option[RecurringTransaction]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"""UPDATE budget.recurring_transactions SET moved_to = $to WHERE id = $recurringTransactionId AND owner_id = $owner AND next_index = $index
             RETURNING $RecurringTransactionColumns"""
         .returning[RecurringTransaction]
@@ -333,7 +335,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     )
 
   def createObjective(objective: Objective): UIO[Objective] =
-    database.connectOrDie(
+    database.transactAs(objective.ownerId)(
       sql"INSERT INTO budget.objectives ($ObjectiveColumns) VALUES ($objective) RETURNING $ObjectiveColumns"
         .returning[Objective]
         .run()
@@ -341,7 +343,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     )
 
   def objectives(owner: Subject): UIO[List[Objective]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $ObjectiveColumns FROM budget.objectives WHERE owner_id = $owner ORDER BY archived, name"
         .query[Objective]
         .run()
@@ -353,7 +355,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
       objectiveId: ObjectiveId,
       archived: Boolean
   ): UIO[Option[Objective]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE budget.objectives SET archived = $archived WHERE id = $objectiveId AND owner_id = $owner RETURNING $ObjectiveColumns"
         .returning[Objective]
         .run()
@@ -361,7 +363,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     )
 
   def createRule(rule: Rule): UIO[Rule] =
-    database.connectOrDie(
+    database.transactAs(rule.ownerId)(
       sql"INSERT INTO budget.rules ($RuleColumns) VALUES ($rule) RETURNING $RuleColumns"
         .returning[Rule]
         .run()
@@ -369,7 +371,7 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     )
 
   def rules(owner: Subject): UIO[List[Rule]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $RuleColumns FROM budget.rules WHERE owner_id = $owner ORDER BY position, created_at"
         .query[Rule]
         .run()
@@ -377,19 +379,19 @@ final class BudgetPlanRepository(database: PostgresDatabase) {
     )
 
   def deleteRule(owner: Subject, ruleId: RuleId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM budget.rules WHERE id = $ruleId AND owner_id = $owner".update.run() > 0
     )
 
   /**
     * Adds to the rules' match counts, in one transaction.
     */
-  def recordMatches(counts: Map[RuleId, Long]): UIO[Unit] = {
+  def recordMatches(user: Subject, counts: Map[RuleId, Long]): UIO[Unit] = {
     val positiveCounts = counts.filter((_, count) => count > 0)
     // In id order, so two runs at once lock the rows in the same order and can't deadlock.
     ZIO
       .unless(positiveCounts.isEmpty)(
-        database.transactOrDie(positiveCounts.toList.sortBy((ruleId, _) => ruleId.value).foreach {
+        database.transactAs(user)(positiveCounts.toList.sortBy((ruleId, _) => ruleId.value).foreach {
           (ruleId, count) =>
             sql"UPDATE budget.rules SET match_count = match_count + $count WHERE id = $ruleId".update
               .run()
@@ -541,6 +543,6 @@ object BudgetPlanRepository {
       .toSet
   }
 
-  val layer: URLayer[PostgresDatabase, BudgetPlanRepository] = ZLayer.derive[BudgetPlanRepository]
+  val layer: URLayer[UserDatabase, BudgetPlanRepository] = ZLayer.derive[BudgetPlanRepository]
 
 }

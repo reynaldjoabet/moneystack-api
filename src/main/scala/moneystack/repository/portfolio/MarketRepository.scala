@@ -11,7 +11,7 @@ import moneystack.model.Period
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
 import moneystack.repository.money.FxRateQuery
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -19,7 +19,7 @@ import com.augustnagro.magnum.*
   * The instrument catalogue with classifications and quotes, and the FX rates. An asset is shared
   * by all users, or belongs to one user, and then nobody else can see or use it.
   */
-final class MarketRepository(database: PostgresDatabase) {
+final class MarketRepository(database: UserDatabase) {
 
   import MarketRepository.{AssetColumns, AssetTables, IsShared}
 
@@ -27,7 +27,7 @@ final class MarketRepository(database: PostgresDatabase) {
     * See [[MarketRepository.addOwn]]. Answers the asset as it was saved.
     */
   def createOwn(owner: Subject, asset: Asset): IO[PortfolioError, Asset] =
-    database.transactOrRollback(
+    database.transactOrRollbackAs(owner)(
       MarketRepository
         .addOwn(owner, List(asset))
         // Two tables hold it, so it is read back instead of taken from RETURNING
@@ -39,7 +39,7 @@ final class MarketRepository(database: PostgresDatabase) {
     * symbol already.
     */
   def createShared(asset: Asset): UIO[Option[Asset]] =
-    database.connectOrDie(
+    database.transactWithoutUser(
       sql"""INSERT INTO portfolio.assets (id, symbol, name, kind, currency, created_at)
             VALUES (${asset.id}, ${asset.symbol}, ${asset.name}, ${asset.kind}, ${asset.currency}, ${asset.createdAt})
             ON CONFLICT (symbol) DO NOTHING
@@ -55,7 +55,7 @@ final class MarketRepository(database: PostgresDatabase) {
     */
   def assets(owner: Subject, afterSymbol: Option[Symbol], limit: Int): UIO[List[Asset]] = {
     def later(symbol: SqlLiteral): Frag = afterSymbol.fold(sql"")(s => sql"AND $symbol > $s")
-    database.connectOrDie(
+    database.transactWithoutUser(
       // Each half is in the order of its index, so it reads no more than `limit` rows
       sql"""SELECT id, symbol, name, kind, currency, created_at, shared FROM (
               (SELECT id, symbol, name, kind, currency, created_at, true AS shared FROM portfolio.assets
@@ -81,7 +81,7 @@ final class MarketRepository(database: PostgresDatabase) {
     else {
       val asked = symbols.map(symbol => symbol: String)
       database
-        .connectOrDie(
+        .readAs(owner)(
           // The last condition matters: the symbol of somebody else's asset in portfolio.assets is its id
           sql"""SELECT $AssetColumns FROM $AssetTables
                 WHERE a.id IN (SELECT asset_id FROM portfolio.own_assets WHERE owner_id = $owner AND symbol = ANY($asked)
@@ -96,13 +96,13 @@ final class MarketRepository(database: PostgresDatabase) {
     */
   def assetsById(owner: Subject, assetIds: List[AssetId]): UIO[List[Asset]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
-    else database.connectOrDie(MarketRepository.usableAssets(owner, assetIds))
+    else database.readAs(owner)(MarketRepository.usableAssets(owner, assetIds))
 
   /**
     * Those of `assetIds` that all users share.
     */
   def sharedAmong(assetIds: List[AssetId]): UIO[Set[AssetId]] =
-    database.connectOrDie(
+    database.transactWithoutUser(
       sql"""SELECT a.id FROM $AssetTables WHERE a.id = ANY($assetIds) AND o.asset_id IS NULL"""
         .query[AssetId]
         .run()
@@ -110,7 +110,7 @@ final class MarketRepository(database: PostgresDatabase) {
     )
 
   def isOwn(owner: Subject, assetId: AssetId): UIO[Boolean] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT asset_id FROM portfolio.own_assets WHERE asset_id = $assetId AND owner_id = $owner"
         .query[AssetId]
         .run()
@@ -121,11 +121,12 @@ final class MarketRepository(database: PostgresDatabase) {
     * Replaces an asset's categories under one taxonomy.
     */
   def classify(
+      owner: Option[Subject],
       assetId: AssetId,
       taxonomy: Taxonomy,
       classifications: List[Classification]
   ): UIO[Unit] =
-    database.transactOrDie {
+    database.transactForAsset(owner) {
       val _ =
         sql"DELETE FROM portfolio.classifications WHERE asset_id = $assetId AND taxonomy = $taxonomy".update
           .run()
@@ -137,7 +138,7 @@ final class MarketRepository(database: PostgresDatabase) {
   def classifications(assetIds: List[AssetId]): UIO[List[Classification]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.transactWithoutUser(
         sql"""SELECT asset_id, taxonomy, category, weight_bps FROM portfolio.classifications
               WHERE asset_id = ANY($assetIds) ORDER BY asset_id, taxonomy, category"""
           .query[Classification]
@@ -146,8 +147,8 @@ final class MarketRepository(database: PostgresDatabase) {
       )
 
   // In the same order every time, so that two uploads can't deadlock
-  def upsertQuotes(quotes: List[Quote]): UIO[Unit] =
-    database.transactOrDie {
+  def upsertQuotes(owner: Option[Subject], quotes: List[Quote]): UIO[Unit] =
+    database.transactForAsset(owner) {
       val _ = batchUpdate(quotes.sortBy(q => s"${q.assetId}${q.date}"))(q =>
         sql"""INSERT INTO portfolio.quotes (asset_id, quote_date, close) VALUES ($q)
               ON CONFLICT (asset_id, quote_date) DO UPDATE SET close = EXCLUDED.close""".update
@@ -161,7 +162,7 @@ final class MarketRepository(database: PostgresDatabase) {
   def quotes(assetIds: List[AssetId], period: Period): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.transactWithoutUser(
         sql"""SELECT needed.asset_id, needed.quote_date, needed.close FROM unnest($assetIds) AS asset(id)
               CROSS JOIN LATERAL (
                 (SELECT asset_id, quote_date, close FROM portfolio.quotes
@@ -178,7 +179,7 @@ final class MarketRepository(database: PostgresDatabase) {
   def recentQuotes(assetIds: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.transactWithoutUser(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
@@ -191,7 +192,7 @@ final class MarketRepository(database: PostgresDatabase) {
     * The assets `owner` follows, by symbol, and since when.
     */
   def watchlist(owner: Subject): UIO[List[(Asset, Instant)]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT $AssetColumns, w.added_at FROM $AssetTables
             JOIN portfolio.watchlist w ON w.asset_id = a.id
             WHERE w.owner_id = $owner AND (o.asset_id IS NULL OR o.owner_id = $owner)
@@ -205,7 +206,7 @@ final class MarketRepository(database: PostgresDatabase) {
     * False if there is no such asset for `owner`; watching one twice changes nothing.
     */
   def watch(owner: Subject, assetId: AssetId, at: Instant): UIO[Boolean] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       val exists =
         sql"""SELECT a.id FROM $AssetTables
               WHERE a.id = $assetId AND (o.asset_id IS NULL OR o.owner_id = $owner) FOR KEY SHARE OF a"""
@@ -221,13 +222,13 @@ final class MarketRepository(database: PostgresDatabase) {
     }
 
   def unwatch(owner: Subject, assetId: AssetId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.watchlist WHERE owner_id = $owner AND asset_id = $assetId".update
         .run() > 0
     )
 
   def upsertFxRates(fxQuotes: List[FxQuote]): UIO[Unit] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       val _ = batchUpdate(fxQuotes.sortBy(r => s"${r.from}${r.to}${r.date}"))(r =>
         sql"""INSERT INTO portfolio.fx_rates (from_ccy, to_ccy, rate_date, rate) VALUES ($r)
               ON CONFLICT (from_ccy, to_ccy, rate_date) DO UPDATE SET rate = EXCLUDED.rate""".update
@@ -251,7 +252,7 @@ final class MarketRepository(database: PostgresDatabase) {
           )
         )
       database
-        .connectOrDie(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
+        .transactWithoutUser(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
         .map(FxTable(_, period))
     }
   }
@@ -329,6 +330,6 @@ object MarketRepository {
         }
     }
 
-  val layer: URLayer[PostgresDatabase, MarketRepository] = ZLayer.derive[MarketRepository]
+  val layer: URLayer[UserDatabase, MarketRepository] = ZLayer.derive[MarketRepository]
 
 }

@@ -6,7 +6,7 @@ import zio.http.Client
 import moneystack.attachments.{AttachmentStorage, DirectoryAttachmentStorage, StagedUpload}
 import moneystack.client.s3.S3AttachmentStorage
 import moneystack.config.{ApplicationConfig, AttachmentConfig}
-import moneystack.service.budget.{AttachmentService, BankAccess}
+import moneystack.service.budget.{AttachmentService, BankTokenCipher}
 import resourceserver.config.dpop.ProofStoreConfig
 import resourceserver.http.ApiDefinition
 import resourceserver.infra.{HttpClient, PostgresDatabase}
@@ -21,13 +21,12 @@ object Main extends ResourceServerApp[ApplicationConfig](ApplicationConfig.confi
     for {
       attachmentStorage <- ZIO.foreach(applicationConfig.attachments)(attachmentStorage)
       _                 <- StagedUpload.monitorDisk.when(attachmentStorage.isDefined)
-      bankAccess        <- ZIO.foreach(applicationConfig.bankTokenKeys)(BankAccess.scoped)
       apiDefinition     <- FeatureLayers.api(
                          applicationConfig.money,
                          applicationConfig.usage,
                          applicationConfig.vapidPublicKey,
                          attachmentStorage,
-                         bankAccess,
+                         applicationConfig.bankTokenKeys.map(BankTokenCipher(_)),
                          database,
                          applicationConfig.marketDataClientIds
                        )

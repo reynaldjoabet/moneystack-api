@@ -37,8 +37,7 @@ final class SimpleFinClient(httpClient: HttpClient) extends BankClient {
 
   import SimpleFinClient.{*, given}
 
-  // About 24 requests a day are fine, and the first time needs 5
-  val pause: Duration = 2.seconds
+  val pause: Duration = BankProvider.SimpleFin.pause
 
   override val oneAccountPerRequest: Boolean = false
 

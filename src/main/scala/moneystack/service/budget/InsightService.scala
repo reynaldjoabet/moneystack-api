@@ -164,13 +164,14 @@ final class InsightService(loader: BudgetDataLoader) {
 
   def balances(user: Subject, asOf: LocalDate, currency: CurrencyCode): IO[BudgetError, Balances] =
     loader.loadSnapshot(user, List(currency), Period(asOf, asOf)).flatMap { budgetSnapshot =>
-      loader.balanceChanges(budgetSnapshot.budgetAccounts, asOf).flatMap { moved =>
-        ZIO
-          .fromEither(
-            Reports
-              .balances(budgetSnapshot.budgetAccounts, moved, asOf, budgetSnapshot.fx, currency)
-          )
-          .map(found => Balances(asOf, currency, found, found.map(_.baseMinor).sum))
+      loader.balanceChanges(budgetSnapshot.user, budgetSnapshot.budgetAccounts, asOf).flatMap {
+        moved =>
+          ZIO
+            .fromEither(
+              Reports
+                .balances(budgetSnapshot.budgetAccounts, moved, asOf, budgetSnapshot.fx, currency)
+            )
+            .map(found => Balances(asOf, currency, found, found.map(_.baseMinor).sum))
       }
     }
 
@@ -190,21 +191,23 @@ final class InsightService(loader: BudgetDataLoader) {
           .map(_.atEndOfMonth)
           .filter(!_.isAfter(period.to))
           .toList :+ period.to).distinct
-      loader.balanceChangesUntil(budgetSnapshot.budgetAccounts, dates).flatMap { moves =>
-        val changes = moves
-          .groupMap((_, date, _) => date)((budgetAccountId, _, delta) => budgetAccountId -> delta)
-        // What each account moved in all by each date
-        val moved = dates
-          .scanLeft(Map.empty[BudgetAccountId, Long])((so, date) =>
-            so |+| changes.getOrElse(date, Nil).toMap
-          )
-          .drop(1)
-        ZIO.fromEither(dates.zip(moved).traverse { (date, moved) =>
-          Reports
-            .balances(budgetSnapshot.budgetAccounts, moved, date, budgetSnapshot.fx, currency)
-            .map(balances => date -> balances.map(_.baseMinor).sum)
-        })
-      }
+      loader
+        .balanceChangesUntil(budgetSnapshot.user, budgetSnapshot.budgetAccounts, dates)
+        .flatMap { moves =>
+          val changes = moves
+            .groupMap((_, date, _) => date)((budgetAccountId, _, delta) => budgetAccountId -> delta)
+          // What each account moved in all by each date
+          val moved = dates
+            .scanLeft(Map.empty[BudgetAccountId, Long])((so, date) =>
+              so |+| changes.getOrElse(date, Nil).toMap
+            )
+            .drop(1)
+          ZIO.fromEither(dates.zip(moved).traverse { (date, moved) =>
+            Reports
+              .balances(budgetSnapshot.budgetAccounts, moved, date, budgetSnapshot.fx, currency)
+              .map(balances => date -> balances.map(_.baseMinor).sum)
+          })
+        }
     }
 
   def streak(user: Subject, today: LocalDate): UIO[Streak] =

@@ -16,14 +16,20 @@ import moneystack.config.BankTokenKey
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Title
-import moneystack.service.budget.{BankAccess, BankTokenCipher}
+import moneystack.repository.budget.BankConnectionRepository
+import moneystack.repository.UserDatabase
+import moneystack.service.budget.{BankAccess, BankSetupService, BankTokenCipher}
+import resourceserver.testkit.TestDatabase
 
 /**
   * Providers that answer what a test says, and remember what they were asked.
   */
 final class TestBankAccess private (
     answer: Ref[TestBankAccess.Answer],
-    askedFor: Ref[List[List[WantedAccount]]]
+    askedFor: Ref[List[List[WantedAccount]]],
+    claimedTokens: Ref[List[String]],
+    beforeClaim: Ref[UIO[Any]],
+    withoutAccounts: Ref[Boolean]
 ) {
 
   import TestBankAccess.*
@@ -35,6 +41,18 @@ final class TestBankAccess private (
     */
   val asked: UIO[List[List[WantedAccount]]] = askedFor.get.map(_.reverse)
 
+  /**
+    * The tokens that were shown to the provider, the last ones last.
+    */
+  val claimed: UIO[List[String]] = claimedTokens.get.map(_.reverse)
+
+  /**
+    * What happens while the provider looks at tokens.
+    */
+  def holdClaims(work: UIO[Any]): UIO[Unit] = beforeClaim.set(work)
+
+  def accountsFail(fail: Boolean): UIO[Unit] = withoutAccounts.set(fail)
+
   val bankAccess: BankAccess = BankAccess(
     cipher,
     _ =>
@@ -43,16 +61,24 @@ final class TestBankAccess private (
 
         // As SimpleFIN: what is kept is not what the user has
         def connect(bankTokens: BankTokens) =
-          if (bankTokens.token == "wrong") ZIO.fail(BankClient.Failure.TokensRefused)
-          else
-            ZIO.succeed(
-              ConnectedProvider(
-                BankTokens.either(s"kept-${bankTokens.token}", None).getOrElse(bankTokens),
-                None
-              )
-            )
+          claimedTokens.update(bankTokens.token :: _) *> beforeClaim.get.flatten *>
+            (bankTokens.token match {
+              case "wrong" => ZIO.fail(BankClient.Failure.TokensRefused)
+              case "away"  => ZIO.fail(BankClient.Failure.Refused(503))
+              case token   =>
+                ZIO.succeed(
+                  ConnectedProvider(
+                    BankTokens.either(s"kept-$token", None).getOrElse(bankTokens),
+                    None
+                  )
+                )
+            })
 
-        def accounts(bankTokens: BankTokens) = ZIO.succeed(providerAccounts)
+        def accounts(bankTokens: BankTokens) =
+          ZIO
+            .fail(BankClient.Failure.Refused(503))
+            .whenZIO(withoutAccounts.get)
+            .as(providerAccounts)
 
         def transactions(
             bankTokens: BankTokens,
@@ -65,25 +91,24 @@ final class TestBankAccess private (
   )
 
   /**
-    * The same providers, but each call first waits.
+    * As the worker does, for everything that a user has just asked for.
     */
-  def slow(connectDelay: Duration, accountsDelay: Duration): BankAccess =
-    bankAccess.copy(clients = provider => {
-      val bankClient = bankAccess.clients(provider)
-      new BankClient {
-        val pause: Duration = bankClient.pause
+  def setup(testDatabase: TestDatabase): Task[Unit] =
+    ZIO.scoped(
+      TestJobDatabase.on(testDatabase, "_bank_sync").flatMap(UserDatabase.make).flatMap(setup(_))
+    )
 
-        def connect(bankTokens: BankTokens) = bankClient.connect(bankTokens).delay(connectDelay)
-
-        def accounts(bankTokens: BankTokens) = bankClient.accounts(bankTokens).delay(accountsDelay)
-
-        def transactions(
-            bankTokens: BankTokens,
-            wanted: List[WantedAccount],
-            now: Instant
-        ) = bankClient.transactions(bankTokens, wanted, now)
-      }
-    })
+  /**
+    * @param worker
+    *   with the user of the worker
+    */
+  def setup(worker: UserDatabase): UIO[Unit] =
+    ZIO.scoped(
+      BankSetupService
+        .scoped(BankConnectionRepository(worker), bankAccess)
+        .flatMap(_.setupDue.repeatWhile(_ > 0))
+        .unit
+    )
 
 }
 
@@ -123,7 +148,12 @@ object TestBankAccess {
     )
 
   val make: UIO[TestBankAccess] =
-    (Ref.make(all()) <*> Ref.make(List.empty[List[WantedAccount]]))
-      .map(new TestBankAccess(_, _))
+    for {
+      answer          <- Ref.make(all())
+      askedFor        <- Ref.make(List.empty[List[WantedAccount]])
+      claimedTokens   <- Ref.make(List.empty[String])
+      beforeClaim     <- Ref.make[UIO[Any]](ZIO.unit)
+      withoutAccounts <- Ref.make(false)
+    } yield new TestBankAccess(answer, askedFor, claimedTokens, beforeClaim, withoutAccounts)
 
 }

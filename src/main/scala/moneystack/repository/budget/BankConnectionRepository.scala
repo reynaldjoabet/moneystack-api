@@ -9,9 +9,11 @@ import moneystack.model.budget.*
 import moneystack.model.error.BankConnectionError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.{NewNotification, NotificationKind}
+import moneystack.model.Title
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import moneystack.repository.notification.NotificationRepository
+import moneystack.repository.UserDatabase
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -19,22 +21,28 @@ import com.augustnagro.magnum.*
 /**
   * The connections to banks, and whose turn it is. The tokens are encrypted before they get here.
   */
-final class BankConnectionRepository(database: PostgresDatabase) {
+final class BankConnectionRepository(database: UserDatabase) {
 
   import BankConnectionRepository.*
 
+  /**
+    * All tokens of the next 100 connections, also those that no provider has taken yet.
+    */
   def tokenBatch(after: Option[BankConnectionId]): UIO[List[(BankConnectionId, Array[Byte])]] =
-    database.connectOrDie {
+    database.connectWithoutUser {
       val cursor = after.fold(sql"TRUE")(id => sql"id > $id")
-      sql"""SELECT id, encrypted_tokens FROM budget.bank_connections
+      sql"""SELECT id, encrypted_tokens, waiting_tokens FROM budget.bank_connections
             WHERE $cursor ORDER BY id LIMIT 100"""
-        .query[(BankConnectionId, Array[Byte])]
+        .query[(BankConnectionId, Array[Byte], Option[Array[Byte]])]
         .run()
         .toList
+        .flatMap((id, encryptedTokens, waitingTokens) =>
+          (encryptedTokens :: waitingTokens.toList).map(id -> _)
+        )
     }
 
   def list(owner: Subject): UIO[List[BankConnectionView]] =
-    database.connectOrDie {
+    database.readAs(owner) {
       val bankConnections =
         sql"""SELECT $ConnectionColumns FROM budget.bank_connections WHERE owner_id = $owner
               ORDER BY created_at, id LIMIT $MaxConnections""".query[BankConnection].run().toList
@@ -49,65 +57,141 @@ final class BankConnectionRepository(database: PostgresDatabase) {
     }
 
   /**
-    * False when the user has as many as they may.
+    * For the worker to connect at once. None when the user has as many as they may.
     */
   def create(
       owner: Subject,
-      bankConnection: BankConnection,
-      encryptedTokens: Array[Byte]
-  ): UIO[Boolean] =
-    database.transactOrDie {
+      bankConnectionId: BankConnectionId,
+      provider: BankProvider,
+      name: Title,
+      encryptedTokens: Array[Byte],
+      now: Instant
+  ): UIO[Option[BankConnection]] =
+    database.transactAs(owner) {
       // One at a time for each user, or several requests at once would each find room for themselves
       val _ =
         sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('bank connections:' || $owner, 0))) AS l"
           .query[Int]
           .run()
-      import bankConnection.*
       sql"""INSERT INTO budget.bank_connections
-              (id, owner_id, provider, name, encrypted_tokens, created_at, next_sync_at)
-            SELECT $id, $owner, $provider, $name, $encryptedTokens, $createdAt, $nextSyncAt
-            WHERE (SELECT count(*) FROM budget.bank_connections WHERE owner_id = $owner) < $MaxConnections""".update
-        .run() == 1
+              (id, owner_id, provider, name, encrypted_tokens, waiting_tokens, created_at, next_sync_at, setup_at)
+            SELECT $bankConnectionId, $owner, $provider, $name, $encryptedTokens, $encryptedTokens, $now, $now, $now
+            WHERE (SELECT count(*) FROM budget.bank_connections WHERE owner_id = $owner) < $MaxConnections
+            RETURNING $ConnectionColumns""".returning[BankConnection].run().headOption
     }
 
-  def hasRoom(owner: Subject): UIO[Boolean] =
-    database.connectOrDie(
-      sql"SELECT count(*) FROM budget.bank_connections WHERE owner_id = $owner"
-        .query[Long]
-        .run()
-        .sum < MaxConnections
-    )
-
-  /**
-    * The provider and the encrypted tokens.
-    */
-  def tokens(
+  def provider(
       owner: Subject,
       bankConnectionId: BankConnectionId
-  ): UIO[Option[(BankProvider, Array[Byte])]] =
-    database.connectOrDie(
-      sql"""SELECT provider, encrypted_tokens FROM budget.bank_connections
+  ): UIO[Option[BankProvider]] =
+    database.readAs(owner)(
+      sql"""SELECT provider FROM budget.bank_connections
             WHERE id = $bankConnectionId AND owner_id = $owner"""
-        .query[(BankProvider, Array[Byte])]
+        .query[BankProvider]
         .run()
         .headOption
     )
 
   /**
-    * With new tokens a connection starts again where it stopped. False if it is gone.
+    * For the worker to show to the provider. What it is doing with the old ones no longer counts.
+    * False if the connection is gone.
     */
   def replaceTokens(
       owner: Subject,
       bankConnectionId: BankConnectionId,
       encryptedTokens: Array[Byte],
-      nextSyncAt: Instant
+      now: Instant
   ): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"""UPDATE budget.bank_connections
-            SET encrypted_tokens = $encryptedTokens, next_sync_at = $nextSyncAt, refusals = 0, problem = NULL,
+            SET waiting_tokens = $encryptedTokens, setup_at = $now, setup_attempts = 0, problem = NULL,
                 problem_detail = NULL, reserved_until = NULL, reservations = reservations + 1
             WHERE id = $bankConnectionId AND owner_id = $owner""".update.run() == 1
     )
+
+  /**
+    * Makes the worker ask for the accounts. False if the connection needs new tokens.
+    */
+  def requestAccounts(
+      owner: Subject,
+      bankConnectionId: BankConnectionId,
+      now: Instant
+  ): UIO[Boolean] =
+    database.transactAs(owner)(
+      sql"""UPDATE budget.bank_connections SET setup_at = coalesce(setup_at, $now)
+            WHERE id = $bankConnectionId AND owner_id = $owner
+              AND problem IS DISTINCT FROM 'tokens_refused'""".update.run() == 1
+    )
+
+  /**
+    * The next ones to connect, or to ask for their accounts, for this worker alone. As [[reserve]].
+    */
+  def reserveSetups(limit: Int, now: Instant): UIO[List[DueBankSetup]] =
+    database.connectWithoutUser {
+      val reservedUntil = now.plus(ReservationTime)
+      sql"""WITH due AS (
+              SELECT id FROM budget.bank_connections
+              WHERE setup_at <= $now AND (reserved_until IS NULL OR reserved_until <= $now)
+              ORDER BY setup_at LIMIT $limit FOR NO KEY UPDATE SKIP LOCKED
+            )
+            UPDATE budget.bank_connections c
+            SET reserved_until = $reservedUntil, reservations = reservations + 1, setup_attempts = setup_attempts + 1
+            FROM due WHERE c.id = due.id
+            RETURNING c.id, c.reservations, c.owner_id, c.provider, c.encrypted_tokens, c.waiting_tokens,
+                      c.setup_attempts""".returning[DueBankSetup].run().toList
+    }
+
+  /**
+    * The provider has taken the tokens. Its accounts are still to be stored, so the reservation
+    * stays. False if it is no longer ours.
+    */
+  def acceptTokens(
+      dueBankSetup: DueBankSetup,
+      encryptedTokens: Array[Byte],
+      nextSyncAt: Instant
+  ): UIO[Boolean] =
+    database.connectWithoutUser(
+      sql"""UPDATE budget.bank_connections
+            SET encrypted_tokens = $encryptedTokens, waiting_tokens = NULL, next_sync_at = $nextSyncAt, refusals = 0,
+                problem = NULL, problem_detail = NULL
+            WHERE id = ${dueBankSetup.id} AND reservations = ${dueBankSetup.reservation}""".update
+        .run() == 1
+    )
+
+  /**
+    * Tries again later. Nothing changes if the reservation is no longer ours.
+    */
+  def postponeSetup(dueBankSetup: DueBankSetup, setupAt: Instant): UIO[Unit] =
+    database
+      .connectWithoutUser(
+        sql"""UPDATE budget.bank_connections SET setup_at = $setupAt, reserved_until = NULL
+              WHERE id = ${dueBankSetup.id} AND reservations = ${dueBankSetup.reservation}""".update
+          .run()
+      )
+      .unit
+
+  /**
+    * Doesn't try again by itself. Tells the user when only they can do something about it.
+    */
+  def giveUpSetup(
+      dueBankSetup: DueBankSetup,
+      problem: BankConnectionProblem,
+      now: Instant
+  ): UIO[Unit] =
+    database.transactWithoutUser {
+      val changed =
+        sql"""UPDATE budget.bank_connections
+              SET waiting_tokens = NULL, setup_at = NULL, setup_attempts = 0, reserved_until = NULL,
+                  problem = $problem, problem_detail = NULL
+              WHERE id = ${dueBankSetup.id} AND reservations = ${dueBankSetup.reservation}""".update
+          .run()
+      if (changed == 1 && problem != BankConnectionProblem.Unavailable) {
+        val _ = NotificationRepository.add(
+          List(notification(dueBankSetup.ownerId, dueBankSetup.id, problem, now)),
+          now
+        )
+      }
+    }
 
   /**
     * Re-encrypts tokens under the active key during rotation without changing sync state, and
@@ -119,27 +203,40 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       encryptedTokens: Array[Byte]
   ): UIO[Unit] =
     database
-      .connectOrDie(
-        sql"""UPDATE budget.bank_connections SET encrypted_tokens = $encryptedTokens
-              WHERE id = $bankConnectionId AND encrypted_tokens = $previousEncrypted""".update.run()
+      .connectWithoutUser(
+        // Both columns hold the same until the provider has taken the first tokens
+        sql"""UPDATE budget.bank_connections
+              SET encrypted_tokens = CASE WHEN encrypted_tokens = $previousEncrypted THEN $encryptedTokens
+                                          ELSE encrypted_tokens END,
+                  waiting_tokens = CASE WHEN waiting_tokens = $previousEncrypted THEN $encryptedTokens
+                                        ELSE waiting_tokens END
+              WHERE id = $bankConnectionId
+                AND (encrypted_tokens = $previousEncrypted OR waiting_tokens = $previousEncrypted)""".update
+          .run()
       )
       .unit
 
   /**
     * What the provider says now. An account that it doesn't name any more stays if it has a budget
-    * account, because the bank may only be away for a while.
+    * account, because the bank may only be away for a while. Ends the reservation. Nothing changes
+    * if that is no longer ours.
     */
   def saveAccounts(
-      bankConnectionId: BankConnectionId,
+      dueBankSetup: DueBankSetup,
       providerAccounts: List[ProviderAccount],
       now: Instant
   ): UIO[Unit] =
-    database.transactOrDie {
-      val known =
-        sql"SELECT id FROM budget.bank_connections WHERE id = $bankConnectionId FOR NO KEY UPDATE"
-          .query[BankConnectionId]
+    database.transactWithoutUser {
+      val bankConnectionId = dueBankSetup.id
+      // The provider has just answered, so it is not unavailable any more
+      val reserved =
+        sql"""UPDATE budget.bank_connections
+              SET setup_at = NULL, setup_attempts = 0, reserved_until = NULL,
+                  problem = CASE WHEN problem = 'unavailable' THEN NULL ELSE problem END,
+                  problem_detail = CASE WHEN problem = 'unavailable' THEN NULL ELSE problem_detail END
+              WHERE id = $bankConnectionId AND reservations = ${dueBankSetup.reservation}""".update
           .run()
-      if (known.nonEmpty) {
+      if (reserved == 1) {
         val kept = providerAccounts.take(MaxAccounts)
         kept.foreach { providerAccount =>
           import providerAccount.*
@@ -176,7 +273,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       loadFrom: Instant,
       nextSyncAt: Instant
   ): IO[BankConnectionError, Unit] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(owner) {
       val connections =
         sql"""SELECT id FROM budget.bank_connections WHERE id = $bankConnectionId AND owner_id = $owner
               FOR NO KEY UPDATE""".query[BankConnectionId].run()
@@ -227,7 +324,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
     * The transactions stay.
     */
   def delete(owner: Subject, bankConnectionId: BankConnectionId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM budget.bank_connections WHERE id = $bankConnectionId AND owner_id = $owner".update
         .run() == 1
     )
@@ -241,7 +338,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       now: Instant
   ): UIO[Boolean] = {
     val justNow = now.minus(ShortestInterval)
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"""UPDATE budget.bank_connections SET next_sync_at = least(next_sync_at, $now)
             WHERE id = $bankConnectionId AND owner_id = $owner AND problem IS DISTINCT FROM 'tokens_refused'
               AND (last_started_at IS NULL OR last_started_at <= $justNow)""".update.run() == 1
@@ -253,12 +350,12 @@ final class BankConnectionRepository(database: PostgresDatabase) {
     * one takes them after that.
     */
   def reserve(limit: Int, now: Instant): UIO[List[DueBankConnection]] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       val reservedUntil = now.plus(ReservationTime)
       val reserved      =
         sql"""WITH due AS (
                 SELECT c.id FROM budget.bank_connections c
-                WHERE c.next_sync_at <= $now AND c.problem IS DISTINCT FROM 'tokens_refused'
+                WHERE c.next_sync_at <= $now AND c.setup_at IS NULL AND c.problem IS DISTINCT FROM 'tokens_refused'
                   AND (c.reserved_until IS NULL OR c.reserved_until <= $now)
                   AND EXISTS (SELECT 1 FROM budget.connected_bank_accounts a
                               WHERE a.bank_connection_id = c.id AND a.account_id IS NOT NULL)
@@ -322,7 +419,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       providerTransactionIds: List[ProviderTransactionId]
   ): UIO[Set[ProviderTransactionId]] = {
     val ids: List[String] = providerTransactionIds.map(_.value)
-    database.connectOrDie(
+    database.connectWithoutUser(
       sql"""SELECT w.id FROM unnest($ids) AS w(id)
             WHERE NOT EXISTS (SELECT 1 FROM budget.loaded_bank_transactions l
                               WHERE l.connected_bank_account_id = $connectedBankAccountId
@@ -348,7 +445,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       transactions: List[(ProviderTransactionId, Option[Transaction])],
       at: Instant
   ): UIO[Option[Int]] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       val linked =
         sql"""SELECT account_id FROM budget.connected_bank_accounts
               WHERE id = ${dueBankAccount.id} FOR NO KEY UPDATE"""
@@ -388,7 +485,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       complete: Boolean
   ): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         // Not when the user has linked it anew meanwhile
         sql"""UPDATE budget.connected_bank_accounts SET load_from = $loadFrom, pending = ${!complete}, failed = false
               WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
@@ -402,7 +499,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
     */
   def recordFailed(dueBankAccount: DueBankAccount): UIO[Unit] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         // Not when the user has linked it anew meanwhile
         sql"""UPDATE budget.connected_bank_accounts SET pending = false, failed = true
               WHERE id = ${dueBankAccount.id} AND account_id = ${dueBankAccount.budgetAccountId}
@@ -471,7 +568,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       nextSyncAt: Instant,
       now: Instant
   ): UIO[Unit] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       val refusals =
         sql"""UPDATE budget.bank_connections
               SET refusals = refusals + 1, reserved_until = NULL, next_sync_at = $nextSyncAt
@@ -483,7 +580,14 @@ final class BankConnectionRepository(database: PostgresDatabase) {
                 WHERE id = ${dueBankConnection.id}""".update.run()
         )
         val _ = NotificationRepository.add(
-          List(notification(dueBankConnection, BankConnectionProblem.TokensRefused, now)),
+          List(
+            notification(
+              dueBankConnection.ownerId,
+              dueBankConnection.id,
+              BankConnectionProblem.TokensRefused,
+              now
+            )
+          ),
           now
         )
       }
@@ -498,7 +602,7 @@ final class BankConnectionRepository(database: PostgresDatabase) {
       problem: Option[BankConnectionProblem],
       now: Instant
   )(update: DbTx ?=> Int): UIO[Unit] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       val previous =
         sql"""SELECT problem FROM budget.bank_connections
               WHERE id = ${dueBankConnection.id} AND reservations = ${dueBankConnection.reservation}
@@ -511,7 +615,10 @@ final class BankConnectionRepository(database: PostgresDatabase) {
           )
           .foreach { found =>
             val _ =
-              NotificationRepository.add(List(notification(dueBankConnection, found, now)), now)
+              NotificationRepository.add(
+                List(notification(dueBankConnection.ownerId, dueBankConnection.id, found, now)),
+                now
+              )
           }
       }
     }
@@ -554,7 +661,10 @@ object BankConnectionRepository {
   private val ShortestInterval = 1.hour
 
   private val ConnectionColumns = SqlLiteral(
-    "id, provider, name, created_at, synced_at, next_sync_at, problem, problem_detail"
+    """id, provider, name,
+       CASE WHEN waiting_tokens IS NOT NULL THEN 'connecting' WHEN setup_at IS NOT NULL THEN 'loading_accounts'
+            ELSE 'ready' END,
+       created_at, synced_at, next_sync_at, problem, problem_detail"""
   )
 
   private val AccountColumns = SqlLiteral(
@@ -566,7 +676,8 @@ object BankConnectionRepository {
     * one a day for each problem.
     */
   private def notification(
-      dueBankConnection: DueBankConnection,
+      ownerId: Subject,
+      bankConnectionId: BankConnectionId,
       problem: BankConnectionProblem,
       now: Instant
   ): NewNotification = {
@@ -580,16 +691,16 @@ object BankConnectionRepository {
       case BankConnectionProblem.Unavailable => "The provider can't be reached."
     }
     NewNotification(
-      dueBankConnection.ownerId,
+      ownerId,
       NotificationKind.BankConnection,
       "A bank connection needs you",
       Some(whatToDo),
-      Some(dueBankConnection.id.value),
-      s"bank_connection:${dueBankConnection.id.value}:${problem.key}:${now.atZone(ZoneOffset.UTC).toLocalDate}"
+      Some(bankConnectionId.value),
+      s"bank_connection:${bankConnectionId.value}:${problem.key}:${now.atZone(ZoneOffset.UTC).toLocalDate}"
     )
   }
 
-  val layer: URLayer[PostgresDatabase, BankConnectionRepository] =
+  val layer: URLayer[UserDatabase, BankConnectionRepository] =
     ZLayer.derive[BankConnectionRepository]
 
 }

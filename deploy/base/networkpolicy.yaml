@@ -54,9 +54,8 @@ spec:
     - ports:
         - port: 5432
           protocol: TCP
-    # The authorization server, the bucket for files and the providers of bank transactions. Nothing inside our network,
-    # because users choose the address of some providers. The server checks those addresses too: it also refuses itself,
-    # which no policy can. If the authorization server or the bucket has a private address, add a rule for only that one:
+    # The authorization server and the bucket for files. Nothing inside our network. The providers of bank transactions,
+    # whose address users can choose, are only called by ../bank-sync. If the authorization server or the bucket has a private address, add a rule for only that one:
     #
     #   - to:
     #       - ipBlock:

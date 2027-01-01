@@ -14,7 +14,7 @@ import moneystack.repository.accounting.{
   JournalRepository,
   LedgerAccountRepository
 }
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import AccountingChecks.*
 
@@ -22,7 +22,7 @@ import AccountingChecks.*
   * Double-entry general ledger: chart of accounts, balanced journal entries in any currency (valued
   * in the base currency at a recorded rate), reversals, period locking, and the core statements.
   */
-final class LedgerService(database: PostgresDatabase, posting: PostingService) {
+final class LedgerService(database: UserDatabase, posting: PostingService) {
 
   private val base = posting.baseCurrency
 
@@ -34,7 +34,7 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
   val bootstrap: Task[Unit] =
     Clock.instant
       .flatMap { now =>
-        database.transactOrDie {
+        database.transactWithoutUser {
           SystemAccounts.all.foreach(s =>
             LedgerAccountRepository.ensure(
               LedgerAccount(s.id, s.code, s.name, s.accountType, base, None, active = true, now)
@@ -54,11 +54,11 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
           .unit
       }
 
-  def accounts: UIO[List[LedgerAccount]] = database.connectOrDie(LedgerAccountRepository.list)
+  def accounts: UIO[List[LedgerAccount]] = database.connectWithoutUser(LedgerAccountRepository.list)
 
   def createLedgerAccount(newLedgerAccount: NewLedgerAccount): IO[LedgerError, LedgerAccount] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val existingLedgerAccounts = LedgerAccountRepository.list
         for {
           _ <- check(
@@ -101,11 +101,11 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
     }
 
   def setActive(ledgerAccountId: LedgerAccountId, active: Boolean): UIO[Option[LedgerAccount]] =
-    database.connectOrDie(LedgerAccountRepository.setActive(ledgerAccountId, active))
+    database.connectWithoutUser(LedgerAccountRepository.setActive(ledgerAccountId, active))
 
   def post(newJournalEntry: NewJournalEntry, by: Subject): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         posting
           .rate(newJournalEntry.currency, newJournalEntry.exchangeRate, newJournalEntry.date)
           .flatMap { exchangeRate =>
@@ -131,32 +131,32 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, JournalEntry] =
     Clock.instant.flatMap(now =>
-      database.transactOrRollback(
+      database.transactOrRollbackWithoutUser(
         posting.reverse(journalEntryId, date, Some(by), posting.chart, now)
       )
     )
 
   def entry(journalEntryId: JournalEntryId): UIO[Option[JournalEntry]] =
-    database.connectOrDie(JournalRepository.find(journalEntryId))
+    database.connectWithoutUser(JournalRepository.find(journalEntryId))
 
   def entries(from: LocalDate, to: LocalDate, limit: Int): UIO[List[JournalEntry]] =
-    database.connectOrDie(JournalRepository.list(from, to, limit))
+    database.connectWithoutUser(JournalRepository.list(from, to, limit))
 
   def setRate(fxRate: FxRate): UIO[Unit] =
-    database.connectOrDie(ExchangeRateRepository.upsert(fxRate))
+    database.connectWithoutUser(ExchangeRateRepository.upsert(fxRate))
 
   def rates(currency: CurrencyCode): UIO[List[FxRate]] =
-    database.connectOrDie(ExchangeRateRepository.history(currency, 90))
+    database.connectWithoutUser(ExchangeRateRepository.history(currency, 90))
 
-  def lock: UIO[Option[LedgerLock]] = database.connectOrDie(JournalRepository.lock)
+  def lock: UIO[Option[LedgerLock]] = database.connectWithoutUser(JournalRepository.lock)
 
   def setLock(lock: LedgerLock): UIO[LedgerLock] =
-    database.transactOrDie(JournalRepository.setLock(lock))
+    database.transactWithoutUser(JournalRepository.setLock(lock))
 
-  def clearLock: UIO[Unit] = database.transactOrDie(JournalRepository.clearLock)
+  def clearLock: UIO[Unit] = database.transactWithoutUser(JournalRepository.clearLock)
 
   def trialBalance(asOf: LocalDate): UIO[TrialBalance] =
-    database.transactOrDie(
+    database.transactWithoutUser(
       FinancialReports.trialBalance(
         asOf,
         base,
@@ -170,7 +170,7 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
       to: LocalDate
   ): IO[LedgerError, ProfitAndLoss] =
     ZIO.fromEither(checkPeriod(from, to)) *>
-      database.transactOrDie(
+      database.transactWithoutUser(
         FinancialReports.profitAndLoss(
           from,
           to,
@@ -181,7 +181,7 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
       )
 
   def balanceSheet(asOf: LocalDate): UIO[BalanceSheet] =
-    database.transactOrDie(
+    database.transactWithoutUser(
       FinancialReports.balanceSheet(
         asOf,
         base,
@@ -196,7 +196,7 @@ final class LedgerService(database: PostgresDatabase, posting: PostingService) {
       ledgerAccountId: Option[LedgerAccountId]
   ): IO[LedgerError, GeneralLedger] =
     ZIO.fromEither(checkPeriod(from, to)) *>
-      database.transactOrDie {
+      database.transactWithoutUser {
         val ledgerAccounts = LedgerAccountRepository.list
         val scoped         = ledgerAccountId.fold(ledgerAccounts)(ledgerAccountId =>
           ledgerAccounts.filter(_.id == ledgerAccountId)

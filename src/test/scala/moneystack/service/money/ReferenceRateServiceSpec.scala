@@ -16,6 +16,7 @@ import moneystack.repository.budget.CatalogRepository
 import moneystack.repository.codecs.fxQuote
 import moneystack.repository.money.ReferenceRateRepository
 import moneystack.repository.portfolio.MarketRepository
+import moneystack.repository.UserDatabase
 import moneystack.Migrations
 import resourceserver.infra.{HttpClient, PostgresDatabase}
 import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
@@ -62,14 +63,15 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
            }
       _           <- Migrations.run(migrationConfig, config)
       jobDatabase <-
-        PostgresDatabase.scoped(config.copy(user = jobUser, poolSize = PoolSize(1)))
-      apiDatabase <- PostgresDatabase.scoped(config)
+        PostgresDatabase
+          .scoped(config.copy(user = jobUser, poolSize = PoolSize(1)))
+      apiDatabase <- PostgresDatabase.scoped(config).flatMap(UserDatabase.make)
     } yield Databases(testDatabase, jobDatabase, apiDatabase)
 
   private final case class Databases(
       testDatabase: TestDatabase,
       job: PostgresDatabase,
-      api: PostgresDatabase
+      api: UserDatabase
   )
 
   /**
@@ -82,12 +84,13 @@ object ReferenceRateServiceSpec extends ZIOSpecDefault {
       testHttpsServer <-
         TestHttpsServer.start()(_ => Some(answers(count.getAndIncrement().min(answers.size - 1))))
       client <- HttpClient.verifying(testHttpsServer.trust).build
+      job    <- UserDatabase.make(databases.job)
     } yield ReferenceRateService(
       EuropeanCentralBankClient(
         HttpClient(client.get[Client], NonNegativeDuration(5, SECONDS), ByteLimit(10000)),
         HttpsUrl.assume(testHttpsServer.url(""))
       ),
-      ReferenceRateRepository(databases.job)
+      ReferenceRateRepository(job)
     )
 
   private def stored(table: String) =

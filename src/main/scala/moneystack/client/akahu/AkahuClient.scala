@@ -37,7 +37,7 @@ final class AkahuClient(httpClient: HttpClient, address: HttpsUrl = AkahuClient.
 
   import AkahuClient.{*, given}
 
-  val pause: Duration = 1.second
+  val pause: Duration = BankProvider.Akahu.pause
 
   def connect(bankTokens: BankTokens): IO[Failure, ConnectedProvider] =
     accounts(bankTokens).map(accounts => ConnectedProvider(bankTokens, Some(accounts)))

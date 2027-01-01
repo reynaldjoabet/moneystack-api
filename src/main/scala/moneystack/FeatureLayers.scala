@@ -4,24 +4,30 @@ import zio.*
 
 import moneystack.attachments.AttachmentStorage
 import moneystack.config.{MoneyConfig, UsageConfig}
-import moneystack.http.middleware.UsageLimitMiddleware
+import moneystack.http.middleware.{IdempotencyMiddleware, UsageLimitMiddleware}
 import moneystack.http.routes.accounting.AccountingRoutes
 import moneystack.http.routes.budget.{AttachmentRoutes, BankConnectionRoutes, BudgetRoutes}
 import moneystack.http.routes.notification.NotificationRoutes
 import moneystack.http.routes.portfolio.PortfolioRoutes
+import moneystack.http.routes.userdata.UserDataRoutes
 import moneystack.http.routes.FeatureRoutes
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.VapidPublicKey
+import moneystack.repository.{
+  RequestKeyRepository,
+  UsageRepository,
+  UserDatabase,
+  UserDeletionRepository
+}
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.repository.budget as budgetRepository
 import moneystack.repository.notification.NotificationRepository
 import moneystack.repository.portfolio as portfolioRepository
-import moneystack.repository.UsageRepository
 import moneystack.service.accounting.*
 import moneystack.service.budget.{
   AttachmentService,
-  BankAccess,
   BankConnectionService,
+  BankTokenCipher,
   BudgetDataLoader,
   BudgetPlanService,
   InsightService,
@@ -37,6 +43,7 @@ import moneystack.service.portfolio.{
   PriceAlertService,
   VentureService
 }
+import moneystack.service.userdata.UserDeletionService
 import resourceserver.http.middleware.ConcurrencyLimitMiddleware
 import resourceserver.http.profile.ProfileRoutes
 import resourceserver.http.ApiDefinition
@@ -68,7 +75,11 @@ private[moneystack] object FeatureLayers {
       "budget.user_heavy_storage",
       "portfolio.user_heavy_storage",
       "budget.heavy_storage_drift",
-      "portfolio.heavy_storage_drift"
+      "portfolio.heavy_storage_drift",
+      // This migration has no table
+      "budget.bank_connections_setup_idx",
+      "request_keys",
+      "user_deletions"
     )
 
   /**
@@ -79,16 +90,26 @@ private[moneystack] object FeatureLayers {
       usageConfig: UsageConfig,
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
-      bankAccess: Option[BankAccess],
+      bankTokenCipher: Option[BankTokenCipher],
       marketDataClientIds: Option[Set[ClientId]]
   ): RLayer[PostgresDatabase, FeatureRoutes] =
-    ZLayer(ZIO.serviceWithZIO[PostgresDatabase](_.requireTables(NeededTables))) >>>
+    ZLayer(
+      ZIO.serviceWithZIO[PostgresDatabase](database =>
+        database.requireTables(NeededTables) *> UserDatabase.requirePolicies(database)
+      )
+    ) >>>
       ZLayer.makeSome[PostgresDatabase, FeatureRoutes](
         ZLayer.succeed(moneyConfig.baseCurrency),
         ZLayer.succeed(usageConfig),
         ZLayer.succeed(marketDataClientIds),
+        UserDatabase.layer,
         UsageRepository.layer,
         UsageLimitMiddleware.layer,
+        RequestKeyRepository.layer,
+        IdempotencyMiddleware.layer,
+        UserDeletionRepository.layer,
+        UserDeletionService.layer,
+        ZLayer.derive[UserDataRoutes],
         ZLayer(ConcurrencyLimitMiddleware.make(usageConfig.maxHeavy)),
         portfolio,
         budget,
@@ -96,9 +117,8 @@ private[moneystack] object FeatureLayers {
         budgetRepository.AttachmentRepository.layer,
         AttachmentService.layer(attachmentStorage),
         AttachmentRoutes.layer,
-        budgetServices,
         budgetRepository.BankConnectionRepository.layer,
-        BankConnectionService.layer(bankAccess),
+        BankConnectionService.layer(bankTokenCipher),
         BankConnectionRoutes.layer,
         NotificationRepository.layer,
         NotificationService.layer(vapidPublicKey),
@@ -114,7 +134,7 @@ private[moneystack] object FeatureLayers {
       usageConfig: UsageConfig,
       vapidPublicKey: Option[VapidPublicKey],
       attachmentStorage: Option[AttachmentStorage],
-      bankAccess: Option[BankAccess],
+      bankTokenCipher: Option[BankTokenCipher],
       database: Option[PostgresDatabase],
       marketDataClientIds: Option[Set[ClientId]]
   ): ZIO[Scope, Throwable, ApiDefinition] = database match {
@@ -124,7 +144,7 @@ private[moneystack] object FeatureLayers {
         usageConfig,
         vapidPublicKey,
         attachmentStorage,
-        bankAccess,
+        bankTokenCipher,
         marketDataClientIds
       ).build
         .provideSomeEnvironment[Scope](_.add(found))
@@ -144,22 +164,22 @@ private[moneystack] object FeatureLayers {
         .as(ProfileRoutes.api)
   }
 
-  private val portfolio: URLayer[PostgresDatabase & CurrencyCode, PortfolioRoutes] =
-    ZLayer.makeSome[PostgresDatabase & CurrencyCode, PortfolioRoutes](
+  private val portfolio: URLayer[UserDatabase & CurrencyCode, PortfolioRoutes] =
+    ZLayer.makeSome[UserDatabase & CurrencyCode, PortfolioRoutes](
       portfolioServices,
       ZLayer.derive[PortfolioRoutes]
     )
 
-  private val budget: URLayer[PostgresDatabase & CurrencyCode, BudgetRoutes] =
-    ZLayer.makeSome[PostgresDatabase & CurrencyCode, BudgetRoutes](
+  private val budget: URLayer[UserDatabase & CurrencyCode, BudgetRoutes] =
+    ZLayer.makeSome[UserDatabase & CurrencyCode, BudgetRoutes](
       budgetServices,
       // For the loans in the calendar
       portfolioServices,
       ZLayer.derive[BudgetRoutes]
     )
 
-  private val accounting: RLayer[PostgresDatabase & CurrencyCode, AccountingRoutes] =
-    ZLayer.makeSome[PostgresDatabase & CurrencyCode, AccountingRoutes](
+  private val accounting: RLayer[UserDatabase & CurrencyCode, AccountingRoutes] =
+    ZLayer.makeSome[UserDatabase & CurrencyCode, AccountingRoutes](
       AccountantRepository.layer,
       accountingServices,
       ZLayer.derive[AccountingRoutes]
@@ -168,11 +188,11 @@ private[moneystack] object FeatureLayers {
   // The tests of the services use these too
 
   def portfolioServices: URLayer[
-    PostgresDatabase,
+    UserDatabase,
     PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
   ] =
     ZLayer.makeSome[
-      PostgresDatabase,
+      UserDatabase,
       PortfolioService & GoalService & NetWorthService & VentureService & PriceAlertService
     ](
       portfolioRepository.InvestmentAccountRepository.layer,
@@ -191,12 +211,12 @@ private[moneystack] object FeatureLayers {
     )
 
   def budgetServices: URLayer[
-    PostgresDatabase,
+    UserDatabase,
     MoneyService & BudgetPlanService & InsightService & MergeService & TransactionTemplateService
   ] =
     ZLayer
       .makeSome[
-        PostgresDatabase,
+        UserDatabase,
         MoneyService & BudgetPlanService & InsightService & MergeService &
           TransactionTemplateService
       ](
@@ -219,8 +239,8 @@ private[moneystack] object FeatureLayers {
   type AccountingServices =
     LedgerService & CatalogService & TradeService & BankingService & WorkflowService & CashService
 
-  def accountingServices: RLayer[PostgresDatabase & CurrencyCode, AccountingServices] =
-    ZLayer.makeSome[PostgresDatabase & CurrencyCode, AccountingServices](
+  def accountingServices: RLayer[UserDatabase & CurrencyCode, AccountingServices] =
+    ZLayer.makeSome[UserDatabase & CurrencyCode, AccountingServices](
       ZLayer.derive[PostingService],
       // With the accounts that automatic entries need, before anything can use it
       ZLayer.derive[LedgerService].tap(_.get.bootstrap),

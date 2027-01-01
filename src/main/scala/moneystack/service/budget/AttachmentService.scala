@@ -10,6 +10,7 @@ import moneystack.attachments.{AttachmentStorage, StagedUpload}
 import moneystack.model.budget.*
 import moneystack.model.error.AttachmentError
 import moneystack.repository.budget.AttachmentRepository
+import moneystack.repository.UserDeletionRepository.Reservation
 import resourceserver.infra.LogContext
 import resourceserver.model.jose.Subject
 import resourceserver.model.ByteLimit
@@ -67,7 +68,7 @@ final class AttachmentService(
         // It can be there although we got no answer, so its row stays until `removeAbandoned`
         _ <- unlessUnavailable("store", id)(storage.store(id, upload, mediaType.key))
                .tapError(_ => attachmentRepository.markDeleted(owner, id, now))
-        stored <- Clock.instant.flatMap(attachmentRepository.markStored(id, _))
+        stored <- Clock.instant.flatMap(attachmentRepository.markStored(owner, id, _))
         _      <- check(stored, AttachmentError.TransactionNotFound(transactionId))
       } yield attachment
     }
@@ -101,6 +102,19 @@ final class AttachmentService(
     } yield ()
 
   /**
+    * Mark one bounded batch while holding the reservation. Storage calls run outside the
+    * transaction. Only the identifiers already marked for deletion can be removed.
+    */
+  def deleteBatch(lease: Reservation): UIO[Unit] =
+    for {
+      now <- Clock.instant
+      ids <- attachmentRepository.markAllDeleted(lease, now, 50)
+      _   <- ZIO.foreachDiscard(attachmentStorage)(storage =>
+             ZIO.foreachDiscard(ids)(remove(storage, _))
+           )
+    } yield ()
+
+  /**
     * Deletes the files that nobody needs any more. Several servers may do it at once.
     */
   val removeAbandoned: UIO[Unit] =
@@ -116,9 +130,12 @@ final class AttachmentService(
       } yield ()
     )
 
-  private def remove(storage: AttachmentStorage, attachmentId: AttachmentId): UIO[Unit] =
+  /**
+    * False when the storage doesn't answer.
+    */
+  private def remove(storage: AttachmentStorage, attachmentId: AttachmentId): UIO[Boolean] =
     unlessUnavailable("delete", attachmentId)(storage.delete(attachmentId))
-      .foldZIO(_ => ZIO.unit, _ => attachmentRepository.remove(attachmentId))
+      .foldZIO(_ => ZIO.succeed(false), _ => attachmentRepository.remove(attachmentId).as(true))
 
   private val storageOrFail: IO[AttachmentError, AttachmentStorage] =
     ZIO.fromOption(attachmentStorage).orElseFail(AttachmentError.NotSetUp)

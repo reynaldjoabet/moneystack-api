@@ -10,14 +10,14 @@ import moneystack.model.notification.{NewNotification, NotificationKind}
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
 import moneystack.repository.notification.NotificationRepository
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Accounts and their read-only shares.
   */
-final class BudgetAccountRepository(database: PostgresDatabase) {
+final class BudgetAccountRepository(database: UserDatabase) {
 
   private val Columns = SqlLiteral(
     "id, owner_id, name, kind, currency, opening_balance_minor, archived, created_at"
@@ -27,7 +27,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     SqlLiteral("a.id, a.owner_id, a.name, a.kind, a.currency, a.opening_balance_minor, a.archived, a.created_at")
 
   def create(budgetAccount: BudgetAccount): UIO[BudgetAccount] =
-    database.connectOrDie(
+    database.transactAs(budgetAccount.ownerId)(
       sql"INSERT INTO budget.accounts ($Columns) VALUES ($budgetAccount) RETURNING $Columns"
         .returning[BudgetAccount]
         .run()
@@ -35,7 +35,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     )
 
   def owned(owner: Subject): UIO[List[BudgetAccount]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $Columns FROM budget.accounts WHERE owner_id = $owner ORDER BY archived, name"
         .query[BudgetAccount]
         .run()
@@ -46,7 +46,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     * Accounts other users shared with `user`.
     */
   def sharedWith(user: Subject): UIO[List[BudgetAccount]] =
-    database.connectOrDie(
+    database.readAs(user)(
       sql"""SELECT $BudgetAccountColumns FROM budget.accounts a JOIN budget.account_shares s ON s.account_id = a.id
             WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
     )
@@ -54,8 +54,8 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
   /**
     * The accounts that became part of this one.
     */
-  def mergedInto(budgetAccountId: BudgetAccountId): UIO[List[BudgetAccountId]] =
-    database.connectOrDie(
+  def mergedInto(user: Subject, budgetAccountId: BudgetAccountId): UIO[List[BudgetAccountId]] =
+    database.readAs(user)(
       sql"SELECT merged_id FROM budget.merged_accounts WHERE account_id = $budgetAccountId ORDER BY merged_id LIMIT ${MergeRepository.MaxMerged}"
         .query[BudgetAccountId]
         .run()
@@ -67,7 +67,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
       budgetAccountId: BudgetAccountId,
       archived: Boolean
   ): UIO[Option[BudgetAccount]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE budget.accounts SET archived = $archived WHERE id = $budgetAccountId AND owner_id = $owner RETURNING $Columns"
         .returning[BudgetAccount]
         .run()
@@ -80,7 +80,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     * the invitations that they wait for.
     */
   def invite(owner: Subject, budgetAccountShare: BudgetAccountShare): UIO[Boolean] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       // Of two requests of one owner, the second one waits and then counts the invitation of the first
       val _ =
         sql"SELECT id FROM budget.accounts WHERE owner_id = $owner ORDER BY id FOR NO KEY UPDATE"
@@ -103,9 +103,11 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
                                 WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId})
               ON CONFLICT (account_id, user_id) DO NOTHING""".update.run()
         if (added == 1) {
-          val _ = NotificationRepository.add(
-            List(BudgetAccountRepository.invitationNotification(owner, budgetAccountShare)),
-            budgetAccountShare.createdAt
+          val _ = UserDatabase.onBehalfOf(owner, budgetAccountShare.userId)(
+            NotificationRepository.add(
+              List(BudgetAccountRepository.invitationNotification(owner, budgetAccountShare)),
+              budgetAccountShare.createdAt
+            )
           )
         }
       }
@@ -116,7 +118,7 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     * The newest accounts that are offered to `user`.
     */
   def invitations(user: Subject): UIO[List[BudgetAccountInvitation]] =
-    database.connectOrDie(
+    database.readAs(user)(
       sql"""SELECT a.id, a.name, a.owner_id, i.created_at FROM budget.account_invitations i
             JOIN budget.accounts a ON a.id = i.account_id WHERE i.user_id = $user
             ORDER BY i.created_at DESC, a.id LIMIT ${BudgetAccountRepository.InvitationLimit}"""
@@ -130,48 +132,59 @@ final class BudgetAccountRepository(database: PostgresDatabase) {
     * many: reports read the categories of everybody who shares something with them.
     */
   def accept(budgetAccountShare: BudgetAccountShare): UIO[Either[BudgetError, Unit]] =
-    database.transactOrRollback {
-      // One at a time for each user, or several at once would each find room for themselves
-      val _ =
-        sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('account_shares:' || ${budgetAccountShare.userId}, 0))) AS l"
-          .query[Int]
-          .run()
-      val invited =
-        sql"DELETE FROM budget.account_invitations WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId}".update
-          .run() > 0
-      val others =
-        sql"SELECT count(*) FROM budget.account_shares WHERE user_id = ${budgetAccountShare.userId} AND account_id <> ${budgetAccountShare.budgetAccountId}"
-          .query[Long]
-          .run()
-          .sum
-      if (!invited) Left(BudgetError.BudgetAccountNotFound(budgetAccountShare.budgetAccountId))
-      else if (others >= BudgetAccountRepository.MaxShared)
-        Left(BudgetError.TooManySharedBudgetAccounts)
-      else {
+    database
+      .transactOrRollbackAs(budgetAccountShare.userId) {
+        // One at a time for each user, or several at once would each find room for themselves
         val _ =
-          sql"""INSERT INTO budget.account_shares (account_id, user_id, created_at) VALUES ($budgetAccountShare)
+          sql"SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtextextended('account_shares:' || ${budgetAccountShare.userId}, 0))) AS l"
+            .query[Int]
+            .run()
+        // Locked, so that the owner who takes it back at the same moment waits, and then finds the share
+        val invited =
+          sql"""SELECT account_id FROM budget.account_invitations
+                WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId} FOR UPDATE"""
+            .query[BudgetAccountId]
+            .run()
+            .nonEmpty
+        val others =
+          sql"SELECT count(*) FROM budget.account_shares WHERE user_id = ${budgetAccountShare.userId} AND account_id <> ${budgetAccountShare.budgetAccountId}"
+            .query[Long]
+            .run()
+            .sum
+        if (!invited) Left(BudgetError.BudgetAccountNotFound(budgetAccountShare.budgetAccountId))
+        else if (others >= BudgetAccountRepository.MaxShared)
+          Left(BudgetError.TooManySharedBudgetAccounts)
+        else {
+          // Before the invitation goes: PostgreSQL lets nobody give themselves a share without one
+          val _ =
+            sql"""INSERT INTO budget.account_shares (account_id, user_id, created_at) VALUES ($budgetAccountShare)
                 ON CONFLICT (account_id, user_id) DO NOTHING""".update.run()
-        Right(())
+          val _ =
+            sql"DELETE FROM budget.account_invitations WHERE account_id = ${budgetAccountShare.budgetAccountId} AND user_id = ${budgetAccountShare.userId}".update
+              .run()
+          Right(())
+        }
       }
-    }.either
+      .either
 
   /**
-    * Ends the share or the invitation. False if there was neither.
+    * Ends the share or the invitation of `member`, for the owner or for `member`. False if there
+    * was neither.
     */
-  def unshare(budgetAccountId: BudgetAccountId, user: Subject): UIO[Boolean] =
-    database.transactOrDie {
+  def unshare(user: Subject, budgetAccountId: BudgetAccountId, member: Subject): UIO[Boolean] =
+    database.transactAs(user) {
       // In this order: it waits for someone who is accepting, and then finds the new share
       val invitations =
-        sql"DELETE FROM budget.account_invitations WHERE account_id = $budgetAccountId AND user_id = $user".update
+        sql"DELETE FROM budget.account_invitations WHERE account_id = $budgetAccountId AND user_id = $member".update
           .run()
       val shares =
-        sql"DELETE FROM budget.account_shares WHERE account_id = $budgetAccountId AND user_id = $user".update
+        sql"DELETE FROM budget.account_shares WHERE account_id = $budgetAccountId AND user_id = $member".update
           .run()
       invitations + shares > 0
     }
 
   def shares(owner: Subject): UIO[List[BudgetAccountShare]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT s.account_id, s.user_id, s.created_at FROM budget.account_shares s
             JOIN budget.accounts a ON a.id = s.account_id WHERE a.owner_id = $owner ORDER BY s.created_at"""
         .query[BudgetAccountShare]
@@ -222,7 +235,7 @@ object BudgetAccountRepository {
     */
   val MaxShared = 50
 
-  val layer: URLayer[PostgresDatabase, BudgetAccountRepository] =
+  val layer: URLayer[UserDatabase, BudgetAccountRepository] =
     ZLayer.derive[BudgetAccountRepository]
 
 }

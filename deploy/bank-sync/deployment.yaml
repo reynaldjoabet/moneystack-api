@@ -16,6 +16,9 @@ spec:
         app.kubernetes.io/name: moneystack-api
         app.kubernetes.io/component: bank-sync
     spec:
+      # Longer than gracefulShutdownTimeout in BankSyncWorker. A bank that is being connected gets to the end, because
+      # its token may work only once
+      terminationGracePeriodSeconds: 160
       serviceAccountName: default
       automountServiceAccountToken: false
       enableServiceLinks: false

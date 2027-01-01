@@ -15,7 +15,7 @@ object RepeatedRoundsSpec extends ZIOSpecDefault {
   private val MaxRound = 1.minute
 
   private val loops: List[(String, UIO[Int] => Task[Nothing])] = List(
-    "bank sync"     -> (BankSyncWorker.repeated(Pause, MaxRound)(_)),
+    "bank sync"     -> (BankSyncWorker.repeated("bank sync", 4, Pause, MaxRound)(_)),
     "notifications" -> (WorkerLoop("deliver", Pause, MaxRound).batches(20, Duration.Zero)(_))
   )
 

@@ -11,13 +11,14 @@ spec:
   server_timeout: 35000
   # Requests that each HAProxy Pod has open to one API Pod at the same time. One more waits for queue_timeout, and then gets
   # 503. As many as the server takes by itself (MAX_CONCURRENT_REQUESTS), so that the server normally refuses first: its
-  # 503 says when to try again. This is for when it can't answer any more. A starting value, not measured
+  # 503 says when to try again. This is for when it can't answer any more.
+  # Measured for the server: see "How much one server can do" in the README
   default_server:
     maxconn: 200
 ---
-# Connections per HAProxy Pod to each API Pod: 18 for downloads and 16 for bank calls. Counted apart, so a slow
-# provider cannot fill the places for files. These are starting values to revisit once we have measured how long each
-# operation takes. Uploads have no backend of their own: see httproute.yaml.
+# 18 connections per HAProxy Pod to each API Pod, counted apart, so that slow downloads cannot fill the places of
+# other requests. A starting value: how long they take depends on the connections of the clients, so look at real traffic. Uploads have no backend of
+# their own: see httproute.yaml.
 apiVersion: gate.v3.haproxy.org/v3
 kind: Backend
 metadata:
@@ -27,13 +28,3 @@ spec:
   server_timeout: 60000
   default_server:
     maxconn: 18
----
-apiVersion: gate.v3.haproxy.org/v3
-kind: Backend
-metadata:
-  name: moneystack-api-provider
-  namespace: moneystack-api
-spec:
-  server_timeout: 140000
-  default_server:
-    maxconn: 16

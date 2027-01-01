@@ -11,7 +11,7 @@ import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
 import moneystack.model.FreeText
 import moneystack.repository.accounting.{BankingRepository, ContactRepository}
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.DbTx
 import AccountingChecks.*
@@ -20,13 +20,13 @@ import AccountingChecks.*
   * Bank feed: imported transactions, the rules that match them, and categorising them into the
   * ledger.
   */
-final class BankingService(database: PostgresDatabase, posting: PostingService) {
+final class BankingService(database: UserDatabase, posting: PostingService) {
 
-  def rules: UIO[List[BankRule]] = database.connectOrDie(BankingRepository.rules)
+  def rules: UIO[List[BankRule]] = database.connectWithoutUser(BankingRepository.rules)
 
   def createRule(newBankRule: NewBankRule): IO[LedgerError, BankRule] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           _             <- BankRules.validate(newBankRule.conditions)
           ledgerAccount <- posting.chart
@@ -58,7 +58,7 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
     }
 
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean): UIO[Boolean] =
-    database.connectOrDie(BankingRepository.setRuleActive(bankRuleId, active))
+    database.connectWithoutUser(BankingRepository.setRuleActive(bankRuleId, active))
 
   /**
     * Imports the rows not seen before (by external id), then runs the rules over the new ones.
@@ -70,7 +70,7 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
   ): IO[LedgerError, ImportResult] =
     for {
       now                   <- Clock.instant
-      freshBankTransactions <- database.transactOrRollback {
+      freshBankTransactions <- database.transactOrRollbackWithoutUser {
                                  for {
                                    moneyAccount <-
                                      posting.chart
@@ -119,13 +119,13 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
       bankTransactionStatus: Option[BankTransactionStatus],
       limit: Int
   ): UIO[List[BankTransaction]] =
-    database.connectOrDie(
+    database.connectWithoutUser(
       BankingRepository.transactions(ledgerAccountId, bankTransactionStatus, limit)
     )
 
   def runRules(by: Subject): UIO[ImportResult] =
     database
-      .connectOrDie(
+      .connectWithoutUser(
         BankingRepository.transactions(None, Some(BankTransactionStatus.Uncategorized), 10_000)
       )
       .flatMap(applyRules(_, by))
@@ -135,16 +135,16 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
     * locked period) is reported in `failed` and doesn't undo the others.
     */
   private def applyRules(bankTransactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
-    database.connectOrDie(BankingRepository.rules).flatMap { bankRules =>
+    database.connectWithoutUser(BankingRepository.rules).flatMap { bankRules =>
       ZIO.foldLeft(bankTransactions)(ImportResult(0, 0, 0, 0, Nil)) { (importResult, tx) =>
         BankRules.firstMatch(bankRules, tx) match {
           case None =>
             database
-              .connectOrDie(BankingRepository.setRule(tx.id, None))
+              .connectWithoutUser(BankingRepository.setRule(tx.id, None))
               .when(tx.ruleId.isDefined)
               .as(importResult)
           case Some(bankRule) =>
-            database.connectOrDie(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
+            database.connectWithoutUser(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
               if (!bankRule.autoCategorize)
                 ZIO.succeed(importResult.copy(matched = importResult.matched + 1))
               else
@@ -172,7 +172,7 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
       by: Subject
   ): IO[LedgerError, BankTransaction] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
           bankTransaction <- find(bankTransactionId)
@@ -226,7 +226,7 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
       by: Subject
   ): IO[LedgerError, BankTransaction] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           bankTransaction <- find(bankTransactionId)
           entryId         <-
@@ -271,7 +271,7 @@ final class BankingService(database: PostgresDatabase, posting: PostingService) 
       toBankTransactionStatus: BankTransactionStatus,
       action: String
   ): IO[LedgerError, BankTransaction] =
-    database.transactOrRollback {
+    database.transactOrRollbackWithoutUser {
       for {
         bankTransaction <- find(bankTransactionId)
         _               <- check(

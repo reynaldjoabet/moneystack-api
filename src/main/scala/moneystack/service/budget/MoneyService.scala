@@ -191,13 +191,14 @@ final class MoneyService(
       _ <- ZIO.foreachDiscard(converted) {
              case (from, ids, None) =>
                transactionRepository
-                 .exists(transactionQuery, ids)
+                 .exists(user, transactionQuery, ids)
                  .flatMap(some =>
                    check(!some, BudgetError.MissingFxRate(from, targetCurrency.getOrElse(from)))
                  )
              case _ => ZIO.unit
            }
       foundTransactions <- transactionRepository.page(
+                             user,
                              transactionQuery.copy(converted =
                                converted.flatMap((_, ids, limits) => limits.map(ids -> _))
                              )
@@ -216,7 +217,7 @@ final class MoneyService(
       objectives           <- plans.objectives(owner)
       rules                <- plans.rules(owner)
       refundedTransactions <-
-        transactionRepository.byIds(newTransaction.fold(Nil)(TransactionDrafts.refunded))
+        transactionRepository.byIds(owner, newTransaction.fold(Nil)(TransactionDrafts.refunded))
       budgets <- if (newTransaction.exists(_.excludedBudgets.exists(_.nonEmpty)))
                    plans.budgets(owner)
                  else ZIO.succeed(Nil)
@@ -265,7 +266,7 @@ final class MoneyService(
         )
       savedTransaction <-
         transactionRepository
-          .replace(transaction)
+          .replace(owner, transaction)
           .someOrFail(BudgetError.TransactionNotFound(transactionId))
     } yield savedTransaction
 
@@ -278,6 +279,7 @@ final class MoneyService(
       _              <- transfersReview.checkBulkSize(transactionIds)
       budgetAccounts <- budgetAccountRepository.owned(owner)
       changed        <- transactionRepository.setExcludeFromStats(
+                   owner,
                    transactionIds.distinct,
                    budgetAccounts.map(_.id),
                    excluded

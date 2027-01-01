@@ -1,10 +1,10 @@
 package moneystack.http.middleware
 
 import zio.*
-import zio.http.{Handler, Method, Request, Response, Routes}
+import zio.http.{Method, Response, Routes}
 
 import moneystack.config.UsageConfig
-import moneystack.repository.UsageRepository
+import moneystack.repository.{UsageRepository, UserDatabase}
 import resourceserver.http.error.ApiError
 import resourceserver.http.middleware.LargeResponseMiddleware
 import resourceserver.model.jose.Subject
@@ -32,7 +32,16 @@ final class UsageLimitMiddleware private (
   def limitRequests(
       routes: Routes[AccessTokenClaims, Response]
   ): Routes[AccessTokenClaims, Response] =
-    intercept(routes)((user, _, work) => withPermit(user)(work))
+    UserRequests.intercept(routes)((user, request, work) =>
+      withPermit(user)(work(request).catchSomeDefect {
+        case error if error eq UserDatabase.BeingDeleted =>
+          ZIO.fail(
+            ApiError
+              .Conflict("All your data is being deleted. Try again when that is done")
+              .response
+          )
+      })
+    )
 
   /**
     * Refuses changes once the user has stored as much as allowed. Reading and deleting still work,
@@ -42,28 +51,11 @@ final class UsageLimitMiddleware private (
   def limitStorage(
       routes: Routes[AccessTokenClaims, Response]
   ): Routes[AccessTokenClaims, Response] =
-    intercept(routes)((user, request, work) =>
+    UserRequests.intercept(routes)((user, request, work) =>
       ZIO
         .fail(StorageFull.response)
         .whenZIO(usage.storedBy(user).map(_.reaches(config.maxStored)))
-        .when(isWrite(request.method)) *> work
-    )
-
-  private def intercept(routes: Routes[AccessTokenClaims, Response])(
-      change: (
-          Subject,
-          Request,
-          ZIO[Scope & AccessTokenClaims, Response, Response]
-      ) => ZIO[Scope & AccessTokenClaims, Response, Response]
-  ): Routes[AccessTokenClaims, Response] =
-    routes.transform(handler =>
-      Handler.scoped[AccessTokenClaims](
-        Handler.fromFunctionZIO[Request](request =>
-          ZIO.serviceWithZIO[AccessTokenClaims](claims =>
-            change(claims.sub, request, handler(request))
-          )
-        )
-      )
+        .when(isWrite(request.method)) *> work(request)
     )
 
   /**

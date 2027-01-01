@@ -51,27 +51,6 @@ spec:
       backendRefs:
         - name: moneystack-api
           port: 80
-    # Creating a connection, replacing its tokens and refreshing it can wait up to 120s for SimpleFIN.
-    # The handler allows 130s. Match the collection path exactly so a POST to /{id}/sync, which only queues
-    # work for a background worker, keeps the ordinary deadline.
-    - matches:
-        - method: POST
-          path:
-            type: Exact
-            value: /budget/bank-connections
-        - method: PUT
-          path:
-            type: RegularExpression
-            value: ^/budget/bank-connections/[^/]+/tokens/?$
-        - method: POST
-          path:
-            type: RegularExpression
-            value: ^/budget/bank-connections/[^/]+/refresh/?$
-      timeouts:
-        request: 140s
-      backendRefs:
-        - name: moneystack-api
-          port: 80
     # Ordinary handlers have 10s to produce an answer. Allow longer for the client to receive a large
     # streamed response, since the handler can finish before the last bytes have been sent.
     - matches:

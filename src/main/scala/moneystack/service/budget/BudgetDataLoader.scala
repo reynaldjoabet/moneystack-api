@@ -45,30 +45,33 @@ final class BudgetDataLoader(
   ): UIO[BudgetSnapshot] =
     budgetAccountsOf(user).flatMap(budgetAccounts =>
       catalog
-        .categoriesOf(budgetAccounts.map(_.ownerId).appended(user).distinct)
+        .categoriesOf(user, budgetAccounts.map(_.ownerId).appended(user).distinct)
         .zipWithPar(catalog.rates(currencies ++ budgetAccounts.map(_.currency), period))(
-          (categories, fxTable) => BudgetSnapshot(budgetAccounts, categories, fxTable)
+          (categories, fxTable) => BudgetSnapshot(user, budgetAccounts, categories, fxTable)
         )
     )
 
   def balanceChanges(
+      user: Subject,
       budgetAccounts: List[BudgetAccount],
       asOf: LocalDate
   ): UIO[Map[BudgetAccountId, Long]] =
-    transactions.balanceChanges(budgetAccounts.map(_.id), asOf)
+    transactions.balanceChanges(user, budgetAccounts.map(_.id), asOf)
 
   def balanceChangesUntil(
+      user: Subject,
       budgetAccounts: List[BudgetAccount],
       days: List[LocalDate]
   ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
-    transactions.balanceChangesUntil(budgetAccounts.map(_.id), days)
+    transactions.balanceChangesUntil(user, budgetAccounts.map(_.id), days)
 
   def balanceChangesByDay(
+      user: Subject,
       budgetAccounts: List[BudgetAccount],
       from: LocalDate,
       asOf: LocalDate
   ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
-    transactions.balanceChangesByDay(budgetAccounts.map(_.id), from, asOf)
+    transactions.balanceChangesByDay(user, budgetAccounts.map(_.id), from, asOf)
 
   /**
     * The income and spending of `period` in `currency`, optionally limited to some of the accounts
@@ -102,7 +105,7 @@ final class BudgetDataLoader(
       only: Option[List[BudgetAccountId]]
   ): IO[BudgetError, List[(Option[TransactionId], Entry)]] =
     reports
-      .sums(chosenBudgetAccountIds(budgetSnapshot, only), period, currency, by)
+      .sums(budgetSnapshot.user, chosenBudgetAccountIds(budgetSnapshot, only), period, currency, by)
       .flatMap(foundEntrySums =>
         ZIO.fromEither(
           foundEntrySums
@@ -130,6 +133,7 @@ final class BudgetDataLoader(
   ): IO[BudgetError, List[PivotAmount]] =
     reports
       .pivotSums(
+        budgetSnapshot.user,
         chosenBudgetAccountIds(budgetSnapshot, only),
         period,
         categoryKind,
@@ -152,8 +156,9 @@ final class BudgetDataLoader(
   ): UIO[Map[String, String]] = {
     val owners = budgetSnapshot.budgetAccounts.map(_.ownerId).distinct
     for {
-      payees <- ZIO.when(payeeIds.nonEmpty)(catalog.payeesAmong(owners, payeeIds))
-      tags   <- ZIO.when(tagIds.nonEmpty)(catalog.tagsAmong(owners, tagIds))
+      payees <-
+        ZIO.when(payeeIds.nonEmpty)(catalog.payeesAmong(budgetSnapshot.user, owners, payeeIds))
+      tags <- ZIO.when(tagIds.nonEmpty)(catalog.tagsAmong(budgetSnapshot.user, owners, tagIds))
     } yield (payees.toList.flatten.map(payee => payee.id.value.toString -> (payee.name: String)) ++
       tags.toList.flatten.map(tag => tag.id.value.toString -> (tag.name: String))).toMap
   }
@@ -166,7 +171,11 @@ final class BudgetDataLoader(
       period: Period,
       only: Option[List[BudgetAccountId]] = None
   ): UIO[Map[LocalDate, Int]] =
-    reports.transactionCounts(chosenBudgetAccountIds(budgetSnapshot, only), period)
+    reports.transactionCounts(
+      budgetSnapshot.user,
+      chosenBudgetAccountIds(budgetSnapshot, only),
+      period
+    )
 
   /**
     * Tagged transfers as spending from the account they leave, for a tag analysis that counts money
@@ -179,7 +188,12 @@ final class BudgetDataLoader(
       currency: CurrencyCode
   ): IO[BudgetError, List[Entry]] =
     reports
-      .taggedTransfers(chosenBudgetAccountIds(budgetSnapshot, None), period, currency)
+      .taggedTransfers(
+        budgetSnapshot.user,
+        chosenBudgetAccountIds(budgetSnapshot, None),
+        period,
+        currency
+      )
       .flatMap(found => ZIO.fromEither(found.traverse(_.convertedTo(currency, budgetSnapshot.fx))))
 
   def largestExpense(
@@ -188,7 +202,12 @@ final class BudgetDataLoader(
       currency: CurrencyCode
   ): IO[BudgetError, Option[TransactionId]] =
     reports
-      .largestExpenses(chosenBudgetAccountIds(budgetSnapshot, None), period, currency)
+      .largestExpenses(
+        budgetSnapshot.user,
+        chosenBudgetAccountIds(budgetSnapshot, None),
+        period,
+        currency
+      )
       .flatMap(foundLargestExpenses =>
         ZIO.fromEither(
           foundLargestExpenses
@@ -213,7 +232,7 @@ final class BudgetDataLoader(
   ): UIO[(Map[ObjectiveId, List[ObjectiveSum]], FxTable)] =
     for {
       visible       <- budgetAccountsOf(user)
-      objectiveSums <- reports.objectiveSums(visible.map(_.id))
+      objectiveSums <- reports.objectiveSums(user, visible.map(_.id))
       // Any day at all, so only the sums say for which days
       period  <- ZIO.succeed(Period.around(objectiveSums.flatMap(_.rateDay)))
       fxTable <- period.fold(ZIO.succeed(FxTable.empty))(
@@ -225,13 +244,19 @@ final class BudgetDataLoader(
       budgetSnapshot: BudgetSnapshot,
       period: Period
   ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
-    reports.paidOccurrences(chosenBudgetAccountIds(budgetSnapshot, None), period)
+    reports.paidOccurrences(
+      budgetSnapshot.user,
+      chosenBudgetAccountIds(budgetSnapshot, None),
+      period
+    )
 
   /**
     * These transactions, newest first.
     */
-  def newestFirst(transactionIds: List[TransactionId]): UIO[List[Transaction]] =
-    transactions.byIds(transactionIds.distinct).map(_.sortBy(t => (t.date, t.createdAt)).reverse)
+  def newestFirst(user: Subject, transactionIds: List[TransactionId]): UIO[List[Transaction]] =
+    transactions
+      .byIds(user, transactionIds.distinct)
+      .map(_.sortBy(t => (t.date, t.createdAt)).reverse)
 
   /**
     * The days `user` recorded anything in an account they can see.

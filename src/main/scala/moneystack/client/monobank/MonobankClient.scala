@@ -36,7 +36,7 @@ import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
 final class MonobankClient(
     httpClient: HttpClient,
     address: HttpsUrl = MonobankClient.Address,
-    val pause: Duration = 61.seconds
+    val pause: Duration = BankProvider.Monobank.pause
 ) extends BankClient {
 
   import MonobankClient.{*, given}

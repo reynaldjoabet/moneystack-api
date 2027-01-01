@@ -5,6 +5,8 @@ import java.time.Instant
 import moneystack.model.Title
 
 /**
+  * @param status
+  *   whether the worker still has to connect it
   * @param syncedAt
   *   when everything had been loaded
   * @param problemDetail
@@ -14,6 +16,7 @@ final case class BankConnection(
     id: BankConnectionId,
     provider: BankProvider,
     name: Title,
+    status: BankConnectionStatus,
     createdAt: Instant,
     syncedAt: Option[Instant],
     nextSyncAt: Instant,

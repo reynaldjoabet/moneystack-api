@@ -14,11 +14,9 @@ enum BankConnectionError derives CanEqual {
   case NotSetUp
 
   /**
-    * The provider says that they are wrong, or they can't be right.
+    * The provider doesn't take the ones that it has.
     */
-  case TokensRefused(provider: BankProvider)
-  case TooManyRequests
-  case ProviderUnavailable
+  case NewTokensNeeded
   case TooManyBankConnections
   case OtherCurrency
   case SyncedJustNow

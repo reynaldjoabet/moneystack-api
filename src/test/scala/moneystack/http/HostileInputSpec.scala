@@ -517,8 +517,7 @@ object HostileInputSpec extends ZIOSpecDefault {
       _        <- database.transact(
              sql"INSERT INTO accounting.accountant (subject) VALUES ('user-1')".update.run()
            )
-      access <- TestBankAccess.make
-      server <- TestApiServer.start(Some(database), bankAccess = Some(access.bankAccess))
+      server <- TestApiServer.start(Some(database), bankTokenCipher = Some(TestBankAccess.cipher))
       bodies <- valid(server, database)
       honest <-
         ZIO.foreach(bodies)(one => server.call(one.method, one.path, Scopes, one.body(one.fields)))
@@ -607,6 +606,7 @@ object HostileInputSpec extends ZIOSpecDefault {
                              Scopes,
                              """{"name":"A","kind":"checking","currency":"USD"}"""
                            )
+          _           <- TestBankAccess.make.flatMap(_.setup(database))
           bankAccount <-
             database.transact(
               sql"SELECT id::text FROM budget.connected_bank_accounts WHERE currency = 'USD'"

@@ -9,7 +9,8 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
 import moneystack.repository.codecs.budget.given
 import moneystack.repository.codecs.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
@@ -17,7 +18,7 @@ import com.augustnagro.magnum.*
   * server the groups it shows and not every transaction of the user. What counts as income or
   * spending is described at `Entry`.
   */
-final class EntryRepository(database: PostgresDatabase) {
+final class EntryRepository(database: UserDatabase) {
 
   import EntryRepository.*
 
@@ -27,6 +28,7 @@ final class EntryRepository(database: PostgresDatabase) {
     * rounded by itself, as it always was.
     */
   def sums(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode,
@@ -40,7 +42,7 @@ final class EntryRepository(database: PostgresDatabase) {
       }
       val tags        = if (by.tags) SqlLiteral("e.tags") else SqlLiteral("'{}'::uuid[]")
       val transaction = if (by.transactions) SqlLiteral("e.id") else SqlLiteral("NULL::uuid")
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT transaction, day, account_id, kind, category_id, excluded_budgets, tags, currency,
                      rate_day, single, sum(amount)::int8, count(*)::int8
               FROM (SELECT $transaction AS transaction, $day AS day, e.account_id, e.kind, e.category_id,
@@ -61,6 +63,7 @@ final class EntryRepository(database: PostgresDatabase) {
     * are not kept apart by it. `None` when there are more sums than a table can have.
     */
   def pivotSums(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period,
       categoryKind: CategoryKind,
@@ -77,7 +80,7 @@ final class EntryRepository(database: PostgresDatabase) {
           )
         else SqlLiteral("")
       database
-        .connectOrDie(
+        .readAs(user)(
           sql"""SELECT line_key, column_key, currency, rate_day, single, sum(amount)::int8, count(*)::int8
                 FROM (SELECT ${pivotKey(line)} AS line_key, ${pivotKey(
               column
@@ -100,12 +103,13 @@ final class EntryRepository(database: PostgresDatabase) {
     * How many transactions are behind the entries of each day.
     */
   def transactionCounts(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period
   ): UIO[Map[LocalDate, Int]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Map.empty)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT e.tx_date, count(DISTINCT e.id)::int4 FROM (${entries(
             budgetAccountIds,
             period
@@ -118,13 +122,14 @@ final class EntryRepository(database: PostgresDatabase) {
     * `currency`: one of them is the largest after the conversion.
     */
   def largestExpenses(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode
   ): UIO[List[LargestExpense]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT DISTINCT ON (currency, rate_day) id, currency, tx_date, amount
               FROM (SELECT e.id, e.currency, e.tx_date, sum(e.amount)::int8 AS amount,
                            CASE WHEN e.currency <> $currency THEN e.tx_date END AS rate_day
@@ -137,13 +142,14 @@ final class EntryRepository(database: PostgresDatabase) {
     * Tagged transfers out of `budgetAccountIds` as spending, in the form of [[sums]].
     */
   def taggedTransfers(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period,
       currency: CurrencyCode
   ): UIO[List[EntrySum]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT NULL::uuid, ${period.from}::date, account_id, 'expense', NULL::uuid, '{}'::uuid[], tags, currency,
                      rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.account_id, t.tags, a.currency, t.amount_minor,
@@ -160,10 +166,13 @@ final class EntryRepository(database: PostgresDatabase) {
     * What was moved for each objective out of or into `budgetAccountIds`. An amount in another
     * currency than the objective's is not added to others, as in [[sums]].
     */
-  def objectiveSums(budgetAccountIds: List[BudgetAccountId]): UIO[List[ObjectiveSum]] =
+  def objectiveSums(
+      user: Subject,
+      budgetAccountIds: List[BudgetAccountId]
+  ): UIO[List[ObjectiveSum]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT objective_id, kind, currency, rate_day, single, sum(amount_minor)::int8, count(*)::int8
               FROM (SELECT t.objective_id, t.kind, a.currency, t.amount_minor,
                            CASE WHEN a.currency <> o.currency THEN t.tx_date END AS rate_day,
@@ -183,12 +192,13 @@ final class EntryRepository(database: PostgresDatabase) {
     * The scheduled payments recorded in `period`, by recurring transaction and due date.
     */
   def paidOccurrences(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       period: Period
   ): UIO[Set[(RecurringTransactionId, LocalDate)]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Set.empty)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT recurring_transaction_id, due_date FROM budget.transactions WHERE account_id = ANY($budgetAccountIds)
                 AND tx_date BETWEEN ${period.from} AND ${period.to} AND recurring_transaction_id IS NOT NULL"""
           .query[(RecurringTransactionId, LocalDate)]
@@ -238,6 +248,6 @@ object EntryRepository {
             AND t.kind <> 'transfer' AND NOT t.exclude_from_stats
             AND purchase.exclude_from_stats IS NOT TRUE AND split_purchase.exclude_from_stats IS NOT TRUE"""
 
-  val layer: URLayer[PostgresDatabase, EntryRepository] = ZLayer.derive[EntryRepository]
+  val layer: URLayer[UserDatabase, EntryRepository] = ZLayer.derive[EntryRepository]
 
 }

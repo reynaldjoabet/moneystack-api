@@ -6,7 +6,7 @@ import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -14,7 +14,7 @@ import com.augustnagro.magnum.*
   * Property, vehicles and other holdings outside brokerage accounts, plus loans. Scoped to an
   * owner.
   */
-final class BalanceSheetRepository(database: PostgresDatabase) {
+final class BalanceSheetRepository(database: UserDatabase) {
 
   private val AssetColumns = SqlLiteral(
     """id, owner_id, kind, name, currency, purchase_price, purchase_date, ownership_bps, acquisition_costs,
@@ -22,7 +22,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
   )
 
   def createAsset(altAsset: AltAsset): UIO[AltAsset] =
-    database.connectOrDie(
+    database.transactAs(altAsset.ownerId)(
       sql"INSERT INTO portfolio.alt_assets ($AssetColumns) VALUES ($altAsset) RETURNING $AssetColumns"
         .returning[AltAsset]
         .run()
@@ -30,7 +30,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
     )
 
   def assets(owner: Subject): UIO[List[AltAsset]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $AssetColumns FROM portfolio.alt_assets WHERE owner_id = $owner ORDER BY name"
         .query[AltAsset]
         .run()
@@ -42,16 +42,16 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
       altAssetId: AltAssetId,
       active: Boolean
   ): UIO[Option[AltAsset]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE portfolio.alt_assets SET active = $active WHERE id = $altAssetId AND owner_id = $owner RETURNING $AssetColumns"
         .returning[AltAsset]
         .run()
         .headOption
     )
 
-  def upsertValuation(valuation: AltValuation): UIO[Unit] =
+  def upsertValuation(user: Subject, valuation: AltValuation): UIO[Unit] =
     database
-      .connectOrDie(
+      .transactAs(user)(
         sql"""INSERT INTO portfolio.alt_valuations (asset_id, valuation_date, value, source) VALUES ($valuation)
             ON CONFLICT (asset_id, valuation_date) DO UPDATE SET value = EXCLUDED.value, source = EXCLUDED.source""".update
           .run()
@@ -59,7 +59,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
       .unit
 
   def valuations(owner: Subject): UIO[List[AltValuation]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT v.asset_id, v.valuation_date, v.value, v.source FROM portfolio.alt_valuations v
             JOIN portfolio.alt_assets a ON a.id = v.asset_id WHERE a.owner_id = $owner ORDER BY v.valuation_date"""
         .query[AltValuation]
@@ -73,7 +73,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
   )
 
   def createLiability(loan: Liability): UIO[Liability] =
-    database.connectOrDie(
+    database.transactAs(loan.ownerId)(
       sql"INSERT INTO portfolio.liabilities ($LiabilityColumns) VALUES ($loan) RETURNING $LiabilityColumns"
         .returning[Liability]
         .run()
@@ -81,7 +81,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
     )
 
   def liabilities(owner: Subject): UIO[List[Liability]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $LiabilityColumns FROM portfolio.liabilities WHERE owner_id = $owner ORDER BY name"
         .query[Liability]
         .run()
@@ -93,16 +93,16 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
       liabilityId: LiabilityId,
       active: Boolean
   ): UIO[Option[Liability]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE portfolio.liabilities SET active = $active WHERE id = $liabilityId AND owner_id = $owner RETURNING $LiabilityColumns"
         .returning[Liability]
         .run()
         .headOption
     )
 
-  def upsertStatement(statement: LiabilityStatement): UIO[Unit] =
+  def upsertStatement(user: Subject, statement: LiabilityStatement): UIO[Unit] =
     database
-      .connectOrDie(
+      .transactAs(user)(
         sql"""INSERT INTO portfolio.liability_statements (liability_id, statement_date, balance) VALUES ($statement)
             ON CONFLICT (liability_id, statement_date) DO UPDATE SET balance = EXCLUDED.balance""".update
           .run()
@@ -110,7 +110,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
       .unit
 
   def statements(owner: Subject): UIO[List[LiabilityStatement]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT s.liability_id, s.statement_date, s.balance FROM portfolio.liability_statements s
             JOIN portfolio.liabilities l ON l.id = s.liability_id WHERE l.owner_id = $owner ORDER BY s.statement_date"""
         .query[LiabilityStatement]
@@ -127,10 +127,10 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
     * payments at the same moment, the second one waits and then sees the first, so together they
     * can't pay more than is owed.
     */
-  def addPayment(liabilityId: LiabilityId)(
+  def addPayment(user: Subject, liabilityId: LiabilityId)(
       payment: (List[LiabilityStatement], List[LoanPayment]) => Either[PortfolioError, LoanPayment]
   ): IO[PortfolioError, LoanPayment] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(user) {
       val _ = sql"SELECT id FROM portfolio.liabilities WHERE id = $liabilityId FOR NO KEY UPDATE"
         .query[LiabilityId]
         .run()
@@ -156,7 +156,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
     * The payments of all of `owner`'s loans, oldest first.
     */
   def payments(owner: Subject): UIO[List[LoanPayment]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT p.id, p.liability_id, p.payment_date, p.principal, p.interest, p.fees, p.created_at FROM portfolio.loan_payments p
             JOIN portfolio.liabilities l ON l.id = p.liability_id WHERE l.owner_id = $owner ORDER BY p.payment_date, p.created_at"""
         .query[LoanPayment]
@@ -169,7 +169,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
       liabilityId: LiabilityId,
       loanPaymentId: LoanPaymentId
   ): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"""DELETE FROM portfolio.loan_payments p USING portfolio.liabilities l
             WHERE p.id = $loanPaymentId AND p.liability_id = $liabilityId AND l.id = p.liability_id AND l.owner_id = $owner""".update
         .run() > 0
@@ -179,7 +179,7 @@ final class BalanceSheetRepository(database: PostgresDatabase) {
 
 object BalanceSheetRepository {
 
-  val layer: URLayer[PostgresDatabase, BalanceSheetRepository] =
+  val layer: URLayer[UserDatabase, BalanceSheetRepository] =
     ZLayer.derive[BalanceSheetRepository]
 
 }

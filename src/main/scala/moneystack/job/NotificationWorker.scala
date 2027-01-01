@@ -8,6 +8,7 @@ import moneystack.client.webpush.WebPushClient
 import moneystack.config.NotificationConfig
 import moneystack.infra.PublicHttpClient
 import moneystack.repository.notification.{DeliveryRepository, ReminderRepository}
+import moneystack.repository.UserDatabase
 import moneystack.service.notification.{DeliveryService, ReminderService}
 import resourceserver.infra.{LogContext, PostgresDatabase}
 
@@ -19,15 +20,16 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
 
   def work(notificationConfig: NotificationConfig): RIO[Scope, Unit] =
     for {
-      database <- PostgresDatabase.scoped(notificationConfig.database)
-      _        <- database.requireTables(List("notification.deliveries", "portfolio.price_alerts"))
+      database     <- PostgresDatabase.scoped(notificationConfig.database)
+      _            <- database.requireTables(List("notification.deliveries", "portfolio.price_alerts"))
+      userDatabase <- UserDatabase.make(database)
       // Users say where their push messages go
       client <- PublicHttpClient
                   .verifying()
                   .build
                   .map(_.get[Client])
       deliveryService = DeliveryService(
-                          DeliveryRepository(database),
+                          DeliveryRepository(userDatabase),
                           notificationConfig.resend
                             .map(resend =>
                               ResendClient.withLimits(client, resend.apiKey, resend.from)
@@ -35,7 +37,7 @@ object NotificationWorker extends JobApp(NotificationConfig.config) {
                           notificationConfig.vapidKeys
                             .map(keys => keys -> WebPushClient.withLimits(client, keys))
                         )
-      reminderService = ReminderService(ReminderRepository(database))
+      reminderService = ReminderService(ReminderRepository(userDatabase))
       workerServer   <- WorkerServer.start(
                         notificationConfig.metrics,
                         Map(

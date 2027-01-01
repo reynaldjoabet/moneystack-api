@@ -36,7 +36,7 @@ final class LunchFlowClient(
 
   import LunchFlowClient.{*, given}
 
-  val pause: Duration = 1.second
+  val pause: Duration = BankProvider.LunchFlow.pause
 
   def connect(bankTokens: BankTokens): IO[Failure, ConnectedProvider] =
     accounts(bankTokens).map(accounts => ConnectedProvider(bankTokens, Some(accounts)))

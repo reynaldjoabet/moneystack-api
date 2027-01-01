@@ -8,13 +8,14 @@ import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
+import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Activities are user records: editable and deletable, unlike ledger entries.
   */
-final class ActivityRepository(database: PostgresDatabase) {
+final class ActivityRepository(database: UserDatabase) {
 
   /**
     * Changes the activities of `investmentAccountId` with `write`, if `check` allows it for those
@@ -22,10 +23,10 @@ final class ActivityRepository(database: PostgresDatabase) {
     * first: otherwise two sales could each find enough shares for itself, and not for both. When
     * `write` refuses, nothing of it stays.
     */
-  def change[A](investmentAccountId: InvestmentAccountId)(
+  def change[A](user: Subject, investmentAccountId: InvestmentAccountId)(
       check: List[Activity] => DbTx ?=> Either[PortfolioError, Unit]
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
-    database.transactOrRollback {
+    database.transactOrRollbackAs(user) {
       val _ =
         sql"SELECT id FROM portfolio.accounts WHERE id = $investmentAccountId FOR NO KEY UPDATE"
           .query[InvestmentAccountId]
@@ -37,6 +38,7 @@ final class ActivityRepository(database: PostgresDatabase) {
     * The newest `limit` of those dated `from` to `to`, newest first.
     */
   def between(
+      user: Subject,
       investmentAccountIds: List[InvestmentAccountId],
       from: LocalDate,
       to: LocalDate,
@@ -44,7 +46,7 @@ final class ActivityRepository(database: PostgresDatabase) {
   ): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT ${ActivityRepository.Columns} FROM portfolio.activities
               WHERE account_id = ANY($investmentAccountIds) AND activity_date BETWEEN $from AND $to
               ORDER BY activity_date DESC, created_at DESC, id DESC LIMIT $limit"""
@@ -56,20 +58,27 @@ final class ActivityRepository(database: PostgresDatabase) {
   /**
     * The activity, if it is in one of `accountIds`.
     */
-  def find(activityId: ActivityId, accountIds: List[InvestmentAccountId]): UIO[Option[Activity]] =
+  def find(
+      user: Subject,
+      activityId: ActivityId,
+      accountIds: List[InvestmentAccountId]
+  ): UIO[Option[Activity]] =
     if (accountIds.isEmpty) ZIO.none
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"SELECT ${ActivityRepository.Columns} FROM portfolio.activities WHERE id = $activityId AND account_id = ANY($accountIds)"
           .query[Activity]
           .run()
           .headOption
       )
 
-  def forAccounts(investmentAccountIds: List[InvestmentAccountId]): UIO[List[Activity]] =
+  def forAccounts(
+      user: Subject,
+      investmentAccountIds: List[InvestmentAccountId]
+  ): UIO[List[Activity]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(ActivityRepository.findByAccounts(investmentAccountIds))
+      database.readAs(user)(ActivityRepository.findByAccounts(investmentAccountIds))
 
 }
 
@@ -124,6 +133,6 @@ object ActivityRepository {
     sql"DELETE FROM portfolio.activities WHERE id = $activityId AND account_id = $investmentAccountId".update
       .run() > 0
 
-  val layer: URLayer[PostgresDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]
+  val layer: URLayer[UserDatabase, ActivityRepository] = ZLayer.derive[ActivityRepository]
 
 }

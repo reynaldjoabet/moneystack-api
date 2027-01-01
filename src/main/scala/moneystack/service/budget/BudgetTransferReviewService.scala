@@ -49,7 +49,7 @@ private[budget] final class BudgetTransferReviewService(
   ): IO[BudgetError, Transaction] =
     budgetAccountRepository
       .owned(owner)
-      .zip(transactionRepository.find(transactionId))
+      .zip(transactionRepository.find(owner, transactionId))
       .flatMap((budgetAccounts, t) =>
         found(
           t.filter(t => t.ownerId == owner && budgetAccounts.exists(_.id == t.budgetAccountId)),
@@ -62,8 +62,8 @@ private[budget] final class BudgetTransferReviewService(
   def review(owner: Subject, limit: Int): UIO[Review] =
     for {
       budgetAccounts <- budgetAccountRepository.owned(owner)
-      waiting        <- transactionRepository.awaitingReviewCount(budgetAccounts.map(_.id))
-      transactions   <- transactionRepository.awaitingReview(budgetAccounts.map(_.id), limit)
+      waiting        <- transactionRepository.awaitingReviewCount(owner, budgetAccounts.map(_.id))
+      transactions   <- transactionRepository.awaitingReview(owner, budgetAccounts.map(_.id), limit)
       near           <- if (transactions.isEmpty) ZIO.succeed(Nil)
               else
                 suggestions(
@@ -91,7 +91,7 @@ private[budget] final class BudgetTransferReviewService(
     checkBulkSize(transactionIds) *> budgetAccountRepository
       .owned(owner)
       .flatMap(budgetAccounts =>
-        transactionRepository.markReviewed(transactionIds.distinct, budgetAccounts.map(_.id))
+        transactionRepository.markReviewed(owner, transactionIds.distinct, budgetAccounts.map(_.id))
       )
 
   def refundSuggestions(
@@ -102,7 +102,7 @@ private[budget] final class BudgetTransferReviewService(
     for {
       transaction       <- findOwned(owner, transactionId)
       ownBudgetAccounts <- budgetAccountRepository.owned(owner)
-      refunded          <- transactionRepository.refundedAmong(List(transactionId))
+      refunded          <- transactionRepository.refundedAmong(owner, List(transactionId))
       currency           = ownBudgetAccounts.find(_.id == transaction.budgetAccountId).map(_.currency)
       budgetAccountIds   = ownBudgetAccounts.filter(a => currency.contains(a.currency)).map(_.id)
       partOfRefund       = refunded.nonEmpty || transaction.refunded.nonEmpty
@@ -113,7 +113,7 @@ private[budget] final class BudgetTransferReviewService(
         if (partOfRefund || transaction.kind == TransactionKind.Transfer)
           ZIO.succeed(Nil)
         else
-          transactionRepository.refundMatches(transaction, budgetAccountIds, from, to, limit)
+          transactionRepository.refundMatches(owner, transaction, budgetAccountIds, from, to, limit)
     } yield transactions
 
   // ---- transfers ----
@@ -126,8 +126,8 @@ private[budget] final class BudgetTransferReviewService(
   ): UIO[List[TransferMatch]] =
     for {
       transactions <-
-        transactionRepository.between(budgetAccounts.map(_.id), period.from, period.to)
-      refunded <- transactionRepository.refundedAmong(transactions.map(_.id))
+        transactionRepository.between(owner, budgetAccounts.map(_.id), period.from, period.to)
+      refunded <- transactionRepository.refundedAmong(owner, transactions.map(_.id))
       rejected <- transactionRepository.rejectedTransfers(owner, MaxRejectedKept)
       fxTable  <- catalog.rates(budgetAccounts.map(_.currency), period)
     } yield Transfers.suggest(
@@ -164,7 +164,7 @@ private[budget] final class BudgetTransferReviewService(
   ): UIO[Map[TransactionId, Transaction]] =
     budgetAccountRepository
       .owned(owner)
-      .zipWith(transactionRepository.byIds(transactionIds.distinct)) {
+      .zipWith(transactionRepository.byIds(owner, transactionIds.distinct)) {
         (budgetAccounts, transactions) =>
           val own = budgetAccounts.map(_.id).toSet
           transactions
@@ -180,13 +180,13 @@ private[budget] final class BudgetTransferReviewService(
     for {
       wanted   <- checkPairs(transferPairs)
       found    <- ownTransactions(owner, wanted.flatMap(pair => List(pair.expenseId, pair.incomeId)))
-      refunded <- transactionRepository.refundedAmong(found.keys.toList)
+      refunded <- transactionRepository.refundedAmong(owner, found.keys.toList)
       done     <- ZIO.foreach(wanted) { pair =>
                 val merged = for {
                   expense  <- found.get(pair.expenseId)
                   income   <- found.get(pair.incomeId)
                   transfer <- Transfers.merge(expense, income, refunded).toOption
-                } yield transactionRepository.linkTransfer(expense, income, transfer)
+                } yield transactionRepository.linkTransfer(owner, expense, income, transfer)
                 merged.getOrElse(ZIO.succeed(false))
               }
       linked = done.count(identity)
@@ -230,7 +230,7 @@ private[budget] final class BudgetTransferReviewService(
       otherBudgetAccount            <- accounts.ownedBudgetAccount(owner, budgetAccountId)
       budgetAccounts                <- budgetAccountRepository.owned(owner)
       own                           <- ownTransactions(owner, transactionIds)
-      refunded                      <- transactionRepository.refundedAmong(transactionIds.distinct)
+      refunded                      <- transactionRepository.refundedAmong(owner, transactionIds.distinct)
       byId                           = budgetAccounts.map(a => a.id -> a).toMap
       (reasons, changedTransactions) =
         transactionIds.distinct.partitionMap(transactionId =>
@@ -239,7 +239,7 @@ private[budget] final class BudgetTransferReviewService(
             .toRight(NotATransfer.NotFound)
             .flatMap(Transfers.withBudgetAccount(_, otherBudgetAccount, byId, refunded))
         )
-      _ <- transactionRepository.replaceAll(changedTransactions).unless(dryRun)
+      _ <- transactionRepository.replaceAll(owner, changedTransactions).unless(dryRun)
     } yield BulkTransfer(
       changedTransactions.size,
       reasons.groupMapReduce(_.key)(_ => 1)(_ + _),
@@ -252,17 +252,11 @@ private[budget] final class BudgetTransferReviewService(
     for {
       old <- findOwned(owner, transactionId)
       now <- Clock.instant
-      _   <- transactionRepository.trash(old, List(old.budgetAccountId), now)
+      _   <- transactionRepository.trash(owner, old, List(old.budgetAccountId), now)
     } yield ()
 
   def trash(owner: Subject): UIO[List[TrashedTransaction]] =
-    Clock.instant.flatMap(now =>
-      transactionRepository.purgeTrash(
-        owner,
-        now.minus(java.time.Duration.ofDays(TrashedTransaction.KeepDays.toLong))
-      )
-    ) *>
-      transactionRepository.trashed(owner)
+    Clock.instant.flatMap(transactionRepository.trashed(owner, _))
 
   def restoreTransaction(
       owner: Subject,
@@ -273,9 +267,9 @@ private[budget] final class BudgetTransferReviewService(
                               .findTrashed(owner, transactionId)
                               .someOrFail(BudgetError.TransactionNotFound(transactionId))
       transaction       = trashedTransaction.transaction
-      known            <- transactionRepository.byIds(transaction.refunded).map(_.map(_.id).toSet)
+      known            <- transactionRepository.byIds(owner, transaction.refunded).map(_.map(_.id).toSet)
       savedTransaction <- transactionRepository
-                            .restore(transaction.keepingRefundsOf(known))
+                            .restore(owner, transaction.keepingRefundsOf(known))
                             .someOrFail(BudgetError.RestoreBlocked(transactionId))
     } yield savedTransaction
 

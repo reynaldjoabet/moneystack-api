@@ -8,21 +8,21 @@ import moneystack.http.request.accounting.{NewContact, NewItem, NewTaxRate}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import AccountingChecks.*
 
 /**
   * Contacts, tax rates and the item catalogue.
   */
-final class CatalogService(database: PostgresDatabase, posting: PostingService) {
+final class CatalogService(database: UserDatabase, posting: PostingService) {
 
   def contacts(contactKind: Option[ContactKind]): UIO[List[Contact]] =
-    database.connectOrDie(ContactRepository.list(contactKind))
+    database.connectWithoutUser(ContactRepository.list(contactKind))
 
   def createContact(newContact: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
       val contactId = ContactId.assume(UUID.randomUUID())
-      database.connectOrDie(
+      database.connectWithoutUser(
         ContactRepository.create(
           Contact(
             contactId,
@@ -38,9 +38,9 @@ final class CatalogService(database: PostgresDatabase, posting: PostingService) 
     }
 
   def setContactActive(contactId: ContactId, active: Boolean): UIO[Option[Contact]] =
-    database.connectOrDie(ContactRepository.setActive(contactId, active))
+    database.connectWithoutUser(ContactRepository.setActive(contactId, active))
 
-  def taxRates: UIO[List[TaxRate]] = database.connectOrDie(TaxRateRepository.list)
+  def taxRates: UIO[List[TaxRate]] = database.connectWithoutUser(TaxRateRepository.list)
 
   /**
     * A code taken, also by a request at the same moment, is `DuplicateCode`.
@@ -49,7 +49,7 @@ final class CatalogService(database: PostgresDatabase, posting: PostingService) 
     Clock.instant.flatMap { now =>
       val taxRateId = TaxRateId.assume(UUID.randomUUID())
       database
-        .connectOrDie(
+        .connectWithoutUser(
           TaxRateRepository.create(
             TaxRate(
               taxRateId,
@@ -65,13 +65,13 @@ final class CatalogService(database: PostgresDatabase, posting: PostingService) 
     }
 
   def setTaxRateActive(taxRateId: TaxRateId, active: Boolean): UIO[Option[TaxRate]] =
-    database.connectOrDie(TaxRateRepository.setActive(taxRateId, active))
+    database.connectWithoutUser(TaxRateRepository.setActive(taxRateId, active))
 
-  def items: UIO[List[Item]] = database.connectOrDie(ItemRepository.list)
+  def items: UIO[List[Item]] = database.connectWithoutUser(ItemRepository.list)
 
   def createItem(newItem: NewItem): IO[LedgerError, Item] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart     = posting.chart
         val inventory = newItem.kind == ItemKind.Inventory
         val duplicate = LedgerError.DuplicateCode("item", newItem.sku.value)
@@ -131,6 +131,6 @@ final class CatalogService(database: PostgresDatabase, posting: PostingService) 
     }
 
   def setItemActive(itemId: ItemId, active: Boolean): UIO[Option[Item]] =
-    database.connectOrDie(ItemRepository.setActive(itemId, active))
+    database.connectWithoutUser(ItemRepository.setActive(itemId, active))
 
 }

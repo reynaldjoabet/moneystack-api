@@ -5,7 +5,7 @@ import zio.*
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
@@ -13,14 +13,14 @@ import com.augustnagro.magnum.*
   * Investment accounts and the balance snapshots of balance-tracked ones. Reads are scoped to an
   * owner.
   */
-final class InvestmentAccountRepository(database: PostgresDatabase) {
+final class InvestmentAccountRepository(database: UserDatabase) {
 
   private val Columns = SqlLiteral(
     "id, owner_id, name, kind, tracking, currency, account_group, active, created_at"
   )
 
   def create(investmentAccount: InvestmentAccount): UIO[InvestmentAccount] =
-    database.connectOrDie(
+    database.transactAs(investmentAccount.ownerId)(
       sql"INSERT INTO portfolio.accounts ($Columns) VALUES ($investmentAccount) RETURNING $Columns"
         .returning[InvestmentAccount]
         .run()
@@ -28,7 +28,7 @@ final class InvestmentAccountRepository(database: PostgresDatabase) {
     )
 
   def list(owner: Subject): UIO[List[InvestmentAccount]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT $Columns FROM portfolio.accounts WHERE owner_id = $owner ORDER BY name"
         .query[InvestmentAccount]
         .run()
@@ -40,26 +40,29 @@ final class InvestmentAccountRepository(database: PostgresDatabase) {
       investmentAccountId: InvestmentAccountId,
       active: Boolean
   ): UIO[Option[InvestmentAccount]] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"UPDATE portfolio.accounts SET active = $active WHERE id = $investmentAccountId AND owner_id = $owner RETURNING $Columns"
         .returning[InvestmentAccount]
         .run()
         .headOption
     )
 
-  def upsertSnapshot(balanceSnapshot: BalanceSnapshot): UIO[Unit] =
+  def upsertSnapshot(user: Subject, balanceSnapshot: BalanceSnapshot): UIO[Unit] =
     database
-      .connectOrDie(
+      .transactAs(user)(
         sql"""INSERT INTO portfolio.balance_snapshots (account_id, snapshot_date, balance, invested) VALUES ($balanceSnapshot)
             ON CONFLICT (account_id, snapshot_date) DO UPDATE SET balance = EXCLUDED.balance, invested = EXCLUDED.invested""".update
           .run()
       )
       .unit
 
-  def snapshots(investmentAccountIds: List[InvestmentAccountId]): UIO[List[BalanceSnapshot]] =
+  def snapshots(
+      user: Subject,
+      investmentAccountIds: List[InvestmentAccountId]
+  ): UIO[List[BalanceSnapshot]] =
     if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT account_id, snapshot_date, balance, invested FROM portfolio.balance_snapshots
               WHERE account_id = ANY($investmentAccountIds)"""
           .query[BalanceSnapshot]
@@ -71,7 +74,7 @@ final class InvestmentAccountRepository(database: PostgresDatabase) {
 
 object InvestmentAccountRepository {
 
-  val layer: URLayer[PostgresDatabase, InvestmentAccountRepository] =
+  val layer: URLayer[UserDatabase, InvestmentAccountRepository] =
     ZLayer.derive[InvestmentAccountRepository]
 
 }

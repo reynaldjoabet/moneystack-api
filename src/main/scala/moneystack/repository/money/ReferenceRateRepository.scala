@@ -4,13 +4,13 @@ import zio.UIO
 
 import moneystack.model.money.FxQuote
 import moneystack.repository.codecs.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import com.augustnagro.magnum.*
 
 /**
   * Stores exchange rates for the budget and for the portfolio, which have a table each.
   */
-final class ReferenceRateRepository(database: PostgresDatabase) {
+final class ReferenceRateRepository(database: UserDatabase) {
 
   /**
     * Adds what is new and corrects what is different, in both tables or in none.
@@ -25,7 +25,7 @@ final class ReferenceRateRepository(database: PostgresDatabase) {
     val toCurrencies   = fxQuotes.map(fxQuote => fxQuote.to: String)
     val dates          = fxQuotes.map(_.date)
     val rates          = fxQuotes.map(_.rate.bigDecimal.toPlainString)
-    database.transactOrDie(
+    database.transactWithoutUser(
       // Rows in the same order as MarketRepository and CatalogRepository, so that two uploads can't deadlock
       List("budget.fx_rates", "portfolio.fx_rates").map { table =>
         sql"""INSERT INTO ${SqlLiteral(table)} AS stored (from_ccy, to_ccy, rate_date, rate)

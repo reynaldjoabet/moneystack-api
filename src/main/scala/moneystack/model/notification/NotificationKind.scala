@@ -24,6 +24,11 @@ enum NotificationKind(val key: String) derives CanEqual {
     */
   case BankConnection extends NotificationKind("bank_connection")
 
+  /**
+    * Somebody deleted all their data, and with it the accounts that they shared with this user.
+    */
+  case SharedAccountsDeleted extends NotificationKind("shared_accounts_deleted")
+
 }
 
 object NotificationKind extends KeyedEnum[NotificationKind] { def key(a: NotificationKind) = a.key }

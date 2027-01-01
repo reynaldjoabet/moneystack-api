@@ -20,7 +20,7 @@ import moneystack.repository.accounting.{
   TaxRateRepository,
   WorkflowRepository
 }
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import cats.syntax.all.*
 import com.augustnagro.magnum.DbTx
@@ -31,7 +31,7 @@ import AccountingChecks.*
   * in one transaction: the document, its journal entries, its stock moves and its history event are
   * written together or not at all.
   */
-final class TradeService(database: PostgresDatabase, posting: PostingService) {
+final class TradeService(database: UserDatabase, posting: PostingService) {
 
   private val base = posting.baseCurrency
 
@@ -43,7 +43,9 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap(now =>
-      database.transactOrRollback(createDocumentInTransaction(documentKind, newDocument, by, now))
+      database.transactOrRollbackWithoutUser(
+        createDocumentInTransaction(documentKind, newDocument, by, now)
+      )
     )
 
   /**
@@ -278,7 +280,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
   }
 
   def document(documentId: DocumentId): UIO[Option[DocumentDetails]] =
-    database.transactOrDie {
+    database.transactWithoutUser {
       DocumentRepository.find(documentId).map { document =>
         val (paid, _) = DocumentRepository.paid(documentId)
         DocumentDetails(
@@ -298,7 +300,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       limit: Int
   ): UIO[List[DocumentSummary]] =
     database
-      .connectOrDie(DocumentRepository.list(documentKind, from, to, contactId, limit))
+      .connectWithoutUser(DocumentRepository.list(documentKind, from, to, contactId, limit))
       .map(_.map { (document, paid) =>
         DocumentSummary(document, AmountMinor.assume(paid), Trade.status(document, paid))
       })
@@ -309,7 +311,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
           document <- DocumentRepository
@@ -406,7 +408,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         val ids   = newSettlement.allocations.map(_.documentId)
         for {
@@ -600,7 +602,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
     )
 
   def settlement(settlementId: SettlementId): UIO[Option[SettlementDetails]] =
-    database.transactOrDie(SettlementRepository.find(settlementId))
+    database.transactWithoutUser(SettlementRepository.find(settlementId))
 
   def settlements(
       documentKind: DocumentKind,
@@ -608,7 +610,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       to: LocalDate,
       limit: Int
   ): UIO[List[Settlement]] =
-    database.connectOrDie(SettlementRepository.list(documentKind, from, to, limit))
+    database.connectWithoutUser(SettlementRepository.list(documentKind, from, to, limit))
 
   def voidSettlement(
       settlementId: SettlementId,
@@ -616,7 +618,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       by: Subject
   ): IO[LedgerError, SettlementDetails] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         val chart = posting.chart
         for {
           details <-
@@ -640,7 +642,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
 
   def adjustStock(newAdjustment: NewAdjustment, by: Subject): IO[LedgerError, InventoryAdjustment] =
     Clock.instant.flatMap { now =>
-      database.transactOrRollback {
+      database.transactOrRollbackWithoutUser {
         for {
           item <-
             ItemRepository.list
@@ -733,12 +735,12 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
   }
 
   def adjustments(limit: Int): UIO[List[InventoryAdjustment]] =
-    database.connectOrDie(ItemRepository.adjustments(limit))
+    database.connectWithoutUser(ItemRepository.adjustments(limit))
 
   // ---- reports ----
 
   def aging(documentKind: DocumentKind, asOf: LocalDate): UIO[Aging] =
-    database.transactOrDie(
+    database.transactWithoutUser(
       TradeReports.aging(
         documentKind,
         asOf,
@@ -750,7 +752,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
 
   def salesTax(from: LocalDate, to: LocalDate): IO[LedgerError, SalesTax] =
     ZIO.fromEither(checkPeriod(from, to)) *>
-      database.transactOrDie(
+      database.transactWithoutUser(
         TradeReports.salesTax(
           from,
           to,
@@ -761,7 +763,7 @@ final class TradeService(database: PostgresDatabase, posting: PostingService) {
       )
 
   def inventoryValuation(asOf: LocalDate): UIO[InventoryValuation] =
-    database.transactOrDie(
+    database.transactWithoutUser(
       TradeReports.inventoryValuation(
         asOf,
         base,

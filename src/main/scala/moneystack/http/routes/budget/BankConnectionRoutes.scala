@@ -14,20 +14,13 @@ import moneystack.http.routes.RouteSupport
 import moneystack.model.budget.*
 import moneystack.model.error.BankConnectionError
 import moneystack.service.budget.BankConnectionService
-import resourceserver.http.middleware.ConcurrencyLimitMiddleware
 import resourceserver.model.token.AccessTokenClaims
-import resourceserver.model.ConcurrentRequestLimit
 
 /**
-  * The connections to a user's banks.
-  *
-  * @param providerLimit
-  *   for all users together, for what waits for a provider
+  * The connections to a user's banks. What needs a provider is answered with 202: a worker does it
+  * a moment later, and `status` in the list says when it is done.
   */
-final class BankConnectionRoutes(
-    bankConnectionService: BankConnectionService,
-    providerLimit: ConcurrencyLimitMiddleware
-) {
+final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
 
   private val support = RouteSupport[BankConnectionError](BankConnectionApiError.of)
   import support.*
@@ -38,7 +31,7 @@ final class BankConnectionRoutes(
     )
   )
 
-  private val withoutProvider = Routes(
+  val writeRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.DELETE / "budget" / "bank-connections" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(user => bankConnectionService.delete(user, BankConnectionId.assume(id)))
     ),
@@ -56,12 +49,9 @@ final class BankConnectionRoutes(
     Method.POST / "budget" / "bank-connections" / uuid("id") / "sync" -> handler(
       (id: UUID, _: Request) =>
         noContent(user => bankConnectionService.requestSync(user, BankConnectionId.assume(id)))
-    )
-  )
-
-  private val withProvider = Routes(
+    ),
     Method.POST / "budget" / "bank-connections" -> handler((req: Request) =>
-      withBody[NewBankConnection, BankConnectionView](req, Status.Created)(
+      withBody[NewBankConnection, BankConnectionView](req, Status.Accepted)(
         (user, newBankConnection) =>
           bankConnectionService.connect(
             user,
@@ -73,35 +63,26 @@ final class BankConnectionRoutes(
     ),
     Method.PUT / "budget" / "bank-connections" / uuid("id") / "tokens" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BankTokens, BankConnectionView](req)((user, bankTokens) =>
+        withBody[BankTokens, BankConnectionView](req, Status.Accepted)((user, bankTokens) =>
           bankConnectionService.replaceTokens(user, BankConnectionId.assume(id), bankTokens)
         )
     ),
     Method.POST / "budget" / "bank-connections" / uuid("id") / "refresh" -> handler(
       (id: UUID, _: Request) =>
-        respond(user => bankConnectionService.refresh(user, BankConnectionId.assume(id)))
+        withUser(user =>
+          responseOf(
+            bankConnectionService.refresh(user, BankConnectionId.assume(id)),
+            Status.Accepted
+          )
+        )
     )
   )
-
-  val writeRoutes: Routes[AccessTokenClaims, Response] =
-    withoutProvider
-
-  val providerRoutes: Routes[AccessTokenClaims, Response] =
-    withProvider @@ providerLimit.limitConcurrency
 
 }
 
 object BankConnectionRoutes {
 
-  private val MaxProviderRequests = ConcurrentRequestLimit(16)
-
   val layer: URLayer[BankConnectionService, BankConnectionRoutes] =
-    ZLayer.fromZIO(
-      ZIO.serviceWithZIO[BankConnectionService](bankConnectionService =>
-        ConcurrencyLimitMiddleware
-          .make(MaxProviderRequests)
-          .map(BankConnectionRoutes(bankConnectionService, _))
-      )
-    )
+    ZLayer.derive[BankConnectionRoutes]
 
 }

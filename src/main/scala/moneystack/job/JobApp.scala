@@ -22,7 +22,7 @@ abstract class JobApp[C](settings: Config[C]) extends ZIOAppDefault {
   final override val bootstrap: ZLayer[ZIOAppArgs, Any, Any] = Main.bootstrap
 
   // Otherwise it waits forever for what does not end
-  final override def gracefulShutdownTimeout: Duration = 10.seconds
+  override def gracefulShutdownTimeout: Duration = 10.seconds
 
   final def run: ZIO[Any, Any, Any] =
     ConfigProvider

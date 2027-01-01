@@ -13,8 +13,8 @@ import moneystack.model.error.ProviderFailed
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{MarketRepository, PriceSourceRepository}
+import moneystack.repository.UserDatabase
 import moneystack.testkit.TestJobDatabase
-import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 
 /**
@@ -49,8 +49,8 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
 
   private final case class Databases(
       made: TestJobDatabase,
-      job: PostgresDatabase,
-      api: PostgresDatabase
+      job: UserDatabase,
+      api: UserDatabase
   ) {
 
     val market: MarketRepository            = MarketRepository(api)
@@ -65,7 +65,13 @@ object PriceUpdateServiceSpec extends ZIOSpecDefault {
   }
 
   private val databases =
-    TestJobDatabase.scoped("_prices").map(made => Databases(made, made.job, made.api))
+    TestJobDatabase
+      .scoped("_prices")
+      .flatMap(made =>
+        UserDatabase
+          .make(made.job)
+          .zipWith(UserDatabase.make(made.api))((job, api) => Databases(made, job, api))
+      )
 
   private def asset(symbol: String, currency: CurrencyCode = CurrencyCode.USD) =
     Asset(

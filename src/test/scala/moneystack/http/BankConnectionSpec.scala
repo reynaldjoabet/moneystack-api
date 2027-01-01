@@ -3,6 +3,8 @@ package moneystack.http
 import java.time.LocalDate
 
 import zio.*
+import zio.json.{DecoderOps, EncoderOps}
+import zio.json.ast.Json
 import zio.test.*
 
 import moneystack.client.banks.{AccountStatement, BankStatements}
@@ -11,13 +13,12 @@ import moneystack.config.{BankTokenKey, UsageConfig}
 import moneystack.job.BankTokenRotationJob
 import moneystack.model.budget.*
 import moneystack.model.StorageUnits
+import moneystack.repository.{UsageRepository, UserDatabase}
 import moneystack.repository.budget.BankConnectionRepository
-import moneystack.repository.codecs.budget.bytes
-import moneystack.repository.UsageRepository
-import moneystack.service.budget.{BankConnectionService, BankTokenCipher, MoneyService}
-import moneystack.testkit.{TestApiServer, TestBankAccess, TestUser}
+import moneystack.repository.codecs.bytes
+import moneystack.service.budget.{BankSetupService, BankSyncService, BankTokenCipher, MoneyService}
+import moneystack.testkit.{TestApiServer, TestBankAccess, TestJobDatabase, TestUser}
 import moneystack.FeatureLayers
-import resourceserver.infra.PostgresDatabase
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
 import resourceserver.testkit.TestHttpClient.Reply
 import com.augustnagro.magnum.*
@@ -51,8 +52,8 @@ object BankConnectionSpec extends ZIOSpecDefault {
       database: TestDatabase,
       server: TestResourceServer,
       banks: TestBankAccess,
-      service: BankConnectionService,
-      common: PostgresDatabase,
+      service: BankSyncService,
+      worker: UserDatabase,
       moneyService: MoneyService
   ) {
 
@@ -74,8 +75,35 @@ object BankConnectionSpec extends ZIOSpecDefault {
         s"""{"name":"A","kind":"checking","currency":"$currency"}"""
       ).map(id)
 
-    def connect(token: String = "secret-token"): Task[Reply] =
+    def request(token: String): Task[Reply] =
       anna("POST", "/budget/bank-connections", s"""{"provider":"simplefin","token":"$token"}""")
+
+    /**
+      * As the list shows the connection when the worker has connected it.
+      */
+    def connect(token: String = "secret-token"): Task[Reply] =
+      for {
+        requested <- request(token)
+        _         <- setup
+        listed    <- list
+      } yield listed.copy(body = connectionOf(listed, id(requested)))
+
+    val setup: UIO[Unit] = banks.setup(worker)
+
+    /**
+      * As if the time had come to try the provider again.
+      */
+    val retrySetup: UIO[Unit] =
+      execute(
+        "UPDATE budget.bank_connections SET setup_at = now() - interval '1 second' WHERE setup_at IS NOT NULL"
+      ) *>
+        ZIO
+          .scoped(
+            BankSetupService
+              .scoped(BankConnectionRepository(worker), banks.bankAccess)
+              .flatMap(_.setupDue)
+          )
+          .unit
 
     def link(
         connected: Reply,
@@ -111,40 +139,51 @@ object BankConnectionSpec extends ZIOSpecDefault {
         .sorted
     )
 
-    def withLimit(maxStored: StorageUnits): BankConnectionService =
-      serviceOf(common, moneyService, banks, TestApiServer.Usage.copy(maxStored = maxStored))
+    def withLimit(maxStored: StorageUnits): BankSyncService =
+      serviceOf(worker, moneyService, banks, TestApiServer.Usage.copy(maxStored = maxStored))
 
   }
 
+  /**
+    * The part of a list about one connection.
+    */
+  private def connectionOf(listed: Reply, bankConnectionId: String): String =
+    listed.body
+      .fromJson[List[Json]]
+      .getOrElse(Nil)
+      .map(_.toJson)
+      .find(_.contains(s""""id":"$bankConnectionId""""))
+      .getOrElse("")
+
   private def serviceOf(
-      common: PostgresDatabase,
+      worker: UserDatabase,
       moneyService: MoneyService,
       banks: TestBankAccess,
       usageConfig: UsageConfig
   ) =
-    BankConnectionService(
-      BankConnectionRepository(common),
+    BankSyncService(
+      BankConnectionRepository(worker),
       moneyService,
-      UsageRepository(common),
+      UsageRepository(worker),
       usageConfig,
-      Some(banks.bankAccess)
+      banks.bankAccess
     )
 
   private val fixture =
     for {
       database <- TestDatabase.scoped()
       banks    <- TestBankAccess.make
-      server   <- TestApiServer.start(Some(database), bankAccess = Some(banks.bankAccess))
-      common   <- PostgresDatabase.scoped(database.config)
+      server   <- TestApiServer.start(Some(database), bankTokenCipher = Some(TestBankAccess.cipher))
+      worker   <- TestJobDatabase.on(database, "_bank_sync").flatMap(UserDatabase.make)
       money    <- FeatureLayers.budgetServices.build
-                 .provideSomeEnvironment[Scope](_.add(common))
+                 .provideSomeEnvironment[Scope](_.add(worker))
                  .map(_.get[MoneyService])
     } yield Fixture(
       database,
       server,
       banks,
-      serviceOf(common, money, banks, TestApiServer.Usage),
-      common,
+      serviceOf(worker, money, banks, TestApiServer.Usage),
+      worker,
       money
     )
 
@@ -168,7 +207,9 @@ object BankConnectionSpec extends ZIOSpecDefault {
     test("the token is stored encrypted, is in no answer, and only its owner sees the connection") {
       for {
         found     <- fixture
-        connected <- found.connect()
+        requested <- found.request("secret-token")
+        waiting   <- found.list
+        _         <- found.setup
         listed    <- found.list
         others    <- found.user("ben")("GET", "/budget/bank-connections")
         rows      <-
@@ -186,20 +227,23 @@ object BankConnectionSpec extends ZIOSpecDefault {
                  TestBankAccess.cipher.decrypt(BankConnectionId(id), bytes).map(_.token)
                )
       } yield assertTrue(
-        connected.status == 201,
-        ids(connected).size == 4,
+        requested.status == 202,
+        field(requested, "status").contains("connecting"),
+        // Nothing but the connection itself
+        ids(waiting) == ids(requested),
+        ids(listed).size == 4,
+        field(listed, "status").contains("ready"),
         listed.body.contains("My Bank"),
         listed.body.contains(""""balanceMinor":12345"""),
         others.body == "[]",
-        !(connected.body + listed.body + rows.mkString).contains("secret-token"),
+        !(requested.body + listed.body + rows.mkString).contains("secret-token"),
         kept == List("kept-secret-token")
       )
     },
-    test("refuses wrong tokens, an app token that doesn't belong, and more than 10 connections") {
+    test("refuses an app token that doesn't belong, and more than 10 connections") {
       for {
-        found   <- fixture
-        refused <- found.connect("wrong")
-        extra   <- found.anna(
+        found <- fixture
+        extra <- found.anna(
                    "POST",
                    "/budget/bank-connections",
                    """{"provider":"monobank","token":"secret-token","appToken":"b"}"""
@@ -209,39 +253,134 @@ object BankConnectionSpec extends ZIOSpecDefault {
                      "/budget/bank-connections",
                      """{"provider":"akahu","token":"secret-token"}"""
                    )
-        header <- found.connect("""a\r\nX-Other: b""")
+        header <- found.request("""a\r\nX-Other: b""")
         none   <- found.list
-        many   <- ZIO.foreachPar((1 to 14).toList)(_ => found.connect())
+        many   <- ZIO.foreachPar((1 to 14).toList)(_ => found.request("secret-token"))
         count  <- found.number("SELECT count(*) FROM budget.bank_connections")
       } yield assertTrue(
-        List(refused, extra, missing, header).map(_.status) == List(400, 400, 400, 400),
-        !List(refused, extra, missing, header).exists(_.body.contains("secret-token")),
+        List(extra, missing, header).map(_.status) == List(400, 400, 400),
+        !List(extra, missing, header).exists(_.body.contains("secret-token")),
         none.body == "[]",
-        many.map(_.status).toSet == Set(201, 409),
+        many.map(_.status).toSet == Set(202, 409),
         count == 10L
       )
     },
-    test("a provider too slow with the accounts doesn't lose the connection, or its new tokens") {
+    test("tokens that the provider refuses are not shown to it again, and the user is told") {
       for {
-        database  <- TestDatabase.scoped()
-        banks     <- TestBankAccess.make
-        slow       = banks.slow(Duration.Zero, 1.minute).copy(connectTime = 1.second)
-        server    <- TestApiServer.start(Some(database), bankAccess = Some(slow))
-        anna       = TestUser(server, "anna", "budget:read budget:write")
-        connected <-
-          anna("POST", "/budget/bank-connections", """{"provider":"simplefin","token":"a"}""")
-        replaced <- anna(
-                      "PUT",
-                      s"/budget/bank-connections/${id(connected)}/tokens",
-                      """{"token":"b"}"""
-                    )
-        listed <- anna("GET", "/budget/bank-connections")
+        found         <- fixture
+        requested     <- found.request("wrong")
+        _             <- found.setup
+        refused       <- found.list
+        notifications <- found.anna("GET", "/notifications")
+        refresh       <- found.anna("POST", s"/budget/bank-connections/${id(requested)}/refresh")
+        _             <- found.retrySetup
+        claims        <- found.banks.claimed
       } yield assertTrue(
-        connected.status == 201,
-        replaced.status == 200,
-        // Only that of the connection, and none of an account
-        ids(listed) == List(id(connected))
+        requested.status == 202,
+        field(refused, "problem").contains("tokens_refused"),
+        field(refused, "status").contains("ready"),
+        ids(notifications).size == 1,
+        refresh.status == 409,
+        claims == List("wrong")
       )
+    },
+    test("a provider that can't say the accounts yet keeps the connection, and is asked again") {
+      for {
+        found     <- fixture
+        _         <- found.banks.accountsFail(true)
+        requested <- found.request("once")
+        _         <- found.setup
+        without   <- found.list
+        _         <- found.banks.accountsFail(false)
+        _         <- found.retrySetup
+        complete  <- found.list
+        claims    <- found.banks.claimed
+      } yield assertTrue(
+        ids(without) == ids(requested),
+        field(without, "status").contains("loading_accounts"),
+        ids(complete).size == 4,
+        field(complete, "status").contains("ready"),
+        // A token that works once is only shown once
+        claims == List("once")
+      )
+    },
+    test("a provider that can't be reached is asked again with the same tokens") {
+      for {
+        found   <- fixture
+        _       <- found.request("away")
+        _       <- found.setup
+        waiting <- found.list
+        _       <- found.retrySetup
+        claims  <- found.banks.claimed
+        wait    <-
+          found.number(
+            "SELECT extract(epoch FROM setup_at - now())::int8 FROM budget.bank_connections"
+          )
+      } yield assertTrue(
+        field(waiting, "status").contains("connecting"),
+        claims == List("away", "away"),
+        // 10 seconds after the first time, a minute after the second
+        wait > 30L && wait <= 60L
+      )
+    },
+    test("a worker that stops first stores what the provider answers to a token that works once") {
+      for {
+        found   <- fixture
+        started <- Promise.make[Nothing, Unit]
+        goOn    <- Promise.make[Nothing, Unit]
+        _       <- found.request("slow")
+        _       <- found.banks.holdClaims(started.succeed(()) *> goOn.await)
+        worker  <- found.setup.fork
+        _       <- started.await
+        stopped <- worker.interrupt.fork
+        early   <- stopped.poll.delay(200.millis)
+        _       <- goOn.succeed(())
+        _       <- stopped.join
+        stored  <-
+          found.database.transact(
+            sql"SELECT id, encrypted_tokens FROM budget.bank_connections WHERE waiting_tokens IS NULL"
+              .query[(java.util.UUID, Array[Byte])]
+              .run()
+              .toList
+          )
+        kept = stored.flatMap((id, bytes) =>
+                 TestBankAccess.cipher.decrypt(BankConnectionId(id), bytes).map(_.token)
+               )
+      } yield assertTrue(early.isEmpty, kept == List("kept-slow"))
+    },
+    test("what the provider answers to old tokens doesn't replace the new ones of the user") {
+      for {
+        found     <- fixture
+        requested <- found.request("old")
+        _         <- found.banks.holdClaims(
+               found
+                 .anna(
+                   "PUT",
+                   s"/budget/bank-connections/${id(requested)}/tokens",
+                   """{"token":"new"}"""
+                 )
+                 .orDie *> found.banks.holdClaims(ZIO.unit)
+             )
+        _      <- found.setup
+        stored <- found.database.transact(
+                    sql"SELECT id, encrypted_tokens FROM budget.bank_connections"
+                      .query[(java.util.UUID, Array[Byte])]
+                      .run()
+                      .toList
+                  )
+        kept = stored.flatMap((id, bytes) =>
+                 TestBankAccess.cipher.decrypt(BankConnectionId(id), bytes).map(_.token)
+               )
+        claims <- found.banks.claimed
+      } yield assertTrue(claims == List("old", "new"), kept == List("kept-new"))
+    },
+    test("several workers show a token to the provider only once") {
+      for {
+        found  <- fixture
+        _      <- found.request("once")
+        _      <- ZIO.foreachParDiscard(1 to 6)(_ => found.setup)
+        claims <- found.banks.claimed
+      } yield assertTrue(claims == List("once"))
     },
     test("without a key for the tokens nobody can connect a bank") {
       for {
@@ -507,7 +646,7 @@ object BankConnectionSpec extends ZIOSpecDefault {
         _         <- found.link(connected, "Checking", account)
         many       = (1 to 1200).toList.map(n => transaction(n.toString, day))
         _         <- found.banks.answerWith(TestBankAccess.all(many*))
-        stored    <- UsageRepository(found.common)
+        stored    <- UsageRepository(found.worker)
                     .storedBy(resourceserver.model.jose.Subject("anna"))
                     .map(_.value: Long)
         _      <- found.execute("UPDATE budget.bank_connections SET next_sync_at = now()")
@@ -541,13 +680,16 @@ object BankConnectionSpec extends ZIOSpecDefault {
         third         <- found.sync
         path           = s"/budget/bank-connections/${id(connected)}"
         notifications <- found.anna("GET", "/notifications")
-        wrong         <- found.anna("PUT", s"$path/tokens", """{"token":"wrong"}""")
+        _             <- found.anna("PUT", s"$path/tokens", """{"token":"wrong"}""")
+        _             <- found.setup
+        wrong         <- found.list
         still         <- found.sync
         _             <- found.banks.answerWith((bankTokens, wanted, now) =>
                if (bankTokens.token == "kept-new") TestBankAccess.all()(bankTokens, wanted, now)
                else ZIO.fail(Failure.TokensRefused)
              )
         replaced <- found.anna("PUT", s"$path/tokens", """{"token":"new"}""")
+        _        <- found.setup
         works    <- found.sync
         after    <- found.list
       } yield assertTrue(
@@ -556,9 +698,9 @@ object BankConnectionSpec extends ZIOSpecDefault {
         third == 0,
         ids(notifications).size == 1,
         field(notifications, "kind").contains("bank_connection"),
-        wrong.status == 400,
+        field(wrong, "problem").contains("tokens_refused"),
         still == 0,
-        replaced.status == 200,
+        replaced.status == 202,
         works == 1,
         field(after, "problem").isEmpty,
         field(after, "syncedAt").isDefined
@@ -640,14 +782,12 @@ object BankConnectionSpec extends ZIOSpecDefault {
         account   <- found.budgetAccount()
         _         <- found.link(connected, "Checking", account)
         _         <- found.banks.answerWith(TestBankAccess.all(transaction("1", day)))
-        rotating   = BankConnectionService(
-                     BankConnectionRepository(found.common),
+        rotating   = BankSyncService(
+                     BankConnectionRepository(found.worker),
                      found.moneyService,
-                     UsageRepository(found.common),
+                     UsageRepository(found.worker),
                      TestApiServer.Usage,
-                     Some(
-                       found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey, Some(oldKey)))
-                     )
+                     found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey, Some(oldKey)))
                    )
         _ <- found.execute(
                "UPDATE budget.bank_connections SET next_sync_at = now() - interval '1 second'"
@@ -684,13 +824,13 @@ object BankConnectionSpec extends ZIOSpecDefault {
         connected <- found.connect()
         account   <- found.budgetAccount()
         _         <- found.link(connected, "Checking", account)
-        repository = BankConnectionRepository(found.common)
-        wrong      = BankConnectionService(
+        repository = BankConnectionRepository(found.worker)
+        wrong      = BankSyncService(
                   repository,
                   found.moneyService,
-                  UsageRepository(found.common),
+                  UsageRepository(found.worker),
                   TestApiServer.Usage,
-                  Some(found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey)))
+                  found.banks.bankAccess.copy(cipher = BankTokenCipher(newKey))
                 )
         _ <- ZIO.foreachDiscard(1 to 2)(_ =>
                found.execute(

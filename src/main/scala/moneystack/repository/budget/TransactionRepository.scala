@@ -8,6 +8,7 @@ import moneystack.model.budget.*
 import moneystack.model.StorageUnits
 import moneystack.repository.codecs.budget.{transactionJson, given}
 import moneystack.repository.codecs.given
+import moneystack.repository.UserDatabase
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
@@ -16,12 +17,12 @@ import com.augustnagro.magnum.*
   * Transactions with their splits. Each method runs on its own connection; `insertIfNew` runs
   * inside a transaction the caller holds, for writes that must commit with other changes.
   */
-final class TransactionRepository(database: PostgresDatabase) {
+final class TransactionRepository(database: UserDatabase) {
 
   import TransactionRepository.*
 
   def insert(transaction: Transaction): UIO[Transaction] =
-    database.transactOrDie {
+    database.transactAs(transaction.ownerId) {
       val transactionRow      = TransactionRow.of(transaction)
       val savedTransactionRow =
         sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) RETURNING $Columns"
@@ -35,8 +36,8 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * Replaces a transaction and its splits; `None` if it is gone.
     */
-  def replace(transaction: Transaction): UIO[Option[Transaction]] =
-    database.transactOrDie {
+  def replace(user: Subject, transaction: Transaction): UIO[Option[Transaction]] =
+    database.transactAs(user) {
       val transactionRow = TransactionRow.of(transaction)
       val transactionIds =
         sql"UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${transaction.id} RETURNING id"
@@ -53,10 +54,10 @@ final class TransactionRepository(database: PostgresDatabase) {
     * deadlock. One that was deleted since it was read stays deleted, and the others are still
     * replaced.
     */
-  def replaceAll(transactions: List[Transaction]): UIO[Unit] =
+  def replaceAll(user: Subject, transactions: List[Transaction]): UIO[Unit] =
     ZIO
       .unless(transactions.isEmpty)(
-        database.transactOrDie(transactions.sortBy(_.id.value).foreach { t =>
+        database.transactAs(user)(transactions.sortBy(_.id.value).foreach { t =>
           val transactionRow = TransactionRow.of(t)
           val replaced       =
             sql"UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${t.id}".update
@@ -69,10 +70,13 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * Transactions touching any of `budgetAccountIds` (as source or transfer destination).
     */
-  def forBudgetAccounts(budgetAccountIds: List[BudgetAccountId]): UIO[List[Transaction]] =
+  def forBudgetAccounts(
+      user: Subject,
+      budgetAccountIds: List[BudgetAccountId]
+  ): UIO[List[Transaction]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactOrDie {
+      database.readAs(user) {
         val transactionRows =
           sql"SELECT $Columns FROM budget.transactions t WHERE ${touching(budgetAccountIds)} ORDER BY tx_date, created_at"
             .query[TransactionRow]
@@ -91,18 +95,20 @@ final class TransactionRepository(database: PostgresDatabase) {
     * As [[forBudgetAccounts]], dated `from` to `to` inclusive.
     */
   def between(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       from: LocalDate,
       to: LocalDate
   ): UIO[List[Transaction]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
-    else database.transactOrDie(dated(budgetAccountIds, from, to))
+    else database.readAs(user)(dated(budgetAccountIds, from, to))
 
   /**
     * As [[between]], or `None`, without loading them, if they are more than `allowedStorageUnits`.
     * They are counted as in `UsageRepository`: splits, long notes and many tags count too.
     */
   def betweenIfWithinLimit(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       from: LocalDate,
       to: LocalDate,
@@ -110,7 +116,7 @@ final class TransactionRepository(database: PostgresDatabase) {
   ): UIO[Option[List[Transaction]]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Some(Nil))
     else
-      database.transactOrDie {
+      database.readAs(user) {
         // Which rows the LIMIT leaves out doesn't matter: there are too many then
         val size = sql"""
           WITH asked AS (
@@ -147,7 +153,7 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * The newest transactions that `transactionQuery` lets through.
     */
-  def page(transactionQuery: TransactionQuery): UIO[List[Transaction]] =
+  def page(user: Subject, transactionQuery: TransactionQuery): UIO[List[Transaction]] =
     // PostgreSQL has no text with a NUL, so nothing contains one
     if (
       transactionQuery.budgetAccounts.isEmpty || transactionQuery.search.exists(
@@ -155,7 +161,7 @@ final class TransactionRepository(database: PostgresDatabase) {
       )
     ) ZIO.succeed(Nil)
     else
-      database.transactOrDie(
+      database.readAs(user)(
         withSplitsOf(
           sql"""SELECT $Columns FROM budget.transactions t WHERE ${matching(
               transactionQuery
@@ -173,6 +179,7 @@ final class TransactionRepository(database: PostgresDatabase) {
     * whatever its amount.
     */
   def exists(
+      user: Subject,
       transactionQuery: TransactionQuery,
       fromBudgetAccountIds: List[BudgetAccountId]
   ): UIO[Boolean] =
@@ -184,15 +191,15 @@ final class TransactionRepository(database: PostgresDatabase) {
     )
       ZIO.succeed(false)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"SELECT EXISTS (SELECT 1 FROM budget.transactions t WHERE ${matching(transactionQuery)} AND t.account_id = ANY($fromBudgetAccountIds))"
           .query[Boolean]
           .run()
           .head
       )
 
-  def find(transactionId: TransactionId): UIO[Option[Transaction]] =
-    database.transactOrDie {
+  def find(user: Subject, transactionId: TransactionId): UIO[Option[Transaction]] =
+    database.readAs(user) {
       sql"SELECT $Columns FROM budget.transactions WHERE id = $transactionId"
         .query[TransactionRow]
         .run()
@@ -207,10 +214,10 @@ final class TransactionRepository(database: PostgresDatabase) {
         }
     }
 
-  def byIds(transactionIds: List[TransactionId]): UIO[List[Transaction]] =
+  def byIds(user: Subject, transactionIds: List[TransactionId]): UIO[List[Transaction]] =
     if (transactionIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactOrDie(
+      database.readAs(user)(
         withSplitsOf(
           sql"SELECT $Columns FROM budget.transactions WHERE id = ANY($transactionIds)"
             .query[TransactionRow]
@@ -221,20 +228,24 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * The newest `limit` transactions in `budgetAccountIds` that wait for review.
     */
-  def awaitingReview(budgetAccountIds: List[BudgetAccountId], limit: Int): UIO[List[Transaction]] =
+  def awaitingReview(
+      user: Subject,
+      budgetAccountIds: List[BudgetAccountId],
+      limit: Int
+  ): UIO[List[Transaction]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactOrDie(
+      database.readAs(user)(
         withSplitsOf(
           sql"""SELECT $Columns FROM budget.transactions WHERE needs_review AND account_id = ANY($budgetAccountIds)
               ORDER BY tx_date DESC, created_at DESC, id LIMIT $limit""".query[TransactionRow].run()
         )
       )
 
-  def awaitingReviewCount(budgetAccountIds: List[BudgetAccountId]): UIO[Int] =
+  def awaitingReviewCount(user: Subject, budgetAccountIds: List[BudgetAccountId]): UIO[Int] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(0)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"SELECT count(*)::int4 FROM budget.transactions WHERE needs_review AND account_id = ANY($budgetAccountIds)"
           .query[Int]
           .run()
@@ -246,12 +257,13 @@ final class TransactionRepository(database: PostgresDatabase) {
     * reviewed; answers how many did.
     */
   def markReviewed(
+      user: Subject,
       transactionIds: List[TransactionId],
       budgetAccountIds: List[BudgetAccountId]
   ): UIO[Int] =
     if (transactionIds.isEmpty || budgetAccountIds.isEmpty) ZIO.succeed(0)
     else
-      database.connectOrDie(
+      database.transactAs(user)(
         sql"UPDATE budget.transactions SET needs_review = false WHERE needs_review AND id = ANY($transactionIds) AND account_id = ANY($budgetAccountIds)".update
           .run()
       )
@@ -259,10 +271,10 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * Those of `transactionIds` that some refund gives money back for.
     */
-  def refundedAmong(transactionIds: List[TransactionId]): UIO[Set[TransactionId]] =
+  def refundedAmong(user: Subject, transactionIds: List[TransactionId]): UIO[Set[TransactionId]] =
     if (transactionIds.isEmpty) ZIO.succeed(Set.empty)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT refund_of FROM budget.transactions WHERE refund_of = ANY($transactionIds)
               UNION SELECT refund_of FROM budget.transaction_splits WHERE refund_of = ANY($transactionIds)"""
           .query[TransactionId]
@@ -278,6 +290,7 @@ final class TransactionRepository(database: PostgresDatabase) {
     * the closest day.
     */
   def refundMatches(
+      user: Subject,
       transaction: Transaction,
       budgetAccountIds: List[BudgetAccountId],
       from: LocalDate,
@@ -290,7 +303,7 @@ final class TransactionRepository(database: PostgresDatabase) {
         if (transaction.kind == TransactionKind.Income)
           sql"t.kind = 'expense' AND t.amount_minor >= ${transaction.amountMinor}"
         else sql"t.kind = 'income' AND t.amount_minor <= ${transaction.amountMinor}"
-      database.transactOrDie(
+      database.readAs(user)(
         withSplitsOf(
           sql"""SELECT $Columns FROM budget.transactions t
                 WHERE t.account_id = ANY($budgetAccountIds) AND t.owner_id = ${transaction.ownerId}
@@ -314,21 +327,28 @@ final class TransactionRepository(database: PostgresDatabase) {
     * income always goes first, so that two requests sharing a transaction wait for each other
     * rather than deadlock.
     */
-  def linkTransfer(expense: Transaction, income: Transaction, transfer: Transaction): UIO[Boolean] =
-    database.transactOrRollback {
-      val transactionRow = TransactionRow.of(transfer)
-      val deleted        =
-        sql"""DELETE FROM budget.transactions WHERE id = ${income.id} AND kind = 'income'
+  def linkTransfer(
+      user: Subject,
+      expense: Transaction,
+      income: Transaction,
+      transfer: Transaction
+  ): UIO[Boolean] =
+    database
+      .transactOrRollbackAs(user) {
+        val transactionRow = TransactionRow.of(transfer)
+        val deleted        =
+          sql"""DELETE FROM budget.transactions WHERE id = ${income.id} AND kind = 'income'
                           AND account_id = ${income.budgetAccountId} AND amount_minor = ${income.amountMinor}""".update
-          .run()
-      val linked =
-        if (deleted == 1)
-          sql"""UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${expense.id} AND kind = 'expense'
-                                            AND account_id = ${expense.budgetAccountId} AND amount_minor = ${expense.amountMinor}""".update
             .run()
-        else 0
-      Either.cond(linked == 1, (), ())
-    }.isSuccess
+        val linked =
+          if (deleted == 1)
+            sql"""UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${expense.id} AND kind = 'expense'
+                                            AND account_id = ${expense.budgetAccountId} AND amount_minor = ${expense.amountMinor}""".update
+              .run()
+          else 0
+        Either.cond(linked == 1, (), ())
+      }
+      .isSuccess
 
   /**
     * Records that these (expense, income) pairs are not one transfer; answers how many are new.
@@ -341,7 +361,7 @@ final class TransactionRepository(database: PostgresDatabase) {
     if (pairs.isEmpty) ZIO.succeed(0)
     else {
       val (expenses, incomes) = pairs.unzip
-      database.connectOrDie(
+      database.transactAs(owner)(
         sql"""INSERT INTO budget.transfer_rejections (expense_id, income_id, owner_id, created_at)
               SELECT p.expense_id, p.income_id, $owner, $at FROM unnest($expenses, $incomes) AS p(expense_id, income_id)
               ON CONFLICT DO NOTHING""".update.run()
@@ -355,7 +375,7 @@ final class TransactionRepository(database: PostgresDatabase) {
       owner: Subject,
       limit: Int
   ): UIO[List[(TransactionId, TransactionId, Instant)]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT expense_id, income_id, created_at FROM budget.transfer_rejections WHERE owner_id = $owner
             ORDER BY created_at DESC, expense_id, income_id LIMIT $limit"""
         .query[(TransactionId, TransactionId, Instant)]
@@ -371,7 +391,7 @@ final class TransactionRepository(database: PostgresDatabase) {
       expenseId: TransactionId,
       incomeId: TransactionId
   ): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM budget.transfer_rejections WHERE expense_id = $expenseId AND income_id = $incomeId AND owner_id = $owner".update
         .run() > 0
     )
@@ -381,12 +401,13 @@ final class TransactionRepository(database: PostgresDatabase) {
     * form of `Reports.effects`.
     */
   def balanceChanges(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       asOf: LocalDate
   ): UIO[Map[BudgetAccountId, Long]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Map.empty)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT account, sum(delta)::int8 FROM (
                 SELECT account_id AS account, CASE kind WHEN 'income' THEN amount_minor ELSE -amount_minor END AS delta
                 FROM budget.transactions WHERE account_id = ANY($budgetAccountIds) AND tx_date <= $asOf
@@ -401,13 +422,14 @@ final class TransactionRepository(database: PostgresDatabase) {
     * are in order, and the first has everything before it too.
     */
   def balanceChangesUntil(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       until: List[LocalDate]
   ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
     if (budgetAccountIds.isEmpty || until.isEmpty) ZIO.succeed(Nil)
     else {
       val next = until.map(_.plusDays(1))
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT account, day, sum(delta)::int8 FROM (
                 SELECT account, ($until)[width_bucket(tx_date, $next) + 1] AS day, delta FROM (
                   SELECT account_id AS account, tx_date, CASE kind WHEN 'income' THEN amount_minor ELSE -amount_minor END AS delta
@@ -428,13 +450,14 @@ final class TransactionRepository(database: PostgresDatabase) {
     * What moved earlier is all on the day before `from`.
     */
   def balanceChangesByDay(
+      user: Subject,
       budgetAccountIds: List[BudgetAccountId],
       from: LocalDate,
       asOf: LocalDate
   ): UIO[List[(BudgetAccountId, LocalDate, Long)]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"""SELECT account, day, sum(delta)::int8 FROM (
                 SELECT account_id AS account, greatest(tx_date, ${from.minusDays(
             1
@@ -456,13 +479,14 @@ final class TransactionRepository(database: PostgresDatabase) {
     * how many changed.
     */
   def setExcludeFromStats(
+      user: Subject,
       transactionIds: List[TransactionId],
       budgetAccountIds: List[BudgetAccountId],
       excluded: Boolean
   ): UIO[Int] =
     if (transactionIds.isEmpty || budgetAccountIds.isEmpty) ZIO.succeed(0)
     else
-      database.connectOrDie(
+      database.transactAs(user)(
         sql"""UPDATE budget.transactions SET exclude_from_stats = $excluded
               WHERE id = ANY($transactionIds) AND account_id = ANY($budgetAccountIds)""".update
           .run()
@@ -474,7 +498,7 @@ final class TransactionRepository(database: PostgresDatabase) {
   def loggedDays(budgetAccountIds: List[BudgetAccountId], user: Subject): UIO[Set[LocalDate]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Set.empty)
     else
-      database.connectOrDie(
+      database.readAs(user)(
         sql"SELECT DISTINCT t.tx_date FROM budget.transactions t WHERE t.created_by = $user AND ${touching(budgetAccountIds)}"
           .query[LocalDate]
           .run()
@@ -485,8 +509,8 @@ final class TransactionRepository(database: PostgresDatabase) {
     * The import keys already recorded in `budgetAccountId`, also as the receiving side of a
     * transfer, for de-duplicating a CSV import.
     */
-  def importKeys(budgetAccountId: BudgetAccountId): UIO[Set[String]] =
-    database.connectOrDie(
+  def importKeys(user: Subject, budgetAccountId: BudgetAccountId): UIO[Set[String]] =
+    database.readAs(user)(
       sql"""SELECT import_key FROM budget.transactions WHERE account_id = $budgetAccountId AND import_key IS NOT NULL
             UNION SELECT to_import_key FROM budget.transactions WHERE to_account_id = $budgetAccountId AND to_import_key IS NOT NULL"""
         .query[String]
@@ -499,13 +523,14 @@ final class TransactionRepository(database: PostgresDatabase) {
     * trash.
     */
   def trash(
+      user: Subject,
       transaction: Transaction,
       budgetAccountIds: List[BudgetAccountId],
       at: Instant
   ): UIO[Boolean] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(false)
     else
-      database.transactOrDie {
+      database.transactAs(user) {
         val deleted =
           sql"DELETE FROM budget.transactions WHERE id = ${transaction.id} AND account_id = ANY($budgetAccountIds)".update
             .run()
@@ -522,14 +547,20 @@ final class TransactionRepository(database: PostgresDatabase) {
   /**
     * The owner's most recently deleted transactions, at most `TrashLimit`.
     */
-  def trashed(owner: Subject): UIO[List[TrashedTransaction]] =
-    database.connectOrDie(
+  def trashed(owner: Subject, now: Instant): UIO[List[TrashedTransaction]] =
+    database.maintainAs(owner) {
+      // Listing the trash may expire old rows even during deletion. Emptying it explicitly
+      // remains a guarded user write.
+      val cutoff = now.minus(java.time.Duration.ofDays(TrashedTransaction.KeepDays.toLong))
+      val _      =
+        sql"DELETE FROM budget.transaction_trash WHERE owner_id = $owner AND deleted_at < $cutoff".update
+          .run()
       sql"""SELECT data::text, deleted_at FROM budget.transaction_trash WHERE owner_id = $owner
             ORDER BY deleted_at DESC, id LIMIT $TrashLimit""".query[TrashedTransaction].run().toList
-    )
+    }
 
   def findTrashed(owner: Subject, transactionId: TransactionId): UIO[Option[TrashedTransaction]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"SELECT data::text, deleted_at FROM budget.transaction_trash WHERE owner_id = $owner AND id = $transactionId"
         .query[TrashedTransaction]
         .run()
@@ -540,8 +571,8 @@ final class TransactionRepository(database: PostgresDatabase) {
     * Puts `transaction` back and takes it out of the trash; `None` if something now in its place
     * (same id, import key or recurring transaction occurrence) prevents it.
     */
-  def restore(transaction: Transaction): UIO[Option[Transaction]] =
-    database.transactOrDie {
+  def restore(user: Subject, transaction: Transaction): UIO[Option[Transaction]] =
+    database.transactAs(user) {
       insertIfNew(transaction).map { restoredTransaction =>
         PostgresDatabase.expectOneRow(
           sql"DELETE FROM budget.transaction_trash WHERE owner_id = ${transaction.ownerId} AND id = ${transaction.id}".update
@@ -555,7 +586,7 @@ final class TransactionRepository(database: PostgresDatabase) {
     * Removes `owner`'s trash deleted before `before`.
     */
   def purgeTrash(owner: Subject, before: Instant): UIO[Int] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM budget.transaction_trash WHERE owner_id = $owner AND deleted_at < $before".update
         .run()
     )
@@ -709,6 +740,6 @@ object TransactionRepository {
       case _ => payments.size
     }
 
-  val layer: URLayer[PostgresDatabase, TransactionRepository] = ZLayer.derive[TransactionRepository]
+  val layer: URLayer[UserDatabase, TransactionRepository] = ZLayer.derive[TransactionRepository]
 
 }

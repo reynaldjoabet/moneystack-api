@@ -5,6 +5,7 @@ import zio.*
 import moneystack.config.BankSyncConfig
 import moneystack.model.budget.BankConnectionId
 import moneystack.repository.budget.BankConnectionRepository
+import moneystack.repository.UserDatabase
 import moneystack.service.budget.BankTokenCipher
 import resourceserver.infra.PostgresDatabase
 
@@ -15,10 +16,11 @@ object BankTokenRotationJob extends JobApp(BankSyncConfig.config) {
 
   def work(config: BankSyncConfig): RIO[Scope, Unit] =
     for {
-      database  <- PostgresDatabase.scoped(config.database)
-      repository = BankConnectionRepository(database)
-      _         <- rotate(repository, BankTokenCipher(config.bankTokenKeys))
-      _         <- ZIO.logInfo("All stored bank tokens are readable with the active key")
+      database     <- PostgresDatabase.scoped(config.database)
+      userDatabase <- UserDatabase.make(database)
+      repository    = BankConnectionRepository(userDatabase)
+      _            <- rotate(repository, BankTokenCipher(config.bankTokenKeys))
+      _            <- ZIO.logInfo("All stored bank tokens are readable with the active key")
     } yield ()
 
   private[moneystack] def rotate(

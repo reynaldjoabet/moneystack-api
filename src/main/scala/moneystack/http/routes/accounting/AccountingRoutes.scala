@@ -4,6 +4,7 @@ import zio.*
 import zio.http.*
 
 import moneystack.http.error.LedgerApiError
+import moneystack.http.middleware.IdempotencyMiddleware
 import moneystack.http.routes.RouteSupport
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.AccountantRepository
@@ -37,20 +38,28 @@ final class AccountingRoutes(
   private given CanEqual[Method, Method] = CanEqual.derived
 
   private val allRoutes: Routes[AccessTokenClaims, Response] =
-    (LedgerRoutes(ledger).routes ++ TradeRoutes(catalog, trade).routes ++
-      BankingRoutes(banking).routes ++ WorkflowRoutes(workflow, cash).routes)
-      // Around all of them, so that a new route cannot forget it
-      .transform(handler =>
-        Handler.scoped[AccessTokenClaims](
-          Handler.fromFunctionZIO[Request](request => onlyAccountants *> handler(request))
-        )
+    LedgerRoutes(ledger).routes ++ TradeRoutes(catalog, trade).routes ++
+      BankingRoutes(banking).routes ++ WorkflowRoutes(workflow, cash).routes
+
+  // Check current membership even when the request can be answered from a stored result.
+  private def authorize(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] =
+    routes.transform(handler =>
+      Handler.scoped[AccessTokenClaims](
+        Handler.fromFunctionZIO[Request](request => onlyAccountants *> handler(request))
       )
+    )
 
   val readRoutes: Routes[AccessTokenClaims, Response] =
-    Routes.fromIterable(allRoutes.routes.filter(_.routePattern.method == Method.GET))
+    authorize(Routes.fromIterable(allRoutes.routes.filter(_.routePattern.method == Method.GET)))
 
-  val writeRoutes: Routes[AccessTokenClaims, Response] =
-    Routes.fromIterable(allRoutes.routes.filterNot(_.routePattern.method == Method.GET))
+  def writeRoutes(keys: IdempotencyMiddleware): Routes[AccessTokenClaims, Response] =
+    authorize(
+      keys.onceForAccounting(
+        Routes.fromIterable(allRoutes.routes.filterNot(_.routePattern.method == Method.GET))
+      )
+    )
 
 }
 

@@ -6,20 +6,20 @@ import moneystack.model.money.Bps
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
-import resourceserver.infra.PostgresDatabase
+import moneystack.repository.UserDatabase
 import resourceserver.model.jose.Subject
 import com.augustnagro.magnum.*
 
 /**
   * Allocation targets, contribution limits and goals, per owner.
   */
-final class PortfolioPlanRepository(database: PostgresDatabase) {
+final class PortfolioPlanRepository(database: UserDatabase) {
 
   /**
     * Replaces the owner's targets under one taxonomy.
     */
   def setTargets(owner: Subject, taxonomy: Taxonomy, targets: List[AllocationTarget]): UIO[Unit] =
-    database.transactOrDie {
+    database.transactAs(owner) {
       val _ =
         sql"DELETE FROM portfolio.allocation_targets WHERE owner_id = $owner AND taxonomy = $taxonomy".update
           .run()
@@ -29,7 +29,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     }
 
   def targets(owner: Subject, taxonomy: Taxonomy): UIO[List[AllocationTarget]] =
-    database.connectOrDie(
+    database.readAs(owner)(
       sql"""SELECT id, owner_id, taxonomy, category, weight_bps FROM portfolio.allocation_targets
             WHERE owner_id = $owner AND taxonomy = $taxonomy ORDER BY category"""
         .query[AllocationTarget]
@@ -42,7 +42,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
   )
 
   def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
-    database.transactOrDie {
+    database.transactAs(contributionLimit.ownerId) {
       val contributionLimitRow = ContributionLimitRow.of(contributionLimit)
       val _                    =
         sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($contributionLimitRow)".update
@@ -54,7 +54,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     }
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
-    database.transactOrDie {
+    database.readAs(owner) {
       val foundContributionLimitRows =
         sql"""SELECT $LimitColumns FROM portfolio.contribution_limits WHERE owner_id = $owner
                            ORDER BY contribution_year DESC, name"""
@@ -72,7 +72,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     }
 
   def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.contribution_limits WHERE id = $limitId AND owner_id = $owner".update
         .run() > 0
     )
@@ -81,7 +81,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     SqlLiteral("id, owner_id, name, target_amount, currency, target_date, monthly_contribution, expected_return, created_at")
 
   def createGoal(goal: Goal): UIO[Goal] =
-    database.transactOrDie {
+    database.transactAs(goal.ownerId) {
       val goalRow      = GoalRow.of(goal)
       val savedGoalRow =
         sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow) RETURNING $GoalColumns"
@@ -95,7 +95,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     }
 
   def goals(owner: Subject): UIO[List[Goal]] =
-    database.transactOrDie {
+    database.readAs(owner) {
       val goalRows =
         sql"SELECT $GoalColumns FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
           .query[GoalRow]
@@ -110,7 +110,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
     }
 
   def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =
-    database.connectOrDie(
+    database.transactAs(owner)(
       sql"DELETE FROM portfolio.goals WHERE id = $goalId AND owner_id = $owner".update.run() > 0
     )
 
@@ -118,7 +118,7 @@ final class PortfolioPlanRepository(database: PostgresDatabase) {
 
 object PortfolioPlanRepository {
 
-  val layer: URLayer[PostgresDatabase, PortfolioPlanRepository] =
+  val layer: URLayer[UserDatabase, PortfolioPlanRepository] =
     ZLayer.derive[PortfolioPlanRepository]
 
 }

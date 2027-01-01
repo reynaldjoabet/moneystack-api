@@ -133,11 +133,11 @@ object OwnershipSpec extends ZIOSpecDefault {
     s"""{"budgetAccountId":"$budgetAccount","kind":"$kind","amountMinor":500,"date":"2026-01-05","title":"T"$more}"""
 
   private def start(database: TestDatabase) =
-    (TestAttachmentStorage.scoped <*> TestBankAccess.make).flatMap((storage, banks) =>
+    TestAttachmentStorage.scoped.flatMap(storage =>
       TestApiServer.start(
         Some(database),
         attachmentStorage = Some(storage),
-        bankAccess = Some(banks.bankAccess)
+        bankTokenCipher = Some(TestBankAccess.cipher)
       )
     )
 
@@ -223,6 +223,7 @@ object OwnershipSpec extends ZIOSpecDefault {
       attachment       <- created(s"/budget/transactions/$expense/attachments", "%PDF-1")
       bankConnection   <-
         created("/budget/bank-connections", """{"provider":"simplefin","token":"T"}""")
+      _           <- TestBankAccess.make.flatMap(_.setup(database))
       bankAccount <- database.transact(
                        sql"""SELECT a.id::text FROM budget.connected_bank_accounts a
                              JOIN budget.bank_connections c ON c.id = a.bank_connection_id
@@ -761,6 +762,7 @@ object OwnershipSpec extends ZIOSpecDefault {
               .contains("/classifications/") || path
               .endsWith("/price-source") && pattern.method.name != "GET"))
         ) "market-data:write"
+        else if (path.startsWith("/me/")) "user-data:delete"
         else {
           val feature = path.split("/")(1).replace("accountant", "accounting")
           if (pattern.method.name == "GET") s"$feature:read" else s"$feature:write"

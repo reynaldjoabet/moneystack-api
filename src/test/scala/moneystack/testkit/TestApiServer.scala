@@ -9,7 +9,7 @@ import moneystack.config.{MoneyConfig, UsageConfig}
 import moneystack.model.money.CurrencyCode
 import moneystack.model.notification.VapidPublicKey
 import moneystack.model.StorageUnits
-import moneystack.service.budget.BankAccess
+import moneystack.service.budget.BankTokenCipher
 import moneystack.FeatureLayers
 import resourceserver.model.{ClientId, ConcurrentRequestLimit, NonNegativeDuration}
 import resourceserver.testkit.{TestDatabase, TestResourceServer}
@@ -31,7 +31,7 @@ object TestApiServer {
       usageConfig: UsageConfig = Usage,
       vapidPublicKey: Option[VapidPublicKey] = Some(TestPushKeys.vapidPublicKey),
       attachmentStorage: Option[AttachmentStorage] = None,
-      bankAccess: Option[BankAccess] = None,
+      bankTokenCipher: Option[BankTokenCipher] = None,
       cacheTtl: NonNegativeDuration = NonNegativeDuration(0, SECONDS),
       marketDataClientIds: Option[Set[ClientId]] = None
   ): RIO[Scope, TestResourceServer] =
@@ -45,7 +45,7 @@ object TestApiServer {
             usageConfig,
             vapidPublicKey,
             attachmentStorage,
-            bankAccess,
+            bankTokenCipher,
             _,
             marketDataClientIds
           )

@@ -14,6 +14,7 @@ import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxQuote, FxTable}
 import moneystack.repository.budget.*
+import moneystack.repository.UserDatabase
 import moneystack.testkit.JavaTimeEquality
 import resourceserver.infra.PostgresDatabase
 import resourceserver.model.database.PoolSize
@@ -205,8 +206,10 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
         .reverse
 
     for {
-      made                   <- TestDatabase.scoped()
-      database               <- PostgresDatabase.scoped(made.config.copy(poolSize = PoolSize(4)))
+      made     <- TestDatabase.scoped()
+      database <- PostgresDatabase
+                    .scoped(made.config.copy(poolSize = PoolSize(4)))
+                    .flatMap(UserDatabase.make)
       budgetAccountRepository = BudgetAccountRepository(database)
       catalog                 = CatalogRepository(database)
       transactionRepository   = TransactionRepository(database)

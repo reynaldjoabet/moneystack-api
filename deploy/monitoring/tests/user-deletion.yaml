@@ -1,0 +1,29 @@
+rule_files: [rules.yaml]
+evaluation_interval: 1m
+tests:
+  - name: A deletion that fails every 15 minutes, on a Pod that changes
+    interval: 1m
+    input_series:
+      - series: user_deletions_failed_total{namespace="moneystack-api", pod="a"}
+        values: 0x14 1x29 2x29 3x29 4x29 5x29 6x60
+      - series: user_deletions_failed_total{namespace="moneystack-api", pod="b"}
+        values: 0x29 1x29 2x29 3x29 4x29 5x29 6x45
+    alert_rule_test:
+      - eval_time: 150m
+        alertname: UserDeletionFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: The data of a user who asked for it can't be deleted. The logs of the server have the cause
+
+  - name: One failure that went away
+    interval: 1m
+    input_series:
+      - series: user_deletions_failed_total{namespace="moneystack-api", pod="a"}
+        values: 0x14 1x180
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: UserDeletionFailing
+      - eval_time: 60m
+        alertname: UserDeletionFailing

@@ -97,7 +97,7 @@ final class PortfolioService(
              investmentAccount.tracking == Tracking.Balances,
              PortfolioError.WrongTracking(investmentAccount.id, "balances")
            )
-      _ <- accountRepository.upsertSnapshot(balanceSnapshot)
+      _ <- accountRepository.upsertSnapshot(owner, balanceSnapshot)
     } yield balanceSnapshot
 
   private def ownedAccount(
@@ -213,7 +213,7 @@ final class PortfolioService(
         )
       ids                      = chosenInvestmentAccounts.map(_.id)
       (activities, snapshots) <-
-        activityRepository.forAccounts(ids) <&> accountRepository.snapshots(ids)
+        activityRepository.forAccounts(owner, ids) <&> accountRepository.snapshots(owner, ids)
       held              = activities.flatMap(_.assetId).distinct
       valued            = valuedIn.toList.flatMap(period => List(period.from, period.to))
       priced            = valued ++ activities.filter(ActivityReplay.needsQuote).map(_.date)
@@ -273,7 +273,7 @@ final class PortfolioService(
       val ids = investmentAccountId.fold(allInvestmentAccounts.map(_.id))(id =>
         allInvestmentAccounts.filter(_.id == id).map(_.id)
       )
-      activityRepository.between(ids, from, to, limit)
+      activityRepository.between(owner, ids, from, to, limit)
     }
 
   private def buildActivity(
@@ -338,7 +338,7 @@ final class PortfolioService(
   )(write: DbTx ?=> Either[PortfolioError, A]): IO[PortfolioError, A] =
     loadScope(owner, Some(List(investmentAccountId)), CurrencyCode.USD, None).flatMap {
       (_, replayContext) =>
-        activityRepository.change(investmentAccountId) { currentActivities =>
+        activityRepository.change(owner, investmentAccountId) { currentActivities =>
           val changedActivities = change(currentActivities)
           // Read again: `change` can bring new ones, and so can a request at the same moment
           val usedAssets =
@@ -399,7 +399,7 @@ final class PortfolioService(
   private def findActivity(owner: Subject, activityId: ActivityId): IO[PortfolioError, Activity] =
     accountRepository
       .list(owner)
-      .flatMap(accounts => activityRepository.find(activityId, accounts.map(_.id)))
+      .flatMap(accounts => activityRepository.find(owner, activityId, accounts.map(_.id)))
       .flatMap(found(_, PortfolioError.ActivityNotFound(activityId)))
 
   def importCsv(
@@ -464,7 +464,9 @@ final class PortfolioService(
                       )
                     )
       existing <-
-        activityRepository.forAccounts(List(investmentAccountId)).map(_.map(_.importKey).toSet)
+        activityRepository
+          .forAccounts(owner, List(investmentAccountId))
+          .map(_.map(_.importKey).toSet)
       freshActivities =
         activities.filterNot(activity => existing(activity.importKey)).distinctBy(_.importKey)
       _ <- ZIO.foreachDiscard(freshActivities)(activity =>

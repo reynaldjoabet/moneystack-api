@@ -13,19 +13,15 @@ import moneystack.infra.PublicHttpClient
 import moneystack.model.budget.*
 
 /**
-  * What is needed to talk to the providers.
+  * What is needed to talk to the providers. Only the worker has it: the API itself calls none.
   *
   * @param pause
   *   between two looks for connections whose turn it is
-  * @param connectTime
-  *   for all calls together that connect a bank. Less than the time limit of these routes in
-  *   [[moneystack.http.routes.FeatureRoutes]], so that the user gets the connection as an answer
   */
 final case class BankAccess(
     cipher: BankTokenCipher,
     clients: BankProvider => BankClient,
-    pause: Duration = 15.seconds,
-    connectTime: Duration = 2.minutes
+    pause: Duration = 5.seconds
 )
 
 object BankAccess {

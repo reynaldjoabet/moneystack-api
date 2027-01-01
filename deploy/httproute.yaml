@@ -65,27 +65,6 @@ spec:
                 group: gate.v3.haproxy.org
                 kind: Backend
                 name: moneystack-api-download
-    # Creating a connection, replacing its tokens and refreshing it can wait up to 120s for SimpleFIN, and the handler
-    # gives up after 130s. Starting a sync and linking an account have the same prefix. They are quick, and seldom enough
-    # for the lower limit
-    - matches:
-        - method: POST
-          path:
-            type: PathPrefix
-            value: /budget/bank-connections
-        - method: PUT
-          path:
-            type: PathPrefix
-            value: /budget/bank-connections
-      backendRefs:
-        - name: moneystack-api
-          port: 80
-          filters:
-            - type: ExtensionRef
-              extensionRef:
-                group: gate.v3.haproxy.org
-                kind: Backend
-                name: moneystack-api-provider
     # Ordinary handlers have 10s to produce an answer. Allow longer for the client to receive a large
     # streamed response, since the handler can finish before the last bytes have been sent.
     - matches:
