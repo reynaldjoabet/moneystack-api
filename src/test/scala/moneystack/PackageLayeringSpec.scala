@@ -83,8 +83,17 @@ class PackageLayeringSpec extends FunSuite {
   private def extractPackage(lines: List[String]): Option[String] =
     lines.collectFirst { case PackageRegex(pkg) => pkg.nn }
 
-  private def extractImports(lines: List[String]): List[String] =
-    lines.map(_.trim).collect { case ImportRegex(imp) => imp.nn }
+  // A name such as `moneystack.model.Title` in the code, which needs no import
+  private val FullNameRegex = """\bmoneystack(?:\.[a-z0-9_]+)+\.[A-Z][A-Za-z0-9_]*""".r
+
+  private def isCode(line: String): Boolean =
+    !List("import ", "package ", "*", "/*", "//").exists(line.startsWith)
+
+  private def extractImports(lines: List[String]): List[String] = {
+    val trimmed = lines.map(_.trim)
+    trimmed.collect { case ImportRegex(imp) => imp.nn } ++
+      trimmed.filter(isCode).flatMap(FullNameRegex.findAllIn(_))
+  }
 
   private def targetPackageOf(imp: String): String = {
     val parts = imp.split("\\.").toList
