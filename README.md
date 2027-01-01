@@ -409,11 +409,13 @@ mistake by name, and stops with status 1.
 | `PUBLIC_URL` | | The https address that clients use, without a slash at the end |
 | `ISSUER` | | The authorization server, exactly as in the `iss` of its tokens |
 | `AUDIENCE` | | The name of this API in the `aud` of the tokens |
+| `ACCESS_TOKEN_ALGORITHMS` | `ES256,PS256,Ed25519,EdDSA` | What tokens may be signed with. Set it to `PS256` once the authorization server uses that: NIST has [deprecated](https://csrc.nist.gov/projects/crypto-transitions) ES256 and Ed25519. The server does not start when `JWKS_URI` has no key for it |
+| `DPOP_ALGORITHMS` | `ES256,PS256,Ed25519,EdDSA` | The same for DPoP proofs, once every client uses `PS256`. Clients are told which ones |
 | `JWKS_URI` | | Its public keys |
 | `INTROSPECTION_URI` | | Its introspection endpoint |
 | `INTROSPECTION_CACHE_SECONDS` | `10` | How late a revocation can take effect, 0 to 60 |
 | `CLIENT_ID` | | The name of this API at the authorization server |
-| `CLIENT_PRIVATE_KEY` | | A private JWK: EC on P-256, or RSA of at least 2048 bits. Register the public key there, for `private_key_jwt` |
+| `CLIENT_PRIVATE_KEY` | | A private JWK: RSA of 2048 to 8192 bits, best with 3072. EC on P-256 and Ed25519 work too, but NIST has deprecated them. Register the public key there, for `private_key_jwt` |
 | `DPOP_NONCE_KEY` | | `openssl rand -base64 32`. The same on every server |
 | `DPOP_NONCE_PREVIOUS_KEY` | none | A second key that is accepted, for changing the first |
 | `DATABASE_HOST`, `_NAME`, `_USER`, `_PASSWORD` | | PostgreSQL, for the used proofs and the features |
@@ -438,6 +440,9 @@ mistake by name, and stops with status 1.
 | `MAX_HEAVY_REQUESTS` | `8` | Requests that load much of a user's data (`heavyRoutes`) that each server works on at once, for all users together. One more gets 503. Keep it above `MAX_REQUESTS_PER_USER`, or one user can take every place. See below |
 | `MAX_UNSENT_BYTES` | `67108864` | How much of large answers can wait in memory for slow clients, all together. An answer that is larger by itself is never sent |
 | `SHUTDOWN_DRAIN_SECONDS` | `5` | How long it still answers after `/health/ready` turns 503 |
+| `TRACES_URL` | none | Where traces of requests are sent, such as `http://otel-collector:4318/v1/traces` (OTLP over HTTP). Nothing is traced without it. `deploy/base/networkpolicy.yaml` has to allow the connection |
+| `TRACES_SAMPLE_PERCENT` | `5` | How many of 100 requests are traced, 1 to 100. Not measured |
+| `TRACES_SERVICE_NAME` | `resource-server` | The name of this API in the traces. Set it to `moneystack-api` |
 | `ENVIRONMENT` | `production` | `development` allows `PROOF_STORE=memory` and `DATABASE_OWNER` |
 | `PROOF_STORE` | `postgres` | `memory` needs no database, but is only safe with a single server that never restarts |
 
