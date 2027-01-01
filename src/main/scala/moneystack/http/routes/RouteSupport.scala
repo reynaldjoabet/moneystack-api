@@ -5,9 +5,10 @@ import java.util.concurrent.TimeoutException
 
 import zio.*
 import zio.http.{Request, Response, Status}
-import zio.json.{JsonDecoder, JsonEncoder}
 
 import moneystack.http.request.QueryReader
+import moneystack.http.request.RequestDecoder
+import moneystack.http.response.ResponseEncoder
 import moneystack.http.JsonBody
 import moneystack.model.InputLimits
 import resourceserver.http.error.{ApiError, ApiErrorMetrics}
@@ -93,19 +94,19 @@ final class RouteSupport[E](failed: E => ApiError) {
       .flatten
       .toList
 
-  def responseOf[A: JsonEncoder](
+  def responseOf[A: ResponseEncoder](
       work: IO[E, A],
       status: Status = Status.Ok
   ): IO[Response, Response] =
     work.mapBoth(errorResponse, JsonBody.respond(status, _))
 
-  def respond[A: JsonEncoder](work: Subject => IO[E, A]): Handled =
+  def respond[A: ResponseEncoder](work: Subject => IO[E, A]): Handled =
     withUser(user => responseOf(work(user)))
 
   /**
     * The body is read first.
     */
-  def withBody[B: JsonDecoder, A: JsonEncoder](request: Request, status: Status = Status.Ok)(
+  def withBody[B: RequestDecoder, A: ResponseEncoder](request: Request, status: Status = Status.Ok)(
       work: (Subject, B) => IO[E, A]
   ): Handled =
     withUser(user =>
@@ -118,10 +119,10 @@ final class RouteSupport[E](failed: E => ApiError) {
   /**
     * For a result that was only calculated.
     */
-  def eitherResponse[A: JsonEncoder](result: Either[E, A]): Response =
+  def eitherResponse[A: ResponseEncoder](result: Either[E, A]): Response =
     result.fold(errorResponse, JsonBody.ok(_))
 
-  def orNotFound[A: JsonEncoder](found: Option[A]): Response =
+  def orNotFound[A: ResponseEncoder](found: Option[A]): Response =
     found.fold(ApiError.RouteNotFound.response)(JsonBody.ok(_))
 
   /**

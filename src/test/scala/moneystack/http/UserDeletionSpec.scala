@@ -236,6 +236,7 @@ object UserDeletionSpec extends ZIOSpecDefault {
       } yield assertTrue(
         (refused.status, denied.status, wrong.status) == (409, 409, 400),
         refused.body.contains("\"error\":\"shared_accounts\""),
+        refused.body.contains("\"error_description\":\"Others would lose"),
         refused.body.contains(anna.id("budget account").toString),
         refused.body.contains("\"members\":[\"friend of anna\"]"),
         // An invitation that nobody accepted takes nothing away from them

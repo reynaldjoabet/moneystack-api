@@ -2,9 +2,46 @@ package moneystack.http.request.accounting
 
 import zio.json.*
 
+import moneystack.http.request.RequestDecoder
 import moneystack.model.accounting.*
 import moneystack.model.money.Quantity
+import moneystack.model.JsonCodecs
+import moneystack.model.JsonCodecs.decimal
+import moneystack.model.JsonCodecs.keyed
+import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
+import io.github.iltotore.iron.jsoniter.given
 import io.github.iltotore.iron.zioJson.given
+
+private def positive[A](
+    check: BigDecimal => Either[String, A],
+    valueOf: A => BigDecimal
+): JsonValueCodec[A] =
+  new JsonValueCodec[A] {
+    def nullValue: A                               = null.asInstanceOf[A]
+    def decodeValue(in: JsonReader, default: A): A = {
+      val number = decimal.decodeValue(in, decimal.nullValue)
+      check(number).fold(_ => in.decodeError("expected a positive decimal"), identity)
+    }
+    def encodeValue(value: A, out: JsonWriter): Unit = out.writeVal(valueOf(value))
+  }
+
+private given JsonValueCodec[ExchangeRate] = positive(ExchangeRate.positive, _.value)
+private given JsonValueCodec[Quantity]     = positive(Quantity.positive, _.value)
+private given JsonValueCodec[AccountType]  = JsonCodecs.text(AccountType.parse, AccountType.render)
+private given JsonValueCodec[Side]         = JsonCodecs.text(Side.parse, Side.render)
+private given JsonValueCodec[ContactKind]  = JsonCodecs.text(ContactKind.parse, ContactKind.render)
+private given JsonValueCodec[ItemKind]     = JsonCodecs.text(ItemKind.parse, ItemKind.render)
+
+private given JsonValueCodec[BankRuleField] =
+  JsonCodecs.text(BankRuleField.parse, BankRuleField.render)
+
+private given JsonValueCodec[BankRuleOperator] =
+  JsonCodecs.text(BankRuleOperator.parse, BankRuleOperator.render)
+
+private given JsonValueCodec[BankRuleApplyTo] =
+  JsonCodecs.text(BankRuleApplyTo.parse, BankRuleApplyTo.render)
+
+private given JsonValueCodec[Conjunction] = JsonCodecs.text(Conjunction.parse, Conjunction.render)
 
 /**
   * Positive-only decimals; the refined types themselves only carry `Pure`.
@@ -15,50 +52,53 @@ given JsonDecoder[Quantity] = JsonDecoder.scalaBigDecimal.mapOrFail(Quantity.pos
 
 given JsonDecoder[BankRuleCondition] = DeriveJsonDecoder.gen[BankRuleCondition]
 
-given JsonDecoder[CreateLedgerAccountBody] = DeriveJsonDecoder.gen[CreateLedgerAccountBody]
+given RequestDecoder[CreateLedgerAccountBody] = RequestDecoder.derived[CreateLedgerAccountBody]
 
-given JsonDecoder[DateBody] = DeriveJsonDecoder.gen[DateBody]
+given RequestDecoder[DateBody] = RequestDecoder.derived[DateBody]
 
 given JsonDecoder[JournalLine] = DeriveJsonDecoder.gen[JournalLine]
 
-given JsonDecoder[PostJournalBody] = DeriveJsonDecoder.gen[PostJournalBody]
+given RequestDecoder[PostJournalBody] = RequestDecoder.derived[PostJournalBody]
 
-given JsonDecoder[SetRateBody] = DeriveJsonDecoder.gen[SetRateBody]
+given RequestDecoder[SetRateBody] = RequestDecoder.derived[SetRateBody]
 
-given JsonDecoder[SetLockBody] = DeriveJsonDecoder.gen[SetLockBody]
+given RequestDecoder[SetLockBody] = RequestDecoder.derived[SetLockBody]
 
-given JsonDecoder[NewContact] = DeriveJsonDecoder.gen[NewContact]
+given RequestDecoder[NewContact] = RequestDecoder.derived[NewContact]
 
-given JsonDecoder[NewTaxRate] = DeriveJsonDecoder.gen[NewTaxRate]
+given RequestDecoder[NewTaxRate] = RequestDecoder.derived[NewTaxRate]
 
-given JsonDecoder[NewItem] = DeriveJsonDecoder.gen[NewItem]
+given RequestDecoder[NewItem] = RequestDecoder.derived[NewItem]
 
-given JsonDecoder[NewDocument] = DocumentPayload.codec.decoder
+given JsonDecoder[NewDocument]    = DocumentPayload.codec.decoder
+given RequestDecoder[NewDocument] = RequestDecoder.direct(JsonCodecs.decoder[NewDocument])
 
 given JsonDecoder[NewAllocation] = DeriveJsonDecoder.gen[NewAllocation]
 
-given JsonDecoder[NewSettlement] = DeriveJsonDecoder.gen[NewSettlement]
+given RequestDecoder[NewSettlement] = RequestDecoder.derived[NewSettlement]
 
-given JsonDecoder[NewAdjustment] = DeriveJsonDecoder.gen[NewAdjustment]
+given RequestDecoder[NewAdjustment] = RequestDecoder.derived[NewAdjustment]
 
-given JsonDecoder[NewBankRule] = DeriveJsonDecoder.gen[NewBankRule]
+given RequestDecoder[NewBankRule] = RequestDecoder.derived[NewBankRule]
 
 given JsonDecoder[NewBankTransaction] =
   DeriveJsonDecoder.gen[NewBankTransaction]
 
-given JsonDecoder[CategorizeBody] = DeriveJsonDecoder.gen[CategorizeBody]
+given RequestDecoder[CategorizeBody] = RequestDecoder.derived[CategorizeBody]
 
-given JsonDecoder[NewRecurringDocument] =
-  DeriveJsonDecoder.gen[NewRecurringDocument]
+given RequestDecoder[NewRecurringDocument] = RequestDecoder.derived[NewRecurringDocument]
 
-given JsonDecoder[NewMovement] = DeriveJsonDecoder.gen[NewMovement]
+given RequestDecoder[NewMovement] = RequestDecoder.derived[NewMovement]
 
-given JsonDecoder[NewTransfer] = DeriveJsonDecoder.gen[NewTransfer]
+given RequestDecoder[NewTransfer] = RequestDecoder.derived[NewTransfer]
 
-given JsonDecoder[NewReconciliation] = DeriveJsonDecoder.gen[NewReconciliation]
+given RequestDecoder[NewReconciliation] = RequestDecoder.derived[NewReconciliation]
 
-given JsonDecoder[NoteBody] = DeriveJsonDecoder.gen[NoteBody]
+given RequestDecoder[NoteBody] = RequestDecoder.derived[NoteBody]
 
 given JsonDecoder[LineRef] = DeriveJsonDecoder.gen[LineRef]
 
-given JsonDecoder[ClearBody] = DeriveJsonDecoder.gen[ClearBody]
+given RequestDecoder[ClearBody] = RequestDecoder.derived[ClearBody]
+
+given newBankTransactionRows: RequestDecoder[List[NewBankTransaction]] =
+  RequestDecoder.direct(JsonCodecs.decoder[List[NewBankTransaction]])

@@ -1,16 +1,16 @@
 package moneystack.http.response.notification
 
-import zio.json.*
-
+import moneystack.http.response.ResponseEncoder
+import moneystack.http.response.ResponseEncoder.keyed
 import moneystack.model.notification.*
-import io.github.iltotore.iron.zioJson.given
+import io.github.iltotore.iron.jsoniter.given
 
-given JsonEncoder[Notification] = DeriveJsonEncoder.gen[Notification]
+given ResponseEncoder[Notification] = ResponseEncoder.derived[Notification]
 
-given JsonEncoder[NotificationPreference] = DeriveJsonEncoder.gen[NotificationPreference]
+given ResponseEncoder[NotificationPreference] = ResponseEncoder.derived[NotificationPreference]
 
-given JsonEncoder[EmailAddress] = DeriveJsonEncoder.gen[EmailAddress]
+given ResponseEncoder[EmailAddress] = ResponseEncoder.derived[EmailAddress]
 
-given JsonEncoder[PushDevice] = DeriveJsonEncoder.gen[PushDevice]
+given ResponseEncoder[PushDevice] = ResponseEncoder.derived[PushDevice]
 
-given JsonEncoder[PushKey] = DeriveJsonEncoder.gen[PushKey]
+given ResponseEncoder[PushKey] = ResponseEncoder.derived[PushKey]

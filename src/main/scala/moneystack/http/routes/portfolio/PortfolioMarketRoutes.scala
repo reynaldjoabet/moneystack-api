@@ -19,13 +19,11 @@ import resourceserver.model.token.AccessTokenClaims
   * market data endpoints.
   */
 private[portfolio] final class PortfolioMarketRoutes(
-    helpers: PortfolioRouteHelpers,
     portfolio: PortfolioService,
     priceAlerts: PriceAlertService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import portfolioSupport.*
 
   private val accounts = Routes(
     Method.GET / "portfolio" / "accounts" -> handler((_: Request) =>

@@ -2,6 +2,9 @@ package moneystack.http.request.accounting
 
 import zio.json.*
 
+import moneystack.model.JsonCodecs
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToString, JsonValueCodec}
+import io.github.iltotore.iron.jsoniter.given
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.Quantity
@@ -23,10 +26,16 @@ object DocumentPayload {
 
   val codec: JsonCodec[NewDocument] = DeriveJsonCodec.gen[NewDocument]
 
+  private given JsonValueCodec[NewDocument] = JsonCodecs.stored[NewDocument]
+
   def write(newDocument: NewDocument): String =
-    codec.encoder.encodeJson(newDocument, None).toString
+    writeToString(newDocument)
 
   def read(text: String): Either[LedgerError, NewDocument] =
-    codec.decoder.decodeJson(text).left.map(LedgerError.InvalidDraft(_))
+    JsonCodecs
+      .readStored[NewDocument](text)
+      .orElse(codec.decoder.decodeJson(text))
+      .left
+      .map(LedgerError.InvalidDraft(_))
 
 }

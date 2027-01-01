@@ -4,7 +4,6 @@ import java.util.UUID
 
 import zio.*
 import zio.http.*
-import zio.json.JsonEncoder
 
 import moneystack.client.banks.BankTokens
 import moneystack.http.error.BankConnectionApiError

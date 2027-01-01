@@ -1,17 +1,17 @@
 package moneystack.http.routes.userdata
 
 import zio.http.*
-import zio.json.{DeriveJsonEncoder, JsonEncoder}
 
 import moneystack.http.request.QueryReader
 import moneystack.http.response.userdata.SharedAccountsRefusal
+import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.RouteSupport
 import moneystack.http.JsonBody
 import moneystack.model.budget.SharedBudgetAccount
 import moneystack.model.error.UserDeletionError
 import moneystack.model.UserDeletion
 import moneystack.service.userdata.UserDeletionService
-import io.github.iltotore.iron.zioJson.given
+import io.github.iltotore.iron.jsoniter.given
 import resourceserver.model.token.AccessTokenClaims
 
 /**
@@ -53,9 +53,11 @@ final class UserDataRoutes(userDeletionService: UserDeletionService) {
 
 object UserDataRoutes {
 
-  private given JsonEncoder[UserDeletion]          = DeriveJsonEncoder.gen[UserDeletion]
-  private given JsonEncoder[SharedBudgetAccount]   = DeriveJsonEncoder.gen[SharedBudgetAccount]
-  private given JsonEncoder[SharedAccountsRefusal] = DeriveJsonEncoder.gen[SharedAccountsRefusal]
+  private given ResponseEncoder[UserDeletion]        = ResponseEncoder.derived[UserDeletion]
+  private given ResponseEncoder[SharedBudgetAccount] = ResponseEncoder.derived[SharedBudgetAccount]
+
+  private given ResponseEncoder[SharedAccountsRefusal] =
+    ResponseEncoder.derived[SharedAccountsRefusal]
 
   /**
     * Here and not in `http/error`, because an `ApiError` has no place for the accounts.

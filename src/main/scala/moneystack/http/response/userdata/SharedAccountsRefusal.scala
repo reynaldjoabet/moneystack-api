@@ -1,7 +1,6 @@
 package moneystack.http.response.userdata
 
-import zio.json.jsonField
-
+import com.github.plokhotnyuk.jsoniter_scala.macros.named
 import moneystack.model.budget.SharedBudgetAccount
 
 /**
@@ -10,6 +9,6 @@ import moneystack.model.budget.SharedBudgetAccount
   */
 final case class SharedAccountsRefusal(
     error: String,
-    @jsonField("error_description") errorDescription: String,
+    @named("error_description") errorDescription: String,
     sharedAccounts: List[SharedBudgetAccount]
 )

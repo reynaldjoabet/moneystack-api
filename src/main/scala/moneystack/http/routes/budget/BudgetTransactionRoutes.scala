@@ -20,12 +20,10 @@ import resourceserver.model.token.AccessTokenClaims
   * import/export.
   */
 private[budget] final class BudgetTransactionRoutes(
-    helpers: BudgetRouteHelpers,
     money: MoneyService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import budgetSupport.*
 
   private def updatedCount(n: Int): Map[String, Int] = Map("updated" -> n)
 

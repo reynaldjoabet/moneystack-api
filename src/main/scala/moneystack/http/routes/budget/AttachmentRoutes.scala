@@ -6,7 +6,6 @@ import java.util.UUID
 
 import zio.*
 import zio.http.*
-import zio.json.JsonEncoder
 import zio.stream.ZStream
 
 import moneystack.attachments.StagedUpload

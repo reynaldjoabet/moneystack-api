@@ -2,6 +2,8 @@ package moneystack.model.budget
 
 import zio.json.*
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
+import moneystack.model.JsonCodecs
 import io.github.iltotore.iron.zioJson.given
 
 /**
@@ -13,7 +15,7 @@ object RuleJson {
   /**
     * The fields of all conditions together. Which ones are there depends on `field`.
     */
-  private final case class ConditionFields[Id](
+  private[moneystack] final case class ConditionFields[Id](
       field: String,
       operator: Option[String] = None,
       values: Option[List[String]] = None,
@@ -22,8 +24,6 @@ object RuleJson {
       max: Option[Long] = None,
       value: Option[TransactionKind] = None
   )
-
-  private final case class Tagged(field: String) derives JsonDecoder
 
   private def needed[A](name: String, value: Option[A]): Either[String, A] =
     value.toRight(s".$name(missing)")
@@ -43,7 +43,7 @@ object RuleJson {
     )
 
   private def conditionOf(
-      conditionFields: ConditionFields[PayeeId]
+      conditionFields: ConditionFields[java.util.UUID]
   ): Either[String, RuleCondition] =
     conditionFields.field match {
       case "title" | "note" =>
@@ -55,7 +55,12 @@ object RuleJson {
         for {
           in       <- membershipOf(conditionFields.operator)
           payeeIds <- needed("ids", conditionFields.ids)
-        } yield RuleCondition.Payee(in, payeeIds)
+        } yield RuleCondition.Payee(in, payeeIds.map(PayeeId.assume))
+      case "account" =>
+        for {
+          in  <- membershipOf(conditionFields.operator)
+          ids <- needed("ids", conditionFields.ids)
+        } yield RuleCondition.BudgetAccount(in, ids.map(BudgetAccountId.assume))
       case "amount" =>
         needed("operator", conditionFields.operator)
           .flatMap(AmountOperator.parse)
@@ -69,73 +74,41 @@ object RuleJson {
       case other => Left(s"unknown condition field: $other")
     }
 
-  private def budgetAccountCondition(
-      conditionFields: ConditionFields[BudgetAccountId]
-  ): Either[String, RuleCondition] =
-    for {
-      in               <- membershipOf(conditionFields.operator)
-      budgetAccountIds <- needed("ids", conditionFields.ids)
-    } yield RuleCondition.BudgetAccount(in, budgetAccountIds)
-
-  private val payeeFields         = DeriveJsonCodec.gen[ConditionFields[PayeeId]]
-  private val budgetAccountFields = DeriveJsonCodec.gen[ConditionFields[BudgetAccountId]]
-
-  given JsonEncoder[RuleCondition] = {
-    val otherEncoder = payeeFields.encoder.contramap[RuleCondition] {
-      case RuleCondition.Text(textField, textOperator, values) =>
-        ConditionFields(
-          TextField.render(textField),
-          Some(TextOperator.render(textOperator)),
-          values = Some(values)
-        )
-      case RuleCondition.Payee(in, payeeIds) =>
-        ConditionFields("payee", Some(membership(in)), ids = Some(payeeIds))
-      case RuleCondition.Amount(amountOperator, min, max) =>
-        ConditionFields("amount", Some(AmountOperator.render(amountOperator)), min = min, max = max)
-      case RuleCondition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
-      case RuleCondition.DayOfMonth(min, max) =>
-        ConditionFields(
-          "day_of_month",
-          Some("between"),
-          min = Some(min.toLong),
-          max = Some(max.toLong)
-        )
-      // Written below, because its ids are of another type
-      case RuleCondition.BudgetAccount(in, _) => ConditionFields("account", Some(membership(in)))
-    }
-    val budgetAccountEncoder =
-      budgetAccountFields.encoder.contramap[RuleCondition.BudgetAccount](budgetAccountCondition =>
-        ConditionFields(
-          "account",
-          Some(membership(budgetAccountCondition.in)),
-          ids = Some(budgetAccountCondition.ids)
-        )
+  private[moneystack] def conditionFields(
+      condition: RuleCondition
+  ): ConditionFields[java.util.UUID] = condition match {
+    case RuleCondition.Text(textField, textOperator, values) =>
+      ConditionFields(
+        TextField.render(textField),
+        Some(TextOperator.render(textOperator)),
+        values = Some(values)
       )
-    new JsonEncoder[RuleCondition] {
-      def unsafeEncode(
-          ruleCondition: RuleCondition,
-          indent: Option[Int],
-          out: zio.json.internal.Write
-      ): Unit = ruleCondition match {
-        case found: RuleCondition.BudgetAccount =>
-          budgetAccountEncoder.unsafeEncode(found, indent, out)
-        case other => otherEncoder.unsafeEncode(other, indent, out)
-      }
-    }
+    case RuleCondition.Payee(in, payeeIds) =>
+      ConditionFields("payee", Some(membership(in)), ids = Some(payeeIds.map(_.value)))
+    case RuleCondition.Amount(amountOperator, min, max) =>
+      ConditionFields("amount", Some(AmountOperator.render(amountOperator)), min = min, max = max)
+    case RuleCondition.Kind(kind)           => ConditionFields("type", Some("equals"), value = Some(kind))
+    case RuleCondition.DayOfMonth(min, max) =>
+      ConditionFields(
+        "day_of_month",
+        Some("between"),
+        min = Some(min.toLong),
+        max = Some(max.toLong)
+      )
+    case RuleCondition.BudgetAccount(in, ids) =>
+      ConditionFields("account", Some(membership(in)), ids = Some(ids.map(_.value)))
   }
 
+  given JsonEncoder[RuleCondition] =
+    DeriveJsonEncoder.gen[ConditionFields[java.util.UUID]].contramap(conditionFields)
+
   given JsonDecoder[RuleCondition] =
-    JsonDecoder[ast.Json].mapOrFail(json =>
-      json.as[Tagged].map(_.field).flatMap {
-        case "account" => json.as(using budgetAccountFields.decoder).flatMap(budgetAccountCondition)
-        case _         => json.as(using payeeFields.decoder).flatMap(conditionOf)
-      }
-    )
+    DeriveJsonDecoder.gen[ConditionFields[java.util.UUID]].mapOrFail(conditionOf)
 
   /**
     * The fields of all actions together. Which ones are there depends on `type`.
     */
-  private final case class ActionFields(
+  private[moneystack] final case class ActionFields(
       `type`: String,
       categoryId: Option[CategoryId] = None,
       tagIds: Option[List[TagId]] = None,
@@ -144,7 +117,7 @@ object RuleJson {
       value: Option[String] = None
   ) derives JsonCodec
 
-  given JsonEncoder[Action] = JsonEncoder[ActionFields].contramap {
+  private[moneystack] def actionFields(action: Action): ActionFields = action match {
     case Action.SetCategory(id)          => ActionFields("set_category", categoryId = Some(id))
     case Action.AddTags(ids)             => ActionFields("add_tags", tagIds = Some(ids))
     case Action.SetPayee(id)             => ActionFields("set_payee", payeeId = Some(id))
@@ -153,7 +126,9 @@ object RuleJson {
     case Action.ExcludeFromStats => ActionFields("exclude_from_stats")
   }
 
-  given JsonDecoder[Action] = JsonDecoder[ActionFields].mapOrFail(actionFields =>
+  given JsonEncoder[Action] = JsonEncoder[ActionFields].contramap(actionFields)
+
+  private def actionOf(actionFields: ActionFields): Either[String, Action] =
     actionFields.`type` match {
       case "set_category" =>
         needed("categoryId", actionFields.categoryId).map(Action.SetCategory(_))
@@ -167,6 +142,32 @@ object RuleJson {
       case "exclude_from_stats" => Right(Action.ExcludeFromStats)
       case other                => Left(s"unknown action type: $other")
     }
-  )
+
+  given JsonDecoder[Action] = JsonDecoder[ActionFields].mapOrFail(actionOf)
+
+  object Codecs {
+
+    import io.github.iltotore.iron.jsoniter.given
+    import JsonCodecs.keyed
+
+    private def mapped[A, B](
+        codec: JsonValueCodec[B],
+        parse: B => Either[String, A],
+        fields: A => B
+    ): JsonValueCodec[A] =
+      new JsonValueCodec[A] {
+        def nullValue: A                               = null.asInstanceOf[A]
+        def decodeValue(in: JsonReader, default: A): A =
+          parse(codec.decodeValue(in, codec.nullValue))
+            .fold(_ => in.decodeError("invalid rule"), identity)
+        def encodeValue(value: A, out: JsonWriter): Unit = codec.encodeValue(fields(value), out)
+      }
+
+    given JsonValueCodec[RuleCondition] =
+      mapped(JsonCodecs.stored[ConditionFields[java.util.UUID]], conditionOf, conditionFields)
+
+    given JsonValueCodec[Action] = mapped(JsonCodecs.stored[ActionFields], actionOf, actionFields)
+
+  }
 
 }

@@ -20,13 +20,12 @@ import resourceserver.model.token.AccessTokenClaims
   * rates.
   */
 private[budget] final class BudgetAccountRoutes(
-    helpers: BudgetRouteHelpers,
     money: MoneyService,
     merges: MergeService,
     templates: TransactionTemplateService
 ) {
 
-  import helpers.support.*
+  import budgetSupport.*
 
   private val budgetAccounts = Routes(
     Method.GET / "budget" / "accounts" -> handler((_: Request) =>

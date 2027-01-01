@@ -2,95 +2,104 @@ package moneystack.http.response.budget
 
 import java.time.LocalDate
 
-import zio.json.*
-
+import moneystack.http.response.ResponseEncoder
+import moneystack.http.response.ResponseEncoder.keyed
 import moneystack.model.budget.*
-import moneystack.model.budget.RuleJson.given
-import moneystack.model.budget.SplitJson.given
 import moneystack.model.Period
-import io.github.iltotore.iron.zioJson.given
+import io.github.iltotore.iron.jsoniter.given
 
-given JsonEncoder[BudgetAccount]           = DeriveJsonEncoder.gen[BudgetAccount]
-given JsonEncoder[BudgetAccountView]       = DeriveJsonEncoder.gen[BudgetAccountView]
-given JsonEncoder[BudgetAccountInvitation] = DeriveJsonEncoder.gen[BudgetAccountInvitation]
-given JsonEncoder[Category]                = DeriveJsonEncoder.gen[Category]
-given JsonEncoder[Payee]                   = DeriveJsonEncoder.gen[Payee]
-given JsonEncoder[Tag]                     = DeriveJsonEncoder.gen[Tag]
-given JsonEncoder[Transaction]             = DeriveJsonEncoder.gen[Transaction]
-given JsonEncoder[Rule]                    = DeriveJsonEncoder.gen[Rule]
-given JsonEncoder[RuleRun]                 = DeriveJsonEncoder.gen[RuleRun]
+private given ResponseEncoder[RuleCondition] =
+  ResponseEncoder
+    .derived[RuleJson.ConditionFields[java.util.UUID]]
+    .contramap(RuleJson.conditionFields)
 
-given JsonEncoder[TransactionImportReport] =
-  DeriveJsonEncoder.gen[TransactionImportReport]
+private given ResponseEncoder[Action] =
+  ResponseEncoder.derived[RuleJson.ActionFields].contramap(RuleJson.actionFields)
 
-given JsonEncoder[DefaultTags]        = DeriveJsonEncoder.gen[DefaultTags]
-given JsonEncoder[TransferMatch]      = DeriveJsonEncoder.gen[TransferMatch]
-given JsonEncoder[ReviewItem]         = DeriveJsonEncoder.gen[ReviewItem]
-given JsonEncoder[Review]             = DeriveJsonEncoder.gen[Review]
-given JsonEncoder[RejectedTransfer]   = DeriveJsonEncoder.gen[RejectedTransfer]
-given JsonEncoder[LinkedTransfers]    = DeriveJsonEncoder.gen[LinkedTransfers]
-given JsonEncoder[BulkTransfer]       = DeriveJsonEncoder.gen[BulkTransfer]
-given JsonEncoder[ImportRecord]       = DeriveJsonEncoder.gen[ImportRecord]
-given JsonEncoder[TrashedTransaction] = DeriveJsonEncoder.gen[TrashedTransaction]
-given JsonEncoder[CategoryLimit]      = DeriveJsonEncoder.gen[CategoryLimit]
-given JsonEncoder[Budget]             = DeriveJsonEncoder.gen[Budget]
-given JsonEncoder[Period]             = DeriveJsonEncoder.gen[Period]
-given JsonEncoder[LimitStatus]        = DeriveJsonEncoder.gen[LimitStatus]
-given JsonEncoder[Pace]               = DeriveJsonEncoder.gen[Pace]
-given JsonEncoder[BudgetStatus]       = DeriveJsonEncoder.gen[BudgetStatus]
-given JsonEncoder[BudgetPeriodMark]   = DeriveJsonEncoder.gen[BudgetPeriodMark]
-given JsonEncoder[TagTotal]           = DeriveJsonEncoder.gen[TagTotal]
-given JsonEncoder[BudgetView]         = DeriveJsonEncoder.gen[BudgetView]
-given JsonEncoder[PeriodSpend]        = DeriveJsonEncoder.gen[PeriodSpend]
+given ResponseEncoder[BudgetAccount]           = ResponseEncoder.derived[BudgetAccount]
+given ResponseEncoder[BudgetAccountView]       = ResponseEncoder.derived[BudgetAccountView]
+given ResponseEncoder[BudgetAccountInvitation] = ResponseEncoder.derived[BudgetAccountInvitation]
+given ResponseEncoder[Category]                = ResponseEncoder.derived[Category]
+given ResponseEncoder[Payee]                   = ResponseEncoder.derived[Payee]
+given ResponseEncoder[Tag]                     = ResponseEncoder.derived[Tag]
+given ResponseEncoder[Transaction]             = ResponseEncoder.derived[Transaction]
+given ResponseEncoder[Rule]                    = ResponseEncoder.derived[Rule]
+given ResponseEncoder[RuleRun]                 = ResponseEncoder.derived[RuleRun]
 
-given JsonEncoder[PeriodTransactions] =
-  DeriveJsonEncoder.gen[PeriodTransactions]
+given ResponseEncoder[TransactionImportReport] =
+  ResponseEncoder.derived[TransactionImportReport]
 
-given JsonEncoder[ScheduledBill]        = DeriveJsonEncoder.gen[ScheduledBill]
-given JsonEncoder[BudgetAverages]       = DeriveJsonEncoder.gen[BudgetAverages]
-given JsonEncoder[RecurringTransaction] = DeriveJsonEncoder.gen[RecurringTransaction]
+given ResponseEncoder[DefaultTags]        = ResponseEncoder.derived[DefaultTags]
+given ResponseEncoder[TransferMatch]      = ResponseEncoder.derived[TransferMatch]
+given ResponseEncoder[ReviewItem]         = ResponseEncoder.derived[ReviewItem]
+given ResponseEncoder[Review]             = ResponseEncoder.derived[Review]
+given ResponseEncoder[RejectedTransfer]   = ResponseEncoder.derived[RejectedTransfer]
+given ResponseEncoder[LinkedTransfers]    = ResponseEncoder.derived[LinkedTransfers]
+given ResponseEncoder[BulkTransfer]       = ResponseEncoder.derived[BulkTransfer]
+given ResponseEncoder[ImportRecord]       = ResponseEncoder.derived[ImportRecord]
+given ResponseEncoder[TrashedTransaction] = ResponseEncoder.derived[TrashedTransaction]
+given ResponseEncoder[CategoryLimit]      = ResponseEncoder.derived[CategoryLimit]
+given ResponseEncoder[Budget]             = ResponseEncoder.derived[Budget]
+given ResponseEncoder[Period]             = ResponseEncoder.derived[Period]
+given ResponseEncoder[LimitStatus]        = ResponseEncoder.derived[LimitStatus]
+given ResponseEncoder[Pace]               = ResponseEncoder.derived[Pace]
+given ResponseEncoder[BudgetStatus]       = ResponseEncoder.derived[BudgetStatus]
+given ResponseEncoder[BudgetPeriodMark]   = ResponseEncoder.derived[BudgetPeriodMark]
+given ResponseEncoder[TagTotal]           = ResponseEncoder.derived[TagTotal]
+given ResponseEncoder[BudgetView]         = ResponseEncoder.derived[BudgetView]
+given ResponseEncoder[PeriodSpend]        = ResponseEncoder.derived[PeriodSpend]
 
-given JsonEncoder[RecurringTransactionView] =
-  DeriveJsonEncoder.gen[RecurringTransactionView]
+given ResponseEncoder[PeriodTransactions] =
+  ResponseEncoder.derived[PeriodTransactions]
 
-given JsonEncoder[UpcomingTransaction] =
-  DeriveJsonEncoder.gen[UpcomingTransaction]
+given ResponseEncoder[ScheduledBill]        = ResponseEncoder.derived[ScheduledBill]
+given ResponseEncoder[BudgetAverages]       = ResponseEncoder.derived[BudgetAverages]
+given ResponseEncoder[RecurringTransaction] = ResponseEncoder.derived[RecurringTransaction]
 
-given JsonEncoder[SubscriptionCost] =
-  DeriveJsonEncoder.gen[SubscriptionCost]
+given ResponseEncoder[RecurringTransactionView] =
+  ResponseEncoder.derived[RecurringTransactionView]
 
-given JsonEncoder[CalendarPayment] = DeriveJsonEncoder.gen[CalendarPayment]
+given ResponseEncoder[UpcomingTransaction] =
+  ResponseEncoder.derived[UpcomingTransaction]
 
-given JsonEncoder[RecurringTransactionSuggestion] =
-  DeriveJsonEncoder.gen[RecurringTransactionSuggestion]
+given ResponseEncoder[SubscriptionCost] =
+  ResponseEncoder.derived[SubscriptionCost]
 
-given JsonEncoder[RejectedRecurringTransaction] =
-  DeriveJsonEncoder.gen[RejectedRecurringTransaction]
+given ResponseEncoder[CalendarPayment] = ResponseEncoder.derived[CalendarPayment]
 
-given JsonEncoder[CalendarLoanPayment]  = DeriveJsonEncoder.gen[CalendarLoanPayment]
-given JsonEncoder[CalendarDay]          = DeriveJsonEncoder.gen[CalendarDay]
-given JsonEncoder[LowBalance]           = DeriveJsonEncoder.gen[LowBalance]
-given JsonEncoder[BudgetCalendar]       = DeriveJsonEncoder.gen[BudgetCalendar]
-given JsonEncoder[Objective]            = DeriveJsonEncoder.gen[Objective]
-given JsonEncoder[ObjectiveProgress]    = DeriveJsonEncoder.gen[ObjectiveProgress]
-given JsonEncoder[Summary]              = DeriveJsonEncoder.gen[Summary]
-given JsonEncoder[CategoryTotal]        = DeriveJsonEncoder.gen[CategoryTotal]
-given JsonEncoder[TrendPoint]           = DeriveJsonEncoder.gen[TrendPoint]
-given JsonEncoder[CategoryChange]       = DeriveJsonEncoder.gen[CategoryChange]
-given JsonEncoder[FlowLink]             = DeriveJsonEncoder.gen[FlowLink]
-given JsonEncoder[BudgetAccountBalance] = DeriveJsonEncoder.gen[BudgetAccountBalance]
-given JsonEncoder[Balances]             = DeriveJsonEncoder.gen[Balances]
-given JsonEncoder[Streak]               = DeriveJsonEncoder.gen[Streak]
-given JsonEncoder[Recap]                = DeriveJsonEncoder.gen[Recap]
+given ResponseEncoder[RecurringTransactionSuggestion] =
+  ResponseEncoder.derived[RecurringTransactionSuggestion]
 
-private final case class DayBalance(date: LocalDate, balanceMinor: Long) derives JsonEncoder
-given JsonEncoder[(LocalDate, Long)]    = JsonEncoder[DayBalance].contramap(DayBalance(_, _))
-given JsonEncoder[MergeReport]          = DeriveJsonEncoder.gen[MergeReport]
-given JsonEncoder[TransactionTemplate]  = DeriveJsonEncoder.gen[TransactionTemplate]
-given JsonEncoder[PivotColumn]          = DeriveJsonEncoder.gen[PivotColumn]
-given JsonEncoder[PivotLine]            = DeriveJsonEncoder.gen[PivotLine]
-given JsonEncoder[PivotTable]           = DeriveJsonEncoder.gen[PivotTable]
-given JsonEncoder[Attachment]           = DeriveJsonEncoder.gen[Attachment]
-given JsonEncoder[BankConnection]       = DeriveJsonEncoder.gen[BankConnection]
-given JsonEncoder[ConnectedBankAccount] = DeriveJsonEncoder.gen[ConnectedBankAccount]
-given JsonEncoder[BankConnectionView]   = DeriveJsonEncoder.gen[BankConnectionView]
+given ResponseEncoder[RejectedRecurringTransaction] =
+  ResponseEncoder.derived[RejectedRecurringTransaction]
+
+given ResponseEncoder[CalendarLoanPayment]  = ResponseEncoder.derived[CalendarLoanPayment]
+given ResponseEncoder[CalendarDay]          = ResponseEncoder.derived[CalendarDay]
+given ResponseEncoder[LowBalance]           = ResponseEncoder.derived[LowBalance]
+given ResponseEncoder[BudgetCalendar]       = ResponseEncoder.derived[BudgetCalendar]
+given ResponseEncoder[Objective]            = ResponseEncoder.derived[Objective]
+given ResponseEncoder[ObjectiveProgress]    = ResponseEncoder.derived[ObjectiveProgress]
+given ResponseEncoder[Summary]              = ResponseEncoder.derived[Summary]
+given ResponseEncoder[CategoryTotal]        = ResponseEncoder.make[CategoryTotal](recursive = true)
+given ResponseEncoder[TrendPoint]           = ResponseEncoder.derived[TrendPoint]
+given ResponseEncoder[CategoryChange]       = ResponseEncoder.derived[CategoryChange]
+given ResponseEncoder[FlowLink]             = ResponseEncoder.derived[FlowLink]
+given ResponseEncoder[BudgetAccountBalance] = ResponseEncoder.derived[BudgetAccountBalance]
+given ResponseEncoder[Balances]             = ResponseEncoder.derived[Balances]
+given ResponseEncoder[Streak]               = ResponseEncoder.derived[Streak]
+given ResponseEncoder[Recap]                = ResponseEncoder.derived[Recap]
+
+private final case class DayBalance(date: LocalDate, balanceMinor: Long) derives ResponseEncoder
+given ResponseEncoder[(LocalDate, Long)]    = ResponseEncoder[DayBalance].contramap(DayBalance(_, _))
+given ResponseEncoder[MergeReport]          = ResponseEncoder.derived[MergeReport]
+given ResponseEncoder[TransactionTemplate]  = ResponseEncoder.derived[TransactionTemplate]
+given ResponseEncoder[PivotColumn]          = ResponseEncoder.derived[PivotColumn]
+given ResponseEncoder[PivotLine]            = ResponseEncoder.derived[PivotLine]
+given ResponseEncoder[PivotTable]           = ResponseEncoder.derived[PivotTable]
+given ResponseEncoder[Attachment]           = ResponseEncoder.derived[Attachment]
+given ResponseEncoder[BankConnection]       = ResponseEncoder.derived[BankConnection]
+given ResponseEncoder[ConnectedBankAccount] = ResponseEncoder.derived[ConnectedBankAccount]
+given ResponseEncoder[BankConnectionView]   = ResponseEncoder.derived[BankConnectionView]
+
+given dateMap: ResponseEncoder[Map[String, Option[LocalDate]]] =
+  ResponseEncoder.derived[Map[String, Option[LocalDate]]]

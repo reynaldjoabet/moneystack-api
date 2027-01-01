@@ -20,10 +20,11 @@ final class PortfolioRoutes(
     priceAlerts: PriceAlertService
 ) {
 
-  private val helpers      = PortfolioRouteHelpers(defaultCurrency)
-  private val market       = PortfolioMarketRoutes(helpers, portfolio, priceAlerts)
-  private val activities   = PortfolioActivityRoutes(helpers, portfolio)
-  private val balanceSheet = PortfolioBalanceSheetRoutes(helpers, planning, netWorth, ventures)
+  private val market     = PortfolioMarketRoutes(portfolio, priceAlerts)
+  private val activities = PortfolioActivityRoutes(defaultCurrency, portfolio)
+
+  private val balanceSheet =
+    PortfolioBalanceSheetRoutes(defaultCurrency, planning, netWorth, ventures)
 
   /**
     * What the portfolios of every user are valued and sorted with, so not for users.

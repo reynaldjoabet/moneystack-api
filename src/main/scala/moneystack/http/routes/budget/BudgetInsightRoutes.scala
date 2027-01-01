@@ -11,6 +11,7 @@ import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
 import moneystack.http.JsonBody
 import moneystack.model.budget.*
+import moneystack.model.money.CurrencyCode
 import moneystack.service.budget.{BudgetPlanService, InsightService}
 import resourceserver.model.token.AccessTokenClaims
 
@@ -18,17 +19,16 @@ import resourceserver.model.token.AccessTokenClaims
   * Budget analytics and insight endpoints, including pivot tables.
   */
 private[budget] final class BudgetInsightRoutes(
-    helpers: BudgetRouteHelpers,
+    defaultCurrency: CurrencyCode,
     plans: BudgetPlanService,
     insights: InsightService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import budgetSupport.*
 
   val routes: Routes[AccessTokenClaims, Response] = Routes(
     Method.GET / "budget" / "insights" / "summary" -> handler((req: Request) =>
-      insight(req)((user, period, ccy, budgetAccountIds) =>
+      insight(req, defaultCurrency)((user, period, ccy, budgetAccountIds) =>
         insights.summary(user, period, ccy, budgetAccountIds)
       )
     ),
@@ -36,7 +36,7 @@ private[budget] final class BudgetInsightRoutes(
       QueryReader
         .withDefault(req, "kind", CategoryKind.Expense)(CategoryKind.parse)
         .flatMap(categoryKind =>
-          insight(req)((user, period, ccy, budgetAccountIds) =>
+          insight(req, defaultCurrency)((user, period, ccy, budgetAccountIds) =>
             insights.categories(user, period, categoryKind, ccy, budgetAccountIds)
           )
         )
@@ -45,30 +45,30 @@ private[budget] final class BudgetInsightRoutes(
       QueryReader
         .withDefault(req, "bucket", Bucket.Month)(Bucket.parse)
         .flatMap(bucket =>
-          insight(req)((user, period, ccy, budgetAccountIds) =>
+          insight(req, defaultCurrency)((user, period, ccy, budgetAccountIds) =>
             insights.trend(user, period, bucket, ccy, budgetAccountIds)
           )
         )
     ),
     Method.GET / "budget" / "insights" / "compare" -> handler((req: Request) =>
-      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+      insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
         insights.compare(user, period, ccy)
       )
     ),
     Method.GET / "budget" / "insights" / "cashflow" -> handler((req: Request) =>
-      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+      insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
         insights.cashflow(user, period, ccy)
       )
     ),
     Method.GET / "budget" / "insights" / "balances" -> handler((req: Request) =>
       withUser(user =>
-        (QueryReader.asOf(req) <*> currency(req)).flatMap((d, ccy) =>
+        (QueryReader.asOf(req) <*> currency(req, defaultCurrency)).flatMap((d, ccy) =>
           insights.balances(user, d, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     ),
     Method.GET / "budget" / "insights" / "balance-history" -> handler((req: Request) =>
-      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+      insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
         insights.balanceHistory(user, period, ccy)
       )
     ),
@@ -82,13 +82,13 @@ private[budget] final class BudgetInsightRoutes(
         req,
         "transfers"
       )).flatMap((tags, tr) =>
-        insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+        insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
           insights.tags(user, period, tags, ccy, tr)
         )
       )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" -> handler((req: Request) =>
-      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+      insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
         plans.unbudgeted(user, period, ccy)
       )
     ),
@@ -100,7 +100,7 @@ private[budget] final class BudgetInsightRoutes(
             QueryReader.withDefault(req, "month", YearMonth.from(today))(s =>
               Try(YearMonth.parse(s)).toOption.toRight(s"invalid month: $s (expected YYYY-MM)")
             )
-          ccy   <- currency(req)
+          ccy   <- currency(req, defaultCurrency)
           found <- insights.recap(user, month, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         } yield found
       )
@@ -116,7 +116,7 @@ private[budget] final class BudgetInsightRoutes(
           QueryReader.withDefault(req, "columns", PivotDimension.Month)(PivotDimension.parse)
         categoryKind <-
           QueryReader.withDefault(req, "kind", CategoryKind.Expense)(CategoryKind.parse)
-        found <- insight(req)((user, period, ccy, budgetAccountIds) =>
+        found <- insight(req, defaultCurrency)((user, period, ccy, budgetAccountIds) =>
                    insights
                      .pivot(
                        user,

@@ -9,6 +9,7 @@ import moneystack.http.request.{ActiveBody, QueryReader}
 import moneystack.http.request.portfolio.{given, *}
 import moneystack.http.response.portfolio.given
 import moneystack.http.JsonBody
+import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.Title
 import moneystack.service.portfolio.{GoalService, NetWorthService, VentureService}
@@ -18,14 +19,13 @@ import resourceserver.model.token.AccessTokenClaims
   * Goals, planning calculators, alternative assets, liabilities, net worth, and venture deals.
   */
 private[portfolio] final class PortfolioBalanceSheetRoutes(
-    helpers: PortfolioRouteHelpers,
+    defaultCurrency: CurrencyCode,
     planning: GoalService,
     netWorth: NetWorthService,
     ventures: VentureService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import portfolioSupport.*
 
   private val planningRoutes = Routes(
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>
@@ -204,8 +204,9 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       withUser(user =>
-        (QueryReader.asOf(req) <*> currency(req) <*> exclusions(req)).flatMap((day, ccy, without) =>
-          netWorth.netWorthOn(user, day, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
+        (QueryReader.asOf(req) <*> currency(req, defaultCurrency) <*> exclusions(req)).flatMap(
+          (day, ccy, without) =>
+            netWorth.netWorthOn(user, day, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )
     ),
@@ -213,7 +214,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
       withUser(user =>
         for {
           (from, to) <- QueryReader.period(req)
-          ccy        <- currency(req)
+          ccy        <- currency(req, defaultCurrency)
           without    <- exclusions(req)
           out        <-
             netWorth.history(user, from, to, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))

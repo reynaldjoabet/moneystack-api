@@ -9,6 +9,7 @@ import moneystack.http.request.portfolio.{given, *}
 import moneystack.http.request.QueryReader
 import moneystack.http.response.portfolio.given
 import moneystack.http.JsonBody
+import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.service.portfolio.PortfolioService
 import resourceserver.model.token.AccessTokenClaims
@@ -18,12 +19,11 @@ import resourceserver.model.token.AccessTokenClaims
   * contribution limits.
   */
 private[portfolio] final class PortfolioActivityRoutes(
-    helpers: PortfolioRouteHelpers,
+    defaultCurrency: CurrencyCode,
     portfolio: PortfolioService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import portfolioSupport.*
 
   private val activityList = Routes(
     Method.GET / "portfolio" / "activities" -> handler((req: Request) =>
@@ -87,22 +87,22 @@ private[portfolio] final class PortfolioActivityRoutes(
         for {
           ids <- accountFilter(req)
           day <- QueryReader.asOf(req)
-          ccy <- currency(req)
+          ccy <- currency(req, defaultCurrency)
           out <- portfolio.holdings(user, ids, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         } yield out
       )
     ),
     Method.GET / "portfolio" / "history" -> handler((req: Request) =>
-      reportForPeriod(req)(portfolio.history)
+      reportForPeriod(req, defaultCurrency)(portfolio.history)
     ),
     Method.GET / "portfolio" / "performance" -> handler((req: Request) =>
-      reportForPeriod(req)(portfolio.performance)
+      reportForPeriod(req, defaultCurrency)(portfolio.performance)
     ),
     Method.GET / "portfolio" / "income" -> handler((req: Request) =>
-      reportForPeriod(req)(portfolio.income)
+      reportForPeriod(req, defaultCurrency)(portfolio.income)
     ),
     Method.GET / "portfolio" / "realized" -> handler((req: Request) =>
-      reportForPeriod(req)(portfolio.realized)
+      reportForPeriod(req, defaultCurrency)(portfolio.realized)
     ),
     Method.GET / "portfolio" / "allocation" -> handler((req: Request) =>
       withUser(user =>
@@ -110,7 +110,7 @@ private[portfolio] final class PortfolioActivityRoutes(
           taxonomyText <-
             QueryReader.withDefault(req, "taxonomy", Analytics.AssetKindTaxonomy)(QueryReader.text)
           day <- QueryReader.asOf(req)
-          ccy <- currency(req)
+          ccy <- currency(req, defaultCurrency)
           out <- portfolio
                    .allocation(user, taxonomyText, day, ccy)
                    .mapBoth(errorResponse, JsonBody.ok(_))
@@ -140,7 +140,7 @@ private[portfolio] final class PortfolioActivityRoutes(
           for {
             taxonomy <- taxonomy(taxonomyText)
             day      <- QueryReader.asOf(req)
-            ccy      <- currency(req)
+            ccy      <- currency(req, defaultCurrency)
             out      <- portfolio.drift(user, taxonomy, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
           } yield out
         )
@@ -154,7 +154,7 @@ private[portfolio] final class PortfolioActivityRoutes(
             rebalanceMode <-
               QueryReader.withDefault(req, "mode", RebalanceMode.BuyOnly)(RebalanceMode.parse)
             day <- QueryReader.asOf(req)
-            ccy <- currency(req)
+            ccy <- currency(req, defaultCurrency)
             out <-
               portfolio
                 .rebalance(user, taxonomy, cash, rebalanceMode, day, ccy)
@@ -164,7 +164,7 @@ private[portfolio] final class PortfolioActivityRoutes(
     ),
     Method.GET / "portfolio" / "limits" -> handler((req: Request) =>
       withUser(user =>
-        currency(req).flatMap(ccy =>
+        currency(req, defaultCurrency).flatMap(ccy =>
           portfolio.limits(user, ccy).mapBoth(errorResponse, JsonBody.ok(_))
         )
       )

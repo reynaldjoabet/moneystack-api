@@ -21,11 +21,10 @@ final class BudgetRoutes(
     templates: TransactionTemplateService
 ) {
 
-  private val helpers      = BudgetRouteHelpers(defaultCurrency, netWorth)
-  private val accounts     = BudgetAccountRoutes(helpers, money, merges, templates)
-  private val transactions = BudgetTransactionRoutes(helpers, money)
-  private val planning     = BudgetPlanRoutes(helpers, plans)
-  private val insight      = BudgetInsightRoutes(helpers, plans, insights)
+  private val accounts     = BudgetAccountRoutes(money, merges, templates)
+  private val transactions = BudgetTransactionRoutes(money)
+  private val planning     = BudgetPlanRoutes(defaultCurrency, netWorth, plans)
+  private val insight      = BudgetInsightRoutes(defaultCurrency, plans, insights)
 
   /**
     * The rates that the amounts of every user are converted with, so not for users.

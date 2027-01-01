@@ -12,20 +12,22 @@ import moneystack.http.request.QueryReader.badRequest
 import moneystack.http.response.budget.given
 import moneystack.http.JsonBody
 import moneystack.model.budget.*
+import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
 import moneystack.service.budget.BudgetPlanService
+import moneystack.service.portfolio.NetWorthService
 import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Budgets, recurring transactions, calendar, subscriptions cost, and objectives.
   */
 private[budget] final class BudgetPlanRoutes(
-    helpers: BudgetRouteHelpers,
+    defaultCurrency: CurrencyCode,
+    netWorth: NetWorthService,
     plans: BudgetPlanService
 ) {
 
-  import helpers.*
-  import helpers.support.*
+  import budgetSupport.*
 
   private def periodStart(text: String): IO[Response, LocalDate] =
     ZIO.fromEither(QueryReader.date(text)).mapError(badRequest)
@@ -165,14 +167,14 @@ private[budget] final class BudgetPlanRoutes(
         )
     ),
     Method.GET / "budget" / "calendar" -> handler((req: Request) =>
-      withLoans(req)((user, loansDue) =>
+      withLoans(req, netWorth)((user, loansDue) =>
         for {
           today <- QueryReader.today
           from  <- QueryReader.withDefault(req, "from", today.withDayOfMonth(1))(QueryReader.date)
           to    <-
             QueryReader.withDefault(req, "to", YearMonth.from(from).atEndOfMonth)(QueryReader.date)
           _            <- ZIO.fail(badRequest("from must not be after to")).when(from.isAfter(to))
-          ccy          <- currency(req)
+          ccy          <- currency(req, defaultCurrency)
           loanPayments <- loansDue(today, to)
           found        <-
             plans
@@ -189,9 +191,9 @@ private[budget] final class BudgetPlanRoutes(
       )
     ),
     Method.GET / "budget" / "subscriptions" / "cost" -> handler((req: Request) =>
-      withLoans(req)((user, loansDue) =>
+      withLoans(req, netWorth)((user, loansDue) =>
         for {
-          ccy          <- currency(req)
+          ccy          <- currency(req, defaultCurrency)
           today        <- QueryReader.today
           loanPayments <- loansDue(today, today.plusMonths(2))
           found        <-
@@ -250,7 +252,7 @@ private[budget] final class BudgetPlanRoutes(
         )
     ),
     Method.GET / "budget" / "insights" / "unbudgeted" / "transactions" -> handler((req: Request) =>
-      insight(req, withAccountFilter = false)((user, period, ccy, _) =>
+      insight(req, defaultCurrency, withAccountFilter = false)((user, period, ccy, _) =>
         plans.unbudgetedTransactions(user, period, ccy)
       )
     )

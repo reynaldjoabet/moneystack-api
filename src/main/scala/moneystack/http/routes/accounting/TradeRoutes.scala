@@ -4,11 +4,11 @@ import java.util.UUID
 
 import zio.*
 import zio.http.*
-import zio.json.JsonEncoder
 
 import moneystack.http.request.{ActiveBody, QueryReader}
 import moneystack.http.request.accounting.{given, *}
 import moneystack.http.response.accounting.given
+import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.RouteSupport.Handled
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
@@ -27,7 +27,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
   /**
     * `POST .../{id}/active` with `{"active": ...}`: 200 with the row, 404 without one.
     */
-  private def setActive[A: JsonEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
+  private def setActive[A: ResponseEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
     withUser(_ =>
       JsonBody
         .read[ActiveBody](req)

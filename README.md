@@ -457,7 +457,7 @@ what it is about, such as `http/routes/budget`, `service/budget` and `repository
 | `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep. `IdempotencyMiddleware`: answers a repeated request | `repository`, `config` |
 | `http/error` | What a caller is told for each error in `model/error`, with its HTTP status | `model` |
 | `service` | The rules of the features. `BankTokenCipher` encrypts the tokens of users' banks | `http/request`, `http/response`, `repository`, `client`, `attachments`, `config` |
-| `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. The services take and give these types too | `client/banks`, `model` |
+| `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. `RequestDecoder` checks every JSON field and uses jsoniter-scala with a ZIO JSON fallback. `ResponseEncoder` writes UTF-8 bytes directly. The services take and give these types too | `client/banks`, `model` |
 | `repository` | The data of the features, in PostgreSQL. All of it goes through `UserDatabase`, which says whose request it is. How a type is stored is in `repository/codecs`: in the folder of its topic, such as `repository/codecs/budget`, or in the `package.scala` of `codecs` for the types that topics share | `model` |
 | `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of the programs in `job`. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`, `MigrationConfig`, `AttachmentConfig` and `BankConfig`), read and checked at startup | `client`, `model` |
 | `client` | Calls other systems, each in a folder of its own | `infra` |

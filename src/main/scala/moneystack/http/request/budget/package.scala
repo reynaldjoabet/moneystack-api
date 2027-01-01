@@ -2,75 +2,79 @@ package moneystack.http.request.budget
 
 import zio.json.*
 
+import moneystack.http.request.RequestDecoder
+import io.github.iltotore.iron.jsoniter.given
 import moneystack.client.banks.BankTokens
 import moneystack.model.budget.*
-import moneystack.model.Title
-import io.github.iltotore.iron.zioJson.given
 import moneystack.model.budget.RuleJson.given
 import moneystack.model.budget.SplitJson.given
+import moneystack.model.JsonCodecs.{decimal, keyed}
+import moneystack.model.Title
+import io.github.iltotore.iron.zioJson.given
 
 given JsonDecoder[TransferPair] = DeriveJsonDecoder.gen[TransferPair]
 
 given JsonDecoder[CategoryLimit] = DeriveJsonDecoder.gen[CategoryLimit]
 
-given JsonDecoder[NewBudgetAccount] = DeriveJsonDecoder.gen[NewBudgetAccount]
+given RequestDecoder[NewBudgetAccount] = RequestDecoder.derived[NewBudgetAccount]
 
-given JsonDecoder[NewCategory] = DeriveJsonDecoder.gen[NewCategory]
+given RequestDecoder[NewCategory] = RequestDecoder.derived[NewCategory]
 
-given JsonDecoder[NewPayee] = DeriveJsonDecoder.gen[NewPayee]
+given RequestDecoder[NewPayee] = RequestDecoder.derived[NewPayee]
 
-given JsonDecoder[NewTransaction] = DeriveJsonDecoder.gen[NewTransaction]
+given RequestDecoder[NewTransaction] = RequestDecoder.derived[NewTransaction]
 
-given JsonDecoder[NewRule] = DeriveJsonDecoder.gen[NewRule]
+given RequestDecoder[NewRule] = {
+  import RuleJson.Codecs.given
+  RequestDecoder.derived[NewRule]
+}
 
-given JsonDecoder[NewBudget] = DeriveJsonDecoder.gen[NewBudget]
+given RequestDecoder[NewBudget] = RequestDecoder.derived[NewBudget]
 
-given JsonDecoder[NewRecurringTransaction] =
-  DeriveJsonDecoder.gen[NewRecurringTransaction]
+given RequestDecoder[NewRecurringTransaction] = RequestDecoder.derived[NewRecurringTransaction]
 
-given JsonDecoder[NewRejectedRecurringTransaction] =
-  DeriveJsonDecoder.gen[NewRejectedRecurringTransaction]
+given RequestDecoder[NewRejectedRecurringTransaction] =
+  RequestDecoder.derived[NewRejectedRecurringTransaction]
 
-given JsonDecoder[NewObjective] = DeriveJsonDecoder.gen[NewObjective]
+given RequestDecoder[NewObjective] = RequestDecoder.derived[NewObjective]
 
-given JsonDecoder[ExcludeFromStatsBody] = DeriveJsonDecoder.gen[ExcludeFromStatsBody]
+given RequestDecoder[ExcludeFromStatsBody] = RequestDecoder.derived[ExcludeFromStatsBody]
 
-given JsonDecoder[DefaultTagsBody] = DeriveJsonDecoder.gen[DefaultTagsBody]
+given RequestDecoder[DefaultTagsBody] = RequestDecoder.derived[DefaultTagsBody]
 
-given JsonDecoder[ReviewedBody] = DeriveJsonDecoder.gen[ReviewedBody]
+given RequestDecoder[ReviewedBody] = RequestDecoder.derived[ReviewedBody]
 
-given JsonDecoder[ToTransfersBody] = DeriveJsonDecoder.gen[ToTransfersBody]
+given RequestDecoder[ToTransfersBody] = RequestDecoder.derived[ToTransfersBody]
 
-given JsonDecoder[TransferPairsBody] = DeriveJsonDecoder.gen[TransferPairsBody]
+given RequestDecoder[TransferPairsBody] = RequestDecoder.derived[TransferPairsBody]
 
-given JsonDecoder[NextDateBody] = DeriveJsonDecoder.gen[NextDateBody]
+given RequestDecoder[NextDateBody] = RequestDecoder.derived[NextDateBody]
 
-given JsonDecoder[PeriodNoteBody] = DeriveJsonDecoder.gen[PeriodNoteBody]
+given RequestDecoder[PeriodNoteBody] = RequestDecoder.derived[PeriodNoteBody]
 
-given JsonDecoder[RolloverResetBody] = DeriveJsonDecoder.gen[RolloverResetBody]
+given RequestDecoder[RolloverResetBody] = RequestDecoder.derived[RolloverResetBody]
 
-given JsonDecoder[ArchiveBody] = DeriveJsonDecoder.gen[ArchiveBody]
+given RequestDecoder[ArchiveBody] = RequestDecoder.derived[ArchiveBody]
 
-given JsonDecoder[ShareBody] = DeriveJsonDecoder.gen[ShareBody]
+given RequestDecoder[ShareBody] = RequestDecoder.derived[ShareBody]
 
-given JsonDecoder[NewTransactionTemplate] =
-  DeriveJsonDecoder.gen[NewTransactionTemplate]
+given RequestDecoder[NewTransactionTemplate] = RequestDecoder.derived[NewTransactionTemplate]
 
-given JsonDecoder[TemplateUse] = DeriveJsonDecoder.gen[TemplateUse]
+given RequestDecoder[TemplateUse] = RequestDecoder.derived[TemplateUse]
 
-given JsonDecoder[MergeCategoryBody] = DeriveJsonDecoder.gen[MergeCategoryBody]
+given RequestDecoder[MergeCategoryBody] = RequestDecoder.derived[MergeCategoryBody]
 
-given JsonDecoder[MergePayeeBody] = DeriveJsonDecoder.gen[MergePayeeBody]
+given RequestDecoder[MergePayeeBody] = RequestDecoder.derived[MergePayeeBody]
 
-given JsonDecoder[MergeTagBody] = DeriveJsonDecoder.gen[MergeTagBody]
+given RequestDecoder[MergeTagBody] = RequestDecoder.derived[MergeTagBody]
 
-given JsonDecoder[MergeBudgetAccountBody] = DeriveJsonDecoder.gen[MergeBudgetAccountBody]
+given RequestDecoder[MergeBudgetAccountBody] = RequestDecoder.derived[MergeBudgetAccountBody]
 
-given JsonDecoder[TagBody] = DeriveJsonDecoder.gen[TagBody]
+given RequestDecoder[TagBody] = RequestDecoder.derived[TagBody]
 
-given JsonDecoder[TagTargetBody] = DeriveJsonDecoder.gen[TagTargetBody]
+given RequestDecoder[TagTargetBody] = RequestDecoder.derived[TagTargetBody]
 
-given JsonDecoder[PayBody] = DeriveJsonDecoder.gen[PayBody]
+given RequestDecoder[PayBody] = RequestDecoder.derived[PayBody]
 
 private final case class NewBankConnectionBody(
     provider: BankProvider,
@@ -81,16 +85,16 @@ private final case class NewBankConnectionBody(
 
 private final case class BankTokensBody(token: String, appToken: Option[String])
 
-given JsonDecoder[BankAccountLink] = DeriveJsonDecoder.gen[BankAccountLink]
+given RequestDecoder[BankAccountLink] = RequestDecoder.derived[BankAccountLink]
 
-given JsonDecoder[BankTokens] =
-  DeriveJsonDecoder
-    .gen[BankTokensBody]
+given RequestDecoder[BankTokens] =
+  RequestDecoder
+    .derived[BankTokensBody]
     .mapOrFail(body => BankTokens.either(body.token, body.appToken))
 
-given JsonDecoder[NewBankConnection] =
-  DeriveJsonDecoder
-    .gen[NewBankConnectionBody]
+given RequestDecoder[NewBankConnection] =
+  RequestDecoder
+    .derived[NewBankConnectionBody]
     .mapOrFail(body =>
       BankTokens
         .either(body.token, body.appToken)

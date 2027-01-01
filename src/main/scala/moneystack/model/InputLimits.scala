@@ -19,10 +19,23 @@ object InputLimits {
   private val LastYear  = 2200
 
   /**
-    * What is wrong with the text. PostgreSQL cannot store the character with the code 0.
+    * PostgreSQL cannot store NUL. Escaped surrogates in JSON must form pairs to be written as
+    * UTF-8.
     */
-  def text(value: String): Either[String, String] =
-    Either.cond(value.indexOf(0) < 0, value, "A text contains the character with the code 0")
+  def text(value: String): Either[String, String] = {
+    var i = 0
+    while (i < value.length) {
+      val c = value.charAt(i)
+      if (c == 0) return Left("A text contains the character with the code 0")
+      if (Character.isSurrogate(c)) {
+        if (i + 1 >= value.length || !Character.isSurrogatePair(c, value.charAt(i + 1)))
+          return Left("A text contains an unpaired Unicode surrogate")
+        i += 1
+      }
+      i += 1
+    }
+    Right(value)
+  }
 
   def date(value: LocalDate): Either[String, LocalDate] =
     Either.cond(
@@ -41,12 +54,18 @@ object InputLimits {
     case Json.Arr(elements) => firstProblem(elements)(document)
     case Json.Num(number)   =>
       DecimalText.inRange(number).toRight("A number is too large or too small").map(_ => ())
-    case Json.Str(value) =>
-      text(value).flatMap(_ =>
-        Try(LocalDate.parse(value)).toOption.fold(Right(()))(date(_).map(_ => ()))
-      )
-    case _ => Right(())
+    case Json.Str(value) => stringValue(value)
+    case _               => Right(())
   }
+
+  // ISO local dates always end in -MM-DD. Avoid a parse exception for every other text.
+  def stringValue(value: String): Either[String, Unit] =
+    text(value).flatMap { _ =>
+      val n = value.length
+      if (n >= 10 && value(n - 6) == '-' && value(n - 3) == '-')
+        Try(LocalDate.parse(value)).toOption.fold(Right(()))(date(_).map(_ => ()))
+      else Right(())
+    }
 
   private def firstProblem[A](values: Iterable[A])(
       check: A => Either[String, Unit]

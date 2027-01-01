@@ -8,6 +8,9 @@ object Dependencies {
     val accp   = "2.6.0"
     val magnum = "2.0.0"
 
+    val jsoniter = "2.46.0"
+    // The same as the iron that zio-http-resource-server brings
+    val iron = "3.4.1"
     val cats = "2.13.0"
     val zio  = "2.2.0"
 
@@ -15,6 +18,13 @@ object Dependencies {
     val flyway = "13.15.0"
 
   }
+
+  // The codec macros run at compile time. Only the generated codecs need to ship with the application.
+  lazy val jsonModules = Seq(
+    "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-core"   % Version.jsoniter,
+    "com.github.plokhotnyuk.jsoniter-scala" %% "jsoniter-scala-macros" % Version.jsoniter % Provided,
+    "io.github.iltotore"                    %% "iron-jsoniter"         % Version.iron
+  )
 
   // All on the same release. The resource server brings ZIO too, and sbt takes the newer of the two
   lazy val zioModules = Seq(
