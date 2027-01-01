@@ -137,6 +137,19 @@ class RulesSuite extends munit.FunSuite {
       RuleCondition.BudgetAccount(in = false, List(checking.id)),
       RuleCondition.DayOfMonth(1, 15)
     )
+    import RuleJson.Codecs.given
+    import moneystack.model.JsonCodecs
+    import com.github.plokhotnyuk.jsoniter_scala.core.{JsonValueCodec, writeToString}
+    given conditionsCodec: JsonValueCodec[List[RuleCondition]] =
+      JsonCodecs.stored[List[RuleCondition]]
+    given actionsCodec: JsonValueCodec[List[Action]] = JsonCodecs.stored[List[Action]]
+    assertEquals(JsonCodecs.readStored[List[RuleCondition]](conditions.toJson), Right(conditions))
+    assertEquals(writeToString(conditions).fromJson[List[RuleCondition]], Right(conditions))
+    assertEquals(
+      JsonCodecs.readStored[List[Action]](starbucks.actions.toJson),
+      Right(starbucks.actions)
+    )
+    assertEquals(writeToString(starbucks.actions).fromJson[List[Action]], Right(starbucks.actions))
     assertEquals(conditions.toJson.fromJson[List[RuleCondition]], Right(conditions))
     assertEquals(starbucks.actions.toJson.fromJson[List[Action]], Right(starbucks.actions))
     assert("""[{"field":"colour"}]""".fromJson[List[RuleCondition]].isLeft)

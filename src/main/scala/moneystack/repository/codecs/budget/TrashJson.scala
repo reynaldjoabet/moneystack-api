@@ -12,6 +12,12 @@ import moneystack.model.budget.*
 object TrashJson {
 
   import SplitJson.given
+  import io.github.iltotore.iron.jsoniter.given
+  import moneystack.model.JsonCodecs
+  import JsonCodecs.keyed
+  import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
+
+  given JsonValueCodec[Transaction] = JsonCodecs.stored[Transaction]
 
   given JsonCodec[Transaction] = DeriveJsonCodec.gen[Transaction]
 

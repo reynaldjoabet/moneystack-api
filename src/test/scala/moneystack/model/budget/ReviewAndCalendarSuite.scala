@@ -310,6 +310,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val oldText = old.toJson
     assert(!oldText.contains("needsReview"))
     assertEquals(oldText.fromJson[Transaction], Right(expense))
+    assertEquals(moneystack.model.JsonCodecs.readStored[Transaction](oldText), Right(expense))
+    val current = com.github.plokhotnyuk.jsoniter_scala.core.writeToString(expense)
+    assertEquals(current.fromJson[Transaction], Right(expense))
   }
 
   // ---- transfers ----

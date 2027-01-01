@@ -4,12 +4,13 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.security.{GeneralSecurityException, SecureRandom}
 
 import zio.*
-import zio.json.{DeriveJsonCodec, EncoderOps, JsonCodec}
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToArray, JsonValueCodec}
+import com.github.plokhotnyuk.jsoniter_scala.macros.JsonCodecMaker
 import moneystack.client.banks.BankTokens
 import moneystack.config.{BankTokenKey, BankTokenKeys}
 import moneystack.model.budget.BankConnectionId
-import resourceserver.model.JsonReader
+import moneystack.model.JsonCodecs
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.Cipher
 
@@ -41,7 +42,7 @@ final class BankTokenCipher(
         bankTokenKey,
         bankConnectionId,
         nonce,
-        bankTokens.toJson.getBytes(UTF_8)
+        writeToArray(Document(bankTokens.token, bankTokens.appToken))
       )
     }
 
@@ -74,8 +75,9 @@ final class BankTokenCipher(
     if (nonce.length < NonceBytes) None
     else
       try
-        JsonReader
-          .read[BankTokens](run(Cipher.DECRYPT_MODE, key, bankConnectionId, nonce, content))
+        JsonCodecs
+          .read[Document](run(Cipher.DECRYPT_MODE, key, bankConnectionId, nonce, content))
+          .flatMap(d => BankTokens.either(d.token, d.appToken))
           .toOption
       catch { case _: GeneralSecurityException => None }
   }
@@ -113,12 +115,6 @@ object BankTokenCipher {
   // What is encrypted
   private final case class Document(token: String, appToken: Option[String])
 
-  private given JsonCodec[BankTokens] =
-    DeriveJsonCodec
-      .gen[Document]
-      .transformOrFail(
-        document => BankTokens.either(document.token, document.appToken),
-        bankTokens => Document(bankTokens.token, bankTokens.appToken)
-      )
+  private given JsonValueCodec[Document] = JsonCodecMaker.make[Document]
 
 }

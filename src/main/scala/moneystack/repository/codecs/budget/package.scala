@@ -2,7 +2,9 @@ package moneystack.repository.codecs.budget
 
 import zio.json.JsonCodec
 
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToString, JsonValueCodec}
 import moneystack.model.budget.*
+import moneystack.model.JsonCodecs
 import moneystack.repository.codecs.{checked, enumOf, uuidArrayOf, uuidOf, given}
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
@@ -135,20 +137,24 @@ given importRecord: DbCodec[ImportRecord]                                 = DbCo
   * JSON in a text column; a value that doesn't decode is a mistake of ours, as with the other
   * checked codecs.
   */
-private def json[A](codec: JsonCodec[A]): DbCodec[A] =
+private def json[A: JsonValueCodec](codec: JsonCodec[A]): DbCodec[A] =
   checked(
     DbCodec[String],
-    codec.decoder.decodeJson(_),
-    value => codec.encoder.encodeJson(value, None).toString
+    text => JsonCodecs.readStored[A](text).orElse(codec.decoder.decodeJson(text)),
+    value => writeToString(value)
   )
 
 given ruleConditions: DbCodec[List[RuleCondition]] = {
   import RuleJson.given
+  import RuleJson.Codecs.given
+  given JsonValueCodec[List[RuleCondition]] = JsonCodecs.stored[List[RuleCondition]]
   json(JsonCodec[List[RuleCondition]])
 }
 
 given ruleActions: DbCodec[List[Action]] = {
   import RuleJson.given
+  import RuleJson.Codecs.given
+  given JsonValueCodec[List[Action]] = JsonCodecs.stored[List[Action]]
   json(JsonCodec[List[Action]])
 }
 
