@@ -12,6 +12,22 @@ spec:
       envoyDeployment:
         # Each replica keeps its own local rate-limit counts, so an app's per-IP limit is multiplied by this.
         replicas: 2
+        pod:
+          labels:
+            moneystack.com/gateway: public
+          topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  moneystack.com/gateway: public
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  moneystack.com/gateway: public
         container:
           resources:
             requests:
@@ -21,8 +37,9 @@ spec:
               memory: 512Mi
       envoyPDB:
         minAvailable: 1
-  # On shutdown, keep serving while the load balancer notices, then let in-flight requests finish. The longest
-  # request of an app is 30s (moneystack's), so draining waits up to that.
+  # On shutdown, keep serving for at least 10s while the load balancer notices the change, then let requests
+  # already in flight finish within the 35s drain window. Uploads, downloads and calls to a bank can take
+  # longer than that, so a rollout can interrupt them even when their own deadlines have not expired.
   shutdown:
     minDrainDuration: 10s
     drainTimeout: 35s

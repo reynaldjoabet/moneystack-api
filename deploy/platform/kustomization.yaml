@@ -1,5 +1,7 @@
 # The shared part for HAProxy Unified Gateway. Once for each cluster, and HAProxy itself first:
 #
+#   kubectl create namespace haproxy-unified-gateway --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -f deploy/platform/networkpolicy.yaml
 #   helm repo add haproxytech https://haproxytech.github.io/helm-charts
 #   helm upgrade --install haproxy-unified-gateway haproxytech/haproxy-unified-gateway --version 1.5.3 \
 #     --namespace haproxy-unified-gateway --create-namespace -f deploy/platform/values.yaml
@@ -10,6 +12,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
+  - networkpolicy.yaml
   - hugconf.yaml
   - gateway.yaml
   - global.yaml

@@ -4,8 +4,6 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: infra
-  labels:
-    gateway-access: public # lets the to-https route below attach, under the same rule as every app
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
@@ -34,10 +32,9 @@ spec:
       hostname: "*.moneystack.com"
       allowedRoutes:
         namespaces:
-          from: Selector
-          selector:
-            matchLabels:
-              gateway-access: public
+          # The to-https route lives here in infra. Applications with gateway-access: public can attach
+          # to HTTPS below, but cannot install a more specific route on port 80 that bypasses the redirect.
+          from: Same
     - name: https
       protocol: HTTPS
       port: 443

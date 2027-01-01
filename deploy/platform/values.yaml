@@ -21,6 +21,14 @@ controller:
       labelSelector:
         matchLabels:
           app.kubernetes.io/name: haproxy-unified-gateway
+          app.kubernetes.io/instance: haproxy-unified-gateway
+    - maxSkew: 1
+      topologyKey: kubernetes.io/hostname
+      whenUnsatisfiable: ScheduleAnyway
+      labelSelector:
+        matchLabels:
+          app.kubernetes.io/name: haproxy-unified-gateway
+          app.kubernetes.io/instance: haproxy-unified-gateway
   podDisruptionBudget:
     enabled: true
     maxUnavailable: 1
