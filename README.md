@@ -483,13 +483,15 @@ returned. A new setting goes in `ApplicationConfig`, in the class of its topic.
 takes: `createGoalRequest.toNewGoal` is a `NewGoal`. So a field can get a new name in `model` without changing the JSON that
 callers send. What makes something new is called `New…`, and what both makes and changes it `…Input`.
 
-`http/response` has how the types of
-`model` are written as JSON, and the few types that are only an answer, with names such as `PushKeyResponse`.
+`http/response` has how the types of `model` are written as JSON. Most are written as they are. A type with fields that
+no caller needs, such as the owner of a `Goal`, has a class with the others: `GoalResponse`. The JSON writer of `Goal`
+makes it, so a `Goal` inside another answer has the same fields, and a route can't forget it. The types that are only an
+answer are there too, such as `PushKeyResponse`.
 
-The names of the fields in the JSON are those of the type in `model`. `ResponseFieldsSuite` compares them with
+The names of the fields in the JSON are those in the code. `ResponseFieldsSuite` compares them with
 `src/test/resources/response-fields.txt`, so that a field with a new name, or a new field, doesn't reach callers unnoticed.
-When such a change is meant, the test says how to accept it. To keep the old JSON, give the answer a type of its own in
-`http/response`.
+When such a change is meant, the test says how to accept it. To keep the old JSON, give the answer a class of its own in
+`http/response`, like `GoalResponse`.
 
 ### The server library
 

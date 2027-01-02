@@ -1,11 +1,11 @@
-Activity: accountId, amount, assetId, counterAccountId, createdAt, currency, date, external, fee, id, importKey, kind, note, quantity, unitPrice
+Activity: accountId, amount, assetId, counterAccountId, createdAt, currency, date, external, fee, id, kind, note, quantity, unitPrice
 ActivityImportReport: createdAssets, duplicates, errors, imported, rows
 Aging: asOf, currency, documents, kind, rows, totals
 AgingBuckets: currentMinor, days1To30Minor, days31To60Minor, days61To90Minor, over90Minor, totalMinor
 AgingDocument: contactId, currency, daysOverdue, documentId, dueDate, number, openBaseMinor, openMinor
 Allocation: amountMinor, baseMinor, documentBaseMinor, documentId
-AllocationTarget: category, id, ownerId, taxonomy, weightBps
-AltAsset: acquisitionCosts, active, createdAt, currency, id, kind, name, notes, ownerId, ownershipBps, pace, purchaseDate, purchasePrice, vehicleClass
+AllocationTarget: category, taxonomy, weightBps
+AltAsset: acquisitionCosts, active, createdAt, currency, id, kind, name, notes, ownershipBps, pace, purchaseDate, purchasePrice, vehicleClass
 AltValuation: assetId, date, source, value
 Asset: createdAt, currency, id, kind, name, shared, symbol
 Attachment: createdAt, fileName, id, mediaType, sizeBytes, transactionId
@@ -15,9 +15,9 @@ BankConnection: createdAt, id, name, nextSyncAt, problem, problemDetail, provide
 BankConnectionView: accounts, bankConnection
 BankRule: accountId, active, applyTo, autoCategorize, conditions, conjunction, contactId, createdAt, id, name, priority
 BankRuleCondition: field, operator, value
-BankTransaction: accountId, amountMinor, categoryAccountId, contactId, createdAt, date, description, entryId, externalId, id, postingId, ruleId, status
+BankTransaction: accountId, amountMinor, categoryAccountId, contactId, createdAt, date, description, entryId, externalId, id, ruleId, status
 BankTransactionImportReport: categorized, duplicates, failed(error, id), imported, matched
-Budget: amountMinor, archived, budgetAccountIds, categoryIds, categoryLimits, createdAt, currency, endDate, excludedCategoryIds, id, income, name, ownerId, periodLength, pinned, recurrence, rollover, startDate
+Budget: amountMinor, archived, budgetAccountIds, categoryIds, categoryLimits, createdAt, currency, endDate, excludedCategoryIds, id, income, name, periodLength, pinned, recurrence, rollover, startDate
 BudgetAccount: archived, createdAt, currency, id, kind, name, openingBalanceMinor, ownerId
 BudgetAccountBalance: balanceMinor, baseMinor, budgetAccountId, currency, kind, name
 BudgetAccountBalances: asOf, budgetAccounts, currency, netWorthMinor
@@ -32,7 +32,7 @@ BulkTransfer: applied, converted, skipped(key)
 CalendarDay: balanceMinor, date, expenseMinor, incomeMinor, loanPayments, planned, transactions
 CalendarLoanPayment: amountMinor, currency, due, liabilityId, title
 CalendarPayment: amountMinor, budgetAccountId, currency, due, recurringTransactionId, title, txKind
-Category: archived, colour, defaultTags, id, kind, name, ownerId, parentId
+Category: archived, colour, defaultTags, id, kind, name, parentId
 CategoryChange: categoryId, changeMinor, changePct, currentMinor, name, previousMinor
 CategoryDrift: actualPct, category, driftPct, targetPct, value
 CategoryLimit: amountMinor, categoryId
@@ -41,11 +41,11 @@ Classification: assetId, category, taxonomy, weightBps
 ConnectedBankAccount: balanceAt, balanceMinor, bankConnectionId, budgetAccountId, currency, id, institution, name, since
 Contact: active, createdAt, currency, email, id, kind, name
 ContactAging: buckets, contactId, name
-ContributionLimit: accountIds, currency, endDate, id, limitAmount, name, ownerId, startDate, year
+ContributionLimit: accountIds, currency, endDate, id, limitAmount, name, startDate, year
 DailyValue: cash, costBasis, date, flow, investments, netContribution, total
 DefaultTags: category, updated
 Disposal: accountId, activityId, assetId, cost, costBase, currency, date, proceeds, proceedsBase, quantity, realized, realizedBase
-Document: contactId, controlBaseMinor, createdAt, createdBy, currency, date, dueDate, entryId, exchangeRate, id, kind, memo, number, reference, subtotalMinor, taxMinor, totalMinor, voidedOn
+Document: contactId, createdAt, createdBy, currency, date, dueDate, entryId, exchangeRate, id, kind, memo, number, reference, subtotalMinor, taxMinor, totalMinor, voidedOn
 DocumentDetails: document, lines, paidMinor, status
 DocumentEvent: at, by, documentId, kind, note
 DocumentInput: contactId, date, dueDate, exchangeRate, lines(accountId, description, itemId, quantity, taxRateId, unitPriceMinor), memo, reference
@@ -62,7 +62,7 @@ FxRate: currency, date, rate
 GeneralLedger: accounts, currency, from, to
 GeneralLedgerAccount: accountId, closingMinor, code, lines, name, openingMinor
 GeneralLedgerLine: balanceMinor, creditMinor, date, debitMinor, entryId, memo, reference
-Goal: createdAt, currency, expectedAnnualReturn, funding, id, monthlyContribution, name, ownerId, targetAmount, targetDate
+Goal: createdAt, currency, expectedAnnualReturn, funding, id, monthlyContribution, name, targetAmount, targetDate
 GoalFunding: accountId, shareBps
 GoalProgress: currentValue, goal, overview
 HoldingView: accounts, assetId, averageCost, costBase, currency, kind, marketValue, marketValueBase, name, price, priced, quantity, symbol, unrealizedBase, unrealizedPct, weightPct
@@ -71,14 +71,14 @@ ImportRecord: budgetAccountId, createdAt, duplicates, id, imported, remaining, r
 IncomeSummary: byAsset(amount, assetId), byMonth(amount, month), dividends, interest, total, trailingTwelveMonths
 InventoryAdjustment: accountId, createdAt, createdBy, date, entryId, id, itemId, quantity, reason, valueMinor
 InventoryValuation: asOf, currency, rows, totalValueMinor
-InvestmentAccount: active, createdAt, currency, group, id, kind, name, ownerId, tracking
+InvestmentAccount: active, createdAt, currency, group, id, kind, name, tracking
 Item: active, costPriceMinor, createdAt, expenseAccountId, id, incomeAccountId, inventoryAccountId, kind, name, sellPriceMinor, sku
 ItemValuation: averageCostMinor, itemId, name, quantity, sku, valueMinor
 JournalEntry: createdAt, createdBy, currency, date, exchangeRate, id, lines, memo, reference, source, sourceId
 JournalHeader: createdAt, createdBy, currency, date, exchangeRate, id, memo, reference, source, sourceId
 LedgerAccount: accountType, active, code, createdAt, currency, id, name, parentId
 LedgerLock: lockThrough, reason, unlockFrom, unlockTo, updatedAt, updatedBy
-Liability: active, annualRate, createdAt, currency, extraMonthlyPayment, id, kind, name, ownerId, principal, repayment, securedBy, startDate, termMonths
+Liability: active, annualRate, createdAt, currency, extraMonthlyPayment, id, kind, name, principal, repayment, securedBy, startDate, termMonths
 LiabilityStatement: balance, date, liabilityId
 LimitProgress: contributed, from, limit, remaining, to, usedPct
 LimitStatus: categoryId, limitMinor, name, spentMinor
@@ -93,10 +93,10 @@ NetWorthLine: id, kind, name, value
 NetWorthPoint: date, investments, liabilities, netWorth, otherAssets
 Notification: body, createdAt, id, kind, readAt, subjectId, title
 NotificationPreference: email, inApp, kind, webPush
-Objective: archived, counterparty, createdAt, currency, dueDate, id, kind, name, ownerId, targetMinor
+Objective: archived, counterparty, createdAt, currency, dueDate, id, kind, name, targetMinor
 ObjectiveProgress: amountMinor, linked, objective, pct, principalMinor, remainingMinor, repaidMinor
 Pace: ahead, aheadMinor, expectedMinor, expectedPct, source
-Payee: aliases, defaultCategoryId, id, name, ownerId
+Payee: aliases, defaultCategoryId, id, name
 PerformanceReport: currency, curve, returns
 Period: from, to
 PeriodSpend: amountMinor, period, spentMinor
@@ -120,16 +120,16 @@ ReconciliationView: clearedMinor, differenceMinor, lines, reconciliation
 RecurringDocument: active, contactId, createdAt, endDate, every, id, interval, issued, kind, maxOccurrences, startDate
 RecurringDocumentRunReport: failed(error, recurringDocumentId), issued
 RecurringDocumentView: document, nextDue, recurringDocument
-RecurringTransaction: active, amountMinor, autoPay, budgetAccountId, categoryId, createdAt, endDate, frequency, id, interval, kind, lastDayOfMonth, maxOccurrences, movedTo, nextIndex, note, ownerId, payeeId, remindDaysBefore, startDate, title, txKind
+RecurringTransaction: active, amountMinor, autoPay, budgetAccountId, categoryId, createdAt, endDate, frequency, id, interval, kind, lastDayOfMonth, maxOccurrences, movedTo, nextIndex, note, payeeId, remindDaysBefore, startDate, title, txKind
 RecurringTransactionSuggestion: amountMinor, budgetAccountId, categoryId, count, currency, frequency, interval, lastDate, nextDue, payeeId, title, transactionIds, txKind
 RecurringTransactionView: monthlyCostMinor, nextDue, recurringTransaction
-RejectedRecurringTransaction: amountMinor, budgetAccountId, createdAt, id, ownerId, payeeId, title, txKind
+RejectedRecurringTransaction: amountMinor, budgetAccountId, createdAt, id, payeeId, title, txKind
 RejectedTransfer: expense, income, rejectedAt
 ReportLine: accountId, amountMinor, code, name
 ReportSection: lines, totalMinor
 ReturnPoint: cumulativeTwr, date, value
 Returns: endValue, from, gain, maxDrawdown, mwr, netFlows, startValue, to, twr, twrAnnualized, volatility
-Rule: actions(categoryId, mode, payeeId, tagIds, type, value), conditions(field, ids, max, min, operator, value, values), createdAt, enabled, id, matchAll, matchCount, name, ownerId, position
+Rule: actions(categoryId, mode, payeeId, tagIds, type, value), conditions(field, ids, max, min, operator, value, values), createdAt, enabled, id, matchAll, matchCount, name, position
 RuleRunReport: applied, changed, matched, transactions
 SalesTax: currency, from, netPayableMinor, rows, to, totalCollectedMinor, totalPaidMinor
 SalesTaxLine: code, name, netMinor, purchasesTaxableMinor, rateBps, salesTaxableMinor, taxCollectedMinor, taxPaidMinor, taxRateId
@@ -144,14 +144,14 @@ Slice: category, pct, value
 Streak: current, loggedToday, longest
 SubscriptionCost: count, currency, loansMonthlyMinor, monthlyMinor, yearlyMinor
 Summary: averageDailyExpenseMinor, currency, expenseMinor, from, incomeMinor, netMinor, savingsRatePct, to, transactions
-Tag: id, name, ownerId, targetPct
+Tag: id, name, targetPct
 TagTotal: amountMinor, name, overTarget, pctOfIncome, pctOfTags, tagId, targetPct
 TaxRate: active, code, createdAt, id, name, rateBps
-Transaction: amountMinor, budgetAccountId, categoryId, categorySource, createdAt, createdBy, date, dueDate, excludeFromStats, excludedBudgets, id, importKey, kind, needsReview, note, objectiveId, ownerId, payeeId, recurringTransactionId, refundOf, splits(amountMinor, categoryId, note, refundOf, tags), tags, title, toAmountMinor, toBudgetAccountId, toImportKey
+Transaction: amountMinor, budgetAccountId, categoryId, categorySource, createdAt, date, dueDate, excludeFromStats, excludedBudgets, id, kind, needsReview, note, objectiveId, ownerId, payeeId, recurringTransactionId, refundOf, splits(amountMinor, categoryId, note, refundOf, tags), tags, title, toAmountMinor, toBudgetAccountId
 TransactionImportReport: createdCategories, duplicates, errors, importId, imported, rows
 TransactionReview: items, waiting
 TransactionReviewItem: missingCategory, transaction, transfer
-TransactionTemplate: amountMinor, budgetAccountId, categoryId, createdAt, id, kind, name, note, ownerId, payeeId, tags, title, toBudgetAccountId
+TransactionTemplate: amountMinor, budgetAccountId, categoryId, createdAt, id, kind, name, note, payeeId, tags, title, toBudgetAccountId
 TransferMatch: expense, income, score
 TrashedTransaction: deletedAt, transaction
 TrendPoint: expenseMinor, incomeMinor, netMinor, start
@@ -160,11 +160,11 @@ TrialBalanceLine: accountId, accountType, code, creditMinor, debitMinor, name
 UpcomingLoanPayment: amount, balance, currency, due, interest, liabilityId, name, number, principal
 UpcomingTransaction: amountMinor, currency, due, kind, overdue, recurringTransactionId, remind, title, txKind
 UserDeletion: requestedAt
-VentureDeal: carryBps, createdAt, currency, entryFee, expectedExit, hurdleBps, id, investmentDate, managementFeeBps, name, notes, ownerId, platformId, principal, structure, targetCompany
+VentureDeal: carryBps, createdAt, currency, entryFee, expectedExit, hurdleBps, id, investmentDate, managementFeeBps, name, notes, platformId, principal, structure, targetCompany
 VentureDetails: deal, events, metrics, status
 VentureEvent: amount, createdAt, date, dealId, id, kind, manualCarry, notes, valueAfter
 VentureEventOutcome: carry, event, received, value
 VentureMetrics: carry, costBasis, currentValue, distributions, dpi, irr, profit, tvpi
 VentureOverview: deal, metrics, status
-VenturePlatform: carryBps, createdAt, entryFeeBps, hurdleBps, id, managementFeeBps, name, notes, ownerId
+VenturePlatform: carryBps, createdAt, entryFeeBps, hurdleBps, id, managementFeeBps, name, notes
 WatchedAsset: addedAt, asset, changePct, price, priceDate

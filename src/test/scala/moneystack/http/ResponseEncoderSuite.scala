@@ -43,7 +43,28 @@ class ResponseEncoderSuite extends munit.FunSuite {
     )
     assertEquals(
       json(List(rule)),
-      raw"""[{"id":"$id","ownerId":"anna","name":"€ \"A\"","position":0,"enabled":true,"matchAll":false,"conditions":[{"field":"type","operator":"equals","value":"expense"}],"actions":[{"type":"add_tags","tagIds":[]}],"matchCount":0,"createdAt":"1970-01-01T00:00:00Z"}]"""
+      raw"""[{"id":"$id","name":"€ \"A\"","position":0,"enabled":true,"matchAll":false,"conditions":[{"field":"type","operator":"equals","value":"expense"}],"actions":[{"type":"add_tags","tagIds":[]}],"matchCount":0,"createdAt":"1970-01-01T00:00:00Z"}]"""
+    )
+  }
+
+  test("an answer inside another one leaves out the same fields") {
+    import moneystack.http.response.budget.given
+    import moneystack.model.budget.*
+    val tagged = DefaultTags(
+      Category(
+        CategoryId.assume(id),
+        Subject.assume("anna"),
+        Title.assume("Food"),
+        CategoryKind.Expense,
+        None,
+        None,
+        false
+      ),
+      0
+    )
+    assertEquals(
+      json(tagged),
+      s"""{"category":{"id":"$id","name":"Food","kind":"expense","archived":false,"defaultTags":[]},"updated":0}"""
     )
   }
 

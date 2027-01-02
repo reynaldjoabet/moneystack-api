@@ -105,8 +105,11 @@ given ResponseEncoder[TaxRate] = ResponseEncoder.derived[TaxRate]
 given ResponseEncoder[Item]    = ResponseEncoder.derived[Item]
 
 // ---- documents, settlements, inventory ----
-given ResponseEncoder[DocumentLine]        = ResponseEncoder.derived[DocumentLine]
-given ResponseEncoder[Document]            = ResponseEncoder.derived[Document]
+given ResponseEncoder[DocumentLine] = ResponseEncoder.derived[DocumentLine]
+
+given ResponseEncoder[Document] =
+  ResponseEncoder.derived[DocumentResponse].contramap(DocumentResponse.from)
+
 given ResponseEncoder[DocumentDetails]     = ResponseEncoder.derived[DocumentDetails]
 given ResponseEncoder[DocumentSummary]     = ResponseEncoder.derived[DocumentSummary]
 given ResponseEncoder[Allocation]          = ResponseEncoder.derived[Allocation]
@@ -127,7 +130,9 @@ given ResponseEncoder[InventoryValuation] =
 // ---- banking ----
 given ResponseEncoder[BankRuleCondition] = ResponseEncoder.derived[BankRuleCondition]
 given ResponseEncoder[BankRule]          = ResponseEncoder.derived[BankRule]
-given ResponseEncoder[BankTransaction]   = ResponseEncoder.derived[BankTransaction]
+
+given ResponseEncoder[BankTransaction] =
+  ResponseEncoder.derived[BankTransactionResponse].contramap(BankTransactionResponse.from)
 
 private final case class FailedTransaction(id: BankTransactionId, error: String)
     derives ResponseEncoder

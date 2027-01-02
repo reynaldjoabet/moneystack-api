@@ -7,8 +7,9 @@ import scala.jdk.CollectionConverters.*
 import moneystack.model.{Period, UserDeletion}
 
 /**
-  * Answers are written directly from the types of the model. So a field that gets a new name there
-  * gets it in the JSON too, and a new field is sent to callers by itself. Here both are noticed.
+  * Most answers are written directly from the types of the model. So a field that gets a new name
+  * there gets it in the JSON too, and a new field is sent to callers by itself. Here both are
+  * noticed.
   */
 class ResponseFieldsSuite extends munit.FunSuite {
 

@@ -9,26 +9,46 @@ import moneystack.model.portfolio.*
 import io.github.iltotore.iron.jsoniter.given
 
 // ---- entities ----
-given ResponseEncoder[InvestmentAccount]  = ResponseEncoder.derived[InvestmentAccount]
-given ResponseEncoder[BalanceSnapshot]    = ResponseEncoder.derived[BalanceSnapshot]
-given ResponseEncoder[Asset]              = ResponseEncoder.derived[Asset]
-given ResponseEncoder[PriceAlert]         = ResponseEncoder.derived[PriceAlert]
-given ResponseEncoder[PriceSource]        = ResponseEncoder.derived[PriceSource]
-given ResponseEncoder[Classification]     = ResponseEncoder.derived[Classification]
-given ResponseEncoder[Quote]              = ResponseEncoder.derived[Quote]
-given ResponseEncoder[Activity]           = ResponseEncoder.derived[Activity]
-given ResponseEncoder[AllocationTarget]   = ResponseEncoder.derived[AllocationTarget]
-given ResponseEncoder[ContributionLimit]  = ResponseEncoder.derived[ContributionLimit]
-given ResponseEncoder[GoalFunding]        = ResponseEncoder.derived[GoalFunding]
-given ResponseEncoder[Goal]               = ResponseEncoder.derived[Goal]
-given ResponseEncoder[AltAsset]           = ResponseEncoder.derived[AltAsset]
-given ResponseEncoder[AltValuation]       = ResponseEncoder.derived[AltValuation]
-given ResponseEncoder[Liability]          = ResponseEncoder.derived[Liability]
+given ResponseEncoder[InvestmentAccount] =
+  ResponseEncoder.derived[InvestmentAccountResponse].contramap(InvestmentAccountResponse.from)
+
+given ResponseEncoder[BalanceSnapshot] = ResponseEncoder.derived[BalanceSnapshot]
+given ResponseEncoder[Asset]           = ResponseEncoder.derived[Asset]
+given ResponseEncoder[PriceAlert]      = ResponseEncoder.derived[PriceAlert]
+given ResponseEncoder[PriceSource]     = ResponseEncoder.derived[PriceSource]
+given ResponseEncoder[Classification]  = ResponseEncoder.derived[Classification]
+given ResponseEncoder[Quote]           = ResponseEncoder.derived[Quote]
+
+given ResponseEncoder[Activity] =
+  ResponseEncoder.derived[ActivityResponse].contramap(ActivityResponse.from)
+
+given ResponseEncoder[AllocationTarget] =
+  ResponseEncoder.derived[AllocationTargetResponse].contramap(AllocationTargetResponse.from)
+
+given ResponseEncoder[ContributionLimit] =
+  ResponseEncoder.derived[ContributionLimitResponse].contramap(ContributionLimitResponse.from)
+
+given ResponseEncoder[GoalFunding] = ResponseEncoder.derived[GoalFunding]
+given ResponseEncoder[Goal]        = ResponseEncoder.derived[GoalResponse].contramap(GoalResponse.from)
+
+given ResponseEncoder[AltAsset] =
+  ResponseEncoder.derived[AltAssetResponse].contramap(AltAssetResponse.from)
+
+given ResponseEncoder[AltValuation] = ResponseEncoder.derived[AltValuation]
+
+given ResponseEncoder[Liability] =
+  ResponseEncoder.derived[LiabilityResponse].contramap(LiabilityResponse.from)
+
 given ResponseEncoder[LiabilityStatement] = ResponseEncoder.derived[LiabilityStatement]
 given ResponseEncoder[LoanPayment]        = ResponseEncoder.derived[LoanPayment]
-given ResponseEncoder[VenturePlatform]    = ResponseEncoder.derived[VenturePlatform]
-given ResponseEncoder[VentureDeal]        = ResponseEncoder.derived[VentureDeal]
-given ResponseEncoder[VentureEvent]       = ResponseEncoder.derived[VentureEvent]
+
+given ResponseEncoder[VenturePlatform] =
+  ResponseEncoder.derived[VenturePlatformResponse].contramap(VenturePlatformResponse.from)
+
+given ResponseEncoder[VentureDeal] =
+  ResponseEncoder.derived[VentureDealResponse].contramap(VentureDealResponse.from)
+
+given ResponseEncoder[VentureEvent] = ResponseEncoder.derived[VentureEvent]
 
 // ---- read models ----
 given ResponseEncoder[HoldingView] = ResponseEncoder.derived[HoldingView]
