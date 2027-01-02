@@ -22,6 +22,7 @@ object JournalRepository {
     "line_no, account_id, side, amount_minor, base_amount_minor, contact_id"
   )
 
+  // All NULL in the only row while the books are open, which is read as `None`
   private val LockColumns = SqlLiteral(
     "lock_through, unlock_from, unlock_to, reason, updated_by, updated_at"
   )
@@ -33,10 +34,10 @@ object JournalRepository {
   def post(journalEntry: JournalEntry)(using DbTx): PostingOutcome =
     // FOR SHARE on the lock row serialises postings against lock changes.
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id FOR SHARE"
-      .query[LedgerLockRow]
+      .query[Option[LedgerLock]]
       .run()
       .headOption
-      .flatMap(_.toLock) match {
+      .flatten match {
       case Some(l) if l.locks(journalEntry.header.date) => PostingOutcome.Locked(l)
       case _                                            =>
         val header = journalEntry.header
@@ -129,10 +130,10 @@ object JournalRepository {
 
   def lock(using DbCon): Option[LedgerLock] =
     sql"SELECT $LockColumns FROM accounting.ledger_lock WHERE id"
-      .query[LedgerLockRow]
+      .query[Option[LedgerLock]]
       .run()
       .headOption
-      .flatMap(_.toLock)
+      .flatten
 
   /**
     * Answers the lock as it was saved.

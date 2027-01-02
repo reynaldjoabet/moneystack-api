@@ -1,13 +1,13 @@
 package moneystack.repository.codecs.portfolio
 
 import moneystack.model.portfolio.*
-import moneystack.repository.codecs.{checked, enumOf, uuidArrayOf, uuidOf, given}
+import moneystack.model.JsonCodecs
+import moneystack.repository.codecs.{checked, enumOf, rowsAsJson, uuidArrayOf, uuidOf, given}
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
 
 // Magnum codecs for the portfolio tables. Rows are read by position, in the order of each class's
-// fields; a limit and a goal are read without their accounts and funding, which live in tables of
-// their own.
+// fields; the funding of a goal, which lives in a table of its own, is read as JSON.
 
 given accountId: DbCodec[InvestmentAccountId] =
   uuidOf(InvestmentAccountId.assume, _.value)
@@ -99,7 +99,7 @@ given classification: DbCodec[Classification]   = DbCodec.derived
 given quote: DbCodec[Quote]                     = DbCodec.derived
 given activity: DbCodec[Activity]               = DbCodec.derived
 given target: DbCodec[AllocationTarget]         = DbCodec.derived
-given funding: DbCodec[GoalFunding]             = DbCodec.derived
+given limit: DbCodec[ContributionLimit]         = DbCodec.derived
 given altAsset: DbCodec[AltAsset]               = DbCodec.derived
 given altValuation: DbCodec[AltValuation]       = DbCodec.derived
 given liability: DbCodec[Liability]             = DbCodec.derived
@@ -108,3 +108,10 @@ given loanPayment: DbCodec[LoanPayment]         = DbCodec.derived
 given venturePlatform: DbCodec[VenturePlatform] = DbCodec.derived
 given ventureDeal: DbCodec[VentureDeal]         = DbCodec.derived
 given ventureEvent: DbCodec[VentureEvent]       = DbCodec.derived
+
+given funding: DbCodec[List[GoalFunding]] = {
+  import io.github.iltotore.iron.jsoniter.given
+  rowsAsJson(JsonCodecs.stored[List[GoalFunding]])
+}
+
+given goal: DbCodec[Goal] = DbCodec.derived

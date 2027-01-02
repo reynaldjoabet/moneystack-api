@@ -200,34 +200,35 @@ final class BudgetPlanRepository(database: UserDatabase) {
 
   def createBudget(budget: Budget): UIO[Budget] =
     database.transactAs(budget.ownerId) {
-      val budgetRow      = BudgetRow.of(budget)
-      val savedBudgetRow =
-        sql"INSERT INTO budget.budgets ($BudgetColumns) VALUES ($budgetRow) RETURNING $BudgetColumns"
-          .returning[BudgetRow]
+      val savedBudget =
+        sql"""INSERT INTO budget.budgets ($BudgetColumns, $BudgetStateColumns)
+              VALUES (${budget.id}, ${budget.ownerId}, ${budget.name}, ${budget.amountMinor}, ${budget.currency},
+                      ${budget.recurrence}, ${budget.periodLength}, ${budget.startDate}, ${budget.endDate},
+                      ${budget.budgetAccountIds}, ${budget.categoryIds}, ${budget.excludedCategoryIds},
+                      ${budget.income}, ${budget.rollover}, ${budget.pinned}, ${budget.archived}, ${budget.createdAt})
+              RETURNING $BudgetColumns, ${budget.categoryLimits}::jsonb, $BudgetStateColumns"""
+          .returning[Budget]
           .run()
           .head
       budget.categoryLimits.foreach(l =>
         sql"INSERT INTO budget.category_limits (budget_id, category_id, amount_minor) VALUES (${budget.id}, $l)".update
           .run()
       )
-      savedBudgetRow.toBudget(budget.categoryLimits)
+      savedBudget
     }
 
   def budgets(owner: Subject): UIO[List[Budget]] =
-    database.readAs(owner) {
-      val budgetRows =
-        sql"SELECT $BudgetColumns FROM budget.budgets WHERE owner_id = $owner ORDER BY pinned DESC, name"
-          .query[BudgetRow]
-          .run()
-      val limits =
-        sql"""SELECT l.budget_id, l.category_id, l.amount_minor FROM budget.category_limits l
-                         JOIN budget.budgets b ON b.id = l.budget_id WHERE b.owner_id = $owner"""
-          .query[(BudgetId, CategoryLimit)]
-          .run()
-      val limitsByBudget =
-        limits.groupMap((budgetId, _) => budgetId)((_, categoryLimit) => categoryLimit)
-      budgetRows.toList.map(r => r.toBudget(limitsByBudget.get(r.id).fold(Nil)(_.toList)))
-    }
+    database.readAs(owner)(
+      sql"""SELECT $BudgetColumns,
+                   (SELECT coalesce(jsonb_agg(jsonb_build_object('categoryId', l.category_id, 'amountMinor', l.amount_minor)
+                                              ORDER BY l.category_id), '[]')
+                    FROM budget.category_limits l WHERE l.budget_id = b.id),
+                   $BudgetStateColumns
+            FROM budget.budgets b WHERE owner_id = $owner ORDER BY pinned DESC, name"""
+        .query[Budget]
+        .run()
+        .toList
+    )
 
   def deleteBudget(owner: Subject, budgetId: BudgetId): UIO[Boolean] =
     database.transactAs(owner)(
@@ -433,13 +434,13 @@ object BudgetPlanRepository {
   // Before the groups that have stopped are left out
   private val MaxGroups = 1_000
 
-  /**
-    * In the order of [[BudgetRow]]'s fields.
-    */
+  // Before and after the category limits, in the order of `Budget`'s fields
   private val BudgetColumns = SqlLiteral(
     """id, owner_id, name, amount_minor, currency, recurrence, period_length, start_date, end_date, account_ids, category_ids,
-       excluded_category_ids, income, rollover, pinned, archived, created_at"""
+       excluded_category_ids, income, rollover"""
   )
+
+  private val BudgetStateColumns = SqlLiteral("pinned, archived, created_at")
 
   private val PeriodMarkColumns = SqlLiteral("budget_id, period_start, note, rollover_reset")
 

@@ -23,14 +23,13 @@ final class TransactionRepository(database: UserDatabase) {
 
   def insert(transaction: Transaction): UIO[Transaction] =
     database.transactAs(transaction.ownerId) {
-      val transactionRow      = TransactionRow.of(transaction)
-      val savedTransactionRow =
-        sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) RETURNING $Columns"
-          .returning[TransactionRow]
+      val savedTransaction =
+        sql"INSERT INTO budget.transactions ($Columns) VALUES (${values(transaction)}) RETURNING ${saved(transaction)}"
+          .returning[Transaction]
           .run()
           .head
       writeSplits(transaction)
-      savedTransactionRow.toTransaction(transaction.splits)
+      savedTransaction
     }
 
   /**
@@ -38,9 +37,8 @@ final class TransactionRepository(database: UserDatabase) {
     */
   def replace(user: Subject, transaction: Transaction): UIO[Option[Transaction]] =
     database.transactAs(user) {
-      val transactionRow = TransactionRow.of(transaction)
       val transactionIds =
-        sql"UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${transaction.id} RETURNING id"
+        sql"UPDATE budget.transactions SET ($Columns) = (${values(transaction)}) WHERE id = ${transaction.id} RETURNING id"
           .returning[TransactionId]
           .run()
       transactionIds.headOption.map { _ =>
@@ -58,9 +56,8 @@ final class TransactionRepository(database: UserDatabase) {
     ZIO
       .unless(transactions.isEmpty)(
         database.transactAs(user)(transactions.sortBy(_.id.value).foreach { t =>
-          val transactionRow = TransactionRow.of(t)
-          val replaced       =
-            sql"UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${t.id}".update
+          val replaced =
+            sql"UPDATE budget.transactions SET ($Columns) = (${values(t)}) WHERE id = ${t.id}".update
               .run()
           if (replaced > 0) writeSplits(t)
         })
@@ -76,20 +73,7 @@ final class TransactionRepository(database: UserDatabase) {
   ): UIO[List[Transaction]] =
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.readAs(user) {
-        val transactionRows =
-          sql"SELECT $Columns FROM budget.transactions t WHERE ${touching(budgetAccountIds)} ORDER BY tx_date, created_at"
-            .query[TransactionRow]
-            .run()
-        val splits =
-          sql"""SELECT $SplitColumns FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-                           WHERE ${touching(
-              budgetAccountIds
-            )} ORDER BY s.transaction_id, s.position"""
-            .query[(TransactionId, Split)]
-            .run()
-        withSplits(transactionRows, splits)
-      }
+      database.readAs(user)(all(touching(budgetAccountIds)))
 
   /**
     * As [[forBudgetAccounts]], dated `from` to `to` inclusive.
@@ -138,17 +122,8 @@ final class TransactionRepository(database: UserDatabase) {
 
   private def dated(budgetAccountIds: List[BudgetAccountId], from: LocalDate, to: LocalDate)(using
       DbCon
-  ): List[Transaction] = {
-    val transactionRows =
-      sql"""SELECT $Columns FROM budget.transactions t
-            WHERE ${touching(budgetAccountIds)} AND t.tx_date BETWEEN $from AND $to
-            ORDER BY tx_date, created_at""".query[TransactionRow].run()
-    val splits =
-      sql"""SELECT $SplitColumns FROM budget.transaction_splits s JOIN budget.transactions t ON t.id = s.transaction_id
-            WHERE ${touching(budgetAccountIds)} AND t.tx_date BETWEEN $from AND $to
-            ORDER BY s.transaction_id, s.position""".query[(TransactionId, Split)].run()
-    withSplits(transactionRows, splits)
-  }
+  ): List[Transaction] =
+    all(sql"${touching(budgetAccountIds)} AND t.tx_date BETWEEN $from AND $to")
 
   /**
     * The newest transactions that `transactionQuery` lets through.
@@ -162,16 +137,15 @@ final class TransactionRepository(database: UserDatabase) {
     ) ZIO.succeed(Nil)
     else
       database.readAs(user)(
-        withSplitsOf(
-          sql"""SELECT $Columns FROM budget.transactions t WHERE ${matching(
-              transactionQuery
-            )} AND ${amounts(
-              transactionQuery
-            )}
+        sql"""SELECT $WithSplits FROM budget.transactions t WHERE ${matching(
+            transactionQuery
+          )} AND ${amounts(
+            transactionQuery
+          )}
                 ORDER BY t.tx_date DESC, t.created_at DESC, t.id DESC LIMIT ${transactionQuery.limit}"""
-            .query[TransactionRow]
-            .run()
-        )
+          .query[Transaction]
+          .run()
+          .toList
       )
 
   /**
@@ -199,30 +173,21 @@ final class TransactionRepository(database: UserDatabase) {
       )
 
   def find(user: Subject, transactionId: TransactionId): UIO[Option[Transaction]] =
-    database.readAs(user) {
-      sql"SELECT $Columns FROM budget.transactions WHERE id = $transactionId"
-        .query[TransactionRow]
+    database.readAs(user)(
+      sql"SELECT $WithSplits FROM budget.transactions t WHERE id = $transactionId"
+        .query[Transaction]
         .run()
         .headOption
-        .map { transactionRow =>
-          val splits =
-            sql"""SELECT category_id, amount_minor, note, tags, refund_of FROM budget.transaction_splits
-                           WHERE transaction_id = $transactionId ORDER BY position"""
-              .query[Split]
-              .run()
-          transactionRow.toTransaction(splits.toList)
-        }
-    }
+    )
 
   def byIds(user: Subject, transactionIds: List[TransactionId]): UIO[List[Transaction]] =
     if (transactionIds.isEmpty) ZIO.succeed(Nil)
     else
       database.readAs(user)(
-        withSplitsOf(
-          sql"SELECT $Columns FROM budget.transactions WHERE id = ANY($transactionIds)"
-            .query[TransactionRow]
-            .run()
-        )
+        sql"SELECT $WithSplits FROM budget.transactions t WHERE id = ANY($transactionIds)"
+          .query[Transaction]
+          .run()
+          .toList
       )
 
   /**
@@ -236,10 +201,11 @@ final class TransactionRepository(database: UserDatabase) {
     if (budgetAccountIds.isEmpty) ZIO.succeed(Nil)
     else
       database.readAs(user)(
-        withSplitsOf(
-          sql"""SELECT $Columns FROM budget.transactions WHERE needs_review AND account_id = ANY($budgetAccountIds)
-              ORDER BY tx_date DESC, created_at DESC, id LIMIT $limit""".query[TransactionRow].run()
-        )
+        sql"""SELECT $WithSplits FROM budget.transactions t WHERE needs_review AND account_id = ANY($budgetAccountIds)
+              ORDER BY tx_date DESC, created_at DESC, id LIMIT $limit"""
+          .query[Transaction]
+          .run()
+          .toList
       )
 
   def awaitingReviewCount(user: Subject, budgetAccountIds: List[BudgetAccountId]): UIO[Int] =
@@ -327,8 +293,7 @@ final class TransactionRepository(database: UserDatabase) {
           sql"t.kind = 'expense' AND t.amount_minor >= ${transaction.amountMinor}"
         else sql"t.kind = 'income' AND t.amount_minor <= ${transaction.amountMinor}"
       database.readAs(user)(
-        withSplitsOf(
-          sql"""SELECT $Columns FROM budget.transactions t
+        sql"""SELECT $WithSplits FROM budget.transactions t
                 WHERE t.account_id = ANY($budgetAccountIds) AND t.owner_id = ${transaction.ownerId}
                   AND t.tx_date BETWEEN $from AND $to AND $otherSide
                   AND t.refund_of IS NULL AND t.recurring_transaction_id IS NULL
@@ -339,8 +304,7 @@ final class TransactionRepository(database: UserDatabase) {
                 ORDER BY t.amount_minor = ${transaction.amountMinor} DESC,
                          coalesce(t.payee_id = ${transaction.payeeId}, false) DESC,
                          abs(t.tx_date - ${transaction.date}), t.created_at DESC, t.id
-                LIMIT $limit""".query[TransactionRow].run()
-        )
+                LIMIT $limit""".query[Transaction].run().toList
       )
     }
 
@@ -358,14 +322,15 @@ final class TransactionRepository(database: UserDatabase) {
   ): UIO[Boolean] =
     database
       .transactOrRollbackAs(user) {
-        val transactionRow = TransactionRow.of(transfer)
-        val deleted        =
+        val deleted =
           sql"""DELETE FROM budget.transactions WHERE id = ${income.id} AND kind = 'income'
                           AND account_id = ${income.budgetAccountId} AND amount_minor = ${income.amountMinor}""".update
             .run()
         val linked =
           if (deleted == 1)
-            sql"""UPDATE budget.transactions SET ($Columns) = ($transactionRow) WHERE id = ${expense.id} AND kind = 'expense'
+            sql"""UPDATE budget.transactions SET ($Columns) = (${values(
+                transfer
+              )}) WHERE id = ${expense.id} AND kind = 'expense'
                                             AND account_id = ${expense.budgetAccountId} AND amount_minor = ${expense.amountMinor}""".update
               .run()
           else 0
@@ -623,18 +588,68 @@ object TransactionRepository {
     */
   val TrashLimit = 500
 
-  /**
-    * In the order of [[TransactionRow]]'s fields.
-    */
-  private val Columns = SqlLiteral(
-    """id, owner_id, account_id, kind, amount_minor, tx_date, title, note, category_id, category_source, payee_id, tags,
-       to_account_id, to_amount_minor, refund_of, objective_id, recurring_transaction_id, due_date, excluded_budgets, import_key,
+  // Before and after the splits, in the order of `Transaction`'s fields
+  private val ColumnsBeforeSplits =
+    "id, owner_id, account_id, kind, amount_minor, tx_date, title, note, category_id, category_source, payee_id, tags"
+
+  private val ColumnsAfterSplits =
+    """to_account_id, to_amount_minor, refund_of, objective_id, recurring_transaction_id, due_date, excluded_budgets, import_key,
        created_by, created_at, exclude_from_stats, needs_review, to_import_key"""
+
+  /**
+    * Of the table itself, which has no splits. [[values]] has what goes in them.
+    */
+  private val Columns = SqlLiteral(s"$ColumnsBeforeSplits, $ColumnsAfterSplits")
+
+  // The splits `s` of a transaction, as JSON
+  private val SplitsAsJson =
+    """jsonb_agg(jsonb_build_object('categoryId', s.category_id, 'amountMinor', s.amount_minor,
+                                    'note', s.note, 'tags', s.tags, 'refundOf', s.refund_of)
+                 ORDER BY s.position)"""
+
+  /**
+    * A whole transaction, of a query that calls the table `t`. It looks up the splits of each
+    * transaction by itself, which is fast for a page; [[all]] is for many.
+    */
+  private val WithSplits = SqlLiteral(
+    s"""$ColumnsBeforeSplits,
+        (SELECT coalesce($SplitsAsJson, '[]') FROM budget.transaction_splits s WHERE s.transaction_id = t.id),
+        $ColumnsAfterSplits"""
   )
 
-  private val SplitColumns = SqlLiteral(
-    "s.transaction_id, s.category_id, s.amount_minor, s.note, s.tags, s.refund_of"
+  // The columns of `t` and, in between, the splits that [[all]] has gathered
+  private val WithGatheredSplits = SqlLiteral(
+    s"$ColumnsBeforeSplits, coalesce(gathered.splits, '[]'), $ColumnsAfterSplits"
   )
+
+  /**
+    * All transactions `t` that `condition` lets through, the oldest first. Their splits are
+    * gathered once and then joined: with 50,000 transactions a lookup for each took a third longer.
+    */
+  private def all(condition: Frag)(using DbCon): List[Transaction] =
+    sql"""WITH asked AS (SELECT $Columns FROM budget.transactions t WHERE $condition)
+          SELECT $WithGatheredSplits FROM asked
+          LEFT JOIN (
+            SELECT s.transaction_id, ${SqlLiteral(SplitsAsJson)} AS splits
+            FROM budget.transaction_splits s JOIN asked ON asked.id = s.transaction_id
+            GROUP BY s.transaction_id
+          ) gathered ON gathered.transaction_id = asked.id
+          ORDER BY tx_date, created_at""".query[Transaction].run().toList
+
+  /**
+    * For `RETURNING`: the transaction as it was saved, with its splits, which are written next.
+    */
+  private def saved(transaction: Transaction): Frag =
+    sql"${SqlLiteral(ColumnsBeforeSplits)}, ${transaction.splits}::jsonb, ${SqlLiteral(ColumnsAfterSplits)}"
+
+  private def values(transaction: Transaction): Frag =
+    sql"""${transaction.id}, ${transaction.ownerId}, ${transaction.budgetAccountId}, ${transaction.kind},
+          ${transaction.amountMinor}, ${transaction.date}, ${transaction.title}, ${transaction.note},
+          ${transaction.categoryId}, ${transaction.categorySource}, ${transaction.payeeId}, ${transaction.tags},
+          ${transaction.toBudgetAccountId}, ${transaction.toAmountMinor}, ${transaction.refundOf},
+          ${transaction.objectiveId}, ${transaction.recurringTransactionId}, ${transaction.dueDate},
+          ${transaction.excludedBudgets}, ${transaction.importKey}, ${transaction.createdBy}, ${transaction.createdAt},
+          ${transaction.excludeFromStats}, ${transaction.needsReview}, ${transaction.toImportKey}"""
 
   /**
     * Transactions `t` touching one of `budgetAccountIds`. Splits are matched by joining on this
@@ -699,29 +714,6 @@ object TransactionRepository {
     }
   }
 
-  private def withSplits(
-      transactionRows: Vector[TransactionRow],
-      splits: Vector[(TransactionId, Split)]
-  ): List[Transaction] = {
-    val splitsByTransaction =
-      splits.groupMap((transactionId, _) => transactionId)((_, split) => split)
-    transactionRows.toList.map(r =>
-      r.toTransaction(splitsByTransaction.get(r.id).fold(Nil)(_.toList))
-    )
-  }
-
-  private def withSplitsOf(
-      transactionRows: Vector[TransactionRow]
-  )(using DbCon): List[Transaction] = {
-    val ids = transactionRows.map(_.id).toList
-    withSplits(
-      transactionRows,
-      sql"SELECT $SplitColumns FROM budget.transaction_splits s WHERE s.transaction_id = ANY($ids) ORDER BY s.transaction_id, s.position"
-        .query[(TransactionId, Split)]
-        .run()
-    )
-  }
-
   private def writeSplits(transaction: Transaction)(using DbCon): Unit = {
     val _ =
       sql"DELETE FROM budget.transaction_splits WHERE transaction_id = ${transaction.id}".update
@@ -738,14 +730,13 @@ object TransactionRepository {
     * recorded; `None` if it was. Runs in the caller's transaction, so its splits commit with it.
     */
   def insertIfNew(transaction: Transaction)(using DbTx): Option[Transaction] = {
-    val transactionRow = TransactionRow.of(transaction)
-    sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) ON CONFLICT DO NOTHING RETURNING $Columns"
-      .returning[TransactionRow]
+    sql"INSERT INTO budget.transactions ($Columns) VALUES (${values(transaction)}) ON CONFLICT DO NOTHING RETURNING ${saved(transaction)}"
+      .returning[Transaction]
       .run()
       .headOption
-      .map { savedTransactionRow =>
+      .map { savedTransaction =>
         writeSplits(transaction)
-        savedTransactionRow.toTransaction(transaction.splits)
+        savedTransaction
       }
   }
 
@@ -755,8 +746,7 @@ object TransactionRepository {
     */
   def insertPayments(payments: List[Transaction])(using DbTx): Int =
     batchUpdate(payments) { payment =>
-      val transactionRow = TransactionRow.of(payment)
-      sql"INSERT INTO budget.transactions ($Columns) VALUES ($transactionRow) ON CONFLICT DO NOTHING".update
+      sql"INSERT INTO budget.transactions ($Columns) VALUES (${values(payment)}) ON CONFLICT DO NOTHING".update
     } match {
       case BatchUpdateResult.Success(inserted) => inserted.toInt
       // No counts: only when the driver rewrites the statements of a batch, which is off

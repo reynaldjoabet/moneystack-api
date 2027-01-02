@@ -7,7 +7,8 @@ import scala.reflect.ClassTag
 
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
-import moneystack.model.{Email, FreeText, Frequency, Title}
+import com.github.plokhotnyuk.jsoniter_scala.core.{writeToString, JsonValueCodec}
+import moneystack.model.{Email, FreeText, Frequency, JsonCodecs, Title}
 import moneystack.model.money.*
 import resourceserver.model.jose.Subject
 
@@ -30,6 +31,14 @@ def checked[A, B](
       ),
     unwrap
   )
+
+/**
+  * Rows of another table that a query returns with the row they belong to, as one `jsonb` value.
+  */
+def rowsAsJson[A](rows: JsonValueCodec[List[A]]): DbCodec[List[A]] = {
+  given JsonValueCodec[List[A]] = rows
+  checked(DbCodec[String], JsonCodecs.readStored[List[A]](_), writeToString(_))
+}
 
 /**
   * An id in a `uuid` column.

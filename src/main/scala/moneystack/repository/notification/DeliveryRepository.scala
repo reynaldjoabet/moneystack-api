@@ -64,9 +64,34 @@ final class DeliveryRepository(database: UserDatabase) {
               LEFT JOIN notification.email_addresses e
                 ON r.channel = 'email' AND e.user_id = n.user_id AND e.verified_at IS NOT NULL
               LEFT JOIN notification.push_subscriptions s ON s.id = r.push_subscription_id
-              ORDER BY r.id""".query[DeliveryRow].run().toList
+              ORDER BY r.id"""
+          .query[
+            (
+                DeliveryId,
+                Int,
+                NotificationId,
+                NotificationKind,
+                String,
+                Option[String],
+                Option[UUID],
+                NotificationChannel,
+                Option[Email],
+                Option[PushTarget]
+            )
+          ]
+          .run()
+          .toList
       }
-      .map(_.map(_.dueDelivery))
+      .map(_.map {
+        (id, attempts, notificationId, kind, title, body, subjectId, channel, email, pushTarget) =>
+          val target = channel match {
+            case NotificationChannel.Email   => email.map(DeliveryTarget.ByEmail(_))
+            case NotificationChannel.WebPush => pushTarget.map(DeliveryTarget.ByWebPush(_))
+          }
+          target
+            .map(DueDelivery(id, attempts, notificationId, kind, title, body, subjectId, _))
+            .toRight(id -> attempts)
+      })
       .flatMap(found =>
         // The user has removed the address since then
         recordFailed(found.collect { case Left((id, attempts)) => (id, attempts) }, now)
@@ -239,42 +264,5 @@ object DeliveryRepository {
     * What is older is not sent any more, such as what waited until emails were set up.
     */
   private val MaxAge = 2.days
-
-  /**
-    * A line of [[DeliveryRepository.reserve]], with the values of either channel.
-    */
-  private final case class DeliveryRow(
-      id: DeliveryId,
-      attempts: Int,
-      notificationId: NotificationId,
-      kind: NotificationKind,
-      title: String,
-      body: Option[String],
-      subjectId: Option[UUID],
-      channel: NotificationChannel,
-      email: Option[Email],
-      pushSubscriptionId: Option[PushSubscriptionId],
-      endpoint: Option[PushEndpoint],
-      publicKey: Option[PushPublicKey],
-      authSecret: Option[PushAuthSecret]
-  ) derives DbCodec {
-
-    def dueDelivery: Either[(DeliveryId, Int), DueDelivery] = {
-      val target = channel match {
-        case NotificationChannel.Email   => email.map(DeliveryTarget.ByEmail(_))
-        case NotificationChannel.WebPush =>
-          for {
-            id     <- pushSubscriptionId
-            to     <- endpoint
-            key    <- publicKey
-            secret <- authSecret
-          } yield DeliveryTarget.ByWebPush(PushTarget(id, to, key, secret))
-      }
-      target
-        .map(DueDelivery(id, attempts, notificationId, kind, title, body, subjectId, _))
-        .toRight(id -> attempts)
-    }
-
-  }
 
 }

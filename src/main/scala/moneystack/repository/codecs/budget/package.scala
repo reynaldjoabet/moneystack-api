@@ -5,13 +5,13 @@ import zio.json.JsonCodec
 import com.github.plokhotnyuk.jsoniter_scala.core.{writeToString, JsonValueCodec}
 import moneystack.model.budget.*
 import moneystack.model.JsonCodecs
-import moneystack.repository.codecs.{checked, enumOf, uuidArrayOf, uuidOf, given}
+import moneystack.repository.codecs.{checked, enumOf, rowsAsJson, uuidArrayOf, uuidOf, given}
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
 
 // Magnum codecs for the budget tables. Rows are read by position, in the order of each class's
-// fields; a transaction and a budget are read without their splits and limits, which live in
-// tables of their own.
+// fields; the splits of a transaction and the limits of a budget, which live in tables of their
+// own, are read as JSON.
 
 given budgetAccountId: DbCodec[BudgetAccountId] =
   uuidOf(BudgetAccountId.assume, _.value)
@@ -159,6 +159,20 @@ given ruleActions: DbCodec[List[Action]] = {
 }
 
 given rule: DbCodec[Rule] = DbCodec.derived
+
+given splits: DbCodec[List[Split]] = {
+  import io.github.iltotore.iron.jsoniter.given
+  rowsAsJson(JsonCodecs.stored[List[Split]])
+}
+
+given transaction: DbCodec[Transaction] = DbCodec.derived
+
+given categoryLimits: DbCodec[List[CategoryLimit]] = {
+  import io.github.iltotore.iron.jsoniter.given
+  rowsAsJson(JsonCodecs.stored[List[CategoryLimit]])
+}
+
+given budget: DbCodec[Budget] = DbCodec.derived
 
 /**
   * A whole transaction as JSON text; queries cast it to and from `jsonb`.

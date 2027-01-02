@@ -39,3 +39,4 @@ given notification: DbCodec[Notification]                     = DbCodec.derived
 given notificationPreference: DbCodec[NotificationPreference] = DbCodec.derived
 given pushDevice: DbCodec[PushDevice]                         = DbCodec.derived
 given dueEmailCode: DbCodec[DueEmailCode]                     = DbCodec.derived
+given pushTarget: DbCodec[PushTarget]                         = DbCodec.derived

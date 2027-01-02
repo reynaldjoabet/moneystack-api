@@ -2,7 +2,6 @@ package moneystack.repository.portfolio
 
 import zio.*
 
-import moneystack.model.money.Bps
 import moneystack.model.portfolio.*
 import moneystack.repository.codecs.given
 import moneystack.repository.codecs.portfolio.given
@@ -37,16 +36,19 @@ final class PortfolioPlanRepository(database: UserDatabase) {
         .toList
     )
 
-  private val LimitColumns = SqlLiteral(
-    "id, owner_id, name, contribution_year, limit_amount, currency, start_date, end_date"
-  )
+  // Before and after the accounts, in the order of `ContributionLimit`'s fields
+  private val LimitColumns =
+    SqlLiteral("id, owner_id, name, contribution_year, limit_amount, currency")
+
+  private val LimitPeriodColumns = SqlLiteral("start_date, end_date")
 
   def createLimit(contributionLimit: ContributionLimit): UIO[ContributionLimit] =
     database.transactAs(contributionLimit.ownerId) {
-      val contributionLimitRow = ContributionLimitRow.of(contributionLimit)
-      val _                    =
-        sql"INSERT INTO portfolio.contribution_limits ($LimitColumns) VALUES ($contributionLimitRow)".update
-          .run()
+      val _ =
+        sql"""INSERT INTO portfolio.contribution_limits ($LimitColumns, $LimitPeriodColumns)
+              VALUES (${contributionLimit.id}, ${contributionLimit.ownerId}, ${contributionLimit.name},
+                      ${contributionLimit.year}, ${contributionLimit.limitAmount}, ${contributionLimit.currency},
+                      ${contributionLimit.startDate}, ${contributionLimit.endDate})""".update.run()
       val _ = batchUpdate(contributionLimit.accountIds)(a =>
         sql"INSERT INTO portfolio.contribution_limit_accounts (limit_id, account_id) VALUES (${contributionLimit.id}, $a)".update
       )
@@ -54,22 +56,17 @@ final class PortfolioPlanRepository(database: UserDatabase) {
     }
 
   def limits(owner: Subject): UIO[List[ContributionLimit]] =
-    database.readAs(owner) {
-      val foundContributionLimitRows =
-        sql"""SELECT $LimitColumns FROM portfolio.contribution_limits WHERE owner_id = $owner
-                           ORDER BY contribution_year DESC, name"""
-          .query[ContributionLimitRow]
-          .run()
-      val accounts =
-        sql"""SELECT la.limit_id, la.account_id FROM portfolio.contribution_limit_accounts la
-                           JOIN portfolio.contribution_limits l ON l.id = la.limit_id WHERE l.owner_id = $owner
-                           ORDER BY la.account_id""".query[(LimitId, InvestmentAccountId)].run()
-      val accountsByLimit =
-        accounts.groupMap((limitId, _) => limitId)((_, investmentAccountId) => investmentAccountId)
-      foundContributionLimitRows
-        .map(l => l.toLimit(accountsByLimit.getOrElse(l.id, Vector.empty).toList))
+    database.readAs(owner)(
+      sql"""SELECT $LimitColumns,
+                   ARRAY(SELECT a.account_id FROM portfolio.contribution_limit_accounts a
+                         WHERE a.limit_id = l.id ORDER BY a.account_id),
+                   $LimitPeriodColumns
+            FROM portfolio.contribution_limits l WHERE owner_id = $owner
+            ORDER BY contribution_year DESC, name"""
+        .query[ContributionLimit]
+        .run()
         .toList
-    }
+    )
 
   def deleteLimit(owner: Subject, limitId: LimitId): UIO[Boolean] =
     database.transactAs(owner)(
@@ -77,37 +74,40 @@ final class PortfolioPlanRepository(database: UserDatabase) {
         .run() > 0
     )
 
-  private val GoalColumns =
-    SqlLiteral("id, owner_id, name, target_amount, currency, target_date, monthly_contribution, expected_return, created_at")
+  // Before the funding, in the order of `Goal`'s fields. `created_at` follows it
+  private val GoalColumns = SqlLiteral(
+    "id, owner_id, name, target_amount, currency, target_date, monthly_contribution, expected_return"
+  )
 
   def createGoal(goal: Goal): UIO[Goal] =
     database.transactAs(goal.ownerId) {
-      val goalRow      = GoalRow.of(goal)
-      val savedGoalRow =
-        sql"INSERT INTO portfolio.goals ($GoalColumns) VALUES ($goalRow) RETURNING $GoalColumns"
-          .returning[GoalRow]
+      val savedGoal =
+        sql"""INSERT INTO portfolio.goals ($GoalColumns, created_at)
+              VALUES (${goal.id}, ${goal.ownerId}, ${goal.name}, ${goal.targetAmount}, ${goal.currency},
+                      ${goal.targetDate}, ${goal.monthlyContribution}, ${goal.expectedAnnualReturn}, ${goal.createdAt})
+              RETURNING $GoalColumns, ${goal.funding}::jsonb, created_at"""
+          .returning[Goal]
           .run()
           .head
+      // A statement of its own: the policy of this table looks for the goal, which must be there
       val _ = batchUpdate(goal.funding)(f =>
         sql"INSERT INTO portfolio.goal_funding (goal_id, account_id, share_bps) VALUES (${goal.id}, ${f.accountId}, ${f.shareBps})".update
       )
-      savedGoalRow.toGoal(goal.funding)
+      savedGoal
     }
 
   def goals(owner: Subject): UIO[List[Goal]] =
-    database.readAs(owner) {
-      val goalRows =
-        sql"SELECT $GoalColumns FROM portfolio.goals WHERE owner_id = $owner ORDER BY created_at"
-          .query[GoalRow]
-          .run()
-      val funding = sql"""SELECT f.goal_id, f.account_id, f.share_bps FROM portfolio.goal_funding f
-                          JOIN portfolio.goals g ON g.id = f.goal_id WHERE g.owner_id = $owner
-                          ORDER BY f.account_id""".query[(GoalId, InvestmentAccountId, Bps)].run()
-      val fundingByGoal = funding.groupMap((goalId, _, _) => goalId)(
-        (_, investmentAccountId, bps) => GoalFunding(investmentAccountId, bps)
-      )
-      goalRows.map(g => g.toGoal(fundingByGoal.getOrElse(g.id, Vector.empty).toList)).toList
-    }
+    database.readAs(owner)(
+      sql"""SELECT $GoalColumns,
+                   (SELECT coalesce(jsonb_agg(jsonb_build_object('accountId', f.account_id, 'shareBps', f.share_bps)
+                                              ORDER BY f.account_id), '[]')
+                    FROM portfolio.goal_funding f WHERE f.goal_id = g.id),
+                   created_at
+            FROM portfolio.goals g WHERE owner_id = $owner ORDER BY created_at"""
+        .query[Goal]
+        .run()
+        .toList
+    )
 
   def deleteGoal(owner: Subject, goalId: GoalId): UIO[Boolean] =
     database.transactAs(owner)(

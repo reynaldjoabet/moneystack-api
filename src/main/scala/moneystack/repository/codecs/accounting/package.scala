@@ -1,12 +1,14 @@
 package moneystack.repository.codecs.accounting
 
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import moneystack.model.accounting.*
-import moneystack.repository.codecs.{checked, enumOf, uuidArrayOf, uuidOf, given}
+import moneystack.model.JsonCodecs
+import moneystack.repository.codecs.{checked, enumOf, rowsAsJson, uuidArrayOf, uuidOf, given}
 import com.augustnagro.magnum.pg.SqlArrayCodec
 import com.augustnagro.magnum.DbCodec
 
 // Magnum codecs for the accounting tables. Rows are read by position, in the order of each class's
-// fields; a bank rule is read without its conditions, which live in a table of their own.
+// fields; the conditions of a bank rule, which live in a table of their own, are read as JSON.
 
 // ---- identifiers ----
 given ledgerAccountId: DbCodec[LedgerAccountId] =
@@ -119,3 +121,14 @@ given documentEvent: DbCodec[DocumentEvent]               = DbCodec.derived
 given recurringDocument: DbCodec[RecurringDocument]       = DbCodec.derived
 given reconciliation: DbCodec[Reconciliation]             = DbCodec.derived
 given accountLine: DbCodec[AccountLine]                   = DbCodec.derived
+
+given bankRuleConditions: DbCodec[List[BankRuleCondition]] = {
+  // Without these, the macro would take the names of the cases, which are not those in the database
+  given JsonValueCodec[BankRuleField] =
+    JsonCodecs.text(BankRuleField.parse, BankRuleField.render)
+  given JsonValueCodec[BankRuleOperator] =
+    JsonCodecs.text(BankRuleOperator.parse, BankRuleOperator.render)
+  rowsAsJson(JsonCodecs.stored[List[BankRuleCondition]])
+}
+
+given bankRule: DbCodec[BankRule] = DbCodec.derived

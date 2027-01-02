@@ -11,38 +11,39 @@ import com.augustnagro.magnum.*
   */
 object BankingRepository {
 
-  private val RuleColumns =
-    SqlLiteral("id, name, priority, apply_to, conjunction, account_id, contact_id, auto_categorize, active, created_at")
+  // Before and after the conditions, in the order of `BankRule`'s fields
+  private val RuleColumns = SqlLiteral("id, name, priority, apply_to, conjunction")
+
+  private val RuleActionColumns =
+    SqlLiteral("account_id, contact_id, auto_categorize, active, created_at")
 
   def createRule(bankRule: BankRule)(using DbTx): BankRule = {
-    val bankRuleRow      = BankRuleRow.of(bankRule)
-    val savedBankRuleRow =
-      sql"INSERT INTO accounting.bank_rules ($RuleColumns) VALUES ($bankRuleRow) RETURNING $RuleColumns"
-        .returning[BankRuleRow]
+    val savedBankRule =
+      sql"""INSERT INTO accounting.bank_rules ($RuleColumns, $RuleActionColumns)
+            VALUES (${bankRule.id}, ${bankRule.name}, ${bankRule.priority}, ${bankRule.applyTo}, ${bankRule.conjunction},
+                    ${bankRule.accountId}, ${bankRule.contactId}, ${bankRule.autoCategorize}, ${bankRule.active},
+                    ${bankRule.createdAt})
+            RETURNING $RuleColumns, ${bankRule.conditions}::jsonb, $RuleActionColumns"""
+        .returning[BankRule]
         .run()
         .head
     val _ = batchUpdate(bankRule.conditions.zipWithIndex)((c, i) =>
       sql"""INSERT INTO accounting.bank_rule_conditions (rule_id, position, field, operator, value)
             VALUES (${bankRule.id}, ${i + 1}, $c)""".update
     )
-    savedBankRuleRow.toRule(bankRule.conditions)
+    savedBankRule
   }
 
-  def rules(using DbCon): List[BankRule] = {
-    val foundBankRuleRows =
-      sql"SELECT $RuleColumns FROM accounting.bank_rules ORDER BY priority, created_at"
-        .query[BankRuleRow]
-        .run()
-    val ruleConditions =
-      sql"SELECT rule_id, field, operator, value FROM accounting.bank_rule_conditions ORDER BY rule_id, position"
-        .query[(BankRuleId, BankRuleCondition)]
-        .run()
-    val conditionsByRule =
-      ruleConditions.groupMap((bankRuleId, _) => bankRuleId)((_, condition) => condition)
-    foundBankRuleRows
-      .map(r => r.toRule(conditionsByRule.getOrElse(r.id, Vector.empty).toList))
+  def rules(using DbCon): List[BankRule] =
+    sql"""SELECT $RuleColumns,
+                 (SELECT coalesce(jsonb_agg(jsonb_build_object('field', c.field, 'operator', c.operator, 'value', c.value)
+                                            ORDER BY c.position), '[]')
+                  FROM accounting.bank_rule_conditions c WHERE c.rule_id = r.id),
+                 $RuleActionColumns
+          FROM accounting.bank_rules r ORDER BY priority, created_at"""
+      .query[BankRule]
+      .run()
       .toList
-  }
 
   def setRuleActive(bankRuleId: BankRuleId, active: Boolean)(using DbCon): Boolean =
     sql"UPDATE accounting.bank_rules SET active = $active WHERE id = $bankRuleId".update.run() > 0
