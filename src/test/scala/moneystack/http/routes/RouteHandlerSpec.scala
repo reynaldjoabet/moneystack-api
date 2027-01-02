@@ -11,7 +11,7 @@ import resourceserver.model.{ClientId, Issuer}
 import resourceserver.model.jose.{Audience, AudienceMember, JwtId, NumericDate, Subject}
 import resourceserver.model.token.AccessTokenClaims
 
-object UserRequestHandlerSpec extends ZIOSpecDefault {
+object RouteHandlerSpec extends ZIOSpecDefault {
 
   private val claims = AccessTokenClaims(
     iss = Issuer("https://as.example"),
@@ -23,17 +23,17 @@ object UserRequestHandlerSpec extends ZIOSpecDefault {
     jti = JwtId("jti-1")
   )
 
-  private val userRequestHandler = UserRequestHandler[String](ApiError.BadRequest(_))
+  private val routeHandler = RouteHandler[String](ApiError.BadRequest(_))
 
-  def spec = suite("UserRequestHandler")(
+  def spec = suite("RouteHandler")(
     test("maps PostgreSQL deadlocks (40P01) and serialization failures (40001) to 409 Conflict") {
       for {
-        deadlock <- userRequestHandler
+        deadlock <- routeHandler
                       .withUser(_ => ZIO.die(SQLException("deadlock detected", "40P01")))
                       .provideEnvironment(ZEnvironment(claims))
                       .flip
         serialization <-
-          userRequestHandler
+          routeHandler
             .withUser(_ => ZIO.die(SQLException("could not serialize access", "40001")))
             .provideEnvironment(ZEnvironment(claims))
             .flip

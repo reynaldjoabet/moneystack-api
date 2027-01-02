@@ -28,7 +28,7 @@ private[budget] final class BudgetPlanRoutes(
     plans: BudgetPlanService
 ) {
 
-  import budgetUserRequestHandler.*
+  import budgetHandler.*
 
   private def periodStart(text: String): IO[Response, LocalDate] =
     ZIO.fromEither(QueryReader.date(text)).mapError(badRequest)

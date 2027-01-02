@@ -10,7 +10,7 @@ import moneystack.http.request.notification.{given, *}
 import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.notification.{given, *}
 import moneystack.http.response.JsonResponse
-import moneystack.http.routes.UserRequestHandler
+import moneystack.http.routes.RouteHandler
 import moneystack.model.error.NotificationError
 import moneystack.model.notification.*
 import moneystack.service.notification.NotificationService
@@ -21,8 +21,8 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class NotificationRoutes(notificationService: NotificationService) {
 
-  private val userRequestHandler = UserRequestHandler[NotificationError](NotificationApiError.of)
-  import userRequestHandler.*
+  private val routeHandler = RouteHandler[NotificationError](NotificationApiError.of)
+  import routeHandler.*
 
   private val list = Routes(
     Method.GET / "notifications" -> handler((_: Request) =>

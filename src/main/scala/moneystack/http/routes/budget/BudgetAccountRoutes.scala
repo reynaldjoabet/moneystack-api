@@ -25,7 +25,7 @@ private[budget] final class BudgetAccountRoutes(
     templates: TransactionTemplateService
 ) {
 
-  import budgetUserRequestHandler.*
+  import budgetHandler.*
 
   private val budgetAccounts = Routes(
     Method.GET / "budget" / "accounts" -> handler((_: Request) =>

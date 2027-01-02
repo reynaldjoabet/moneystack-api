@@ -9,7 +9,7 @@ import moneystack.client.banks.BankTokens
 import moneystack.http.error.BankConnectionApiError
 import moneystack.http.request.budget.{given, *}
 import moneystack.http.response.budget.given
-import moneystack.http.routes.UserRequestHandler
+import moneystack.http.routes.RouteHandler
 import moneystack.model.budget.*
 import moneystack.model.error.BankConnectionError
 import moneystack.service.budget.BankConnectionService
@@ -21,10 +21,10 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
 
-  private val userRequestHandler =
-    UserRequestHandler[BankConnectionError](BankConnectionApiError.of)
+  private val routeHandler =
+    RouteHandler[BankConnectionError](BankConnectionApiError.of)
 
-  import userRequestHandler.*
+  import routeHandler.*
 
   val readRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.GET / "budget" / "bank-connections" -> handler((_: Request) =>

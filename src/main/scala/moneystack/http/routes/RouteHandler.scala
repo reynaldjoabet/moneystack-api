@@ -18,14 +18,14 @@ import resourceserver.model.token.AccessTokenClaims
 
 /**
   * Handles the requests of a feature: it does something for the user of the token, and answers the
-  * result as JSON or refuses with what [[failed]] makes of the error.
+  * result as JSON or maps the error to an HTTP response using [[toApiError]].
   *
   * The user always comes from the token here, so a route cannot take it from the address or the
   * body by mistake.
   */
-final class UserRequestHandler[E](failed: E => ApiError) {
+final class RouteHandler[E](toApiError: E => ApiError) {
 
-  import UserRequestHandler.*
+  import RouteHandler.*
 
   def withUser(work: Subject => IO[Response, Response]): Handled =
     ZIO.serviceWithZIO[AccessTokenClaims](claims =>
@@ -134,11 +134,11 @@ final class UserRequestHandler[E](failed: E => ApiError) {
       .mapError(_ => ApiError.BadRequest("The body could not be read").response)
       .flatMap(body => QueryReader.orBadRequest(InputLimits.text(body)))
 
-  def errorResponse(error: E): Response = failed(error).response
+  def errorResponse(error: E): Response = toApiError(error).response
 
 }
 
-object UserRequestHandler {
+object RouteHandler {
 
   // The code of PostgreSQL for a number that does not fit its type
   private val NumberOutOfRange = "22003"

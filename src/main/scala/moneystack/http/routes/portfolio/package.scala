@@ -9,15 +9,15 @@ import moneystack.http.error.PortfolioApiError
 import moneystack.http.request.QueryReader
 import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.UserRequestHandler
-import moneystack.http.routes.UserRequestHandler.Handled
+import moneystack.http.routes.RouteHandler
+import moneystack.http.routes.RouteHandler.Handled
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.{InvestmentAccountId, NetWorthExclusions, Taxonomy}
 import resourceserver.model.jose.Subject
 
-private[portfolio] val portfolioUserRequestHandler: UserRequestHandler[PortfolioError] =
-  UserRequestHandler[PortfolioError](PortfolioApiError.of)
+private[portfolio] val portfolioHandler: RouteHandler[PortfolioError] =
+  RouteHandler[PortfolioError](PortfolioApiError.of)
 
 private[portfolio] def currency(
     req: Request,
@@ -55,12 +55,12 @@ private[portfolio] def reportForPeriod[A: ResponseEncoder](
       A
     ]
 ): Handled =
-  portfolioUserRequestHandler.withUser(user =>
+  portfolioHandler.withUser(user =>
     for {
       ids        <- accountFilter(req)
       (from, to) <- QueryReader.period(req)
       ccy        <- currency(req, defaultCurrency)
       out        <- read(user, ids, from, to, ccy)
-               .mapBoth(portfolioUserRequestHandler.errorResponse, JsonResponse.ok(_))
+               .mapBoth(portfolioHandler.errorResponse, JsonResponse.ok(_))
     } yield out
   )
