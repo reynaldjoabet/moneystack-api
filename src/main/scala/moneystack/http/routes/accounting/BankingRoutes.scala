@@ -19,7 +19,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class BankingRoutes(banking: BankingService) {
 
-  import accountingHandler.*
+  import accountingHandlerSupport.*
 
   private val rules = Routes(
     Method.GET / "accountant" / "banking" / "rules" -> handler((_: Request) =>

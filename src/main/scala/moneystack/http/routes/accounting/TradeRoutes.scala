@@ -11,7 +11,6 @@ import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.accounting.given
 import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.RouteHandler.Handled
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CatalogService, TradeService}
 import resourceserver.model.token.AccessTokenClaims
@@ -22,12 +21,14 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
 
-  import accountingHandler.*
+  import accountingHandlerSupport.*
 
   /**
     * `POST .../{id}/active` with `{"active": ...}`: 200 with the row, 404 without one.
     */
-  private def setActive[A: ResponseEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
+  private def setActive[A: ResponseEncoder](
+      req: Request
+  )(set: Boolean => UIO[Option[A]]): ZIO[AccessTokenClaims, Response, Response] =
     withUser(_ =>
       JsonBodyReader
         .read[SetActiveRequest](req)

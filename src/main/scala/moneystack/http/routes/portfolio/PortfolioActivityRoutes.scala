@@ -23,7 +23,7 @@ private[portfolio] final class PortfolioActivityRoutes(
     portfolio: PortfolioService
 ) {
 
-  import portfolioHandler.*
+  import portfolioHandlerSupport.*
 
   private val activityList = Routes(
     Method.GET / "portfolio" / "activities" -> handler((req: Request) =>

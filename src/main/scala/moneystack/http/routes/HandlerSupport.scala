@@ -17,17 +17,19 @@ import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
 
 /**
-  * Handles the requests of a feature: it does something for the user of the token, and answers the
-  * result as JSON or maps the error to an HTTP response using [[toApiError]].
+  * Shared operations for ZIO HTTP handlers. They read request bodies, encode JSON responses and map
+  * feature errors to HTTP responses using [[toApiError]].
   *
   * The user always comes from the token here, so a route cannot take it from the address or the
   * body by mistake.
   */
-final class RouteHandler[E](toApiError: E => ApiError) {
+final class HandlerSupport[E](toApiError: E => ApiError) {
 
-  import RouteHandler.*
+  import HandlerSupport.*
 
-  def withUser(work: Subject => IO[Response, Response]): Handled =
+  def withUser(
+      work: Subject => IO[Response, Response]
+  ): ZIO[AccessTokenClaims, Response, Response] =
     ZIO.serviceWithZIO[AccessTokenClaims](claims =>
       refuseOverflow(refuseCollision(refuseSlow(work(claims.sub))))
     )
@@ -101,7 +103,9 @@ final class RouteHandler[E](toApiError: E => ApiError) {
   ): IO[Response, Response] =
     work.mapBoth(errorResponse, JsonResponse.withStatus(status, _))
 
-  def respond[A: ResponseEncoder](work: Subject => IO[E, A]): Handled =
+  def respond[A: ResponseEncoder](
+      work: Subject => IO[E, A]
+  ): ZIO[AccessTokenClaims, Response, Response] =
     withUser(user => responseOf(work(user)))
 
   /**
@@ -109,12 +113,12 @@ final class RouteHandler[E](toApiError: E => ApiError) {
     */
   def withBody[B: RequestDecoder, A: ResponseEncoder](request: Request, status: Status = Status.Ok)(
       work: (Subject, B) => IO[E, A]
-  ): Handled =
+  ): ZIO[AccessTokenClaims, Response, Response] =
     withUser(user =>
       JsonBodyReader.read[B](request).flatMap(body => responseOf(work(user, body), status))
     )
 
-  def noContent(work: Subject => IO[E, Unit]): Handled =
+  def noContent(work: Subject => IO[E, Unit]): ZIO[AccessTokenClaims, Response, Response] =
     withUser(user => work(user).mapBoth(errorResponse, _ => Response.status(Status.NoContent)))
 
   /**
@@ -138,7 +142,7 @@ final class RouteHandler[E](toApiError: E => ApiError) {
 
 }
 
-object RouteHandler {
+object HandlerSupport {
 
   // The code of PostgreSQL for a number that does not fit its type
   private val NumberOutOfRange = "22003"
@@ -148,7 +152,5 @@ object RouteHandler {
 
   // For a statement that was ended by statement_timeout
   private val QueryCanceled = "57014"
-
-  type Handled = ZIO[AccessTokenClaims, Response, Response]
 
 }

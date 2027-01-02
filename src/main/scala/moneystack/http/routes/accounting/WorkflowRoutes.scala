@@ -20,7 +20,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
 
-  import accountingHandler.*
+  import accountingHandlerSupport.*
 
   /**
     * Drafts, history and recurring templates under `/accountant/invoices` or `/accountant/bills`.

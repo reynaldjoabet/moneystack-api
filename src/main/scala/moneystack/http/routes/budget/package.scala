@@ -10,8 +10,7 @@ import moneystack.http.request.QueryReader
 import moneystack.http.request.QueryReader.badRequest
 import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.{FeatureRoutes, RouteHandler}
-import moneystack.http.routes.RouteHandler.Handled
+import moneystack.http.routes.{FeatureRoutes, HandlerSupport}
 import moneystack.model.budget.{BudgetAccountId, CalendarLoanPayment}
 import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
@@ -25,8 +24,8 @@ import resourceserver.model.OAuthScope
 
 private val PortfolioScope = OAuthScope(FeatureRoutes.PortfolioRead)
 
-private[budget] val budgetHandler: RouteHandler[BudgetError] =
-  RouteHandler[BudgetError](BudgetApiError.of)
+private[budget] val budgetHandlerSupport: HandlerSupport[BudgetError] =
+  HandlerSupport[BudgetError](BudgetApiError.of)
 
 private[budget] def currency(
     req: Request,
@@ -69,7 +68,7 @@ private[budget] def withLoans(req: Request, netWorth: NetWorthService)(
       Response,
       Response
     ]
-): Handled =
+): ZIO[AccessTokenClaims, Response, Response] =
   ZIO.serviceWithZIO[AccessTokenClaims](claims =>
     optionalBoolean(req, "loans").flatMap { loans =>
       ZIO
@@ -79,7 +78,7 @@ private[budget] def withLoans(req: Request, netWorth: NetWorthService)(
             .response
         )
         .when(loans && !claims.scope.exists(_.includes(PortfolioScope))) *>
-        budgetHandler.withUser(user =>
+        budgetHandlerSupport.withUser(user =>
           work(
             user,
             (from, until) =>
@@ -102,11 +101,11 @@ private[budget] def insight[A: ResponseEncoder](
     withAccountFilter: Boolean = true
 )(
     report: (Subject, Period, CurrencyCode, Option[List[BudgetAccountId]]) => IO[BudgetError, A]
-): Handled =
-  budgetHandler.withUser(user =>
+): ZIO[AccessTokenClaims, Response, Response] =
+  budgetHandlerSupport.withUser(user =>
     reportFilters(req, defaultCurrency, withAccountFilter).flatMap(
       (period, ccy, budgetAccountIds) =>
         report(user, period, ccy, budgetAccountIds)
-          .mapBoth(budgetHandler.errorResponse, JsonResponse.ok(_))
+          .mapBoth(budgetHandlerSupport.errorResponse, JsonResponse.ok(_))
     )
   )
