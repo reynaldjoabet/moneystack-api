@@ -42,28 +42,42 @@ final class IdempotencyMiddleware(
   private def applyKeys(
       routes: Routes[AccessTokenClaims, Response],
       accounting: Boolean
-  ): Routes[AccessTokenClaims, Response] =
-    UserRequests.intercept(routes)((user, request, work) =>
-      if (request.method != Method.POST) work(request)
+  ): Routes[AccessTokenClaims, Response] = {
+    val (posts, others) = routes.routes.partition(_.routePattern.method == Method.POST)
+    val wrappedPosts    =
+      if (posts.isEmpty) Routes.empty
       else
-        requestKey(request).flatMap {
-          case None      => work(request)
-          case Some(key) => doOnce(user, key, request, work, accounting)
-        }
-    )
+        UserRequests.intercept(Routes.fromIterable(posts))((user, request, work) =>
+          requestKey(request).flatMap {
+            case None      => work(request)
+            case Some(key) => doOnce(user, key, request, work, accounting)
+          }
+        )
+    if (others.isEmpty) wrappedPosts
+    else Routes.fromIterable(others) ++ wrappedPosts
+  }
 
   /**
     * For files: the key would be stored before the file is, so it could say "done" for a file that
     * never arrived. An error is better than a client that relies on it.
     */
-  def refuseKeys(routes: Routes[AccessTokenClaims, Response]): Routes[AccessTokenClaims, Response] =
-    UserRequests.intercept(routes)((_, request, work) =>
-      requestKey(request).when(request.method == Method.POST).map(_.flatten).flatMap {
-        case None    => work(request)
-        case Some(_) =>
-          ZIO.fail(ApiError.BadRequest(s"$HeaderName can't be used for files").response)
-      }
-    )
+  def refuseKeys(
+      routes: Routes[AccessTokenClaims, Response]
+  ): Routes[AccessTokenClaims, Response] = {
+    val (posts, others) = routes.routes.partition(_.routePattern.method == Method.POST)
+    val wrappedPosts    =
+      if (posts.isEmpty) Routes.empty
+      else
+        UserRequests.intercept(Routes.fromIterable(posts))((_, request, work) =>
+          requestKey(request).flatMap {
+            case None    => work(request)
+            case Some(_) =>
+              ZIO.fail(ApiError.BadRequest(s"$HeaderName can't be used for files").response)
+          }
+        )
+    if (others.isEmpty) wrappedPosts
+    else Routes.fromIterable(others) ++ wrappedPosts
+  }
 
   private def doOnce(
       user: Subject,

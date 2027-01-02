@@ -30,17 +30,23 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
   def withUser(
       work: Subject => IO[Response, Response]
   ): ZIO[AccessTokenClaims, Response, Response] =
-    ZIO.serviceWithZIO[AccessTokenClaims](claims =>
-      handleOverflow(handleConflict(handleTimeout(work(claims.sub))))
-    )
+    ZIO.serviceWithZIO[AccessTokenClaims](claims => handleDefects(work(claims.sub)))
 
   /**
-    * Each amount in a request can be allowed while their product or sum is too large for a `Long`,
-    * such as a quantity times a price. The caller gets a 400 and not a 500. The cause is logged,
-    * because it can also be a mistake in our calculation.
+    * Collapses timeout, conflict, and arithmetic-overflow defect handling into one `catchSomeCause`
+    * frame on the hot path, preserving timeout -> conflict -> overflow precedence.
     */
-  private def handleOverflow(work: IO[Response, Response]): IO[Response, Response] =
+  private def handleDefects(work: IO[Response, Response]): IO[Response, Response] =
     work.catchSomeCause {
+      case cause if cause.defects.exists(isTimeout) =>
+        ZIO.logWarningCause("The database took too long", cause) *>
+          ApiErrorMetrics.count(ApiError.TimedOut) *>
+          ZIO.fail(ApiError.TimedOut.response)
+      case cause if cause.defects.exists(hasSqlState(_, Collisions)) =>
+        ZIO.logWarningCause("Two requests changed the same thing", cause) *>
+          ZIO.fail(
+            ApiError.Conflict("Something else changed this at the same moment. Try again").response
+          )
       case cause if cause.defects.exists(isOverflow) =>
         ZIO.logWarningCause("A calculated amount is too large", cause) *>
           ZIO.fail(ApiError.BadRequest("An amount is too large to calculate with").response)
@@ -56,31 +62,6 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
         Option(error.getMessage).exists(_.toLowerCase.contains("overflow"))
       case _ => false
     } || hasSqlState(defect, Set(NumberOutOfRange))
-
-  /**
-    * Two requests at the same moment that make the same thing, or one that deletes what the other
-    * uses. The check before found nothing wrong, and the database refuses the second one. It is no
-    * mistake of ours, so nobody has to be woken up for it, but the cause is logged.
-    */
-  private def handleConflict(work: IO[Response, Response]): IO[Response, Response] =
-    work.catchSomeCause {
-      case cause if cause.defects.exists(hasSqlState(_, Collisions)) =>
-        ZIO.logWarningCause("Two requests changed the same thing", cause) *>
-          ZIO.fail(
-            ApiError.Conflict("Something else changed this at the same moment. Try again").response
-          )
-    }
-
-  /**
-    * What takes the database too long, because of how much it is or because the database is busy.
-    */
-  private def handleTimeout(work: IO[Response, Response]): IO[Response, Response] =
-    work.catchSomeCause {
-      case cause if cause.defects.exists(isTimeout) =>
-        ZIO.logWarningCause("The database took too long", cause) *>
-          ApiErrorMetrics.count(ApiError.TimedOut) *>
-          ZIO.fail(ApiError.TimedOut.response)
-    }
 
   private def isTimeout(defect: Throwable): Boolean =
     causeChain(defect).exists {

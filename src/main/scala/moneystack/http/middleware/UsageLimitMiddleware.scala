@@ -1,5 +1,7 @@
 package moneystack.http.middleware
 
+import java.util.concurrent.ConcurrentHashMap
+
 import zio.*
 import zio.http.{Method, Response, Routes}
 
@@ -18,7 +20,7 @@ import resourceserver.model.token.AccessTokenClaims
   * Each server counts the requests that it works on itself.
   */
 final class UsageLimitMiddleware private (
-    activeRequests: Ref[Map[Subject, Int]],
+    activeRequests: ConcurrentHashMap[Subject, Integer],
     usage: UsageRepository,
     config: UsageConfig
 ) {
@@ -50,13 +52,19 @@ final class UsageLimitMiddleware private (
     */
   def limitStorage(
       routes: Routes[AccessTokenClaims, Response]
-  ): Routes[AccessTokenClaims, Response] =
-    UserRequests.intercept(routes)((user, request, work) =>
-      ZIO
-        .fail(StorageFull.response)
-        .whenZIO(usage.storedBy(user).map(_.reaches(config.maxStored)))
-        .when(isWrite(request.method)) *> work(request)
-    )
+  ): Routes[AccessTokenClaims, Response] = {
+    val (writes, reads) = routes.routes.partition(route => isWrite(route.routePattern.method))
+    val limitedWrites   =
+      if (writes.isEmpty) Routes.empty
+      else
+        UserRequests.intercept(Routes.fromIterable(writes))((user, request, work) =>
+          ZIO
+            .fail(StorageFull.response)
+            .whenZIO(usage.storedBy(user).map(_.reaches(config.maxStored))) *> work(request)
+        )
+    if (reads.isEmpty) limitedWrites
+    else Routes.fromIterable(reads) ++ limitedWrites
+  }
 
   /**
     * The place is given back when the work ends in any way, but after a large answer only when it
@@ -82,16 +90,35 @@ final class UsageLimitMiddleware private (
       }
     )
 
-  private def tryAcquire(user: Subject): UIO[Boolean] = activeRequests.modify { users =>
-    val count = users.getOrElse(user, 0)
-    if (count < config.maxRequests) (true, users.updated(user, count + 1)) else (false, users)
+  private def tryAcquire(user: Subject): UIO[Boolean] = ZIO.succeed {
+    var acquired = false
+    val _        = activeRequests.compute(
+      user,
+      (_, current) => {
+        val count = if (current == null) 0 else current.intValue
+        if (count < config.maxRequests) {
+          acquired = true
+          Integer.valueOf(count + 1)
+        } else current
+      }
+    )
+    acquired
   }
 
   /**
     * A user without requests leaves nothing behind.
     */
-  private def release(user: Subject): UIO[Unit] =
-    activeRequests.update(_.updatedWith(user)(_.map(_ - 1).filter(_ > 0)))
+  private def release(user: Subject): UIO[Unit] = ZIO.succeed {
+    val _ = activeRequests.compute(
+      user,
+      (_, current) =>
+        if (current == null) null
+        else {
+          val next = current.intValue - 1
+          if (next > 0) Integer.valueOf(next) else null
+        }
+    )
+  }
 
 }
 
@@ -112,8 +139,12 @@ object UsageLimitMiddleware {
     * One that counts by itself.
     */
   def make(usageRepository: UsageRepository, usageConfig: UsageConfig): UIO[UsageLimitMiddleware] =
-    Ref
-      .make(Map.empty[Subject, Int])
-      .map(new UsageLimitMiddleware(_, usageRepository, usageConfig))
+    ZIO.succeed(
+      new UsageLimitMiddleware(
+        new ConcurrentHashMap[Subject, Integer](),
+        usageRepository,
+        usageConfig
+      )
+    )
 
 }
