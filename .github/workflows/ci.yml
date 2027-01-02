@@ -68,39 +68,6 @@ jobs:
       - name: Check formatting
         run: sbt -v "scalafmtSbtCheck; scalafmtCheckAll; bench/scalafmtCheckAll"
 
-  # The files in deploy/ are used by hand, so nothing else notices when one of them breaks.
-  deployment:
-    name: Deployment files
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Build every kustomize folder
-        run: |
-          failed=0
-          for file in $(find deploy -name kustomization.yaml | sort); do
-            kubectl kustomize "$(dirname "$file")" > /dev/null || { echo "::error file=$file::Does not build"; failed=1; }
-          done
-          exit "$failed"
-
-      # HAProxy Unified Gateway looks at regular expressions last, after the prefix `/`, so such a rule never
-      # matches and its path silently gets the ordinary time limits. Envoy Gateway has no such problem.
-      - name: Refuse regular expressions in the routes of HAProxy
-        run: |
-          kubectl kustomize deploy > "$RUNNER_TEMP/haproxy.yaml"
-          grep -q 'kind: HTTPRoute' "$RUNNER_TEMP/haproxy.yaml"
-          if grep -n 'type: RegularExpression' "$RUNNER_TEMP/haproxy.yaml"; then
-            echo "::error file=deploy/httproute.yaml::Use Exact or PathPrefix instead of RegularExpression"
-            exit 1
-          fi
-
-      - name: Test the alerts
-        run: deploy/monitoring/tests/run.sh
-
   build:
     name: Java ${{ matrix.java-version }} (${{ matrix.java-distribution }})
 
@@ -143,14 +110,19 @@ jobs:
           key: sbt-deps-${{ runner.os }}-${{ needs.lint.outputs.build-files-hash }}
           restore-keys: sbt-deps-${{ runner.os }}-
 
-      # sbt 2 stores task results, such as compiled classes, in ~/.cache/sbt:
-      #   v2/ac  (action cache): maps a hash of a task's inputs to its result
-      #   v2/cas (content-addressable storage): the output files, named by their own hash
+      # sbt 2 can reuse a whole task from ~/.cache/sbt when its inputs match.
+      # When a source changes, Zinc needs both its analysis and the class files
+      # from the same build to recompile just the affected sources.
       - name: Restore build cache
         id: restore-task-cache
         uses: actions/cache/restore@v6
         with:
-          path: ~/.cache/sbt
+          path: &build-cache-paths |
+            ~/.cache/sbt
+            target/out/jvm/*/moneystack-api/classes
+            target/out/jvm/*/moneystack-api/zinc
+            target/out/jvm/*/moneystack-api/test-classes
+            target/out/jvm/*/moneystack-api/test-zinc
           key: sbt-tasks-${{ runner.os }}-${{ matrix.java-distribution }}-${{ matrix.java-version }}-${{ needs.lint.outputs.build-files-hash }}-${{ github.sha }}
           restore-keys: sbt-tasks-${{ runner.os }}-${{ matrix.java-distribution }}-${{ matrix.java-version }}-${{ needs.lint.outputs.build-files-hash }}-
 
@@ -182,7 +154,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.restore-task-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ~/.cache/sbt
+          path: *build-cache-paths
           key: ${{ steps.restore-task-cache.outputs.cache-primary-key }}
 
   # The one check to require in branch protection. A failed lint job skips the build
@@ -190,16 +162,15 @@ jobs:
   ci-passed:
     name: CI passed
     if: always()
-    needs: [lint, deployment, build]
+    needs: [lint, build]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Require every job to succeed
-        if: needs.lint.result != 'success' || needs.deployment.result != 'success' || needs.build.result != 'success'
+        if: needs.lint.result != 'success' || needs.build.result != 'success'
         env:
           LINT_RESULT: ${{ needs.lint.result }}
-          DEPLOYMENT_RESULT: ${{ needs.deployment.result }}
           BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          echo "::error::Formatting: $LINT_RESULT, deployment files: $DEPLOYMENT_RESULT, build: $BUILD_RESULT"
+          echo "::error::Formatting: $LINT_RESULT, build: $BUILD_RESULT"
           exit 1

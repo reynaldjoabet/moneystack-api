@@ -1130,7 +1130,8 @@ Worker liveness measures loop progress. Compare `bank_sync_attempts_total` with
 the connections that were made, by provider and outcome. The staging alert assumes
 a 160 MiB temporary volume. It measures upload files, including abandoned ones, every 30 seconds.
 
-CI tests the alerts about banks and deletions. To run the tests yourself, with Docker: `deploy/monitoring/tests/run.sh`.
+The alerts about banks and deletions have tests. CI doesn't run them, so run them after a change, with Docker:
+`deploy/monitoring/tests/run.sh`.
 
 The slowest 1% of the requests of each route:
 `histogram_quantile(0.99, sum by (le, route) (rate(http_request_duration_seconds_bucket[5m])))`.
