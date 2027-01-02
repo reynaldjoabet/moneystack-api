@@ -11,7 +11,7 @@ final case class CreateCategoryRequest(
     defaultTags: Option[List[TagId]] = None
 ) {
 
-  def newCategory: NewCategory = NewCategory(
+  def toNewCategory: NewCategory = NewCategory(
     name = name,
     kind = kind,
     parentId = parentId,

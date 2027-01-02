@@ -23,7 +23,7 @@ final case class CreateBudgetRequest(
     pinned: Option[Boolean]
 ) {
 
-  def newBudget: NewBudget = NewBudget(
+  def toNewBudget: NewBudget = NewBudget(
     name = name,
     amountMinor = amountMinor,
     currency = currency,

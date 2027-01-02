@@ -16,7 +16,7 @@ final case class CreateVenturePlatformRequest(
     notes: Option[FreeText]
 ) {
 
-  def newVenturePlatform: NewVenturePlatform = NewVenturePlatform(
+  def toNewVenturePlatform: NewVenturePlatform = NewVenturePlatform(
     name = name,
     entryFeeBps = entryFeeBps,
     managementFeeBps = managementFeeBps,

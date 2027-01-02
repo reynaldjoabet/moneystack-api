@@ -6,7 +6,7 @@ import moneystack.model.Title
 
 final case class CreateTaxRateRequest(code: TaxCode, name: Title, rateBps: Bps) {
 
-  def newTaxRate: NewTaxRate = NewTaxRate(
+  def toNewTaxRate: NewTaxRate = NewTaxRate(
     code = code,
     name = name,
     rateBps = rateBps

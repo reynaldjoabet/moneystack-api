@@ -14,7 +14,7 @@ final case class CreateRejectedRecurringTransactionRequest(
     amountMinor: Long
 ) {
 
-  def newRejectedRecurringTransaction: NewRejectedRecurringTransaction =
+  def toNewRejectedRecurringTransaction: NewRejectedRecurringTransaction =
     NewRejectedRecurringTransaction(
       budgetAccountId = budgetAccountId,
       txKind = txKind,

@@ -26,7 +26,7 @@ final case class SaveActivityRequest(
     note: Option[FreeText]
 ) {
 
-  def activityInput: ActivityInput = ActivityInput(
+  def toActivityInput: ActivityInput = ActivityInput(
     accountId = accountId,
     assetId = assetId,
     symbol = symbol,

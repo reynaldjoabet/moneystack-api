@@ -14,7 +14,7 @@ final case class CreateBankRuleRequest(
     autoCategorize: Boolean
 ) {
 
-  def newBankRule: NewBankRule = NewBankRule(
+  def toNewBankRule: NewBankRule = NewBankRule(
     name = name,
     priority = priority,
     applyTo = applyTo,

@@ -16,7 +16,7 @@ final case class CreateGoalRequest(
     funding: List[GoalFunding]
 ) {
 
-  def newGoal: NewGoal = NewGoal(
+  def toNewGoal: NewGoal = NewGoal(
     name = name,
     targetAmount = targetAmount,
     currency = currency,

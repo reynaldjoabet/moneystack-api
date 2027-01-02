@@ -11,7 +11,7 @@ final case class CreateBudgetAccountRequest(
     openingBalanceMinor: Option[Long]
 ) {
 
-  def newBudgetAccount: NewBudgetAccount = NewBudgetAccount(
+  def toNewBudgetAccount: NewBudgetAccount = NewBudgetAccount(
     name = name,
     kind = kind,
     currency = currency,

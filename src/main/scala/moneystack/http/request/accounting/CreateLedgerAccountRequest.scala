@@ -12,7 +12,7 @@ final case class CreateLedgerAccountRequest(
     parentId: Option[LedgerAccountId]
 ) {
 
-  def newLedgerAccount: NewLedgerAccount = NewLedgerAccount(
+  def toNewLedgerAccount: NewLedgerAccount = NewLedgerAccount(
     code = code,
     name = name,
     accountType = accountType,

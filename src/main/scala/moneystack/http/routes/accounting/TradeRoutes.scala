@@ -46,7 +46,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / "contacts" -> handler((req: Request) =>
       withBody[CreateContactRequest, Contact](req, Status.Created)((_, createContactRequest) =>
-        catalog.createContact(createContactRequest.newContact)
+        catalog.createContact(createContactRequest.toNewContact)
       )
     ),
     Method.POST / "accountant" / "contacts" / uuid("id") / "active" -> handler(
@@ -57,7 +57,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / "tax-rates" -> handler((req: Request) =>
       withBody[CreateTaxRateRequest, TaxRate](req, Status.Created)((_, createTaxRateRequest) =>
-        catalog.createTaxRate(createTaxRateRequest.newTaxRate)
+        catalog.createTaxRate(createTaxRateRequest.toNewTaxRate)
       )
     ),
     Method.POST / "accountant" / "tax-rates" / uuid("id") / "active" -> handler(
@@ -66,7 +66,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     Method.GET / "accountant" / "items"  -> handler((_: Request) => respond(_ => catalog.items)),
     Method.POST / "accountant" / "items" -> handler((req: Request) =>
       withBody[CreateItemRequest, Item](req, Status.Created)((_, createItemRequest) =>
-        catalog.createItem(createItemRequest.newItem)
+        catalog.createItem(createItemRequest.toNewItem)
       )
     ),
     Method.POST / "accountant" / "items" / uuid("id") / "active" -> handler(
@@ -78,7 +78,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
       withBody[CreateAdjustmentRequest, InventoryAdjustment](req, Status.Created)(
         (user, createAdjustmentRequest) =>
-          trade.adjustStock(createAdjustmentRequest.newInventoryAdjustment, user)
+          trade.adjustStock(createAdjustmentRequest.toNewInventoryAdjustment, user)
       )
     )
   )
@@ -101,7 +101,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     Method.POST / "accountant" / segment -> handler((req: Request) =>
       withBody[SaveDocumentRequest, DocumentDetails](req, Status.Created)(
         (user, saveDocumentRequest) =>
-          trade.createDocument(documentKind, saveDocumentRequest.documentInput, user)
+          trade.createDocument(documentKind, saveDocumentRequest.toDocumentInput, user)
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -135,7 +135,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     Method.POST / "accountant" / segment -> handler((req: Request) =>
       withBody[CreateSettlementRequest, SettlementDetails](req, Status.Created)(
         (user, createSettlementRequest) =>
-          trade.settle(documentKind, createSettlementRequest.newSettlement, user)
+          trade.settle(documentKind, createSettlementRequest.toNewSettlement, user)
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>

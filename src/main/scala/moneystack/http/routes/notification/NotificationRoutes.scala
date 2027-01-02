@@ -44,7 +44,10 @@ final class NotificationRoutes(notificationService: NotificationService) {
     Method.PUT / "notifications" / "preferences" -> handler((req: Request) =>
       withBody[UpdateNotificationPreferenceRequest, NotificationPreference](req)(
         (user, updateNotificationPreferenceRequest) =>
-          notificationService.savePreference(user, updateNotificationPreferenceRequest.preference)
+          notificationService.savePreference(
+            user,
+            updateNotificationPreferenceRequest.toNotificationPreference
+          )
       )
     )
   )
@@ -92,7 +95,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
     Method.POST / "notifications" / "push-subscriptions" -> handler((req: Request) =>
       withBody[CreatePushSubscriptionRequest, PushDevice](req, Status.Created)(
         (user, createPushSubscriptionRequest) =>
-          notificationService.subscribe(user, createPushSubscriptionRequest.newPushSubscription)
+          notificationService.subscribe(user, createPushSubscriptionRequest.toNewPushSubscription)
       )
     ),
     Method.DELETE / "notifications" / "push-subscriptions" / uuid("id") -> handler(

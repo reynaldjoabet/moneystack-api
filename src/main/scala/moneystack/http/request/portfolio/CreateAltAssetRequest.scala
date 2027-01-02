@@ -19,7 +19,7 @@ final case class CreateAltAssetRequest(
     notes: Option[FreeText]
 ) {
 
-  def newAltAsset: NewAltAsset = NewAltAsset(
+  def toNewAltAsset: NewAltAsset = NewAltAsset(
     kind = kind,
     name = name,
     currency = currency,

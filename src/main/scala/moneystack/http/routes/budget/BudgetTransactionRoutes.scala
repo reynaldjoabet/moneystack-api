@@ -67,7 +67,7 @@ private[budget] final class BudgetTransactionRoutes(
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
       withBody[SaveTransactionRequest, Transaction](req, Status.Created)(
         (user, saveTransactionRequest) =>
-          money.addTransaction(user, saveTransactionRequest.transactionInput)
+          money.addTransaction(user, saveTransactionRequest.toTransactionInput)
       )
     ),
     Method.PUT / "budget" / "transactions" / uuid("id") -> handler((id: UUID, req: Request) =>
@@ -75,7 +75,7 @@ private[budget] final class BudgetTransactionRoutes(
         money.updateTransaction(
           user,
           TransactionId.assume(id),
-          saveTransactionRequest.transactionInput
+          saveTransactionRequest.toTransactionInput
         )
       )
     ),
@@ -160,7 +160,7 @@ private[budget] final class BudgetTransactionRoutes(
     Method.GET / "budget" / "rules"  -> handler((_: Request) => respond(user => money.rules(user))),
     Method.POST / "budget" / "rules" -> handler((req: Request) =>
       withBody[CreateRuleRequest, Rule](req, Status.Created)((user, createRuleRequest) =>
-        money.createRule(user, createRuleRequest.newRule)
+        money.createRule(user, createRuleRequest.toNewRule)
       )
     ),
     Method.DELETE / "budget" / "rules" / uuid("id") -> handler((id: UUID, _: Request) =>

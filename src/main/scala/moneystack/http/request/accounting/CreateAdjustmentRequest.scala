@@ -23,7 +23,7 @@ final case class CreateAdjustmentRequest(
     reason: FreeText
 ) {
 
-  def newInventoryAdjustment: NewInventoryAdjustment = NewInventoryAdjustment(
+  def toNewInventoryAdjustment: NewInventoryAdjustment = NewInventoryAdjustment(
     itemId = itemId,
     date = date,
     quantity = quantity,

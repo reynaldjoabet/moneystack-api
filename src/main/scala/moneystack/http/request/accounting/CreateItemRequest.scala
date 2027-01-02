@@ -23,7 +23,7 @@ final case class CreateItemRequest(
     inventoryAccountId: Option[LedgerAccountId]
 ) {
 
-  def newItem: NewItem = NewItem(
+  def toNewItem: NewItem = NewItem(
     sku = sku,
     name = name,
     kind = kind,

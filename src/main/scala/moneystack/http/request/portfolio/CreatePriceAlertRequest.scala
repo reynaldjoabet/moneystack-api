@@ -12,7 +12,7 @@ final case class CreatePriceAlertRequest(
     price: BigDecimal
 ) {
 
-  def newPriceAlert: NewPriceAlert = NewPriceAlert(
+  def toNewPriceAlert: NewPriceAlert = NewPriceAlert(
     assetId = assetId,
     direction = direction,
     price = price

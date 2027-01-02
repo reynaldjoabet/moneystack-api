@@ -13,7 +13,7 @@ final case class CreatePushSubscriptionRequest(
     label: Option[Title]
 ) {
 
-  def newPushSubscription: NewPushSubscription = NewPushSubscription(
+  def toNewPushSubscription: NewPushSubscription = NewPushSubscription(
     endpoint = endpoint,
     keys = keys,
     label = label

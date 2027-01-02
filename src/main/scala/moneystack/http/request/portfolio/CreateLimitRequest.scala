@@ -16,7 +16,7 @@ final case class CreateLimitRequest(
     endDate: Option[LocalDate]
 ) {
 
-  def newContributionLimit: NewContributionLimit = NewContributionLimit(
+  def toNewContributionLimit: NewContributionLimit = NewContributionLimit(
     name = name,
     year = year,
     limitAmount = limitAmount,

@@ -11,7 +11,7 @@ final case class CreateReconciliationRequest(
     closingMinor: Long
 ) {
 
-  def newReconciliation: NewReconciliation = NewReconciliation(
+  def toNewReconciliation: NewReconciliation = NewReconciliation(
     accountId = accountId,
     periodStart = periodStart,
     periodEnd = periodEnd,

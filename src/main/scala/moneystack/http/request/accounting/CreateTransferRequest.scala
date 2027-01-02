@@ -19,7 +19,7 @@ final case class CreateTransferRequest(
     memo: Option[FreeText]
 ) {
 
-  def newCashTransfer: NewCashTransfer = NewCashTransfer(
+  def toNewCashTransfer: NewCashTransfer = NewCashTransfer(
     fromAccountId = fromAccountId,
     toAccountId = toAccountId,
     amountMinor = amountMinor,

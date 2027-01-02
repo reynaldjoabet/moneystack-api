@@ -9,7 +9,7 @@ final case class CreatePayeeRequest(
     defaultCategoryId: Option[CategoryId]
 ) {
 
-  def newPayee: NewPayee = NewPayee(
+  def toNewPayee: NewPayee = NewPayee(
     name = name,
     aliases = aliases,
     defaultCategoryId = defaultCategoryId

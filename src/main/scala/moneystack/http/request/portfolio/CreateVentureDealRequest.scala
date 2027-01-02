@@ -29,7 +29,7 @@ final case class CreateVentureDealRequest(
     notes: Option[FreeText]
 ) {
 
-  def newVentureDeal: NewVentureDeal = NewVentureDeal(
+  def toNewVentureDeal: NewVentureDeal = NewVentureDeal(
     platformId = platformId,
     name = name,
     structure = structure,

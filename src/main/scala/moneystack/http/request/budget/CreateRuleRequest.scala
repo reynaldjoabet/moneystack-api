@@ -11,7 +11,7 @@ final case class CreateRuleRequest(
     actions: List[Action]
 ) {
 
-  def newRule: NewRule = NewRule(
+  def toNewRule: NewRule = NewRule(
     name = name,
     position = position,
     matchAll = matchAll,

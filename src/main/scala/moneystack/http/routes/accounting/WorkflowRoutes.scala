@@ -31,7 +31,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
       withBody[SaveDocumentRequest, DraftView](req, Status.Created)((user, saveDocumentRequest) =>
-        workflow.saveDraft(documentKind, None, saveDocumentRequest.documentInput, user)
+        workflow.saveDraft(documentKind, None, saveDocumentRequest.toDocumentInput, user)
       )
     ),
     Method.PUT / "accountant" / segment / "drafts" / uuid("id") -> handler(
@@ -40,7 +40,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
           workflow.saveDraft(
             documentKind,
             Some(DraftId.assume(id)),
-            saveDocumentRequest.documentInput,
+            saveDocumentRequest.toDocumentInput,
             user
           )
         )
@@ -69,7 +69,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       )((user, createRecurringDocumentRequest) =>
         workflow.createRecurringDocument(
           documentKind,
-          createRecurringDocumentRequest.newRecurringDocument,
+          createRecurringDocumentRequest.toNewRecurringDocument,
           user
         )
       )
@@ -121,17 +121,19 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
   private val cashMovements = Routes(
     Method.POST / "accountant" / "banking" / "money-in" -> handler((req: Request) =>
       withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
-        (user, createMovementRequest) => cash.moneyIn(createMovementRequest.newCashMovement, user)
+        (user, createMovementRequest) => cash.moneyIn(createMovementRequest.toNewCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "money-out" -> handler((req: Request) =>
       withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
-        (user, createMovementRequest) => cash.moneyOut(createMovementRequest.newCashMovement, user)
+        (user, createMovementRequest) =>
+          cash.moneyOut(createMovementRequest.toNewCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "transfers" -> handler((req: Request) =>
       withBody[CreateTransferRequest, JournalEntry](req, Status.Created)(
-        (user, createTransferRequest) => cash.transfer(createTransferRequest.newCashTransfer, user)
+        (user, createTransferRequest) =>
+          cash.transfer(createTransferRequest.toNewCashTransfer, user)
       )
     )
   )
@@ -152,7 +154,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     Method.POST / "accountant" / "reconciliations" -> handler((req: Request) =>
       withBody[CreateReconciliationRequest, ReconciliationView](req, Status.Created)(
         (user, createReconciliationRequest) =>
-          cash.startReconciliation(createReconciliationRequest.newReconciliation, user)
+          cash.startReconciliation(createReconciliationRequest.toNewReconciliation, user)
       )
     ),
     Method.GET / "accountant" / "reconciliations" / uuid("id") -> handler((id: UUID, _: Request) =>

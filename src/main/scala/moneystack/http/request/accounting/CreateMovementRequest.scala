@@ -28,7 +28,7 @@ final case class CreateMovementRequest(
     memo: Option[FreeText]
 ) {
 
-  def newCashMovement: NewCashMovement = NewCashMovement(
+  def toNewCashMovement: NewCashMovement = NewCashMovement(
     accountId = accountId,
     counterAccountId = counterAccountId,
     amountMinor = amountMinor,

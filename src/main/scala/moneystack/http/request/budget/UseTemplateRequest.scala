@@ -16,7 +16,7 @@ final case class UseTemplateRequest(
     toAmountMinor: Option[Long]
 ) {
 
-  def templateUse: TemplateUse = TemplateUse(
+  def toTemplateUse: TemplateUse = TemplateUse(
     date = date,
     amountMinor = amountMinor,
     toAmountMinor = toAmountMinor

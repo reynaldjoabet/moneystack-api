@@ -18,12 +18,12 @@ final case class CreateRecurringDocumentRequest(
     document: SaveDocumentRequest
 ) {
 
-  def newRecurringDocument: NewRecurringDocument = NewRecurringDocument(
+  def toNewRecurringDocument: NewRecurringDocument = NewRecurringDocument(
     every = every,
     interval = interval,
     endDate = endDate,
     maxOccurrences = maxOccurrences,
-    document = document.documentInput
+    document = document.toDocumentInput
   )
 
 }

@@ -19,7 +19,7 @@ final case class PostJournalEntryRequest(
     lines: List[JournalLine]
 ) {
 
-  def newJournalEntry: NewJournalEntry = NewJournalEntry(
+  def toNewJournalEntry: NewJournalEntry = NewJournalEntry(
     date = date,
     reference = reference,
     memo = memo,

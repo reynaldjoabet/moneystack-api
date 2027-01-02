@@ -19,7 +19,7 @@ final case class CreateSettlementRequest(
     allocations: List[NewAllocation]
 ) {
 
-  def newSettlement: NewSettlement = NewSettlement(
+  def toNewSettlement: NewSettlement = NewSettlement(
     contactId = contactId,
     date = date,
     accountId = accountId,

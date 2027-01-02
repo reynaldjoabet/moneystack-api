@@ -27,7 +27,7 @@ final class BankingRoutes(banking: BankingService) {
     ),
     Method.POST / "accountant" / "banking" / "rules" -> handler((req: Request) =>
       withBody[CreateBankRuleRequest, BankRule](req, Status.Created)((_, createBankRuleRequest) =>
-        banking.createRule(createBankRuleRequest.newBankRule)
+        banking.createRule(createBankRuleRequest.toNewBankRule)
       )
     ),
     Method.POST / "accountant" / "banking" / "rules" / "run" -> handler((_: Request) =>

@@ -11,7 +11,7 @@ final case class CreateAssetRequest(
     currency: CurrencyCode
 ) {
 
-  def newAsset: NewAsset = NewAsset(
+  def toNewAsset: NewAsset = NewAsset(
     symbol = symbol,
     name = name,
     kind = kind,

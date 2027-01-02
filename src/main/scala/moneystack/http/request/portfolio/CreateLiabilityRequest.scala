@@ -23,7 +23,7 @@ final case class CreateLiabilityRequest(
     repayment: Option[Repayment] = None
 ) {
 
-  def newLiability: NewLiability = NewLiability(
+  def toNewLiability: NewLiability = NewLiability(
     kind = kind,
     name = name,
     currency = currency,

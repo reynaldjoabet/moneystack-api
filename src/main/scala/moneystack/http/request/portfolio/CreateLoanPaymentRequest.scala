@@ -15,7 +15,7 @@ final case class CreateLoanPaymentRequest(
     fees: Option[BigDecimal]
 ) {
 
-  def newLoanPayment: NewLoanPayment = NewLoanPayment(
+  def toNewLoanPayment: NewLoanPayment = NewLoanPayment(
     date = date,
     amount = amount,
     principal = principal,

@@ -11,7 +11,7 @@ final case class CreateContactRequest(
     currency: Option[CurrencyCode]
 ) {
 
-  def newContact: NewContact = NewContact(
+  def toNewContact: NewContact = NewContact(
     kind = kind,
     name = name,
     email = email,

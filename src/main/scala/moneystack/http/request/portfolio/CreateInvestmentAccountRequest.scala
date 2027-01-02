@@ -12,7 +12,7 @@ final case class CreateInvestmentAccountRequest(
     group: Option[Title]
 ) {
 
-  def newInvestmentAccount: NewInvestmentAccount = NewInvestmentAccount(
+  def toNewInvestmentAccount: NewInvestmentAccount = NewInvestmentAccount(
     name = name,
     kind = kind,
     tracking = tracking,

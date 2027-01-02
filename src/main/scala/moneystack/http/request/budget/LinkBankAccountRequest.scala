@@ -15,7 +15,7 @@ final case class LinkBankAccountRequest(
     since: Option[LocalDate]
 ) {
 
-  def bankAccountLink: BankAccountLink = BankAccountLink(
+  def toBankAccountLink: BankAccountLink = BankAccountLink(
     budgetAccountId = budgetAccountId,
     since = since
   )

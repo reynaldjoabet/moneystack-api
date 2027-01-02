@@ -9,6 +9,7 @@ final case class UpdateNotificationPreferenceRequest(
     webPush: Boolean
 ) {
 
-  def preference: NotificationPreference = NotificationPreference(kind, inApp, email, webPush)
+  def toNotificationPreference: NotificationPreference =
+    NotificationPreference(kind, inApp, email, webPush)
 
 }

@@ -14,7 +14,7 @@ final case class CreateVentureEventRequest(
     notes: Option[FreeText]
 ) {
 
-  def newVentureEvent: NewVentureEvent = NewVentureEvent(
+  def toNewVentureEvent: NewVentureEvent = NewVentureEvent(
     kind = kind,
     date = date,
     amount = amount,

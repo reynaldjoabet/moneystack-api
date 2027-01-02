@@ -16,7 +16,7 @@ final case class CreateTransactionTemplateRequest(
     toBudgetAccountId: Option[BudgetAccountId]
 ) {
 
-  def newTransactionTemplate: NewTransactionTemplate = NewTransactionTemplate(
+  def toNewTransactionTemplate: NewTransactionTemplate = NewTransactionTemplate(
     name = name,
     budgetAccountId = budgetAccountId,
     kind = kind,

@@ -42,7 +42,7 @@ private[budget] final class BudgetPlanRoutes(
     ),
     Method.POST / "budget" / "budgets" -> handler((req: Request) =>
       withBody[CreateBudgetRequest, Budget](req, Status.Created)((user, createBudgetRequest) =>
-        plans.createBudget(user, createBudgetRequest.newBudget)
+        plans.createBudget(user, createBudgetRequest.toNewBudget)
       )
     ),
     Method.DELETE / "budget" / "budgets" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -103,7 +103,7 @@ private[budget] final class BudgetPlanRoutes(
       )((user, createRecurringTransactionRequest) =>
         plans.createRecurringTransaction(
           user,
-          createRecurringTransactionRequest.newRecurringTransaction
+          createRecurringTransactionRequest.toNewRecurringTransaction
         )
       )
     ),
@@ -117,7 +117,7 @@ private[budget] final class BudgetPlanRoutes(
       )((user, createRejectedRecurringTransactionRequest) =>
         plans.rejectRecurringTransaction(
           user,
-          createRejectedRecurringTransactionRequest.newRejectedRecurringTransaction
+          createRejectedRecurringTransactionRequest.toNewRejectedRecurringTransaction
         )
       )
     ),
@@ -229,7 +229,7 @@ private[budget] final class BudgetPlanRoutes(
     Method.POST / "budget" / "objectives" -> handler((req: Request) =>
       withBody[CreateObjectiveRequest, Objective](req, Status.Created)(
         (user, createObjectiveRequest) =>
-          plans.createObjective(user, createObjectiveRequest.newObjective)
+          plans.createObjective(user, createObjectiveRequest.toNewObjective)
       )
     ),
     Method.POST / "budget" / "objectives" / uuid("id") / "archive" -> handler(

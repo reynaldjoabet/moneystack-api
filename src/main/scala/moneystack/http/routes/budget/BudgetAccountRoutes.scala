@@ -34,7 +34,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "accounts" -> handler((req: Request) =>
       withBody[CreateBudgetAccountRequest, BudgetAccount](req, Status.Created)(
         (user, createBudgetAccountRequest) =>
-          money.createBudgetAccount(user, createBudgetAccountRequest.newBudgetAccount)
+          money.createBudgetAccount(user, createBudgetAccountRequest.toNewBudgetAccount)
       )
     ),
     Method.POST / "budget" / "accounts" / uuid("id") / "archive" -> handler(
@@ -94,7 +94,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "categories" -> handler((req: Request) =>
       withBody[CreateCategoryRequest, Category](req, Status.Created)(
         (user, createCategoryRequest) =>
-          money.createCategory(user, createCategoryRequest.newCategory)
+          money.createCategory(user, createCategoryRequest.toNewCategory)
       )
     ),
     Method.POST / "budget" / "categories" / uuid("id") / "archive" -> handler(
@@ -126,7 +126,7 @@ private[budget] final class BudgetAccountRoutes(
     ),
     Method.POST / "budget" / "payees" -> handler((req: Request) =>
       withBody[CreatePayeeRequest, Payee](req, Status.Created)((user, createPayeeRequest) =>
-        money.createPayee(user, createPayeeRequest.newPayee)
+        money.createPayee(user, createPayeeRequest.toNewPayee)
       )
     ),
     Method.GET / "budget" / "tags"  -> handler((_: Request) => respond(user => money.tags(user))),
@@ -179,7 +179,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "templates" -> handler((req: Request) =>
       withBody[CreateTransactionTemplateRequest, TransactionTemplate](req, Status.Created)(
         (user, createTransactionTemplateRequest) =>
-          templates.create(user, createTransactionTemplateRequest.newTransactionTemplate)
+          templates.create(user, createTransactionTemplateRequest.toNewTransactionTemplate)
       )
     ),
     Method.DELETE / "budget" / "templates" / uuid("id") -> handler((id: UUID, _: Request) =>
@@ -188,7 +188,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "templates" / uuid("id") / "use" -> handler((id: UUID, req: Request) =>
       withBody[UseTemplateRequest, Transaction](req, Status.Created)((user, useTemplateRequest) =>
         QueryReader.today.flatMap(
-          templates.use(user, TransactionTemplateId.assume(id), useTemplateRequest.templateUse, _)
+          templates.use(user, TransactionTemplateId.assume(id), useTemplateRequest.toTemplateUse, _)
         )
       )
     )

@@ -480,7 +480,7 @@ in `model` too, because a service knows nothing about requests and answers. A ro
 returned. A new setting goes in `ApplicationConfig`, in the class of its topic.
 
 `http/request` has what a caller sends, with names such as `CreateGoalRequest`. The route turns it into what the service
-takes: `createGoalRequest.newGoal` is a `NewGoal`. So a field can get a new name in `model` without changing the JSON that
+takes: `createGoalRequest.toNewGoal` is a `NewGoal`. So a field can get a new name in `model` without changing the JSON that
 callers send. What makes something new is called `New…`, and what both makes and changes it `…Input`.
 
 `http/response` has how the types of

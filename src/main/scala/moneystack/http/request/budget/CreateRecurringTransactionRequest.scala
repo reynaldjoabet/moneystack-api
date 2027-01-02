@@ -31,7 +31,7 @@ final case class CreateRecurringTransactionRequest(
     pastTransactionIds: Option[List[TransactionId]] = None
 ) {
 
-  def newRecurringTransaction: NewRecurringTransaction = NewRecurringTransaction(
+  def toNewRecurringTransaction: NewRecurringTransaction = NewRecurringTransaction(
     kind = kind,
     title = title,
     budgetAccountId = budgetAccountId,

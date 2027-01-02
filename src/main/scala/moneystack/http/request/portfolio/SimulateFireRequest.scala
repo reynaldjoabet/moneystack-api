@@ -21,7 +21,7 @@ final case class SimulateFireRequest(
     seed: Option[Long]
 ) {
 
-  def input: FireInput = FireInput(
+  def toFireInput: FireInput = FireInput(
     currentPortfolio,
     annualExpenses,
     annualSavings,

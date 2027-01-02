@@ -15,7 +15,7 @@ final case class CreateObjectiveRequest(
     counterparty: Option[Title]
 ) {
 
-  def newObjective: NewObjective = NewObjective(
+  def toNewObjective: NewObjective = NewObjective(
     kind = kind,
     name = name,
     targetMinor = targetMinor,
