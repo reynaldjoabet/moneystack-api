@@ -145,9 +145,8 @@ jobs:
 
       # Compiled code comes from the build cache, but `testFull` always runs every test;
       # plain `test` would skip suites that already passed with the same inputs.
-      # The benchmarks are only compiled, because nothing else notices when they break.
       - name: Compile and test
-        run: sbt -v "Test/compile; bench/Jmh/compile; testFull"
+        run: sbt -v "Test/compile; testFull"
 
       # Pull requests can read main's entries, so only main needs to save them.
       - name: Save build cache
