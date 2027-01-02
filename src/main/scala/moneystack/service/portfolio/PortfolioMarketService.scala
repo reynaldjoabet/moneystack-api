@@ -5,7 +5,6 @@ import java.time.{LocalDate, ZoneOffset}
 import zio.*
 
 import moneystack.http.request.portfolio.{CreateAssetRequest, SetPriceSourceRequest}
-import moneystack.http.response.portfolio.WatchedAsset
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, FxQuote}
 import moneystack.model.portfolio.*

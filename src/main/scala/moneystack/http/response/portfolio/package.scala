@@ -72,8 +72,8 @@ given ResponseEncoder[Disposal] = ResponseEncoder[DisposalFields].contramap(d =>
   )
 )
 
-given ResponseEncoder[RealizedReport] =
-  ResponseEncoder.derived[RealizedReport]
+given ResponseEncoder[RealizedGains] =
+  ResponseEncoder.derived[RealizedGains]
 
 private final case class MonthAmount(month: YearMonth, amount: BigDecimal) derives ResponseEncoder
 

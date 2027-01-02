@@ -5,7 +5,6 @@ import java.util.UUID
 import zio.*
 
 import moneystack.http.request.accounting.{CreateBankRuleRequest, NewBankTransaction}
-import moneystack.http.response.accounting.ImportResult
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
@@ -67,7 +66,7 @@ final class BankingService(database: UserDatabase, posting: PostingService) {
       ledgerAccountId: LedgerAccountId,
       newBankTransactions: List[NewBankTransaction],
       by: Subject
-  ): IO[LedgerError, ImportResult] =
+  ): IO[LedgerError, BankTransactionImportReport] =
     for {
       now                   <- Clock.instant
       freshBankTransactions <- database.transactOrRollbackWithoutUser {
@@ -123,7 +122,7 @@ final class BankingService(database: UserDatabase, posting: PostingService) {
       BankingRepository.transactions(ledgerAccountId, bankTransactionStatus, limit)
     )
 
-  def runRules(by: Subject): UIO[ImportResult] =
+  def runRules(by: Subject): UIO[BankTransactionImportReport] =
     database
       .connectWithoutUser(
         BankingRepository.transactions(None, Some(BankTransactionStatus.Uncategorized), 10_000)
@@ -134,34 +133,42 @@ final class BankingService(database: UserDatabase, posting: PostingService) {
     * Each transaction is categorised in a transaction of its own, so one that can't be posted (a
     * locked period) is reported in `failed` and doesn't undo the others.
     */
-  private def applyRules(bankTransactions: List[BankTransaction], by: Subject): UIO[ImportResult] =
+  private def applyRules(
+      bankTransactions: List[BankTransaction],
+      by: Subject
+  ): UIO[BankTransactionImportReport] =
     database.connectWithoutUser(BankingRepository.rules).flatMap { bankRules =>
-      ZIO.foldLeft(bankTransactions)(ImportResult(0, 0, 0, 0, Nil)) { (importResult, tx) =>
-        BankRules.firstMatch(bankRules, tx) match {
-          case None =>
-            database
-              .connectWithoutUser(BankingRepository.setRule(tx.id, None))
-              .when(tx.ruleId.isDefined)
-              .as(importResult)
-          case Some(bankRule) =>
-            database.connectWithoutUser(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
-              if (!bankRule.autoCategorize)
-                ZIO.succeed(importResult.copy(matched = importResult.matched + 1))
-              else
-                categorize(tx.id, bankRule.accountId, bankRule.contactId, by).fold(
-                  ledgerError =>
-                    importResult.copy(
-                      matched = importResult.matched + 1,
-                      failed = importResult.failed :+ (tx.id -> ledgerError.toString)
-                    ),
-                  _ =>
-                    importResult.copy(
-                      matched = importResult.matched + 1,
-                      categorized = importResult.categorized + 1
-                    )
-                )
-            }
-        }
+      ZIO.foldLeft(bankTransactions)(BankTransactionImportReport(0, 0, 0, 0, Nil)) {
+        (bankTransactionImportReport, tx) =>
+          BankRules.firstMatch(bankRules, tx) match {
+            case None =>
+              database
+                .connectWithoutUser(BankingRepository.setRule(tx.id, None))
+                .when(tx.ruleId.isDefined)
+                .as(bankTransactionImportReport)
+            case Some(bankRule) =>
+              database.connectWithoutUser(BankingRepository.setRule(tx.id, Some(bankRule.id))) *> {
+                if (!bankRule.autoCategorize)
+                  ZIO.succeed(
+                    bankTransactionImportReport
+                      .copy(matched = bankTransactionImportReport.matched + 1)
+                  )
+                else
+                  categorize(tx.id, bankRule.accountId, bankRule.contactId, by).fold(
+                    ledgerError =>
+                      bankTransactionImportReport.copy(
+                        matched = bankTransactionImportReport.matched + 1,
+                        failed =
+                          bankTransactionImportReport.failed :+ (tx.id -> ledgerError.toString)
+                      ),
+                    _ =>
+                      bankTransactionImportReport.copy(
+                        matched = bankTransactionImportReport.matched + 1,
+                        categorized = bankTransactionImportReport.categorized + 1
+                      )
+                  )
+              }
+          }
       }
     }
 

@@ -12,16 +12,6 @@ import moneystack.http.request.budget.{
   Filter,
   SaveTransactionRequest
 }
-import moneystack.http.response.budget.{
-  BudgetAccountView,
-  BulkTransfer,
-  DefaultTags,
-  LinkedTransfers,
-  RejectedTransfer,
-  Review,
-  RuleRun,
-  TransactionImportReport
-}
 import moneystack.model.{Period, StorageUnits, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -319,7 +309,8 @@ final class MoneyService(
 
   // ---- review, transfers, trash & imports ----
 
-  def review(owner: Subject, limit: Int): UIO[Review] = transfersReview.review(owner, limit)
+  def review(owner: Subject, limit: Int): UIO[TransactionReview] =
+    transfersReview.review(owner, limit)
 
   def markReviewed(owner: Subject, transactionIds: List[TransactionId]): IO[BudgetError, Int] =
     transfersReview.markReviewed(owner, transactionIds)
@@ -390,7 +381,11 @@ final class MoneyService(
   def deleteRule(owner: Subject, ruleId: RuleId): IO[BudgetError, Unit] =
     rulesAndImports.deleteRule(owner, ruleId)
 
-  def runRuleOnHistory(owner: Subject, ruleId: RuleId, apply: Boolean): IO[BudgetError, RuleRun] =
+  def runRuleOnHistory(
+      owner: Subject,
+      ruleId: RuleId,
+      apply: Boolean
+  ): IO[BudgetError, RuleRunReport] =
     rulesAndImports.runRuleOnHistory(owner, ruleId, apply)
 
   def importStatement(

@@ -11,7 +11,6 @@ import moneystack.http.request.accounting.{
   NewAllocation,
   SaveDocumentRequest
 }
-import moneystack.http.response.accounting.DocumentSummary
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.{AmountMinor, PriceMinor}

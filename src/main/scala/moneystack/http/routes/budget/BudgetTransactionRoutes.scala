@@ -7,7 +7,7 @@ import zio.http.*
 
 import moneystack.http.request.budget.{given, *}
 import moneystack.http.request.QueryReader
-import moneystack.http.response.budget.{BulkTransfer, LinkedTransfers, given}
+import moneystack.http.response.budget.given
 import moneystack.http.JsonBody
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode

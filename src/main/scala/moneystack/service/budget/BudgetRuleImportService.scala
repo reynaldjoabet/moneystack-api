@@ -5,7 +5,6 @@ import java.time.{Instant, LocalDate}
 import zio.*
 
 import moneystack.http.request.budget.{CreateRuleRequest, SaveTransactionRequest}
-import moneystack.http.response.budget.{RuleRun, TransactionImportReport}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.repository.budget.{
@@ -82,7 +81,11 @@ private[budget] final class BudgetRuleImportService(
       .deleteRule(owner, ruleId)
       .flatMap(deleted => check(deleted, BudgetError.RuleNotFound(ruleId)))
 
-  def runRuleOnHistory(owner: Subject, ruleId: RuleId, apply: Boolean): IO[BudgetError, RuleRun] =
+  def runRuleOnHistory(
+      owner: Subject,
+      ruleId: RuleId,
+      apply: Boolean
+  ): IO[BudgetError, RuleRunReport] =
     for {
       categories <- catalog.categories(owner)
       rule       <-
@@ -106,7 +109,7 @@ private[budget] final class BudgetRuleImportService(
              Map(rule.id -> changedTransactions.size.toLong)
            ))
              .when(apply)
-    } yield RuleRun(matched.size, changedTransactions.size, apply, changedTransactions)
+    } yield RuleRunReport(matched.size, changedTransactions.size, apply, changedTransactions)
 
   // ---- files ----
 

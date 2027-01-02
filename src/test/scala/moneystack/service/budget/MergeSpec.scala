@@ -17,7 +17,6 @@ import moneystack.http.request.budget.{
   Filter,
   SaveTransactionRequest
 }
-import moneystack.http.response.budget.Balances
 import moneystack.model.{Frequency, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -32,10 +31,10 @@ import resourceserver.model.jose.Subject
   */
 object MergeSpec extends ZIOSpecDefault {
 
-  given CanEqual[MergeReport, MergeReport]     = CanEqual.derived
-  given CanEqual[CategoryLimit, CategoryLimit] = CanEqual.derived
-  given CanEqual[Category, Category]           = CanEqual.derived
-  given CanEqual[Balances, Balances]           = CanEqual.derived
+  given CanEqual[MergeReport, MergeReport]                     = CanEqual.derived
+  given CanEqual[CategoryLimit, CategoryLimit]                 = CanEqual.derived
+  given CanEqual[Category, Category]                           = CanEqual.derived
+  given CanEqual[BudgetAccountBalances, BudgetAccountBalances] = CanEqual.derived
 
   private val usd            = CurrencyCode.USD
   private def date(day: Int) = LocalDate.of(2026, 1, day)

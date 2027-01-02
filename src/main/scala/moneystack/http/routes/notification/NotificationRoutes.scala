@@ -79,7 +79,9 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val pushReads = Routes(
     Method.GET / "notifications" / "push-key" -> handler((_: Request) =>
-      withUser(_ => ZIO.succeed(orNotFound(notificationService.vapidPublicKey.map(PushKey(_)))))
+      withUser(_ =>
+        ZIO.succeed(orNotFound(notificationService.vapidPublicKey.map(PushKeyResponse(_))))
+      )
     ),
     Method.GET / "notifications" / "push-subscriptions" -> handler((_: Request) =>
       withUser(user => notificationService.pushDevices(user).map(JsonBody.ok(_)))

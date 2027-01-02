@@ -99,7 +99,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
           accountingServices.workflow
             .saveDraft(DocumentKind.Invoice, None, consulting(vendor, date(1, 6)), accountant)
             .flip
-        draftViews          <- accountingServices.workflow.drafts(DocumentKind.Invoice)
+        draftResponses      <- accountingServices.workflow.drafts(DocumentKind.Invoice)
         afterTrialBalance   <- accountingServices.ledger.trialBalance(date(12, 31))
         issued              <- accountingServices.workflow.issueDraft(savedDraftView.draft.id, accountant)
         repeatedLedgerError <-
@@ -112,7 +112,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       } yield assertTrue(
         edited.draft.id == savedDraftView.draft.id,
         wrong == LedgerError.ContactKindMismatch(vendor.id, "customer"),
-        draftViews.map(_.document.lines.head.unitPriceMinor.map(p => p.value: Long)) == List(
+        draftResponses.map(_.document.lines.head.unitPriceMinor.map(p => p.value: Long)) == List(
           Some(70_000L)
         ),
         afterTrialBalance.totalDebitMinor == beforeTrialBalance.totalDebitMinor, // a draft posts nothing

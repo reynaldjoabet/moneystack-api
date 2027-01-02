@@ -24,15 +24,18 @@ given ResponseEncoder[Payee]                   = ResponseEncoder.derived[Payee]
 given ResponseEncoder[Tag]                     = ResponseEncoder.derived[Tag]
 given ResponseEncoder[Transaction]             = ResponseEncoder.derived[Transaction]
 given ResponseEncoder[Rule]                    = ResponseEncoder.derived[Rule]
-given ResponseEncoder[RuleRun]                 = ResponseEncoder.derived[RuleRun]
+given ResponseEncoder[RuleRunReport]           = ResponseEncoder.derived[RuleRunReport]
 
 given ResponseEncoder[TransactionImportReport] =
   ResponseEncoder.derived[TransactionImportReport]
 
-given ResponseEncoder[DefaultTags]        = ResponseEncoder.derived[DefaultTags]
-given ResponseEncoder[TransferMatch]      = ResponseEncoder.derived[TransferMatch]
-given ResponseEncoder[ReviewItem]         = ResponseEncoder.derived[ReviewItem]
-given ResponseEncoder[Review]             = ResponseEncoder.derived[Review]
+given ResponseEncoder[DefaultTags]           = ResponseEncoder.derived[DefaultTags]
+given ResponseEncoder[TransferMatch]         = ResponseEncoder.derived[TransferMatch]
+given ResponseEncoder[TransactionReviewItem] = ResponseEncoder.derived[TransactionReviewItem]
+
+given ResponseEncoder[TransactionReview] =
+  ResponseEncoder.derived[TransactionReview]
+
 given ResponseEncoder[RejectedTransfer]   = ResponseEncoder.derived[RejectedTransfer]
 given ResponseEncoder[LinkedTransfers]    = ResponseEncoder.derived[LinkedTransfers]
 given ResponseEncoder[BulkTransfer]       = ResponseEncoder.derived[BulkTransfer]
@@ -85,9 +88,12 @@ given ResponseEncoder[TrendPoint]           = ResponseEncoder.derived[TrendPoint
 given ResponseEncoder[CategoryChange]       = ResponseEncoder.derived[CategoryChange]
 given ResponseEncoder[FlowLink]             = ResponseEncoder.derived[FlowLink]
 given ResponseEncoder[BudgetAccountBalance] = ResponseEncoder.derived[BudgetAccountBalance]
-given ResponseEncoder[Balances]             = ResponseEncoder.derived[Balances]
-given ResponseEncoder[Streak]               = ResponseEncoder.derived[Streak]
-given ResponseEncoder[Recap]                = ResponseEncoder.derived[Recap]
+
+given ResponseEncoder[BudgetAccountBalances] =
+  ResponseEncoder.derived[BudgetAccountBalances]
+
+given ResponseEncoder[Streak] = ResponseEncoder.derived[Streak]
+given ResponseEncoder[Recap]  = ResponseEncoder.derived[Recap]
 
 private final case class DayBalance(date: LocalDate, balanceMinor: Long) derives ResponseEncoder
 given ResponseEncoder[(LocalDate, Long)]    = ResponseEncoder[DayBalance].contramap(DayBalance(_, _))

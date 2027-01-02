@@ -6,11 +6,11 @@ import zio.{Tag as _, *}
 import zio.http.*
 
 import moneystack.http.request.budget.{given, *}
+import moneystack.http.request.ImportFxRatesRequest
 import moneystack.http.request.QueryReader
-import moneystack.http.response.budget.{DefaultTags, given}
+import moneystack.http.response.budget.given
 import moneystack.http.JsonBody
 import moneystack.model.budget.*
-import moneystack.model.money.FxQuote
 import moneystack.service.budget.{MergeService, MoneyService, TransactionTemplateService}
 import resourceserver.model.jose.Subject
 import resourceserver.model.token.AccessTokenClaims
@@ -195,8 +195,8 @@ private[budget] final class BudgetAccountRoutes(
 
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.PUT / "budget" / "fx-rates" -> handler((req: Request) =>
-      withBody[List[FxQuote], Map[String, Int]](req)((_, fxQuotes) =>
-        money.addRates(fxQuotes).map(n => Map("saved" -> n))
+      withBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
+        money.addRates(body.rates).map(n => Map("saved" -> n))
       )
     )
   )

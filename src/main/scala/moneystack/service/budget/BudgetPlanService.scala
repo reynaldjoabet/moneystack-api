@@ -10,14 +10,6 @@ import moneystack.http.request.budget.{
   CreateRecurringTransactionRequest,
   CreateRejectedRecurringTransactionRequest
 }
-import moneystack.http.response.budget.{
-  BudgetView,
-  PeriodSpend,
-  PeriodTransactions,
-  RecurringTransactionView,
-  SubscriptionCost,
-  UpcomingTransaction
-}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
@@ -463,7 +455,11 @@ final class BudgetPlanService(
   def recurringTransactions(owner: Subject): UIO[List[RecurringTransactionView]] =
     recurring.recurringTransactions(owner)
 
-  def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[UpcomingTransaction]] =
+  def upcoming(
+      owner: Subject,
+      today: LocalDate,
+      days: Int
+  ): UIO[List[UpcomingTransaction]] =
     recurring.upcoming(owner, today, days)
 
   def recurringTransactionSuggestions(

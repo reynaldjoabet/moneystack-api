@@ -5,7 +5,6 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.response.budget.Balances
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
@@ -166,7 +165,11 @@ final class InsightService(loader: BudgetDataLoader) {
       Reports.cashflow(foundEntries, period, budgetSnapshot.categories)
     )
 
-  def balances(user: Subject, asOf: LocalDate, currency: CurrencyCode): IO[BudgetError, Balances] =
+  def balances(
+      user: Subject,
+      asOf: LocalDate,
+      currency: CurrencyCode
+  ): IO[BudgetError, BudgetAccountBalances] =
     loader.loadSnapshot(user, List(currency), Period(asOf, asOf)).flatMap { budgetSnapshot =>
       loader.balanceChanges(budgetSnapshot.user, budgetSnapshot.budgetAccounts, asOf).flatMap {
         moved =>
@@ -175,7 +178,7 @@ final class InsightService(loader: BudgetDataLoader) {
               Reports
                 .balances(budgetSnapshot.budgetAccounts, moved, asOf, budgetSnapshot.fx, currency)
             )
-            .map(found => Balances(asOf, currency, found, found.map(_.baseMinor).sum))
+            .map(found => BudgetAccountBalances(asOf, currency, found, found.map(_.baseMinor).sum))
       }
     }
 

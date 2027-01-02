@@ -7,7 +7,6 @@ import moneystack.http.request.budget.{
   CreateCategoryRequest,
   CreatePayeeRequest
 }
-import moneystack.http.response.budget.{BudgetAccountView, DefaultTags}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.FxQuote

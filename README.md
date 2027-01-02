@@ -475,9 +475,16 @@ A package can also use what is below it in the table, but never what is above it
 Every type that others use has a file of its own, named after it. Only ids and other small types with a rule are together, in the
 `package.scala` of their topic.
 
-A type in `model` is in the folder of the topic that uses it, such as `model/budget`. A type that only a request or an
-answer needs is not in `model`, but in `http/request` or `http/response`. A new setting goes in
-`ApplicationConfig`, in the class of its topic.
+A type in `model` is in the folder of the topic that uses it, such as `model/budget`. What a service returns is in `model`
+too, and a route answers with it directly. A new setting goes in `ApplicationConfig`, in the class of its topic.
+
+`http/request` has what only a caller sends, with names such as `CreateGoalRequest`. `http/response` has how the types of
+`model` are written as JSON, and the few types that are only an answer, with names such as `PushKeyResponse`.
+
+The names of the fields in the JSON are those of the type in `model`. `ResponseFieldsSuite` compares them with
+`src/test/resources/response-fields.txt`, so that a field with a new name, or a new field, doesn't reach callers unnoticed.
+When such a change is meant, the test says how to accept it. To keep the old JSON, give the answer a type of its own in
+`http/response`.
 
 ### The server library
 

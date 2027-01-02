@@ -12,7 +12,6 @@ import moneystack.http.request.portfolio.{
   CreateLoanPaymentRequest,
   NetWorthExclusions
 }
-import moneystack.http.response.portfolio.{LoanSchedule, NetWorth, NetWorthLine, NetWorthPoint}
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*

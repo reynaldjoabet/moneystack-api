@@ -3,15 +3,11 @@ package moneystack.http.routes.userdata
 import zio.http.*
 
 import moneystack.http.request.QueryReader
-import moneystack.http.response.userdata.SharedAccountsRefusal
-import moneystack.http.response.ResponseEncoder
+import moneystack.http.response.userdata.{SharedAccountsResponse, given}
 import moneystack.http.routes.RouteSupport
 import moneystack.http.JsonBody
-import moneystack.model.budget.SharedBudgetAccount
 import moneystack.model.error.UserDeletionError
-import moneystack.model.UserDeletion
 import moneystack.service.userdata.UserDeletionService
-import io.github.iltotore.iron.jsoniter.given
 import resourceserver.model.token.AccessTokenClaims
 
 /**
@@ -19,7 +15,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class UserDataRoutes(userDeletionService: UserDeletionService) {
 
-  import UserDataRoutes.{*, given}
+  import UserDataRoutes.*
 
   private val support = RouteSupport[Nothing](identity)
   import support.*
@@ -53,12 +49,6 @@ final class UserDataRoutes(userDeletionService: UserDeletionService) {
 
 object UserDataRoutes {
 
-  private given ResponseEncoder[UserDeletion]        = ResponseEncoder.derived[UserDeletion]
-  private given ResponseEncoder[SharedBudgetAccount] = ResponseEncoder.derived[SharedBudgetAccount]
-
-  private given ResponseEncoder[SharedAccountsRefusal] =
-    ResponseEncoder.derived[SharedAccountsRefusal]
-
   /**
     * Here and not in `http/error`, because an `ApiError` has no place for the accounts.
     */
@@ -66,7 +56,7 @@ object UserDataRoutes {
     case UserDeletionError.AccountsAreShared(sharedBudgetAccounts) =>
       JsonBody.respond(
         Status.Conflict,
-        SharedAccountsRefusal(
+        SharedAccountsResponse(
           "shared_accounts",
           "Others would lose these accounts too. Send endSharing=true to delete them anyway",
           sharedBudgetAccounts

@@ -8,11 +8,6 @@ import moneystack.http.request.budget.{
   CreateRecurringTransactionRequest,
   CreateRejectedRecurringTransactionRequest
 }
-import moneystack.http.response.budget.{
-  RecurringTransactionView,
-  SubscriptionCost,
-  UpcomingTransaction
-}
 import moneystack.model.{Frequency, Period}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -181,7 +176,11 @@ private[budget] final class RecurringTransactionService(
         _.map(s => RecurringTransactionView(s, Periods.nextDue(s), Periods.monthlyCost(s).toLong))
       )
 
-  def upcoming(owner: Subject, today: LocalDate, days: Int): UIO[List[UpcomingTransaction]] =
+  def upcoming(
+      owner: Subject,
+      today: LocalDate,
+      days: Int
+  ): UIO[List[UpcomingTransaction]] =
     (plans.recurringTransactions(owner) <&> budgetAccounts.owned(owner)).map {
       (recurringTransactions, ownBudgetAccounts) =>
         val ccy = ownBudgetAccounts.map(a => a.id -> a.currency).toMap

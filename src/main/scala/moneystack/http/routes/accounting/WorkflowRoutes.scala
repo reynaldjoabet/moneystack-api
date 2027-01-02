@@ -7,7 +7,7 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
-import moneystack.http.response.accounting.{DraftView, RecurringDocumentView, given}
+import moneystack.http.response.accounting.{DraftResponse, RecurringDocumentResponse, given}
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CashService, WorkflowService}
@@ -30,13 +30,14 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       respond(_ => workflow.drafts(documentKind))
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
-      withBody[SaveDocumentRequest, DraftView](req, Status.Created)((user, saveDocumentRequest) =>
-        workflow.saveDraft(documentKind, None, saveDocumentRequest, user)
+      withBody[SaveDocumentRequest, DraftResponse](req, Status.Created)(
+        (user, saveDocumentRequest) =>
+          workflow.saveDraft(documentKind, None, saveDocumentRequest, user)
       )
     ),
     Method.PUT / "accountant" / segment / "drafts" / uuid("id") -> handler(
       (id: UUID, req: Request) =>
-        withBody[SaveDocumentRequest, DraftView](req)((user, saveDocumentRequest) =>
+        withBody[SaveDocumentRequest, DraftResponse](req)((user, saveDocumentRequest) =>
           workflow.saveDraft(documentKind, Some(DraftId.assume(id)), saveDocumentRequest, user)
         )
     ),
@@ -58,7 +59,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       (id: UUID, _: Request) => respond(_ => workflow.history(DocumentId.assume(id)))
     ),
     Method.POST / "accountant" / segment / "recurring" -> handler((req: Request) =>
-      withBody[CreateRecurringDocumentRequest, RecurringDocumentView](
+      withBody[CreateRecurringDocumentRequest, RecurringDocumentResponse](
         req,
         Status.Created
       )((user, createRecurringDocumentRequest) =>
@@ -103,8 +104,8 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
           _     <- ZIO
                  .fail(QueryReader.badRequest("asOf is more than a year ahead"))
                  .when(asOf.isAfter(today.plusYears(1)))
-          runReport <- workflow.runRecurringDocuments(asOf, user)
-        } yield JsonBody.ok(runReport)
+          recurringDocumentRunReport <- workflow.runRecurringDocuments(asOf, user)
+        } yield JsonBody.ok(recurringDocumentRunReport)
       )
     )
   )

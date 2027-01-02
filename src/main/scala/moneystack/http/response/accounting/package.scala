@@ -133,10 +133,10 @@ given ResponseEncoder[BankTransaction]   = ResponseEncoder.derived[BankTransacti
 private final case class FailedTransaction(id: BankTransactionId, error: String)
     derives ResponseEncoder
 
-given ResponseEncoder[ImportResult] = {
+given ResponseEncoder[BankTransactionImportReport] = {
   given ResponseEncoder[(BankTransactionId, String)] =
     ResponseEncoder[FailedTransaction].contramap(FailedTransaction(_, _))
-  ResponseEncoder.derived[ImportResult]
+  ResponseEncoder.derived[BankTransactionImportReport]
 }
 
 // ---- workflow & cash ----
@@ -156,7 +156,7 @@ given ResponseEncoder[Draft] = ResponseEncoder[DraftFields].contramap(d =>
   DraftFields(d.id, d.kind, d.contactId, d.createdBy, d.createdAt, d.updatedAt)
 )
 
-given ResponseEncoder[DraftView]     = ResponseEncoder.derived[DraftView]
+given ResponseEncoder[DraftResponse] = ResponseEncoder.derived[DraftResponse]
 given ResponseEncoder[DocumentEvent] = ResponseEncoder.derived[DocumentEvent]
 
 private final case class RecurringDocumentFields(
@@ -189,18 +189,18 @@ given ResponseEncoder[RecurringDocument] = ResponseEncoder[RecurringDocumentFiel
   )
 )
 
-given ResponseEncoder[RecurringDocumentView] =
-  ResponseEncoder.derived[RecurringDocumentView]
+given ResponseEncoder[RecurringDocumentResponse] =
+  ResponseEncoder.derived[RecurringDocumentResponse]
 
 private final case class FailedRecurringDocument(
     recurringDocumentId: RecurringDocumentId,
     error: String
 ) derives ResponseEncoder
 
-given ResponseEncoder[RunReport] = {
+given ResponseEncoder[RecurringDocumentRunReport] = {
   given ResponseEncoder[(RecurringDocumentId, String)] =
     ResponseEncoder[FailedRecurringDocument].contramap(FailedRecurringDocument(_, _))
-  ResponseEncoder.derived[RunReport]
+  ResponseEncoder.derived[RecurringDocumentRunReport]
 }
 
 given ResponseEncoder[Reconciliation]     = ResponseEncoder.derived[Reconciliation]

@@ -11,7 +11,7 @@ import moneystack.http.request.accounting.{
   DocumentPayload,
   SaveDocumentRequest
 }
-import moneystack.http.response.accounting.{DraftView, RecurringDocumentView, RunReport}
+import moneystack.http.response.accounting.{DraftResponse, RecurringDocumentResponse}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.FreeText
@@ -37,15 +37,15 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
       case Some(_) => unit
     }
 
-  private def view(draft: Draft): LedgerResult[DraftView] =
-    DocumentPayload.read(draft.payload).map(DraftView(draft, _))
+  private def view(draft: Draft): LedgerResult[DraftResponse] =
+    DocumentPayload.read(draft.payload).map(DraftResponse(draft, _))
 
   def saveDraft(
       documentKind: DocumentKind,
       draftId: Option[DraftId],
       saveDocumentRequest: SaveDocumentRequest,
       by: Subject
-  ): IO[LedgerError, DraftView] =
+  ): IO[LedgerError, DraftResponse] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
@@ -69,14 +69,14 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                            now
                          )
                        )
-        } yield DraftView(savedDraft, saveDocumentRequest)
+        } yield DraftResponse(savedDraft, saveDocumentRequest)
       }
     }
 
   /**
     * Drafts whose stored request can't be read any more are left out.
     */
-  def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
+  def drafts(documentKind: DocumentKind): UIO[List[DraftResponse]] =
     database
       .connectWithoutUser(WorkflowRepository.drafts(documentKind))
       .map(_.flatMap(d => view(d).toOption))
@@ -142,14 +142,14 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
         .map(_ => WorkflowRepository.events(documentId))
     )
 
-  private def recurringDocumentView(
+  private def recurringDocumentResponse(
       recurringDocument: RecurringDocument
-  ): Option[RecurringDocumentView] =
+  ): Option[RecurringDocumentResponse] =
     DocumentPayload
       .read(recurringDocument.payload)
       .toOption
       .map(
-        RecurringDocumentView(
+        RecurringDocumentResponse(
           recurringDocument,
           _,
           Option
@@ -162,7 +162,7 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
       documentKind: DocumentKind,
       createRecurringDocumentRequest: CreateRecurringDocumentRequest,
       by: Subject
-  ): IO[LedgerError, RecurringDocumentView] =
+  ): IO[LedgerError, RecurringDocumentResponse] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
@@ -199,7 +199,7 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                                   now
                                 )
                               )
-        } yield RecurringDocumentView(
+        } yield RecurringDocumentResponse(
           recurringDocument,
           createRecurringDocumentRequest.document,
           recurringDocument.due(0)
@@ -207,20 +207,20 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
       }
     }
 
-  def recurringDocuments: UIO[List[RecurringDocumentView]] =
+  def recurringDocuments: UIO[List[RecurringDocumentResponse]] =
     database
       .connectWithoutUser(WorkflowRepository.recurringDocuments)
-      .map(_.flatMap(recurringDocumentView))
+      .map(_.flatMap(recurringDocumentResponse))
 
   def setRecurringDocumentActive(
       recurringDocumentId: RecurringDocumentId,
       active: Boolean
-  ): UIO[Option[RecurringDocumentView]] =
+  ): UIO[Option[RecurringDocumentResponse]] =
     database
       .connectWithoutUser(
         WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active)
       )
-      .map(_.flatMap(recurringDocumentView))
+      .map(_.flatMap(recurringDocumentResponse))
 
   /**
     * Issues every occurrence due on or before `asOf`, each in a transaction of its own that locks
@@ -228,14 +228,18 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
     * the lock and then finds the occurrence done, so none is issued twice. A template stops at its
     * first failure, so no occurrence is skipped.
     */
-  def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RunReport] =
+  def runRecurringDocuments(asOf: LocalDate, by: Subject): UIO[RecurringDocumentRunReport] =
     database.connectWithoutUser(WorkflowRepository.recurringDocuments).flatMap {
       allRecurringDocuments =>
-        ZIO.foldLeft(allRecurringDocuments.filter(_.active))(RunReport(Nil, Nil)) { (runReport, r) =>
+        ZIO.foldLeft(allRecurringDocuments.filter(_.active))(
+          RecurringDocumentRunReport(Nil, Nil)
+        ) { (recurringDocumentRunReport, r) =>
           DocumentPayload.read(r.payload) match {
             case Left(ledgerError) =>
               ZIO.succeed(
-                runReport.copy(failed = runReport.failed :+ (r.id -> ledgerError.toString))
+                recurringDocumentRunReport.copy(failed =
+                  recurringDocumentRunReport.failed :+ (r.id -> ledgerError.toString)
+                )
               )
             case Right(template) =>
               val terms = template.dueDate.map(d => ChronoUnit.DAYS.between(template.date, d))
@@ -266,19 +270,27 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                   }
                 }
 
-              def loop(runReportSoFar: RunReport): UIO[RunReport] =
+              def loop(
+                  recurringDocumentRunReportSoFar: RecurringDocumentRunReport
+              ): UIO[RecurringDocumentRunReport] =
                 issueNext.foldZIO(
                   err =>
                     ZIO.succeed(
-                      runReportSoFar.copy(failed = runReportSoFar.failed :+ (r.id -> err.toString))
+                      recurringDocumentRunReportSoFar.copy(failed =
+                        recurringDocumentRunReportSoFar.failed :+ (r.id -> err.toString)
+                      )
                     ),
                   {
-                    case None     => ZIO.succeed(runReportSoFar)
-                    case Some(id) => loop(runReportSoFar.copy(issued = runReportSoFar.issued :+ id))
+                    case None     => ZIO.succeed(recurringDocumentRunReportSoFar)
+                    case Some(id) =>
+                      loop(
+                        recurringDocumentRunReportSoFar
+                          .copy(issued = recurringDocumentRunReportSoFar.issued :+ id)
+                      )
                   }
                 )
 
-              loop(runReport)
+              loop(recurringDocumentRunReport)
           }
         }
     }

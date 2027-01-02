@@ -13,4 +13,4 @@ given ResponseEncoder[EmailAddress] = ResponseEncoder.derived[EmailAddress]
 
 given ResponseEncoder[PushDevice] = ResponseEncoder.derived[PushDevice]
 
-given ResponseEncoder[PushKey] = ResponseEncoder.derived[PushKey]
+given ResponseEncoder[PushKeyResponse] = ResponseEncoder.derived[PushKeyResponse]

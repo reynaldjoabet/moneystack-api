@@ -13,13 +13,6 @@ import moneystack.http.request.portfolio.{
   SaveActivityRequest,
   SetPriceSourceRequest
 }
-import moneystack.http.response.portfolio.{
-  ActivityImportReport,
-  Holdings,
-  PerformanceReport,
-  RealizedReport,
-  WatchedAsset
-}
 import moneystack.model.{Period, Title}
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode, FxQuote, FxTable}
@@ -575,7 +568,7 @@ final class PortfolioService(
       from: LocalDate,
       to: LocalDate,
       base: CurrencyCode
-  ): IO[PortfolioError, RealizedReport] =
+  ): IO[PortfolioError, RealizedGains] =
     analyticsService.realized(owner, accounts, from, to, base)
 
   def accountValues(

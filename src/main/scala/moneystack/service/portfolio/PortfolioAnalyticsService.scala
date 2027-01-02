@@ -7,7 +7,6 @@ import scala.collection.immutable.SortedSet
 import zio.*
 
 import moneystack.http.request.portfolio.CreateLimitRequest
-import moneystack.http.response.portfolio.{Holdings, PerformanceReport, RealizedReport}
 import moneystack.model.{Period, Title}
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, CurrencyCode}
@@ -124,7 +123,7 @@ private[portfolio] final class PortfolioAnalyticsService(
       from: LocalDate,
       to: LocalDate,
       base: CurrencyCode
-  ): IO[PortfolioError, RealizedReport] =
+  ): IO[PortfolioError, RealizedGains] =
     for {
       _                               <- checkPeriod(from, to)
       (valuationScope, replayContext) <- loadScope(owner, accounts, base, ValuedDays.Never, Nil)
@@ -132,7 +131,7 @@ private[portfolio] final class PortfolioAnalyticsService(
     } yield {
       val disposals =
         accountBooks.flatMap(_.disposals).filter(d => !d.date.isBefore(from)).sortBy(_.date)
-      RealizedReport(
+      RealizedGains(
         base,
         disposals,
         money(disposals.map(_.proceedsBase).sum),

@@ -2,13 +2,6 @@ package moneystack.service.budget
 
 import zio.*
 
-import moneystack.http.response.budget.{
-  BulkTransfer,
-  LinkedTransfers,
-  RejectedTransfer,
-  Review,
-  ReviewItem
-}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.Period
@@ -58,7 +51,7 @@ private[budget] final class BudgetTransferReviewService(
 
   // ---- review ----
 
-  def review(owner: Subject, limit: Int): UIO[Review] =
+  def review(owner: Subject, limit: Int): UIO[TransactionReview] =
     for {
       budgetAccounts <- budgetAccountRepository.owned(owner)
       waiting        <- transactionRepository.awaitingReviewCount(owner, budgetAccounts.map(_.id))
@@ -82,10 +75,10 @@ private[budget] final class BudgetTransferReviewService(
                   )
                   .flatMap(transferMatches(owner, _))
       byTx = near.flatMap(m => List(m.expense.id -> m, m.income.id -> m)).toMap
-    } yield Review(
+    } yield TransactionReview(
       waiting,
       transactions.map(t =>
-        ReviewItem(
+        TransactionReviewItem(
           t,
           t.kind != TransactionKind.Transfer && t.categoryId.isEmpty && t.splits.isEmpty,
           byTx.get(t.id)

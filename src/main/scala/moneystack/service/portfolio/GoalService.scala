@@ -5,7 +5,6 @@ import java.time.LocalDate
 import zio.*
 
 import moneystack.http.request.portfolio.CreateGoalRequest
-import moneystack.http.response.portfolio.GoalProgress
 import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{InvestmentAccountRepository, PortfolioPlanRepository}

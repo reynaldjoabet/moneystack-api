@@ -7,7 +7,7 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
-import moneystack.http.response.accounting.{ImportResult, given}
+import moneystack.http.response.accounting.given
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.BankingService
@@ -52,8 +52,8 @@ final class BankingRoutes(banking: BankingService) {
   private val feed = Routes(
     Method.POST / "accountant" / "banking" / "accounts" / uuid("id") / "transactions" -> handler(
       (id: UUID, req: Request) =>
-        withBody[List[NewBankTransaction], ImportResult](req)((user, rows) =>
-          banking.importTransactions(LedgerAccountId.assume(id), rows, user)
+        withBody[ImportBankTransactionsRequest, BankTransactionImportReport](req)((user, body) =>
+          banking.importTransactions(LedgerAccountId.assume(id), body.transactions, user)
         )
     ),
     Method.GET / "accountant" / "banking" / "transactions" -> handler((req: Request) =>
