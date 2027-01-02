@@ -35,9 +35,9 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
     )
 
   /**
-    * Each number of a request is in range, but a product or a sum of them may not be: a quantity
-    * times a price, or all amounts of a report. That is the caller's to correct. The cause is
-    * logged, because it could also be a mistake in our calculation.
+    * Each amount in a request can be allowed while their product or sum is too large for a `Long`,
+    * such as a quantity times a price. The caller gets a 400 and not a 500. The cause is logged,
+    * because it can also be a mistake in our calculation.
     */
   private def handleOverflow(work: IO[Response, Response]): IO[Response, Response] =
     work.catchSomeCause {
@@ -46,10 +46,15 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
           ZIO.fail(ApiError.BadRequest("An amount is too large to calculate with").response)
     }
 
+  /**
+    * Java has one exception for everything that goes wrong in a calculation, also for a division by
+    * zero, which is a bug of ours. Only its message says which one it is.
+    */
   private def isOverflow(defect: Throwable): Boolean =
     causeChain(defect).exists {
-      case _: ArithmeticException => true
-      case _                      => false
+      case error: ArithmeticException =>
+        Option(error.getMessage).exists(_.toLowerCase.contains("overflow"))
+      case _ => false
     } || hasSqlState(defect, Set(NumberOutOfRange))
 
   /**
