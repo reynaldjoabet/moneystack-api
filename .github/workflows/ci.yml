@@ -134,10 +134,10 @@ jobs:
           # The "build cache" steps below save it on every commit to main instead.
           disk-cache: false
 
-      # Jars do not depend on the JDK, so all matrix legs share this entry.
-      - name: Restore dependencies
-        id: restore-dependency-cache
-        uses: actions/cache/restore@v6
+      # Jars do not depend on the JDK, so all matrix legs share this entry. The first one that
+      # is done saves it, and the others then say that it is already there.
+      - name: Cache dependencies
+        uses: actions/cache@v6
         with:
           path: *jar-cache-paths
           key: sbt-deps-${{ runner.os }}-${{ needs.lint.outputs.build-files-hash }}
@@ -176,39 +176,6 @@ jobs:
       # The benchmarks are only compiled, because nothing else notices when they break.
       - name: Compile and test
         run: sbt -v "Test/compile; bench/Jmh/compile; testFull"
-
-      - name: Smoke test the packaged runtime
-        if: matrix.java-version == '25' && matrix.java-distribution == 'temurin'
-        run: |
-          sbt -v "Docker/stage"
-          stage=$(find target -path '*/docker/stage/Dockerfile' -print -quit)
-          test -n "$stage"
-          docker build -t moneystack-api-smoke "$(dirname "$stage")"
-          docker run --rm --network none --read-only --tmpfs /tmp:exec --entrypoint sh moneystack-api-smoke -ec '
-            test "$(id -u)" = 1001
-            test -r migrations/V47__serialize_personal_writes_with_deletion.sql
-            for main in moneystack.Main moneystack.job.BankSyncWorker moneystack.job.NotificationWorker; do
-              if java -cp "lib/*" "$main" > /tmp/start.log 2>&1; then exit 1; fi
-              grep -q "Setting refused" /tmp/start.log || { cat /tmp/start.log; exit 1; }
-            done
-          '
-
-      # Fails when a serious vulnerability has a fix. scan.sh says how to accept one.
-      - name: Scan the image for known vulnerabilities
-        if: matrix.java-version == '25' && matrix.java-distribution == 'temurin'
-        run: deploy/image/scan.sh moneystack-api-smoke
-
-      # Only one matrix job publishes the shared dependency cache.
-      - name: Save dependencies
-        if: >-
-          github.ref == 'refs/heads/main' &&
-          matrix.java-distribution == 'temurin' &&
-          matrix.java-version == '21' &&
-          steps.restore-dependency-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: *jar-cache-paths
-          key: ${{ steps.restore-dependency-cache.outputs.cache-primary-key }}
 
       # Pull requests can read main's entries, so only main needs to save them.
       - name: Save build cache

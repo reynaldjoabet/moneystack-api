@@ -720,7 +720,7 @@ Set `RELEASE_VERSION` to the release tag and `DOCKER_REGISTRY` to the registry a
 before starting sbt. Local builds default to `registry.example.com/moneystack-api:0.1.0-SNAPSHOT`. Check
 `sbt "show Docker/dockerAlias"` before publishing, especially if reusing a running sbt server. Log in with
 `docker login`, and look for known vulnerabilities before publishing. The scan fails when a serious one has a fix. CI
-scans the image of every push too, but not the one that you publish:
+neither builds nor scans the image, so nothing else tells you about them:
 
 ```
 deploy/image/scan.sh <image>
