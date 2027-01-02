@@ -27,13 +27,15 @@ final class FxTable private (
     // A mistake of ours. The rate of another day would be a wrong amount that nobody notices
     else if (loadedFor.exists(!_.contains(date)))
       throw IllegalStateException(s"No exchange rates were loaded for $date")
-    else
-      ofPair(fromCurrency, toCurrency, date).orElse(
+    else {
+      val day = date.toEpochDay
+      ofPair(fromCurrency, toCurrency, day).orElse(
         for {
-          ofFrom <- ofPair(CurrencyCode.EUR, fromCurrency, date).filter(_.signum != 0)
-          ofTo   <- ofPair(CurrencyCode.EUR, toCurrency, date)
+          ofFrom <- ofPair(CurrencyCode.EUR, fromCurrency, day).filter(_.signum != 0)
+          ofTo   <- ofPair(CurrencyCode.EUR, toCurrency, day)
         } yield ofTo / ofFrom
       )
+    }
 
   /**
     * Without the way through the euro.
@@ -41,15 +43,15 @@ final class FxTable private (
   private def ofPair(
       fromCurrency: CurrencyCode,
       toCurrency: CurrencyCode,
-      date: LocalDate
+      day: Long
   ): Option[BigDecimal] =
     rates
       .get((fromCurrency, toCurrency))
-      .flatMap(_.onOrFirst(date))
+      .flatMap(_.onOrFirstEpochDay(day))
       .orElse(
         rates
           .get((toCurrency, fromCurrency))
-          .flatMap(_.onOrFirst(date))
+          .flatMap(_.onOrFirstEpochDay(day))
           .filter(_.signum != 0)
           .map(BigDecimal(1) / _)
       )
@@ -104,15 +106,41 @@ object FxTable {
     */
   def apply(fxQuotes: List[FxQuote], period: Period): FxTable = apply(fxQuotes, Some(period))
 
-  private def apply(fxQuotes: List[FxQuote], loadedFor: Option[Period]): FxTable =
-    new FxTable(
-      fxQuotes
-        .groupBy(fxQuote => (fxQuote.from, fxQuote.to))
-        .view
-        .mapValues(found => DatedValues.from(found)(_.date, _.rate))
-        .toMap,
-      unit = false,
-      loadedFor
-    )
+  private def apply(fxQuotes: List[FxQuote], loadedFor: Option[Period]): FxTable = {
+    if (fxQuotes.isEmpty) return new FxTable(Map.empty, unit = false, loadedFor)
+    val grouped =
+      scala.collection.mutable.HashMap
+        .empty[(CurrencyCode, CurrencyCode), scala.collection.mutable.ArrayBuffer[FxQuote]]
+    val first    = fxQuotes.head
+    var lastFrom = first.from
+    var lastTo   = first.to
+    var lastBuf  = new scala.collection.mutable.ArrayBuffer[FxQuote](64)
+    grouped.update((lastFrom, lastTo), lastBuf)
+    lastBuf += first
+    var cursor = fxQuotes.tail
+    while (cursor.nonEmpty) {
+      val quote = cursor.head
+      val buf   =
+        if (quote.from == lastFrom && quote.to == lastTo) lastBuf
+        else {
+          val found = grouped.getOrElseUpdate(
+            (quote.from, quote.to),
+            new scala.collection.mutable.ArrayBuffer[FxQuote](64)
+          )
+          lastFrom = quote.from
+          lastTo = quote.to
+          lastBuf = found
+          found
+        }
+      buf += quote
+      cursor = cursor.tail
+    }
+    val builder = Map.newBuilder[(CurrencyCode, CurrencyCode), DatedValues]
+    builder.sizeHint(grouped.size)
+    grouped.foreach { (pair, quotes) =>
+      builder += pair -> DatedValues.from(quotes)(_.date, _.rate)
+    }
+    new FxTable(builder.result(), unit = false, loadedFor)
+  }
 
 }

@@ -19,8 +19,9 @@ final class DatedValues private (epochDays: Array[Long], values: Array[BigDecima
   /**
     * The latest one on or before `date`.
     */
-  def on(date: LocalDate): Option[BigDecimal] = {
-    val day   = date.toEpochDay
+  def on(date: LocalDate): Option[BigDecimal] = onEpochDay(date.toEpochDay)
+
+  def onEpochDay(day: Long): Option[BigDecimal] = {
     val index =
       if (consecutive) {
         if (day < epochDays.head) -1 else (math.min(day, epochDays.last) - epochDays.head).toInt
@@ -34,7 +35,9 @@ final class DatedValues private (epochDays: Array[Long], values: Array[BigDecima
   /**
     * As [[on]], and for a day before the first one, the first.
     */
-  def onOrFirst(date: LocalDate): Option[BigDecimal] = on(date).orElse(values.headOption)
+  def onOrFirst(date: LocalDate): Option[BigDecimal] = onOrFirstEpochDay(date.toEpochDay)
+
+  def onOrFirstEpochDay(day: Long): Option[BigDecimal] = onEpochDay(day).orElse(values.headOption)
 
   /**
     * The days on which a new value starts, in order.
@@ -55,8 +58,12 @@ object DatedValues {
     * Copy ordered quotes straight into the lookup arrays without making a pair for every row.
     */
   def from[A](rows: Iterable[A])(date: A => LocalDate, amount: A => BigDecimal): DatedValues = {
-    val days   = new Array[Long](rows.size)
-    val values = new Array[BigDecimal](days.length)
+    val size = rows.knownSize match {
+      case n if n >= 0 => n
+      case _           => rows.size
+    }
+    val days   = new Array[Long](size)
+    val values = new Array[BigDecimal](size)
     val it     = rows.iterator
     var i      = 0
     while (it.hasNext) {

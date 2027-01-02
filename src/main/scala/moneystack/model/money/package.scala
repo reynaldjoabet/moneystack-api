@@ -17,6 +17,21 @@ object CurrencyCode extends RefinedSubtype[String, Match["^[A-Z]{3}$"]] {
   val EUR: CurrencyCode = CurrencyCode("EUR")
   val GBP: CurrencyCode = CurrencyCode("GBP")
 
+  private inline def isUpperAscii(c: Char): Boolean = c >= 'A' && c <= 'Z'
+
+  /**
+    * Allocation-free validation equivalent to `Match["^[A-Z]{3}$"]` for hot paths such as JDBC
+    * codecs.
+    */
+  def parse(value: String): Either[String, CurrencyCode] =
+    if (
+      value.length == 3 &&
+      isUpperAscii(value.charAt(0)) &&
+      isUpperAscii(value.charAt(1)) &&
+      isUpperAscii(value.charAt(2))
+    ) Right(assume(value))
+    else Left(s"Should match ^[A-Z]{3}$$: $value")
+
 }
 
 /**

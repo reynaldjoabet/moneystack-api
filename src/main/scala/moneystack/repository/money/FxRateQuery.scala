@@ -33,10 +33,10 @@ object FxRateQuery {
             FROM unnest($fromCurrencies::bpchar[], $toCurrencies::bpchar[]) AS pair(from_ccy, to_ccy)
             CROSS JOIN LATERAL (
               (SELECT * FROM $table WHERE from_ccy = pair.from_ccy AND to_ccy = pair.to_ccy
-                 AND rate_date BETWEEN ${period.from} AND ${period.to})
+                 AND rate_date < ${period.from} ORDER BY rate_date DESC LIMIT 1)
               UNION ALL
               (SELECT * FROM $table WHERE from_ccy = pair.from_ccy AND to_ccy = pair.to_ccy
-                 AND rate_date < ${period.from} ORDER BY rate_date DESC LIMIT 1)
+                 AND rate_date BETWEEN ${period.from} AND ${period.to} ORDER BY rate_date)
               UNION ALL
               (SELECT * FROM $table WHERE from_ccy = pair.from_ccy AND to_ccy = pair.to_ccy
                  AND rate_date > ${period.to} ORDER BY rate_date LIMIT 1)

@@ -85,7 +85,7 @@ given dates: SqlArrayCodec[LocalDate] = new SqlArrayCodec[LocalDate] {
 given title: DbCodec[Title]           = checked(DbCodec[String], Title.either, identity)
 given freeText: DbCodec[FreeText]     = checked(DbCodec[String], FreeText.either, identity)
 given email: DbCodec[Email]           = checked(DbCodec[String], Email.either, identity)
-given currency: DbCodec[CurrencyCode] = checked(DbCodec[String], CurrencyCode.either, identity)
+given currency: DbCodec[CurrencyCode] = checked(DbCodec[String], CurrencyCode.parse, identity)
 
 given amountMinor: DbCodec[AmountMinor] = DbCodec[Long].biMap(AmountMinor.assume, _.value)
 given priceMinor: DbCodec[PriceMinor]   = checked(DbCodec[Long], PriceMinor.either, _.value)
