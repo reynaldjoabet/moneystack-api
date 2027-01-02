@@ -7,8 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.accounting.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CashService, WorkflowService}
 import resourceserver.model.token.AccessTokenClaims
@@ -92,7 +93,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     Method.POST / "accountant" / "recurring" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(_ =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](
               req
             )
@@ -112,7 +113,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
                  .fail(QueryReader.badRequest("asOf is more than a year ahead"))
                  .when(asOf.isAfter(today.plusYears(1)))
           recurringDocumentRunReport <- workflow.runRecurringDocuments(asOf, user)
-        } yield JsonBody.ok(recurringDocumentRunReport)
+        } yield JsonResponse.ok(recurringDocumentRunReport)
       )
     )
   )
@@ -145,7 +146,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
         QueryReader
           .optional(req, "account")(QueryReader.uuid("account id", LedgerAccountId.assume))
           .flatMap {
-            case Some(a) => cash.reconciliations(a).map(JsonBody.ok(_))
+            case Some(a) => cash.reconciliations(a).map(JsonResponse.ok(_))
             case None    => ZIO.fail(QueryReader.badRequest("account is required"))
           }
       )

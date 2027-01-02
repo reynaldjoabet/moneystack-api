@@ -7,9 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.budget.{given, *}
 import moneystack.http.request.ImportFxRatesRequest
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
-import moneystack.http.JsonBody
 import moneystack.model.budget.*
 import moneystack.service.budget.{MergeService, MoneyService, TransactionTemplateService}
 import resourceserver.model.jose.Subject
@@ -40,7 +40,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "accounts" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetArchivedRequest](req)
             .flatMap(setArchivedRequest =>
               money
@@ -56,7 +56,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "accounts" / uuid("id") / "shares" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[ShareBudgetAccountRequest](req)
             .flatMap(shareBudgetAccountRequest =>
               money
@@ -100,7 +100,7 @@ private[budget] final class BudgetAccountRoutes(
     Method.POST / "budget" / "categories" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetArchivedRequest](req)
             .flatMap(setArchivedRequest =>
               money

@@ -7,8 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.accounting.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.accounting.*
 import moneystack.model.money.CurrencyCode
 import moneystack.service.accounting.LedgerService
@@ -34,7 +35,7 @@ final class LedgerRoutes(ledger: LedgerService) {
     Method.POST / "accountant" / "ledger" / "accounts" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(_ =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               ledger.setActive(LedgerAccountId.assume(id), setActiveRequest.active).map(orNotFound)
@@ -50,7 +51,7 @@ final class LedgerRoutes(ledger: LedgerService) {
           (from, to)     <- QueryReader.period(req)
           limit          <- QueryReader.limit(req)
           journalEntries <- ledger.entries(from, to, limit)
-        } yield JsonBody.ok(journalEntries)
+        } yield JsonResponse.ok(journalEntries)
       )
     ),
     Method.GET / "accountant" / "ledger" / "entries" / uuid("id") -> handler(
@@ -75,7 +76,7 @@ final class LedgerRoutes(ledger: LedgerService) {
   private val rates = Routes(
     Method.PUT / "accountant" / "ledger" / "rates" -> handler((req: Request) =>
       withUser(_ =>
-        JsonBody
+        JsonBodyReader
           .read[SetExchangeRateRequest](req)
           .flatMap(setExchangeRateRequest =>
             ledger
@@ -96,18 +97,18 @@ final class LedgerRoutes(ledger: LedgerService) {
           ZIO
             .fromEither(CurrencyCode.either(currency))
             .mapError(QueryReader.badRequest)
-            .flatMap(c => ledger.rates(c).map(JsonBody.ok(_)))
+            .flatMap(c => ledger.rates(c).map(JsonResponse.ok(_)))
         )
     )
   )
 
   private val lock = Routes(
     Method.GET / "accountant" / "ledger" / "lock" -> handler((_: Request) =>
-      withUser(_ => ledger.lock.map(_.fold(Response.status(Status.NoContent))(JsonBody.ok(_))))
+      withUser(_ => ledger.lock.map(_.fold(Response.status(Status.NoContent))(JsonResponse.ok(_))))
     ),
     Method.PUT / "accountant" / "ledger" / "lock" -> handler((req: Request) =>
       withUser(user =>
-        JsonBody.read[SetLedgerLockRequest](req).flatMap { setLedgerLockRequest =>
+        JsonBodyReader.read[SetLedgerLockRequest](req).flatMap { setLedgerLockRequest =>
           (setLedgerLockRequest.unlockFrom, setLedgerLockRequest.unlockTo) match {
             case (Some(f), Some(t)) if f.isAfter(t) =>
               ZIO.fail(QueryReader.badRequest("unlockFrom must not be after unlockTo"))
@@ -127,7 +128,7 @@ final class LedgerRoutes(ledger: LedgerService) {
                       now
                     )
                   )
-              } yield JsonBody.ok(ledgerLock)
+              } yield JsonResponse.ok(ledgerLock)
           }
         }
       )
@@ -139,10 +140,10 @@ final class LedgerRoutes(ledger: LedgerService) {
 
   private val statements = Routes(
     Method.GET / "accountant" / "reports" / "trial-balance" -> handler((req: Request) =>
-      withUser(_ => QueryReader.asOf(req).flatMap(ledger.trialBalance).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(ledger.trialBalance).map(JsonResponse.ok(_)))
     ),
     Method.GET / "accountant" / "reports" / "balance-sheet" -> handler((req: Request) =>
-      withUser(_ => QueryReader.asOf(req).flatMap(ledger.balanceSheet).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(ledger.balanceSheet).map(JsonResponse.ok(_)))
     ),
     Method.GET / "accountant" / "reports" / "profit-and-loss" -> handler((req: Request) =>
       withUser(_ =>

@@ -8,7 +8,7 @@ import zio.http.*
 import moneystack.http.request.portfolio.{given, *}
 import moneystack.http.request.QueryReader
 import moneystack.http.response.portfolio.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.service.portfolio.PortfolioService
@@ -34,7 +34,7 @@ private[portfolio] final class PortfolioActivityRoutes(
           limit      <- QueryReader.limit(req)
           activities <-
             portfolio.activities(user, ids.flatMap(_.headOption), from, to, limit)
-        } yield JsonBody.ok(activities)
+        } yield JsonResponse.ok(activities)
       )
     )
   )
@@ -89,7 +89,7 @@ private[portfolio] final class PortfolioActivityRoutes(
           ids <- accountFilter(req)
           day <- QueryReader.asOf(req)
           ccy <- currency(req, defaultCurrency)
-          out <- portfolio.holdings(user, ids, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+          out <- portfolio.holdings(user, ids, day, ccy).mapBoth(errorResponse, JsonResponse.ok(_))
         } yield out
       )
     ),
@@ -114,7 +114,7 @@ private[portfolio] final class PortfolioActivityRoutes(
           ccy <- currency(req, defaultCurrency)
           out <- portfolio
                    .allocation(user, taxonomyText, day, ccy)
-                   .mapBoth(errorResponse, JsonBody.ok(_))
+                   .mapBoth(errorResponse, JsonResponse.ok(_))
         } yield out
       )
     )
@@ -131,7 +131,7 @@ private[portfolio] final class PortfolioActivityRoutes(
             csv <- bodyText(req)
             out <- portfolio
                      .importCsv(user, InvestmentAccountId.assume(id), csv, dry)
-                     .mapBoth(errorResponse, JsonBody.ok(_))
+                     .mapBoth(errorResponse, JsonResponse.ok(_))
           } yield out
         )
     ),
@@ -142,7 +142,8 @@ private[portfolio] final class PortfolioActivityRoutes(
             taxonomy <- taxonomy(taxonomyText)
             day      <- QueryReader.asOf(req)
             ccy      <- currency(req, defaultCurrency)
-            out      <- portfolio.drift(user, taxonomy, day, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+            out      <-
+              portfolio.drift(user, taxonomy, day, ccy).mapBoth(errorResponse, JsonResponse.ok(_))
           } yield out
         )
     ),
@@ -159,14 +160,14 @@ private[portfolio] final class PortfolioActivityRoutes(
             out <-
               portfolio
                 .rebalance(user, taxonomy, cash, rebalanceMode, day, ccy)
-                .mapBoth(errorResponse, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonResponse.ok(_))
           } yield out
         )
     ),
     Method.GET / "portfolio" / "limits" -> handler((req: Request) =>
       withUser(user =>
         currency(req, defaultCurrency).flatMap(ccy =>
-          portfolio.limits(user, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+          portfolio.limits(user, ccy).mapBoth(errorResponse, JsonResponse.ok(_))
         )
       )
     )

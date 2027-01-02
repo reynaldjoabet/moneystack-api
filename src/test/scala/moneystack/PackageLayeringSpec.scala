@@ -20,7 +20,7 @@ class PackageLayeringSpec extends FunSuite {
     case HttpMiddleware extends Layer(3)
     case HttpError      extends Layer(4)
     case Service        extends Layer(5)
-    case HttpDto        extends Layer(6) // http.request, http.response, http.JsonBody
+    case HttpDto        extends Layer(6) // http.request, http.response
     case Repository     extends Layer(7)
     case Config         extends Layer(8)
     case Client         extends Layer(9)

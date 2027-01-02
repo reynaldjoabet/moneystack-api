@@ -7,9 +7,10 @@ import zio.http.*
 
 import moneystack.http.error.NotificationApiError
 import moneystack.http.request.notification.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.notification.{given, *}
+import moneystack.http.response.JsonResponse
 import moneystack.http.routes.UserRequestHandler
-import moneystack.http.JsonBody
 import moneystack.model.error.NotificationError
 import moneystack.model.notification.*
 import moneystack.service.notification.NotificationService
@@ -25,11 +26,11 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val list = Routes(
     Method.GET / "notifications" -> handler((_: Request) =>
-      withUser(user => notificationService.notifications(user).map(JsonBody.ok(_)))
+      withUser(user => notificationService.notifications(user).map(JsonResponse.ok(_)))
     ),
     Method.POST / "notifications" / "read" -> handler((_: Request) =>
       withUser(user =>
-        notificationService.markAllRead(user).map(count => JsonBody.ok(Map("read" -> count)))
+        notificationService.markAllRead(user).map(count => JsonResponse.ok(Map("read" -> count)))
       )
     ),
     Method.POST / "notifications" / uuid("id") / "read" -> handler((id: UUID, _: Request) =>
@@ -39,7 +40,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
       noContent(user => notificationService.dismiss(user, NotificationId.assume(id)))
     ),
     Method.GET / "notifications" / "preferences" -> handler((_: Request) =>
-      withUser(user => notificationService.preferences(user).map(JsonBody.ok(_)))
+      withUser(user => notificationService.preferences(user).map(JsonResponse.ok(_)))
     ),
     Method.PUT / "notifications" / "preferences" -> handler((req: Request) =>
       withBody[UpdateNotificationPreferenceRequest, NotificationPreference](req)(
@@ -66,7 +67,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
     ),
     Method.POST / "notifications" / "email" / "verification" -> handler((req: Request) =>
       withUser(user =>
-        JsonBody
+        JsonBodyReader
           .read[VerifyEmailRequest](req)
           .flatMap(verifyEmailRequest =>
             notificationService
@@ -87,7 +88,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
       )
     ),
     Method.GET / "notifications" / "push-subscriptions" -> handler((_: Request) =>
-      withUser(user => notificationService.pushDevices(user).map(JsonBody.ok(_)))
+      withUser(user => notificationService.pushDevices(user).map(JsonResponse.ok(_)))
     )
   )
 

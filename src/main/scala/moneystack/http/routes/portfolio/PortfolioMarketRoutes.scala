@@ -8,8 +8,9 @@ import zio.http.*
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.portfolio.{given, *}
 import moneystack.http.request.ImportFxRatesRequest
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.portfolio.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.portfolio.*
 import moneystack.service.portfolio.{PortfolioService, PriceAlertService}
 import resourceserver.model.token.AccessTokenClaims
@@ -27,22 +28,22 @@ private[portfolio] final class PortfolioMarketRoutes(
 
   private val accounts = Routes(
     Method.GET / "portfolio" / "accounts" -> handler((_: Request) =>
-      withUser(user => portfolio.accounts(user).map(JsonBody.ok(_)))
+      withUser(user => portfolio.accounts(user).map(JsonResponse.ok(_)))
     ),
     Method.POST / "portfolio" / "accounts" -> handler((req: Request) =>
       withUser(user =>
-        JsonBody
+        JsonBodyReader
           .read[CreateInvestmentAccountRequest](req)
           .flatMap(createInvestmentAccountRequest =>
             portfolio.createAccount(user, createInvestmentAccountRequest.toNewInvestmentAccount)
           )
-          .map(JsonBody.created(_))
+          .map(JsonResponse.created(_))
       )
     ),
     Method.POST / "portfolio" / "accounts" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               portfolio
@@ -75,7 +76,7 @@ private[portfolio] final class PortfolioMarketRoutes(
           after       <- QueryReader.optional(req, "after")(Symbol.either)
           limit       <- QueryReader.limit(req)
           foundAssets <- portfolio.assets(user, after, limit)
-        } yield JsonBody.ok(foundAssets)
+        } yield JsonResponse.ok(foundAssets)
       )
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
@@ -119,7 +120,7 @@ private[portfolio] final class PortfolioMarketRoutes(
         noContent(user => portfolio.deleteOwnPriceSource(user, AssetId.assume(id)))
     ),
     Method.GET / "portfolio" / "price-alerts" -> handler((_: Request) =>
-      withUser(user => priceAlerts.list(user).map(JsonBody.ok(_)))
+      withUser(user => priceAlerts.list(user).map(JsonResponse.ok(_)))
     ),
     Method.POST / "portfolio" / "price-alerts" -> handler((req: Request) =>
       withBody[CreatePriceAlertRequest, PriceAlert](req, Status.Created)(
@@ -133,7 +134,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     Method.GET / "portfolio" / "watchlist" ->
       handler((_: Request) =>
         withUser(user =>
-          QueryReader.today.flatMap(portfolio.watchlist(user, _)).map(JsonBody.ok(_))
+          QueryReader.today.flatMap(portfolio.watchlist(user, _)).map(JsonResponse.ok(_))
         )
       ),
     Method.PUT / "portfolio" / "watchlist" / uuid("asset") -> handler((id: UUID, _: Request) =>

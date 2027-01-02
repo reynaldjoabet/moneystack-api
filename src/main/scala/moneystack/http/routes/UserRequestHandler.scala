@@ -6,10 +6,11 @@ import java.util.concurrent.TimeoutException
 import zio.*
 import zio.http.{Request, Response, Status}
 
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.request.QueryReader
 import moneystack.http.request.RequestDecoder
+import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.JsonBody
 import moneystack.model.InputLimits
 import resourceserver.http.error.{ApiError, ApiErrorMetrics}
 import resourceserver.model.jose.Subject
@@ -98,7 +99,7 @@ final class UserRequestHandler[E](failed: E => ApiError) {
       work: IO[E, A],
       status: Status = Status.Ok
   ): IO[Response, Response] =
-    work.mapBoth(errorResponse, JsonBody.respond(status, _))
+    work.mapBoth(errorResponse, JsonResponse.withStatus(status, _))
 
   def respond[A: ResponseEncoder](work: Subject => IO[E, A]): Handled =
     withUser(user => responseOf(work(user)))
@@ -110,7 +111,7 @@ final class UserRequestHandler[E](failed: E => ApiError) {
       work: (Subject, B) => IO[E, A]
   ): Handled =
     withUser(user =>
-      JsonBody.read[B](request).flatMap(body => responseOf(work(user, body), status))
+      JsonBodyReader.read[B](request).flatMap(body => responseOf(work(user, body), status))
     )
 
   def noContent(work: Subject => IO[E, Unit]): Handled =
@@ -120,10 +121,10 @@ final class UserRequestHandler[E](failed: E => ApiError) {
     * For a result that was only calculated.
     */
   def eitherResponse[A: ResponseEncoder](result: Either[E, A]): Response =
-    result.fold(errorResponse, JsonBody.ok(_))
+    result.fold(errorResponse, JsonResponse.ok(_))
 
   def orNotFound[A: ResponseEncoder](found: Option[A]): Response =
-    found.fold(ApiError.RouteNotFound.response)(JsonBody.ok(_))
+    found.fold(ApiError.RouteNotFound.response)(JsonResponse.ok(_))
 
   /**
     * The body as text, such as a CSV file.

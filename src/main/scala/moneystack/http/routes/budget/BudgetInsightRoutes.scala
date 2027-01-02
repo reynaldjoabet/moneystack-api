@@ -9,7 +9,7 @@ import zio.http.*
 
 import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.service.budget.{BudgetPlanService, InsightService}
@@ -63,7 +63,7 @@ private[budget] final class BudgetInsightRoutes(
     Method.GET / "budget" / "insights" / "balances" -> handler((req: Request) =>
       withUser(user =>
         (QueryReader.asOf(req) <*> currency(req, defaultCurrency)).flatMap((d, ccy) =>
-          insights.balances(user, d, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+          insights.balances(user, d, ccy).mapBoth(errorResponse, JsonResponse.ok(_))
         )
       )
     ),
@@ -73,7 +73,7 @@ private[budget] final class BudgetInsightRoutes(
       )
     ),
     Method.GET / "budget" / "insights" / "streak" -> handler((_: Request) =>
-      withUser(user => QueryReader.today.flatMap(insights.streak(user, _)).map(JsonBody.ok(_)))
+      withUser(user => QueryReader.today.flatMap(insights.streak(user, _)).map(JsonResponse.ok(_)))
     ),
     Method.GET / "budget" / "insights" / "tags" -> handler((req: Request) =>
       (QueryReader.repeated(req, "tag")(
@@ -101,7 +101,7 @@ private[budget] final class BudgetInsightRoutes(
               Try(YearMonth.parse(s)).toOption.toRight(s"invalid month: $s (expected YYYY-MM)")
             )
           ccy   <- currency(req, defaultCurrency)
-          found <- insights.recap(user, month, ccy).mapBoth(errorResponse, JsonBody.ok(_))
+          found <- insights.recap(user, month, ccy).mapBoth(errorResponse, JsonResponse.ok(_))
         } yield found
       )
     )

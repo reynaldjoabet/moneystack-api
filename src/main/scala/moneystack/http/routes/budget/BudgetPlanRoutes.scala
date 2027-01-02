@@ -8,9 +8,10 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.budget.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.request.QueryReader.badRequest
 import moneystack.http.response.budget.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
@@ -37,7 +38,7 @@ private[budget] final class BudgetPlanRoutes(
       withUser(user =>
         QueryReader
           .asOf(req)
-          .flatMap(d => plans.budgets(user, d).mapBoth(errorResponse, JsonBody.ok(_)))
+          .flatMap(d => plans.budgets(user, d).mapBoth(errorResponse, JsonResponse.ok(_)))
       )
     ),
     Method.POST / "budget" / "budgets" -> handler((req: Request) =>
@@ -74,7 +75,7 @@ private[budget] final class BudgetPlanRoutes(
           (QueryReader.asOf(req) <*> optionalInt(req, "periods", 6)).flatMap((d, n) =>
             plans
               .budgetHistory(user, BudgetId.assume(id), d, n)
-              .mapBoth(errorResponse, JsonBody.ok(_))
+              .mapBoth(errorResponse, JsonResponse.ok(_))
           )
         )
     ),
@@ -86,7 +87,7 @@ private[budget] final class BudgetPlanRoutes(
             .flatMap((d, n) =>
               plans
                 .budgetAverages(user, BudgetId.assume(id), d, n)
-                .mapBoth(errorResponse, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonResponse.ok(_))
             )
         )
     )
@@ -137,13 +138,13 @@ private[budget] final class BudgetPlanRoutes(
               .fail(badRequest("asOf is more than a year ahead"))
               .when(asOf.isAfter(today.plusYears(1)))
           paymentCount <- plans.processDue(user, asOf)
-        } yield JsonBody.ok(Map("recorded" -> paymentCount))
+        } yield JsonResponse.ok(Map("recorded" -> paymentCount))
       )
     ),
     Method.POST / "budget" / "recurring-transactions" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               plans
@@ -196,7 +197,7 @@ private[budget] final class BudgetPlanRoutes(
           found        <-
             plans
               .calendar(user, Period(from, to), today, ccy, loanPayments.getOrElse(Nil))
-              .mapBoth(errorResponse, JsonBody.ok(_))
+              .mapBoth(errorResponse, JsonResponse.ok(_))
         } yield found
       )
     ),
@@ -204,7 +205,7 @@ private[budget] final class BudgetPlanRoutes(
       withUser(user =>
         (QueryReader.today <*> optionalInt(req, "days", 30))
           .flatMap((today, days) => plans.upcoming(user, today, days.max(0).min(366)))
-          .map(JsonBody.ok(_))
+          .map(JsonResponse.ok(_))
       )
     ),
     Method.GET / "budget" / "subscriptions" / "cost" -> handler((req: Request) =>
@@ -216,7 +217,7 @@ private[budget] final class BudgetPlanRoutes(
           found        <-
             plans
               .subscriptionCost(user, ccy, today, loanPayments)
-              .mapBoth(errorResponse, JsonBody.ok(_))
+              .mapBoth(errorResponse, JsonResponse.ok(_))
         } yield found
       )
     )
@@ -235,7 +236,7 @@ private[budget] final class BudgetPlanRoutes(
     Method.POST / "budget" / "objectives" / uuid("id") / "archive" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetArchivedRequest](req)
             .flatMap(setArchivedRequest =>
               plans
@@ -254,7 +255,7 @@ private[budget] final class BudgetPlanRoutes(
       withUser(user =>
         (QueryReader.today <*> QueryReader.limit(req))
           .flatMap((today, limit) => plans.recurringTransactionSuggestions(user, today, limit))
-          .map(JsonBody.ok(_))
+          .map(JsonResponse.ok(_))
       )
     ),
     Method.GET / "budget" / "budgets" / uuid("id") / "transactions" -> handler(
@@ -265,7 +266,7 @@ private[budget] final class BudgetPlanRoutes(
             .flatMap(d =>
               plans
                 .budgetTransactions(user, BudgetId.assume(id), d)
-                .mapBoth(errorResponse, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonResponse.ok(_))
             )
         )
     ),

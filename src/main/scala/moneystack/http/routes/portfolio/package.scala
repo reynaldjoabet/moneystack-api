@@ -7,10 +7,10 @@ import zio.http.{Request, Response, Status}
 
 import moneystack.http.error.PortfolioApiError
 import moneystack.http.request.QueryReader
+import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.UserRequestHandler
 import moneystack.http.routes.UserRequestHandler.Handled
-import moneystack.http.JsonBody
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.{InvestmentAccountId, NetWorthExclusions, Taxonomy}
@@ -61,6 +61,6 @@ private[portfolio] def reportForPeriod[A: ResponseEncoder](
       (from, to) <- QueryReader.period(req)
       ccy        <- currency(req, defaultCurrency)
       out        <- read(user, ids, from, to, ccy)
-               .mapBoth(portfolioUserRequestHandler.errorResponse, JsonBody.ok(_))
+               .mapBoth(portfolioUserRequestHandler.errorResponse, JsonResponse.ok(_))
     } yield out
   )

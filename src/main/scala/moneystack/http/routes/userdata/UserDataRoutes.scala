@@ -4,8 +4,8 @@ import zio.http.*
 
 import moneystack.http.request.QueryReader
 import moneystack.http.response.userdata.{SharedAccountsResponse, given}
+import moneystack.http.response.JsonResponse
 import moneystack.http.routes.UserRequestHandler
-import moneystack.http.JsonBody
 import moneystack.model.error.UserDeletionError
 import moneystack.service.userdata.UserDeletionService
 import resourceserver.model.token.AccessTokenClaims
@@ -31,7 +31,7 @@ final class UserDataRoutes(userDeletionService: UserDeletionService) {
           endSharing   <- QueryReader.withDefault(request, "endSharing", false)(QueryReader.boolean)
           userDeletion <-
             userDeletionService.request(user, endSharing).mapError(refusalOf)
-        } yield JsonBody.respond(Status.Accepted, userDeletion)
+        } yield JsonResponse.withStatus(Status.Accepted, userDeletion)
       )
     )
   )
@@ -54,7 +54,7 @@ object UserDataRoutes {
     */
   private def refusalOf(userDeletionError: UserDeletionError): Response = userDeletionError match {
     case UserDeletionError.AccountsAreShared(sharedBudgetAccounts) =>
-      JsonBody.respond(
+      JsonResponse.withStatus(
         Status.Conflict,
         SharedAccountsResponse(
           "shared_accounts",

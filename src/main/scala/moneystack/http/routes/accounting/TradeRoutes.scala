@@ -7,10 +7,11 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.accounting.given
+import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.UserRequestHandler.Handled
-import moneystack.http.JsonBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CatalogService, TradeService}
 import resourceserver.model.token.AccessTokenClaims
@@ -28,7 +29,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     */
   private def setActive[A: ResponseEncoder](req: Request)(set: Boolean => UIO[Option[A]]): Handled =
     withUser(_ =>
-      JsonBody
+      JsonBodyReader
         .read[SetActiveRequest](req)
         .flatMap(setActiveRequest => set(setActiveRequest.active))
         .map(orNotFound)
@@ -40,7 +41,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
         QueryReader
           .optional(req, "kind")(ContactKind.parse)
           .flatMap(k => catalog.contacts(k))
-          .map(JsonBody.ok(_))
+          .map(JsonResponse.ok(_))
       )
     ),
     Method.POST / "accountant" / "contacts" -> handler((req: Request) =>
@@ -72,7 +73,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       (id: UUID, req: Request) => setActive(req)(catalog.setItemActive(ItemId.assume(id), _))
     ),
     Method.GET / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
-      withUser(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonResponse.ok(_)))
     ),
     Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
       withBody[CreateAdjustmentRequest, InventoryAdjustment](req, Status.Created)(
@@ -94,7 +95,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
           (from, to)        <- QueryReader.period(req)
           limit             <- QueryReader.limit(req)
           documentSummaries <- trade.documents(documentKind, from, to, contact, limit)
-        } yield JsonBody.ok(documentSummaries)
+        } yield JsonResponse.ok(documentSummaries)
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
@@ -128,7 +129,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
           (from, to)  <- QueryReader.period(req)
           limit       <- QueryReader.limit(req)
           settlements <- trade.settlements(documentKind, from, to, limit)
-        } yield JsonBody.ok(settlements)
+        } yield JsonResponse.ok(settlements)
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
@@ -155,19 +156,19 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
   private val reports = Routes(
     Method.GET / "accountant" / "reports" / "ar-aging" -> handler((req: Request) =>
       withUser(_ =>
-        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Invoice, _)).map(JsonBody.ok(_))
+        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Invoice, _)).map(JsonResponse.ok(_))
       )
     ),
     Method.GET / "accountant" / "reports" / "ap-aging" -> handler((req: Request) =>
       withUser(_ =>
-        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Bill, _)).map(JsonBody.ok(_))
+        QueryReader.asOf(req).flatMap(trade.aging(DocumentKind.Bill, _)).map(JsonResponse.ok(_))
       )
     ),
     Method.GET / "accountant" / "reports" / "sales-tax" -> handler((req: Request) =>
       withUser(_ => QueryReader.period(req).flatMap((f, t) => responseOf(trade.salesTax(f, t))))
     ),
     Method.GET / "accountant" / "reports" / "inventory-valuation" -> handler((req: Request) =>
-      withUser(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonBody.ok(_)))
+      withUser(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonResponse.ok(_)))
     )
   )
 

@@ -8,10 +8,10 @@ import zio.http.{Request, Response}
 import moneystack.http.error.BudgetApiError
 import moneystack.http.request.QueryReader
 import moneystack.http.request.QueryReader.badRequest
+import moneystack.http.response.JsonResponse
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.{FeatureRoutes, UserRequestHandler}
 import moneystack.http.routes.UserRequestHandler.Handled
-import moneystack.http.JsonBody
 import moneystack.model.budget.{BudgetAccountId, CalendarLoanPayment}
 import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
@@ -107,6 +107,6 @@ private[budget] def insight[A: ResponseEncoder](
     reportFilters(req, defaultCurrency, withAccountFilter).flatMap(
       (period, ccy, budgetAccountIds) =>
         report(user, period, ccy, budgetAccountIds)
-          .mapBoth(budgetUserRequestHandler.errorResponse, JsonBody.ok(_))
+          .mapBoth(budgetUserRequestHandler.errorResponse, JsonResponse.ok(_))
     )
   )

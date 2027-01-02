@@ -14,8 +14,8 @@ import moneystack.http.error.AttachmentApiError
 import moneystack.http.middleware.UsageLimitMiddleware
 import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
+import moneystack.http.response.JsonResponse
 import moneystack.http.routes.UserRequestHandler
-import moneystack.http.JsonBody
 import moneystack.model.budget.*
 import moneystack.model.error.AttachmentError
 import moneystack.repository.UsageRepository
@@ -54,7 +54,7 @@ final class AttachmentRoutes(
             QueryReader.badRequest(s"Ask for at most $MaxTransactions transactions at once")
           )
           .flatMap(attachmentService.list(user, _))
-          .map(JsonBody.ok(_))
+          .map(JsonResponse.ok(_))
       )
     ),
     Method.DELETE / "budget" / "attachments" / uuid("id") -> handler((id: UUID, _: Request) =>

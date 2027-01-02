@@ -7,8 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.portfolio.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.portfolio.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.Title
@@ -38,7 +39,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.POST / "portfolio" / "planning" / "save-up" -> handler((req: Request) =>
       withUser(_ =>
-        (JsonBody.read[CalculateSaveUpRequest](req) <*> QueryReader.asOf(req)).map(
+        (JsonBodyReader.read[CalculateSaveUpRequest](req) <*> QueryReader.asOf(req)).map(
           (calculateSaveUpRequest, day) =>
             eitherResponse(planning.saveUp(calculateSaveUpRequest.toSaveUpInput, day))
         )
@@ -46,7 +47,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.POST / "portfolio" / "planning" / "fire" -> handler((req: Request) =>
       withUser(_ =>
-        JsonBody
+        JsonBodyReader
           .read[SimulateFireRequest](req)
           .map(simulateFireRequest =>
             eitherResponse(planning.fire(simulateFireRequest.toFireInput))
@@ -57,7 +58,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
 
   private val netWorthRoutes = Routes(
     Method.GET / "portfolio" / "alt-assets" ->
-      handler((_: Request) => withUser(user => netWorth.altAssets(user).map(JsonBody.ok(_)))),
+      handler((_: Request) => withUser(user => netWorth.altAssets(user).map(JsonResponse.ok(_)))),
     Method.POST / "portfolio" / "alt-assets" -> handler((req: Request) =>
       withBody[CreateAltAssetRequest, AltAsset](req, Status.Created)(
         (user, createAltAssetRequest) =>
@@ -67,7 +68,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     Method.POST / "portfolio" / "alt-assets" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               netWorth
@@ -91,7 +92,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
         )
     ),
     Method.GET / "portfolio" / "liabilities" ->
-      handler((_: Request) => withUser(user => netWorth.liabilities(user).map(JsonBody.ok(_)))),
+      handler((_: Request) => withUser(user => netWorth.liabilities(user).map(JsonResponse.ok(_)))),
     Method.GET / "portfolio" / "liabilities" / "upcoming" -> handler((req: Request) =>
       withUser(user =>
         for {
@@ -99,7 +100,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
           days     <- QueryReader.withDefault(req, "days", 30)(QueryReader.int)
           upcoming <-
             netWorth.upcomingPayments(user, today, today.plusDays(days.max(0).min(366).toLong))
-        } yield JsonBody.ok(upcoming)
+        } yield JsonResponse.ok(upcoming)
       )
     ),
     Method.POST / "portfolio" / "liabilities" -> handler((req: Request) =>
@@ -111,7 +112,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     Method.POST / "portfolio" / "liabilities" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(user =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               netWorth
@@ -159,7 +160,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
 
   private val ventureRoutes = Routes(
     Method.GET / "portfolio" / "venture-platforms" ->
-      handler((_: Request) => withUser(user => ventures.platforms(user).map(JsonBody.ok(_)))),
+      handler((_: Request) => withUser(user => ventures.platforms(user).map(JsonResponse.ok(_)))),
     Method.POST / "portfolio" / "venture-platforms" -> handler((req: Request) =>
       withBody[CreateVenturePlatformRequest, VenturePlatform](req, Status.Created)(
         (user, createVenturePlatformRequest) =>
@@ -172,7 +173,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ),
     Method.GET / "portfolio" / "ventures" -> handler((req: Request) =>
       withUser(user =>
-        QueryReader.asOf(req).flatMap(day => ventures.deals(user, day).map(JsonBody.ok(_)))
+        QueryReader.asOf(req).flatMap(day => ventures.deals(user, day).map(JsonResponse.ok(_)))
       )
     ),
     Method.POST / "portfolio" / "ventures" -> handler((req: Request) =>
@@ -215,14 +216,14 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
       withUser(user =>
         QueryReader
           .asOf(req)
-          .flatMap(day => planning.goals(user, day).mapBoth(errorResponse, JsonBody.ok(_)))
+          .flatMap(day => planning.goals(user, day).mapBoth(errorResponse, JsonResponse.ok(_)))
       )
     ),
     Method.GET / "portfolio" / "net-worth" -> handler((req: Request) =>
       withUser(user =>
         (QueryReader.asOf(req) <*> currency(req, defaultCurrency) <*> exclusions(req)).flatMap(
           (day, ccy, without) =>
-            netWorth.netWorthOn(user, day, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
+            netWorth.netWorthOn(user, day, ccy, without).mapBoth(errorResponse, JsonResponse.ok(_))
         )
       )
     ),
@@ -233,7 +234,9 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
           ccy        <- currency(req, defaultCurrency)
           without    <- exclusions(req)
           out        <-
-            netWorth.history(user, from, to, ccy, without).mapBoth(errorResponse, JsonBody.ok(_))
+            netWorth
+              .history(user, from, to, ccy, without)
+              .mapBoth(errorResponse, JsonResponse.ok(_))
         } yield out
       )
     )

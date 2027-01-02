@@ -7,8 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
+import moneystack.http.request.JsonBodyReader
 import moneystack.http.response.accounting.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.accounting.*
 import moneystack.service.accounting.BankingService
 import resourceserver.model.token.AccessTokenClaims
@@ -35,7 +36,7 @@ final class BankingRoutes(banking: BankingService) {
     Method.POST / "accountant" / "banking" / "rules" / uuid("id") / "active" -> handler(
       (id: UUID, req: Request) =>
         withUser(_ =>
-          JsonBody
+          JsonBodyReader
             .read[SetActiveRequest](req)
             .flatMap(setActiveRequest =>
               banking
@@ -65,7 +66,7 @@ final class BankingRoutes(banking: BankingService) {
           bankTransactionStatus <- QueryReader.optional(req, "status")(BankTransactionStatus.parse)
           limit                 <- QueryReader.limit(req)
           bankTransactions      <- banking.transactions(ledgerAccountId, bankTransactionStatus, limit)
-        } yield JsonBody.ok(bankTransactions)
+        } yield JsonResponse.ok(bankTransactions)
       )
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "categorize" -> handler(

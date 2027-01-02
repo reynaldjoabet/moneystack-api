@@ -8,7 +8,7 @@ import zio.http.*
 import moneystack.http.request.budget.{given, *}
 import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
-import moneystack.http.JsonBody
+import moneystack.http.response.JsonResponse
 import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Period
@@ -61,7 +61,7 @@ private[budget] final class BudgetTransactionRoutes(
                               )
                             )
                             .mapError(errorResponse)
-        } yield JsonBody.ok(transactions)
+        } yield JsonResponse.ok(transactions)
       )
     ),
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
@@ -87,7 +87,7 @@ private[budget] final class BudgetTransactionRoutes(
             .flatMap(limit =>
               money
                 .refundSuggestions(user, TransactionId.assume(id), limit)
-                .mapBoth(errorResponse, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonResponse.ok(_))
             )
         )
     ),
@@ -111,7 +111,7 @@ private[budget] final class BudgetTransactionRoutes(
   private val reviewAndTransfers = Routes(
     Method.GET / "budget" / "review" -> handler((req: Request) =>
       withUser(user =>
-        QueryReader.limit(req).flatMap(l => money.review(user, l)).map(JsonBody.ok(_))
+        QueryReader.limit(req).flatMap(l => money.review(user, l)).map(JsonResponse.ok(_))
       )
     ),
     Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
@@ -207,7 +207,7 @@ private[budget] final class BudgetTransactionRoutes(
                   statementFormat,
                   dateOrder
                 )
-                .mapBoth(errorResponse, JsonBody.ok(_))
+                .mapBoth(errorResponse, JsonResponse.ok(_))
           } yield found
         )
     ),
@@ -232,7 +232,7 @@ private[budget] final class BudgetTransactionRoutes(
           score                <- optionalInt(req, "minScore", 0)
           limit                <- QueryReader.limit(req)
           foundTransferMatches <- money.transferSuggestions(user, Period(from, to), score, limit)
-        } yield JsonBody.ok(foundTransferMatches)
+        } yield JsonResponse.ok(foundTransferMatches)
       )
     ),
     Method.POST / "budget" / "rules" / uuid("id") / "run" -> handler((id: UUID, req: Request) =>
@@ -240,7 +240,7 @@ private[budget] final class BudgetTransactionRoutes(
         optionalBoolean(req, "apply").flatMap(apply =>
           money
             .runRuleOnHistory(user, RuleId.assume(id), apply)
-            .mapBoth(errorResponse, JsonBody.ok(_))
+            .mapBoth(errorResponse, JsonResponse.ok(_))
         )
       )
     )
