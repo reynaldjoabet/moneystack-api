@@ -12,13 +12,22 @@ import java.util.Arrays
   */
 final class DatedValues private (epochDays: Array[Long], values: Array[BigDecimal]) {
 
+  // Daily quotes can be indexed directly. Sparse histories still use the last known value.
+  private val consecutive =
+    epochDays.nonEmpty && epochDays.last - epochDays.head == epochDays.length - 1L
+
   /**
     * The latest one on or before `date`.
     */
   def on(date: LocalDate): Option[BigDecimal] = {
-    val searchResult = Arrays.binarySearch(epochDays, date.toEpochDay)
-    // Not there: the place where it would be, as a negative number
-    val index = if (searchResult >= 0) searchResult else -searchResult - 2
+    val day   = date.toEpochDay
+    val index =
+      if (consecutive) {
+        if (day < epochDays.head) -1 else (math.min(day, epochDays.last) - epochDays.head).toInt
+      } else {
+        val found = Arrays.binarySearch(epochDays, day)
+        if (found >= 0) found else -found - 2
+      }
     Option.when(index >= 0)(values(index))
   }
 
@@ -39,13 +48,27 @@ object DatedValues {
   /**
     * In any order. Of two for the same day, the last one counts.
     */
-  def apply(datedValues: Iterable[(LocalDate, BigDecimal)]): DatedValues = {
-    val inGivenOrder = datedValues.toArray
-    val epochDays    = inGivenOrder.map((date, _) => date.toEpochDay)
-    // What the database answers nearly always is, and sorting was a large part of a long report
-    if ((1 until epochDays.length).forall(n => epochDays(n - 1) < epochDays(n)))
-      new DatedValues(epochDays, inGivenOrder.map((_, amount) => amount))
-    else sortedByDay(inGivenOrder)
+  def apply(datedValues: Iterable[(LocalDate, BigDecimal)]): DatedValues =
+    from(datedValues)(_._1, _._2)
+
+  /**
+    * Copy ordered quotes straight into the lookup arrays without making a pair for every row.
+    */
+  def from[A](rows: Iterable[A])(date: A => LocalDate, amount: A => BigDecimal): DatedValues = {
+    val days   = new Array[Long](rows.size)
+    val values = new Array[BigDecimal](days.length)
+    val it     = rows.iterator
+    var i      = 0
+    while (it.hasNext) {
+      val row = it.next()
+      val day = date(row).toEpochDay
+      if (i > 0 && days(i - 1) >= day)
+        return sortedByDay(rows.iterator.map(r => date(r) -> amount(r)).toArray)
+      days(i) = day
+      values(i) = amount(row)
+      i += 1
+    }
+    new DatedValues(days, values)
   }
 
   private def sortedByDay(datedValues: Array[(LocalDate, BigDecimal)]): DatedValues = {

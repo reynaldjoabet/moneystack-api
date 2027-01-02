@@ -126,4 +126,8 @@ class PortfolioBench {
   @Benchmark
   def measureReturns(): Any = Performance.measure(dailyValues)
 
+  @Benchmark
+  def performanceReport(): Any =
+    Performance.report(CurrencyCode.USD, dailyValues)
+
 }

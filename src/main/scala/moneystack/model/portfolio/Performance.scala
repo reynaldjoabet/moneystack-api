@@ -6,6 +6,8 @@ import java.time.LocalDate
 import scala.annotation.tailrec
 import scala.math.BigDecimal.RoundingMode
 
+import moneystack.model.money.CurrencyCode
+
 object Performance {
 
   val DaysPerYear: Double        = 365.25
@@ -18,50 +20,61 @@ object Performance {
 
   private def scale(x: BigDecimal) = x.setScale(6, RoundingMode.HALF_EVEN)
 
-  /**
-    * Daily time-weighted returns; the first day has no prior value and returns nothing.
-    */
+  private def dailyReturn(previous: DailyValue, current: DailyValue): BigDecimal =
+    if (previous.total < MinBase) BigDecimal(0)
+    else (current.total - current.flow - previous.total) / previous.total
+
   def dailyReturns(series: List[DailyValue]): List[(LocalDate, BigDecimal)] =
-    series.zip(series.drop(1)).map { case (previousDailyValue, currentDailyValue) =>
-      val dailyReturn =
-        if (previousDailyValue.total < MinBase) BigDecimal(0)
-        else
-          (currentDailyValue.total - currentDailyValue.flow - previousDailyValue.total) / previousDailyValue.total
-      currentDailyValue.date -> dailyReturn
-    }
+    series
+      .lazyZip(series.drop(1))
+      .map((previous, current) => current.date -> dailyReturn(previous, current))
 
-  def curve(series: List[DailyValue]): List[ReturnPoint] =
-    series.headOption.toList.map(h => ReturnPoint(h.date, h.total, BigDecimal(0))) ++
-      dailyReturns(series)
-        .scanLeft(BigDecimal(1)) { case (growth, (_, dailyReturn)) => growth * (1 + dailyReturn) }
-        .drop(1)
-        .zip(series.drop(1))
-        .map { case (index, dv) => ReturnPoint(dv.date, dv.total, scale(index - 1)) }
+  def measure(series: List[DailyValue]): Option[Returns] = new Growth(series).measure
 
-  def measure(series: List[DailyValue]): Option[Returns] =
-    for {
-      firstDailyValue <- series.headOption
-      lastDailyValue  <- series.lastOption
-    } yield {
-      val daily = dailyReturns(series).map((_, dailyReturn) => dailyReturn)
-      val index = daily.scanLeft(BigDecimal(1))((acc, r) => acc * (1 + r))
-      val twr   = index.last - 1
-      val days  = ChronoUnit.DAYS.between(firstDailyValue.date, lastDailyValue.date)
-      val flows = series.drop(1).map(_.flow).sum
-      Returns(
-        from = firstDailyValue.date,
-        to = lastDailyValue.date,
-        startValue = firstDailyValue.total,
-        endValue = lastDailyValue.total,
-        netFlows = flows,
-        gain = lastDailyValue.total - firstDailyValue.total - flows,
-        twr = scale(twr),
-        twrAnnualized = annualize(twr, days).map(scale),
-        mwr = xirr(cashFlows(series)).map(scale),
-        volatility = volatility(daily).map(scale),
-        maxDrawdown = scale(maxDrawdown(index))
-      )
-    }
+  def curve(series: List[DailyValue]): List[ReturnPoint] = new Growth(series).curve
+
+  def report(base: CurrencyCode, series: List[DailyValue]): PerformanceReport = {
+    val growth = new Growth(series)
+    PerformanceReport(base, growth.measure, growth.curve)
+  }
+
+  // Both the chart and the summary use the same unrounded growth index.
+  private final class Growth(series: List[DailyValue]) {
+
+    private val daily = series.lazyZip(series.drop(1)).map(dailyReturn)
+    private val index = daily.scanLeft(BigDecimal(1))((acc, r) => acc * (1 + r))
+
+    def curve: List[ReturnPoint] =
+      series.headOption.toList.map(h => ReturnPoint(h.date, h.total, BigDecimal(0))) ++
+        series
+          .drop(1)
+          .lazyZip(index.tail)
+          .map((dv, growth) => ReturnPoint(dv.date, dv.total, scale(growth - 1)))
+
+    def measure: Option[Returns] =
+      for {
+        firstDailyValue <- series.headOption
+        lastDailyValue  <- series.lastOption
+      } yield {
+        val twr   = index.last - 1
+        val days  = ChronoUnit.DAYS.between(firstDailyValue.date, lastDailyValue.date)
+        val flows = series.drop(1).map(_.flow).sum
+        Returns(
+          from = firstDailyValue.date,
+          to = lastDailyValue.date,
+          startValue = firstDailyValue.total,
+          endValue = lastDailyValue.total,
+          netFlows = flows,
+          gain = lastDailyValue.total - firstDailyValue.total - flows,
+          twr = scale(twr),
+          twrAnnualized = annualize(twr, days).map(scale),
+          mwr = xirr(cashFlows(series)).map(scale),
+          volatility = volatility(daily).map(scale),
+          maxDrawdown = scale(maxDrawdown(index))
+        )
+      }
+
+  }
 
   /**
     * None when a `Double` cannot hold it: a price that jumps far in a short time gives a yearly

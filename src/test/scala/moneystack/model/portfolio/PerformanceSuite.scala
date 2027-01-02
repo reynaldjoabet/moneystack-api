@@ -2,6 +2,8 @@ package moneystack.model.portfolio
 
 import java.time.LocalDate
 
+import moneystack.model.money.CurrencyCode
+
 class PerformanceSuite extends munit.FunSuite {
 
   private val d0 = LocalDate.of(2026, 1, 1)
@@ -19,6 +21,26 @@ class PerformanceSuite extends munit.FunSuite {
 
   private def close(a: BigDecimal, b: Double, tolerance: Double = 1e-4) =
     assert(math.abs(a.toDouble - b) < tolerance, s"$a vs $b")
+
+  test("an empty report and an opening balance have no daily returns") {
+    val empty = Performance.report(CurrencyCode.USD, Nil)
+    assertEquals(empty.returns, None)
+    assertEquals(empty.curve, Nil)
+    val opening = Performance.report(CurrencyCode.USD, List(day(0, 100)))
+    assertEquals(opening.returns.map(_.twr), Some(BigDecimal(0)))
+    assertEquals(opening.curve, List(ReturnPoint(d0, BigDecimal(100), BigDecimal(0))))
+  }
+
+  test("the chart and total compound unrounded returns across a deposit") {
+    val series = List(day(0, 3), day(1, 4), day(2, 8, flow = 4), day(3, 12))
+    val report = Performance.report(CurrencyCode.USD, series)
+    assertEquals(
+      report.curve.map(_.cumulativeTwr),
+      List("0", "0.333333", "0.333333", "1").map(BigDecimal(_))
+    )
+    assertEquals(report.returns.map(_.twr), Some(BigDecimal(1)))
+    assertEquals(report.curve.map(_.date), series.map(_.date))
+  }
 
   test("time-weighted return ignores contributions") {
     // +10%, then a 100 deposit, then +10% on the new base

@@ -109,7 +109,7 @@ object FxTable {
       fxQuotes
         .groupBy(fxQuote => (fxQuote.from, fxQuote.to))
         .view
-        .mapValues(found => DatedValues(found.map(fxQuote => fxQuote.date -> fxQuote.rate)))
+        .mapValues(found => DatedValues.from(found)(_.date, _.rate))
         .toMap,
       unit = false,
       loadedFor

@@ -23,7 +23,7 @@ object PriceTable {
       quotes
         .groupBy(_.assetId)
         .view
-        .mapValues(qs => DatedValues(qs.map(q => q.date -> q.close)))
+        .mapValues(qs => DatedValues.from(qs)(_.date, _.close))
         .toMap
     )
 

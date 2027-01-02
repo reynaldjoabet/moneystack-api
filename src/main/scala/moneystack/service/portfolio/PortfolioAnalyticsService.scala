@@ -105,9 +105,7 @@ private[portfolio] final class PortfolioAnalyticsService(
       to: LocalDate,
       base: CurrencyCode
   ): IO[PortfolioError, PerformanceReport] =
-    history(owner, accounts, from, to, base).map(series =>
-      PerformanceReport(base, Performance.measure(series), Performance.curve(series))
-    )
+    history(owner, accounts, from, to, base).map(series => Performance.report(base, series))
 
   def income(
       owner: Subject,

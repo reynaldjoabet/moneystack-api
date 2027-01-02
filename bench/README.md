@@ -205,3 +205,37 @@ On January 2, 2027, two seconds for each request, measured in turn (old, new, ne
   halves, the summary's sums and counts), and two queries that always go together share a transaction.
 - What is left of income and of the summary is mostly what every request costs, about 7 ms for `/me`. That includes
   the work of the client, which runs in the same JVM and signs a proof for each request.
+
+### Price lookup, returns and budget totals
+
+Compared with `bd87b91` on JDK 25. Each number averages two runs per version, with the order
+reversed for the second pair. For the baseline report benchmark, the old service called
+`Performance.measure` and `Performance.curve` separately. The new report shares their growth index.
+
+```sh
+sbt 'bench/Jmh/run -f 1 -wi 3 -i 5 -w 1 -r 1 -prof gc PortfolioBench.(makePriceTable|makeFxTable|performanceReport|valueEveryDayOf5Years)'
+```
+
+| Calculation | Before (ms) | After (ms) | Before (MB allocated) | After (MB allocated) |
+|---|---:|---:|---:|---:|
+| Build price table | 2.793 | 1.640 | 8.76 | 2.62 |
+| Build exchange rate table | 0.137 | 0.108 | 0.52 | 0.25 |
+| Calculate returns and chart from daily values | 0.730 | 0.635 | 4.90 | 4.42 |
+| Value each day over five years | 14.79 | 12.77 | 32.87 | 33.46 |
+
+The JMH fixture has a price every day, so lookup can use the day offset. The HTTP fixture
+skips weekends, so lookup still uses binary search. Both avoid intermediate date and value
+pairs when loading ordered quotes.
+
+With `bench.LoadTest 2 1 /`, all 26 read responses matched byte for byte in both comparisons.
+The table shows the mean of each run's median latency and its allocation per request, including
+the client. These short runs with one caller show no consistent improvement in HTTP latency.
+
+| Request | Before (ms) | After (ms) | Before (MB allocated) | After (MB allocated) |
+|---|---:|---:|---:|---:|
+| Portfolio performance, five years | 60.30 | 61.75 | 88.24 | 80.02 |
+| Portfolio history, one year | 26.35 | 25.45 | 32.06 | 30.99 |
+| Budget summary, one month | 7.45 | 7.15 | 0.79 | 0.73 |
+| Budget trend, five years | 46.05 | 46.60 | 17.26 | 17.31 |
+| Budget balances | 11.30 | 11.15 | 0.48 | 0.42 |
+| Budget balance history, five years | 15.65 | 16.25 | 4.11 | 3.95 |

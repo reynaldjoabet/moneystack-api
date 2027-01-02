@@ -36,20 +36,22 @@ final class BudgetDataLoader(
 
   /**
     * What the user sees, with the rates between their accounts and `currencies` on the days of
-    * `period`.
+    * `period`. Reports that only need totals can omit the category catalogue.
     */
   def loadSnapshot(
       user: Subject,
       currencies: List[CurrencyCode],
-      period: Period
+      period: Period,
+      includeCategories: Boolean = true
   ): UIO[BudgetSnapshot] =
-    budgetAccountsOf(user).flatMap(budgetAccounts =>
-      catalog
-        .categoriesOf(user, budgetAccounts.map(_.ownerId).appended(user).distinct)
-        .zipWithPar(catalog.rates(currencies ++ budgetAccounts.map(_.currency), period))(
-          (categories, fxTable) => BudgetSnapshot(user, budgetAccounts, categories, fxTable)
-        )
-    )
+    budgetAccountsOf(user).flatMap { accounts =>
+      val rates = catalog.rates(currencies ++ accounts.map(_.currency), period)
+      if (includeCategories)
+        catalog
+          .categoriesOf(user, accounts.map(_.ownerId).appended(user).distinct)
+          .zipWithPar(rates)((categories, fx) => BudgetSnapshot(user, accounts, categories, fx))
+      else rates.map(fx => BudgetSnapshot(user, accounts, Nil, fx))
+    }
 
   def balanceChanges(
       user: Subject,
