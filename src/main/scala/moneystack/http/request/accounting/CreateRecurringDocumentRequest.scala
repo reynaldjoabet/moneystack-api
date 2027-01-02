@@ -23,7 +23,7 @@ final case class CreateRecurringDocumentRequest(
     interval = interval,
     endDate = endDate,
     maxOccurrences = maxOccurrences,
-    document = document.toDocumentInput
+    document = document.toSaveDocument
   )
 
 }

@@ -37,13 +37,13 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
   def saveDraft(
       documentKind: DocumentKind,
       draftId: Option[DraftId],
-      documentInput: DocumentInput,
+      saveDocument: SaveDocument,
       by: Subject
   ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _             <- checkContact(documentKind, documentInput.contactId)
+          _             <- checkContact(documentKind, saveDocument.contactId)
           existingDraft <-
             draftId.traverse(i =>
               WorkflowRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
@@ -56,14 +56,14 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                          Draft(
                            existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
                            documentKind,
-                           documentInput.contactId,
-                           DocumentPayload.write(documentInput),
+                           saveDocument.contactId,
+                           DocumentPayload.write(saveDocument),
                            existingDraft.fold(by)(_.createdBy),
                            existingDraft.fold(now)(_.createdAt),
                            now
                          )
                        )
-        } yield DraftView(savedDraft, documentInput)
+        } yield DraftView(savedDraft, saveDocument)
       }
     }
 
@@ -88,9 +88,9 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          draft         <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
-          documentInput <- DocumentPayload.read(draft.payload)
-          issued        <- trade.createDocumentInTransaction(draft.kind, documentInput, by, now)
+          draft        <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
+          saveDocument <- DocumentPayload.read(draft.payload)
+          issued       <- trade.createDocumentInTransaction(draft.kind, saveDocument, by, now)
         } yield issued
       }
     }

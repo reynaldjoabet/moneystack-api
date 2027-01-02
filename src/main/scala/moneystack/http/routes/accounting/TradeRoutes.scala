@@ -101,7 +101,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     Method.POST / "accountant" / segment -> handler((req: Request) =>
       withBody[SaveDocumentRequest, DocumentDetails](req, Status.Created)(
         (user, saveDocumentRequest) =>
-          trade.createDocument(documentKind, saveDocumentRequest.toDocumentInput, user)
+          trade.createDocument(documentKind, saveDocumentRequest.toSaveDocument, user)
       )
     ),
     Method.GET / "accountant" / segment / uuid("id") -> handler((id: UUID, _: Request) =>

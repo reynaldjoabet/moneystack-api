@@ -33,7 +33,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     )
 
   private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
-    TransactionInput(
+    SaveTransaction(
       budgetAccount.id,
       TransactionKind.Expense,
       amount,
@@ -185,8 +185,9 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         apple             <-
           budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
-        addTransaction = (transactionInput: TransactionInput) =>
-                           budgetServices.money.addTransaction(testUser, transactionInput)
+        addTransaction =
+          (saveTransaction: SaveTransaction) =>
+            budgetServices.money.addTransaction(testUser, saveTransaction)
         pay =
           (title: Title, amount: Long, days: List[LocalDate]) =>
             ZIO.foreachDiscard(days)(day =>
@@ -302,8 +303,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         mainBudgetAccount   <- budgetAccount(testUser, Title("Main"))
         secondBudgetAccount <- budgetAccount(testUser, Title("Second"))
         otherBudgetAccount  <- budgetAccount(otherUser, Title("Theirs"))
-        addedId              = (owner: Subject, transactionInput: TransactionInput) =>
-                    budgetServices.money.addTransaction(owner, transactionInput).map(_.id)
+        addedId              = (owner: Subject, saveTransaction: SaveTransaction) =>
+                    budgetServices.money.addTransaction(owner, saveTransaction).map(_.id)
         gymId                 <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
         sameDayId             <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
         incomeId              <- addedId(testUser, income(mainBudgetAccount, 500, date(1, 2), Title("Gym")))

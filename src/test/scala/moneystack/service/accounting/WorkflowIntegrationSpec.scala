@@ -36,7 +36,7 @@ object WorkflowIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       due: Option[LocalDate] = None,
       amount: Long = 50_000
   ) =
-    DocumentInput(
+    SaveDocument(
       contact.id,
       date,
       due,

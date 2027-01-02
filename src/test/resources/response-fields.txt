@@ -48,7 +48,6 @@ Disposal: accountId, activityId, assetId, cost, costBase, currency, date, procee
 Document: contactId, createdAt, createdBy, currency, date, dueDate, entryId, exchangeRate, id, kind, memo, number, reference, subtotalMinor, taxMinor, totalMinor, voidedOn
 DocumentDetails: document, lines, paidMinor, status
 DocumentEvent: at, by, documentId, kind, note
-DocumentInput: contactId, date, dueDate, exchangeRate, lines(accountId, description, itemId, quantity, taxRateId, unitPriceMinor), memo, reference
 DocumentLine: accountId, amountMinor, description, itemId, lineNo, quantity, taxBps, taxMinor, taxRateId, unitPriceMinor
 DocumentSummary: document, paidMinor, status
 Draft: contactId, createdAt, createdBy, id, kind, updatedAt
@@ -133,6 +132,7 @@ Rule: actions(categoryId, mode, payeeId, tagIds, type, value), conditions(field,
 RuleRunReport: applied, changed, matched, transactions
 SalesTax: currency, from, netPayableMinor, rows, to, totalCollectedMinor, totalPaidMinor
 SalesTaxLine: code, name, netMinor, purchasesTaxableMinor, rateBps, salesTaxableMinor, taxCollectedMinor, taxPaidMinor, taxRateId
+SaveDocument: contactId, date, dueDate, exchangeRate, lines(accountId, description, itemId, quantity, taxRateId, unitPriceMinor), memo, reference
 SaveUpOverview: health, progress, projectedAtTargetDate, projectedCompletion, requiredMonthlyContribution, trajectory
 SaveUpPoint: month, nominal, optimistic, pessimistic, target
 ScheduledBill: amountMinor, covered, due, paid, recurringTransactionId, title

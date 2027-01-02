@@ -10,7 +10,7 @@ import moneystack.model.FreeText
   * @param dueDate
   *   None is 30 days after `date`
   */
-final case class DocumentInput(
+final case class SaveDocument(
     contactId: ContactId,
     date: LocalDate,
     dueDate: Option[LocalDate],

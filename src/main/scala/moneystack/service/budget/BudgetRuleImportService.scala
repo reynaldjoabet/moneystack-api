@@ -26,7 +26,7 @@ private[budget] final class BudgetRuleImportService(
     plans: BudgetPlanRepository,
     importRepository: ImportRepository,
     accounts: BudgetAccountCatalogService,
-    ownedBy: (Subject, Option[TransactionInput]) => UIO[OwnedEntities]
+    ownedBy: (Subject, Option[SaveTransaction]) => UIO[OwnedEntities]
 ) {
 
   import MoneyService.*

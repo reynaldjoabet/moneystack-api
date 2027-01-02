@@ -200,7 +200,7 @@ final class MoneyService(
 
   private def ownedBy(
       owner: Subject,
-      transactionInput: Option[TransactionInput]
+      saveTransaction: Option[SaveTransaction]
   ): UIO[OwnedEntities] =
     for {
       budgetAccounts       <- budgetAccountRepository.owned(owner)
@@ -212,9 +212,9 @@ final class MoneyService(
       refundedTransactions <-
         transactionRepository.byIds(
           owner,
-          transactionInput.fold(Nil)(TransactionDrafts.refunded)
+          saveTransaction.fold(Nil)(TransactionDrafts.refunded)
         )
-      budgets <- if (transactionInput.exists(_.excludedBudgets.exists(_.nonEmpty)))
+      budgets <- if (saveTransaction.exists(_.excludedBudgets.exists(_.nonEmpty)))
                    plans.budgets(owner)
                  else ZIO.succeed(Nil)
     } yield OwnedEntities(
@@ -230,19 +230,19 @@ final class MoneyService(
 
   private def draft(
       owner: Subject,
-      transactionInput: TransactionInput
+      saveTransaction: SaveTransaction
   ): IO[BudgetError, Transaction] =
     for {
       id            <- newId
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(transactionInput))
+      ownedEntities <- ownedBy(owner, Some(saveTransaction))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
             .transaction(
               owner,
               TransactionId.assume(id),
-              transactionInput,
+              saveTransaction,
               ownedEntities,
               now,
               None
@@ -252,32 +252,32 @@ final class MoneyService(
 
   def checkTransaction(
       owner: Subject,
-      transactionInput: TransactionInput
+      saveTransaction: SaveTransaction
   ): IO[BudgetError, Unit] =
-    draft(owner, transactionInput).unit
+    draft(owner, saveTransaction).unit
 
   def addTransaction(
       owner: Subject,
-      transactionInput: TransactionInput
+      saveTransaction: SaveTransaction
   ): IO[BudgetError, Transaction] =
-    draft(owner, transactionInput).flatMap(transactionRepository.insert)
+    draft(owner, saveTransaction).flatMap(transactionRepository.insert)
 
   def updateTransaction(
       owner: Subject,
       transactionId: TransactionId,
-      transactionInput: TransactionInput
+      saveTransaction: SaveTransaction
   ): IO[BudgetError, Transaction] =
     for {
       old           <- transfersReview.findOwned(owner, transactionId)
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(transactionInput))
+      ownedEntities <- ownedBy(owner, Some(saveTransaction))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
             .transaction(
               owner,
               transactionId,
-              transactionInput,
+              saveTransaction,
               ownedEntities,
               now,
               Some(old)

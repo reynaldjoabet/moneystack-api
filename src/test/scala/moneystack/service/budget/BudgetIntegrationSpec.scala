@@ -34,7 +34,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     )
 
   private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
-    TransactionInput(
+    SaveTransaction(
       budgetAccount.id,
       TransactionKind.Expense,
       amount,
@@ -87,8 +87,8 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
               None
             )
           )
-        add = (owner: Subject, transactionInput: TransactionInput) =>
-                budgetServices.money.addTransaction(owner, transactionInput)
+        add = (owner: Subject, saveTransaction: SaveTransaction) =>
+                budgetServices.money.addTransaction(owner, saveTransaction)
         near <- add(testUser, expense(mine, 9_000, date(6, 9), Title("near")))
         same <- add(testUser, expense(mine, 5_000, date(3, 1), Title("same amount")))
         far  <- add(testUser, expense(mine, 9_000, date(5, 1), Title("far")))

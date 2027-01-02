@@ -88,7 +88,7 @@ object TradeIntegrationSpec extends ZIOSpecDefault {
     books.flatMap(
       _.trade.createDocument(
         documentKind,
-        DocumentInput(contact.id, date, None, None, None, None, newDocumentLine.toList),
+        SaveDocument(contact.id, date, None, None, None, None, newDocumentLine.toList),
         accountant
       )
     )

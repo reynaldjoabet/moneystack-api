@@ -37,7 +37,7 @@ final case class SaveTransactionRequest(
     excludeFromStats: Option[Boolean] = None
 ) {
 
-  def toTransactionInput: TransactionInput = TransactionInput(
+  def toSaveTransaction: SaveTransaction = SaveTransaction(
     budgetAccountId = budgetAccountId,
     kind = kind,
     amountMinor = amountMinor,

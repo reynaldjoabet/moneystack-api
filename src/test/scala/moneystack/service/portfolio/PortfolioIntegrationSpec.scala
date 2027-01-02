@@ -55,7 +55,7 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
       amount: Option[String] = None,
       fee: Option[String] = None
   ) =
-    ActivityInput(
+    SaveActivity(
       investmentAccount.id,
       asset.map(_.id),
       None,

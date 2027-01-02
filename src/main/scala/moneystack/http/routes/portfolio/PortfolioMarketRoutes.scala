@@ -112,7 +112,7 @@ private[portfolio] final class PortfolioMarketRoutes(
       (id: UUID, req: Request) =>
         withBody[SetPriceSourceRequest, PriceSource](req)((user, setPriceSourceRequest) =>
           portfolio
-            .setOwnPriceSource(user, AssetId.assume(id), setPriceSourceRequest.toPriceSourceInput)
+            .setOwnPriceSource(user, AssetId.assume(id), setPriceSourceRequest.toSetPriceSource)
         )
     ),
     Method.DELETE / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
@@ -168,7 +168,7 @@ private[portfolio] final class PortfolioMarketRoutes(
       (id: UUID, req: Request) =>
         withBody[SetPriceSourceRequest, PriceSource](req)((_, setPriceSourceRequest) =>
           portfolio
-            .setSharedPriceSource(AssetId.assume(id), setPriceSourceRequest.toPriceSourceInput)
+            .setSharedPriceSource(AssetId.assume(id), setPriceSourceRequest.toSetPriceSource)
         )
     ),
     Method.DELETE / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(

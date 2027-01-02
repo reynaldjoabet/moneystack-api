@@ -126,8 +126,8 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
       purchases
     )
 
-  private def request(transactionKind: TransactionKind, amount: Long) =
-    TransactionInput(
+  private def transactionToSave(transactionKind: TransactionKind, amount: Long) =
+    SaveTransaction(
       checking.id,
       transactionKind,
       amount,
@@ -146,32 +146,32 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
 
   private def draft(
-      transactionInput: TransactionInput,
+      saveTransaction: SaveTransaction,
       ownedEntities: OwnedEntities = owned(),
       old: Option[Transaction] = None
   ) =
     TransactionDrafts.transaction(
       owner,
       id,
-      transactionInput,
+      saveTransaction,
       ownedEntities,
       Instant.EPOCH,
       old
     )
 
   test("a new transaction starts with its category's default tags, unless it names its own") {
-    val ownedEntities    = owned(categories = List(tagged, fun))
-    val transactionInput =
-      request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
-    assertEquals(draft(transactionInput, ownedEntities).map(_.tags), Right(List(work.id)))
+    val ownedEntities   = owned(categories = List(tagged, fun))
+    val saveTransaction =
+      transactionToSave(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
+    assertEquals(draft(saveTransaction, ownedEntities).map(_.tags), Right(List(work.id)))
     assertEquals(
-      draft(transactionInput.copy(tags = Some(Nil)), ownedEntities).map(_.tags),
+      draft(saveTransaction.copy(tags = Some(Nil)), ownedEntities).map(_.tags),
       Right(Nil)
     )
-    val newSplitTransaction = request(TransactionKind.Expense, 100)
+    val saveSplitTransaction = transactionToSave(TransactionKind.Expense, 100)
       .copy(splits = Some(List(Split(food.id, 60, None), Split(fun.id, 40, None))))
     assertEquals(
-      draft(newSplitTransaction, ownedEntities).map(t => (t.tags, t.splits.map(_.tags))),
+      draft(saveSplitTransaction, ownedEntities).map(t => (t.tags, t.splits.map(_.tags))),
       Right((Nil, List(List(work.id), Nil)))
     )
   }
@@ -180,7 +180,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val old = transaction(checking, TransactionKind.Expense, 100, date(2, 1), Some(food))
     assertEquals(
       draft(
-        request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id)),
+        transactionToSave(TransactionKind.Expense, 100).copy(categoryId = Some(food.id)),
         owned(categories = List(tagged)),
         Some(old)
       ).map(_.tags),
@@ -189,16 +189,16 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
   }
 
   test("refused: an archived category on a new transaction; an edit may keep it") {
-    val ownedEntities    = owned(categories = List(food.copy(archived = true)))
-    val transactionInput =
-      request(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
+    val ownedEntities   = owned(categories = List(food.copy(archived = true)))
+    val saveTransaction =
+      transactionToSave(TransactionKind.Expense, 100).copy(categoryId = Some(food.id))
     assertEquals(
-      draft(transactionInput, ownedEntities).map(_.categoryId),
+      draft(saveTransaction, ownedEntities).map(_.categoryId),
       Left(BudgetError.Invalid("category Food is archived"))
     )
     assertEquals(
       draft(
-        transactionInput,
+        saveTransaction,
         ownedEntities,
         Some(transaction(checking, TransactionKind.Expense, 100, date(2, 1), Some(food)))
       )
@@ -223,7 +223,9 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val ownedEntities =
       owned(categories = List(food.copy(archived = true))).copy(rules = List(rule))
     assertEquals(
-      draft(request(TransactionKind.Expense, 100), ownedEntities).map(t => (t.categoryId, t.tags)),
+      draft(transactionToSave(TransactionKind.Expense, 100), ownedEntities).map(t =>
+        (t.categoryId, t.tags)
+      ),
       Right((None, List(trip.id)))
     )
   }
@@ -238,7 +240,7 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     )
     val refund =
       draft(
-        request(TransactionKind.Income, 1_700).copy(splits = Some(splits)),
+        transactionToSave(TransactionKind.Income, 1_700).copy(splits = Some(splits)),
         owned(List(meal, ticket))
       )
         .fold(e => fail(e.toString), identity)
@@ -279,13 +281,13 @@ class ReviewAndCalendarSuite extends munit.FunSuite {
     val splits  = List(Split(food.id, 100, None, Nil, Some(id)))
     val refusal = BudgetError.Invalid("refundOf must be one of your expenses")
     assertEquals(
-      draft(request(TransactionKind.Income, 100).copy(splits = Some(splits))),
+      draft(transactionToSave(TransactionKind.Income, 100).copy(splits = Some(splits))),
       Left(refusal)
     )
     val ownTransaction = transaction(checking, TransactionKind.Expense, 100, date(2, 1), Some(food))
     assertEquals(
       draft(
-        request(TransactionKind.Expense, 100)
+        transactionToSave(TransactionKind.Expense, 100)
           .copy(splits = Some(List(Split(food.id, 100, None, Nil, Some(ownTransaction.id))))),
         owned(List(ownTransaction))
       ),

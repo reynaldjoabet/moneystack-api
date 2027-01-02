@@ -17,7 +17,7 @@ import moneystack.model.{FreeText, Title}
   * @param excludeFromStats
   *   left out of reports and budgets. On an update, left as it was when absent
   */
-final case class TransactionInput(
+final case class SaveTransaction(
     budgetAccountId: BudgetAccountId,
     kind: TransactionKind,
     amountMinor: Long,

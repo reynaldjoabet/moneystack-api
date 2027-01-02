@@ -19,12 +19,12 @@ final class TransactionTemplateService(
     money: MoneyService
 ) {
 
-  private def transactionInput(
+  private def transactionFromTemplate(
       transactionTemplate: TransactionTemplate,
       amountMinor: Long,
       toAmountMinor: Option[Long],
       date: LocalDate
-  ): TransactionInput = TransactionInput(
+  ): SaveTransaction = SaveTransaction(
     transactionTemplate.budgetAccountId,
     transactionTemplate.kind,
     amountMinor,
@@ -69,7 +69,7 @@ final class TransactionTemplateService(
       amountMinor = newTransactionTemplate.amountMinor.getOrElse(1L)
       _          <- money.checkTransaction(
              owner,
-             transactionInput(
+             transactionFromTemplate(
                transactionTemplate,
                amountMinor,
                newTransactionTemplate.toBudgetAccountId.map(_ => amountMinor),
@@ -117,7 +117,7 @@ final class TransactionTemplateService(
                      )
       transaction <- money.addTransaction(
                        owner,
-                       transactionInput(
+                       transactionFromTemplate(
                          transactionTemplate,
                          amountMinor,
                          templateUse.toAmountMinor,

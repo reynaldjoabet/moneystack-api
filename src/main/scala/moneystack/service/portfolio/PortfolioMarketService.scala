@@ -145,18 +145,18 @@ private[portfolio] final class PortfolioMarketService(
 
   def setSharedPriceSource(
       assetId: AssetId,
-      priceSourceInput: PriceSourceInput
+      setPriceSource: SetPriceSource
   ): IO[PortfolioError, PriceSource] =
-    allShared(List(assetId)) *> checkedPriceSource(assetId, priceSourceInput).tap(
+    allShared(List(assetId)) *> checkedPriceSource(assetId, setPriceSource).tap(
       priceSources.save
     )
 
   def setOwnPriceSource(
       owner: Subject,
       assetId: AssetId,
-      priceSourceInput: PriceSourceInput
+      setPriceSource: SetPriceSource
   ): IO[PortfolioError, PriceSource] =
-    ownAsset(owner, assetId) *> checkedPriceSource(assetId, priceSourceInput).tap(source =>
+    ownAsset(owner, assetId) *> checkedPriceSource(assetId, setPriceSource).tap(source =>
       priceSources
         .saveOwn(owner, source, MaxPriceSourcesPerUser)
         .flatMap(check(_, PortfolioError.TooManyPriceSources))
@@ -164,21 +164,21 @@ private[portfolio] final class PortfolioMarketService(
 
   private def checkedPriceSource(
       assetId: AssetId,
-      priceSourceInput: PriceSourceInput
+      setPriceSource: SetPriceSource
   ): IO[PortfolioError, PriceSource] =
     for {
       now     <- Clock.instant
       today    = now.atZone(ZoneOffset.UTC).toLocalDate
       earliest = today.minusYears(MaxPriceYears)
-      since    = priceSourceInput.since.getOrElse(today.minusYears(1))
+      since    = setPriceSource.since.getOrElse(today.minusYears(1))
       _       <- check(
              !since.isBefore(earliest) && !since.isAfter(today),
              PortfolioError.InvalidInput(s"since should be between $earliest and $today")
            )
     } yield PriceSource(
       assetId,
-      priceSourceInput.provider,
-      priceSourceInput.symbol,
+      setPriceSource.provider,
+      setPriceSource.symbol,
       since,
       None,
       None,

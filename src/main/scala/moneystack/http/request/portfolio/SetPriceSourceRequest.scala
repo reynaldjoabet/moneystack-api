@@ -14,7 +14,7 @@ final case class SetPriceSourceRequest(
     since: Option[LocalDate]
 ) {
 
-  def toPriceSourceInput: PriceSourceInput = PriceSourceInput(
+  def toSetPriceSource: SetPriceSource = SetPriceSource(
     provider = provider,
     symbol = symbol,
     since = since

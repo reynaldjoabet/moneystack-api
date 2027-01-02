@@ -9,7 +9,7 @@ import moneystack.model.FreeText
   * @param symbol
   *   may stand in for `assetId`; an unknown symbol is an error (create the asset first)
   */
-final case class ActivityInput(
+final case class SaveActivity(
     accountId: InvestmentAccountId,
     assetId: Option[AssetId],
     symbol: Option[Symbol],

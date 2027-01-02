@@ -67,7 +67,7 @@ private[budget] final class BudgetTransactionRoutes(
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
       withBody[SaveTransactionRequest, Transaction](req, Status.Created)(
         (user, saveTransactionRequest) =>
-          money.addTransaction(user, saveTransactionRequest.toTransactionInput)
+          money.addTransaction(user, saveTransactionRequest.toSaveTransaction)
       )
     ),
     Method.PUT / "budget" / "transactions" / uuid("id") -> handler((id: UUID, req: Request) =>
@@ -75,7 +75,7 @@ private[budget] final class BudgetTransactionRoutes(
         money.updateTransaction(
           user,
           TransactionId.assume(id),
-          saveTransactionRequest.toTransactionInput
+          saveTransactionRequest.toSaveTransaction
         )
       )
     ),

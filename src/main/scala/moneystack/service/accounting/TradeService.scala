@@ -37,12 +37,12 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
 
   def createDocument(
       documentKind: DocumentKind,
-      documentInput: DocumentInput,
+      saveDocument: SaveDocument,
       by: Subject
   ): IO[LedgerError, DocumentDetails] =
     Clock.instant.flatMap(now =>
       database.transactOrRollbackWithoutUser(
-        createDocumentInTransaction(documentKind, documentInput, by, now)
+        createDocumentInTransaction(documentKind, saveDocument, by, now)
       )
     )
 
@@ -51,30 +51,30 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
     */
   def createDocumentInTransaction(
       documentKind: DocumentKind,
-      documentInput: DocumentInput,
+      saveDocument: SaveDocument,
       by: Subject,
       now: Instant
   )(using
       DbTx
   ): LedgerResult[DocumentDetails] = {
     val itemMap = ItemRepository.list.map(i => i.id -> i).toMap
-    val due     = documentInput.dueDate.getOrElse(documentInput.date.plusDays(30))
+    val due     = saveDocument.dueDate.getOrElse(saveDocument.date.plusDays(30))
     for {
       contact <-
         Trade.contactFor(
-          ContactRepository.find(documentInput.contactId),
-          documentInput.contactId,
+          ContactRepository.find(saveDocument.contactId),
+          saveDocument.contactId,
           documentKind.contactKind
         )
-      _ <- check(documentInput.lines.nonEmpty, LedgerError.NoLines)
+      _ <- check(saveDocument.lines.nonEmpty, LedgerError.NoLines)
       _ <- check(
-             !due.isBefore(documentInput.date),
-             LedgerError.DueBeforeIssue(documentInput.date, due)
+             !due.isBefore(saveDocument.date),
+             LedgerError.DueBeforeIssue(saveDocument.date, due)
            )
       documentLines <-
         DocumentLines.resolve(
           documentKind,
-          documentInput.lines,
+          saveDocument.lines,
           itemMap,
           TaxRateRepository.list.map(r => r.id -> r).toMap
         )
@@ -83,12 +83,12 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
              LedgerError.ZeroTotal
            )
       exchangeRate <-
-        posting.rate(contact.currency, documentInput.exchangeRate, documentInput.date)
+        posting.rate(contact.currency, saveDocument.exchangeRate, saveDocument.date)
       documentDetails <- issue(
                            documentKind,
                            DocumentId.assume(UUID.randomUUID()),
                            contact,
-                           documentInput,
+                           saveDocument,
                            due,
                            exchangeRate,
                            documentLines,
@@ -108,7 +108,7 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
       documentKind: DocumentKind,
       documentId: DocumentId,
       contact: Contact,
-      documentInput: DocumentInput,
+      saveDocument: SaveDocument,
       due: LocalDate,
       exchangeRate: ExchangeRate,
       documentLines: List[DocumentLine],
@@ -122,9 +122,9 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
     val number   = f"${documentKind.prefix}-${DocumentRepository.nextNumber(documentKind.key)}%06d"
     val header   =
       posting.header(
-        documentInput.date,
+        saveDocument.date,
         JournalRef.option(number),
-        documentInput.memo,
+        saveDocument.memo,
         contact.currency,
         exchangeRate,
         documentKind.documentSource,
@@ -150,12 +150,12 @@ final class TradeService(database: UserDatabase, posting: PostingService) {
                    documentKind,
                    number,
                    contact.id,
-                   documentInput.date,
+                   saveDocument.date,
                    due,
                    contact.currency,
                    exchangeRate,
-                   documentInput.reference,
-                   documentInput.memo,
+                   saveDocument.reference,
+                   saveDocument.memo,
                    subtotal,
                    taxMinor,
                    PriceMinor.assume(subtotal.plus(taxMinor).value), // checked above: the total is positive

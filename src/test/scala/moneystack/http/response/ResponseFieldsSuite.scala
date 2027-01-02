@@ -92,7 +92,7 @@ class ResponseFieldsSuite extends munit.FunSuite {
       ResponseFields.of[ReportSection],
       ResponseFields.of[SalesTax],
       ResponseFields.of[SalesTaxLine],
-      ResponseFields.of[DocumentInput],
+      ResponseFields.of[SaveDocument],
       ResponseFields.of[Settlement],
       ResponseFields.of[SettlementDetails],
       ResponseFields.of[TaxRate],

@@ -50,7 +50,7 @@ object MergeSpec extends ZIOSpecDefault {
       budgetAccount: BudgetAccount,
       amountMinor: Long,
       kind: TransactionKind = TransactionKind.Expense
-  ) = TransactionInput(
+  ) = SaveTransaction(
     budgetAccount.id,
     kind,
     amountMinor,

@@ -31,7 +31,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
       withBody[SaveDocumentRequest, DraftView](req, Status.Created)((user, saveDocumentRequest) =>
-        workflow.saveDraft(documentKind, None, saveDocumentRequest.toDocumentInput, user)
+        workflow.saveDraft(documentKind, None, saveDocumentRequest.toSaveDocument, user)
       )
     ),
     Method.PUT / "accountant" / segment / "drafts" / uuid("id") -> handler(
@@ -40,7 +40,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
           workflow.saveDraft(
             documentKind,
             Some(DraftId.assume(id)),
-            saveDocumentRequest.toDocumentInput,
+            saveDocumentRequest.toSaveDocument,
             user
           )
         )

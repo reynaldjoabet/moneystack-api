@@ -69,12 +69,12 @@ private[portfolio] final class PortfolioActivityRoutes(
   private val activityChanges = Routes(
     Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
       withBody[SaveActivityRequest, Activity](req, Status.Created)((user, saveActivityRequest) =>
-        portfolio.addActivity(user, saveActivityRequest.toActivityInput)
+        portfolio.addActivity(user, saveActivityRequest.toSaveActivity)
       )
     ),
     Method.PUT / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, req: Request) =>
       withBody[SaveActivityRequest, Activity](req)((user, saveActivityRequest) =>
-        portfolio.updateActivity(user, ActivityId.assume(id), saveActivityRequest.toActivityInput)
+        portfolio.updateActivity(user, ActivityId.assume(id), saveActivityRequest.toSaveActivity)
       )
     ),
     Method.DELETE / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, _: Request) =>

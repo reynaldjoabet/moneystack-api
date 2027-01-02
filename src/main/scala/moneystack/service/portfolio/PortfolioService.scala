@@ -153,16 +153,16 @@ final class PortfolioService(
 
   def setSharedPriceSource(
       assetId: AssetId,
-      priceSourceInput: PriceSourceInput
+      setPriceSource: SetPriceSource
   ): IO[PortfolioError, PriceSource] =
-    marketService.setSharedPriceSource(assetId, priceSourceInput)
+    marketService.setSharedPriceSource(assetId, setPriceSource)
 
   def setOwnPriceSource(
       owner: Subject,
       assetId: AssetId,
-      priceSourceInput: PriceSourceInput
+      setPriceSource: SetPriceSource
   ): IO[PortfolioError, PriceSource] =
-    marketService.setOwnPriceSource(owner, assetId, priceSourceInput)
+    marketService.setOwnPriceSource(owner, assetId, setPriceSource)
 
   def deleteSharedPriceSource(assetId: AssetId): IO[PortfolioError, Unit] =
     marketService.deleteSharedPriceSource(assetId)
@@ -286,19 +286,19 @@ final class PortfolioService(
   private def buildActivity(
       owner: Subject,
       activityId: ActivityId,
-      activityInput: ActivityInput,
+      saveActivity: SaveActivity,
       createdAt: Instant
   ): IO[PortfolioError, Activity] =
     for {
-      investmentAccount <- ownedAccount(owner, activityInput.accountId)
+      investmentAccount <- ownedAccount(owner, saveActivity.accountId)
       _                 <- check(
              investmentAccount.tracking == Tracking.Activities,
              PortfolioError.WrongTracking(investmentAccount.id, "activities")
            )
       _ <-
         check(investmentAccount.active, PortfolioError.InvalidActivity("the account is inactive"))
-      _     <- ZIO.foreachDiscard(activityInput.counterAccountId)(ownedAccount(owner, _))
-      asset <- (activityInput.assetId, activityInput.symbol) match {
+      _     <- ZIO.foreachDiscard(saveActivity.counterAccountId)(ownedAccount(owner, _))
+      asset <- (saveActivity.assetId, saveActivity.symbol) match {
                  case (Some(a), _)         => ZIO.some(a)
                  case (None, Some(symbol)) =>
                    market
@@ -314,18 +314,18 @@ final class PortfolioService(
                }
     } yield Activity(
       activityId,
-      activityInput.accountId,
+      saveActivity.accountId,
       asset,
-      activityInput.kind,
-      activityInput.date,
-      activityInput.quantity,
-      activityInput.unitPrice,
-      activityInput.amount,
-      activityInput.fee.getOrElse(BigDecimal(0)),
-      activityInput.currency,
-      activityInput.external.getOrElse(false),
-      activityInput.counterAccountId,
-      activityInput.note,
+      saveActivity.kind,
+      saveActivity.date,
+      saveActivity.quantity,
+      saveActivity.unitPrice,
+      saveActivity.amount,
+      saveActivity.fee.getOrElse(BigDecimal(0)),
+      saveActivity.currency,
+      saveActivity.external.getOrElse(false),
+      saveActivity.counterAccountId,
+      saveActivity.note,
       None,
       createdAt
     )
@@ -364,12 +364,12 @@ final class PortfolioService(
 
   def addActivity(
       owner: Subject,
-      activityInput: ActivityInput
+      saveActivity: SaveActivity
   ): IO[PortfolioError, Activity] =
     for {
       id             <- newId
       now            <- Clock.instant
-      activity       <- buildActivity(owner, ActivityId.assume(id), activityInput, now)
+      activity       <- buildActivity(owner, ActivityId.assume(id), saveActivity, now)
       storedActivity <- changeActivities(owner, activity.accountId, _ :+ activity)(
                           Right(ActivityRepository.insert(activity))
                         )
@@ -378,11 +378,11 @@ final class PortfolioService(
   def updateActivity(
       owner: Subject,
       activityId: ActivityId,
-      activityInput: ActivityInput
+      saveActivity: SaveActivity
   ): IO[PortfolioError, Activity] =
     for {
       existingActivity <- findActivity(owner, activityId)
-      built            <- buildActivity(owner, activityId, activityInput, existingActivity.createdAt)
+      built            <- buildActivity(owner, activityId, saveActivity, existingActivity.createdAt)
       updatedActivity   = built.copy(importKey = existingActivity.importKey)
       _                <- check(
              updatedActivity.accountId == existingActivity.accountId,

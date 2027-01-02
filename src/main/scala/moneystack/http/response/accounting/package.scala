@@ -144,7 +144,7 @@ given ResponseEncoder[BankTransactionImportReport] = {
 }
 
 // ---- workflow & cash ----
-given ResponseEncoder[DocumentInput] = ResponseEncoder.derived[DocumentInput]
+given ResponseEncoder[SaveDocument] = ResponseEncoder.derived[SaveDocument]
 
 private final case class DraftFields(
     id: DraftId,

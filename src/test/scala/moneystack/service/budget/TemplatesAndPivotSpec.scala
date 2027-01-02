@@ -44,7 +44,7 @@ object TemplatesAndPivotSpec extends ZIOSpecDefault with JavaTimeEquality {
     )
 
   private def spent(budgetAccount: BudgetAccount, amountMinor: Long, on: LocalDate) =
-    TransactionInput(
+    SaveTransaction(
       budgetAccount.id,
       TransactionKind.Expense,
       amountMinor,

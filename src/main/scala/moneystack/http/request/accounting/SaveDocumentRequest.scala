@@ -21,7 +21,7 @@ final case class SaveDocumentRequest(
     lines: List[NewDocumentLine]
 ) {
 
-  def toDocumentInput: DocumentInput = DocumentInput(
+  def toSaveDocument: SaveDocument = SaveDocument(
     contactId = contactId,
     date = date,
     dueDate = dueDate,

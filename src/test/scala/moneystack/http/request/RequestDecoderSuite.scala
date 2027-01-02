@@ -136,7 +136,7 @@ class RequestDecoderSuite extends munit.FunSuite {
     def draft(rate: String, quantity: String) =
       s"""{"contactId":"00000000-0000-0000-0000-000000000001","date":"2026-01-01","exchangeRate":$rate,"lines":[{"quantity":$quantity}]}"""
     val text  = draft("1.2345678901", "2.5")
-    val value = decoder.read(text.getBytes(UTF_8)).fold(fail(_), _.toDocumentInput)
+    val value = decoder.read(text.getBytes(UTF_8)).fold(fail(_), _.toSaveDocument)
     assertEquals(value.lines.head.quantity.value, BigDecimal("2.5"))
     assertEquals(value.exchangeRate.map[BigDecimal](_.value), Some(BigDecimal("1.2345678901")))
     assert(

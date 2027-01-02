@@ -14,5 +14,5 @@ final case class NewRecurringDocument(
     interval: Option[Int],
     endDate: Option[LocalDate],
     maxOccurrences: Option[Int],
-    document: DocumentInput
+    document: SaveDocument
 )
