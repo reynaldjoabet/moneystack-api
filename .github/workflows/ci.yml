@@ -111,18 +111,11 @@ jobs:
           restore-keys: sbt-deps-${{ runner.os }}-
 
       # sbt 2 can reuse a whole task from ~/.cache/sbt when its inputs match.
-      # When a source changes, Zinc needs both its analysis and the class files
-      # from the same build to recompile just the affected sources.
       - name: Restore build cache
         id: restore-task-cache
         uses: actions/cache/restore@v6
         with:
-          path: &build-cache-paths |
-            ~/.cache/sbt
-            target/out/jvm/*/moneystack-api/classes
-            target/out/jvm/*/moneystack-api/zinc
-            target/out/jvm/*/moneystack-api/test-classes
-            target/out/jvm/*/moneystack-api/test-zinc
+          path: ~/.cache/sbt
           key: sbt-tasks-${{ runner.os }}-${{ matrix.java-distribution }}-${{ matrix.java-version }}-${{ needs.lint.outputs.build-files-hash }}-${{ github.sha }}
           restore-keys: sbt-tasks-${{ runner.os }}-${{ matrix.java-distribution }}-${{ matrix.java-version }}-${{ needs.lint.outputs.build-files-hash }}-
 
@@ -153,7 +146,7 @@ jobs:
         if: github.ref == 'refs/heads/main' && steps.restore-task-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: *build-cache-paths
+          path: ~/.cache/sbt
           key: ${{ steps.restore-task-cache.outputs.cache-primary-key }}
 
   # The one check to require in branch protection. A failed lint job skips the build
