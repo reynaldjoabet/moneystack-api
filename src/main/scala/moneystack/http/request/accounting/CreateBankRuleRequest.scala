@@ -12,4 +12,17 @@ final case class CreateBankRuleRequest(
     accountId: LedgerAccountId,
     contactId: Option[ContactId],
     autoCategorize: Boolean
-)
+) {
+
+  def newBankRule: NewBankRule = NewBankRule(
+    name = name,
+    priority = priority,
+    applyTo = applyTo,
+    conjunction = conjunction,
+    conditions = conditions,
+    accountId = accountId,
+    contactId = contactId,
+    autoCategorize = autoCategorize
+  )
+
+}

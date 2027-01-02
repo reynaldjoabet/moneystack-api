@@ -5,9 +5,6 @@ import java.time.LocalDate
 import moneystack.model.accounting.*
 import moneystack.model.FreeText
 
-/**
-  * Issued in the contact's currency; `dueDate` defaults to 30 days after `date`.
-  */
 final case class SaveDocumentRequest(
     contactId: ContactId,
     date: LocalDate,
@@ -15,5 +12,17 @@ final case class SaveDocumentRequest(
     reference: Option[JournalRef],
     memo: Option[FreeText],
     exchangeRate: Option[ExchangeRate],
-    lines: List[NewLine]
-)
+    lines: List[NewDocumentLine]
+) {
+
+  def documentInput: DocumentInput = DocumentInput(
+    contactId = contactId,
+    date = date,
+    dueDate = dueDate,
+    reference = reference,
+    memo = memo,
+    exchangeRate = exchangeRate,
+    lines = lines
+  )
+
+}

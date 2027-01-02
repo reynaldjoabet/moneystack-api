@@ -1,4 +1,4 @@
-package moneystack.http.request.accounting
+package moneystack.model.accounting
 
 import moneystack.model.Title
 

@@ -47,6 +47,22 @@ private[moneystack] object JsonCodecs {
       def encodeValue(value: A, out: JsonWriter): Unit = out.writeVal(render(value))
     }
 
+  /**
+    * For a number whose type has a check that its iron rule doesn't have.
+    */
+  def positive[A](
+      check: BigDecimal => Either[String, A],
+      valueOf: A => BigDecimal
+  ): JsonValueCodec[A] =
+    new JsonValueCodec[A] {
+      def nullValue: A                               = null.asInstanceOf[A]
+      def decodeValue(in: JsonReader, default: A): A = {
+        val number = decimal.decodeValue(in, decimal.nullValue)
+        check(number).fold(_ => in.decodeError("expected a positive decimal"), identity)
+      }
+      def encodeValue(value: A, out: JsonWriter): Unit = out.writeVal(valueOf(value))
+    }
+
   // Keep fields with empty collections and default values when writing persisted documents.
   inline def stored[A]: JsonValueCodec[A] = JsonCodecMaker.make[A](
     CodecMakerConfig

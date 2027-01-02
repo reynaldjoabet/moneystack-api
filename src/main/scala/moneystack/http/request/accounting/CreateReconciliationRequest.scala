@@ -9,4 +9,13 @@ final case class CreateReconciliationRequest(
     periodStart: LocalDate,
     periodEnd: LocalDate,
     closingMinor: Long
-)
+) {
+
+  def newReconciliation: NewReconciliation = NewReconciliation(
+    accountId = accountId,
+    periodStart = periodStart,
+    periodEnd = periodEnd,
+    closingMinor = closingMinor
+  )
+
+}

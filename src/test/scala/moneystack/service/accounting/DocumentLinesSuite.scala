@@ -3,7 +3,6 @@ package moneystack.service.accounting
 import java.time.Instant
 import java.util.UUID
 
-import moneystack.http.request.accounting.NewLine
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.{Bps, PriceMinor, Quantity}
@@ -51,14 +50,14 @@ class DocumentLinesSuite extends munit.FunSuite {
 
   private def quantity(value: String) = Quantity.assume(BigDecimal(value))
 
-  private def newLine(
+  private def newDocumentLine(
       itemId: Option[ItemId],
       value: String,
       price: Option[Long] = None,
       ledgerAccountId: Option[LedgerAccountId] = None,
       taxRateId: Option[TaxRateId] = None
   ) =
-    NewLine(
+    NewDocumentLine(
       itemId,
       None,
       quantity(value),
@@ -71,7 +70,7 @@ class DocumentLinesSuite extends munit.FunSuite {
     val Right(List(sale)) =
       DocumentLines.resolve(
         DocumentKind.Invoice,
-        List(newLine(Some(widget.id), "2", taxRateId = Some(vat.id))),
+        List(newDocumentLine(Some(widget.id), "2", taxRateId = Some(vat.id))),
         items,
         rates
       ): @unchecked
@@ -83,7 +82,7 @@ class DocumentLinesSuite extends munit.FunSuite {
 
     val Right(List(purchaseDocumentLine)) = DocumentLines.resolve(
       DocumentKind.Bill,
-      List(newLine(Some(widget.id), "4")),
+      List(newDocumentLine(Some(widget.id), "4")),
       items,
       rates
     ): @unchecked
@@ -96,8 +95,8 @@ class DocumentLinesSuite extends munit.FunSuite {
     val Right(List(inventoryLine, serviceLine)) = DocumentLines.resolve(
       DocumentKind.Bill,
       List(
-        newLine(Some(widget.id), "1", ledgerAccountId = Some(other)),
-        newLine(Some(consult.id), "1", Some(100), ledgerAccountId = Some(other))
+        newDocumentLine(Some(widget.id), "1", ledgerAccountId = Some(other)),
+        newDocumentLine(Some(consult.id), "1", Some(100), ledgerAccountId = Some(other))
       ),
       items,
       rates
@@ -109,32 +108,34 @@ class DocumentLinesSuite extends munit.FunSuite {
   test("free lines need an account and a price; unknown and inactive references fail") {
     val ledgerAccountId = SystemAccounts.GeneralExpenses.id
     assertEquals(
-      DocumentLines.resolve(DocumentKind.Bill, List(newLine(None, "1", Some(100))), items, rates),
+      DocumentLines
+        .resolve(DocumentKind.Bill, List(newDocumentLine(None, "1", Some(100))), items, rates),
       Left(LedgerError.LineAccountRequired(1))
     )
     assertEquals(
       DocumentLines.resolve(
         DocumentKind.Bill,
-        List(newLine(None, "1", ledgerAccountId = Some(ledgerAccountId))),
+        List(newDocumentLine(None, "1", ledgerAccountId = Some(ledgerAccountId))),
         items,
         rates
       ),
       Left(LedgerError.LinePriceRequired(1))
     )
     assertEquals(
-      DocumentLines.resolve(DocumentKind.Bill, List(newLine(Some(consult.id), "1")), items, rates),
+      DocumentLines
+        .resolve(DocumentKind.Bill, List(newDocumentLine(Some(consult.id), "1")), items, rates),
       Left(LedgerError.LinePriceRequired(1))
     ) // no cost price on the service
     assertEquals(
       DocumentLines
-        .resolve(DocumentKind.Invoice, List(newLine(Some(retired.id), "1")), items, rates),
+        .resolve(DocumentKind.Invoice, List(newDocumentLine(Some(retired.id), "1")), items, rates),
       Left(LedgerError.InactiveItem(retired.sku))
     )
     val ghost = TaxRateId.assume(UUID.randomUUID())
     assertEquals(
       DocumentLines.resolve(
         DocumentKind.Invoice,
-        List(newLine(Some(consult.id), "1", taxRateId = Some(ghost))),
+        List(newDocumentLine(Some(consult.id), "1", taxRateId = Some(ghost))),
         items,
         rates
       ),
@@ -145,7 +146,14 @@ class DocumentLinesSuite extends munit.FunSuite {
   test("fractional quantities round the line amount half-even") {
     val Right(List(documentLine)) = DocumentLines.resolve(
       DocumentKind.Invoice,
-      List(newLine(None, "0.333333", Some(1_000), ledgerAccountId = Some(SystemAccounts.Sales.id))),
+      List(
+        newDocumentLine(
+          None,
+          "0.333333",
+          Some(1_000),
+          ledgerAccountId = Some(SystemAccounts.Sales.id)
+        )
+      ),
       items,
       rates
     ): @unchecked

@@ -1,0 +1,23 @@
+package moneystack.model.budget
+
+import java.time.LocalDate
+
+import moneystack.model.money.CurrencyCode
+import moneystack.model.Title
+
+final case class NewBudget(
+    name: Title,
+    amountMinor: Long,
+    currency: CurrencyCode,
+    recurrence: Recurrence,
+    periodLength: Option[Int],
+    startDate: LocalDate,
+    endDate: Option[LocalDate],
+    budgetAccountIds: Option[List[BudgetAccountId]],
+    categoryIds: Option[List[CategoryId]],
+    excludedCategoryIds: Option[List[CategoryId]],
+    income: Option[Boolean],
+    rollover: Option[Boolean],
+    categoryLimits: Option[List[CategoryLimit]],
+    pinned: Option[Boolean]
+)

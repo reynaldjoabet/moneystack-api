@@ -6,12 +6,6 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{
-  CreateRecurringDocumentRequest,
-  DocumentPayload,
-  SaveDocumentRequest
-}
-import moneystack.http.response.accounting.{DraftResponse, RecurringDocumentResponse}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.FreeText
@@ -37,19 +31,19 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
       case Some(_) => unit
     }
 
-  private def view(draft: Draft): LedgerResult[DraftResponse] =
-    DocumentPayload.read(draft.payload).map(DraftResponse(draft, _))
+  private def view(draft: Draft): LedgerResult[DraftView] =
+    DocumentPayload.read(draft.payload).map(DraftView(draft, _))
 
   def saveDraft(
       documentKind: DocumentKind,
       draftId: Option[DraftId],
-      saveDocumentRequest: SaveDocumentRequest,
+      documentInput: DocumentInput,
       by: Subject
-  ): IO[LedgerError, DraftResponse] =
+  ): IO[LedgerError, DraftView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _             <- checkContact(documentKind, saveDocumentRequest.contactId)
+          _             <- checkContact(documentKind, documentInput.contactId)
           existingDraft <-
             draftId.traverse(i =>
               WorkflowRepository.findDraftForUpdate(i).toRight(LedgerError.DraftNotFound(i))
@@ -62,21 +56,21 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
                          Draft(
                            existingDraft.fold(DraftId.assume(UUID.randomUUID()))(_.id),
                            documentKind,
-                           saveDocumentRequest.contactId,
-                           DocumentPayload.write(saveDocumentRequest),
+                           documentInput.contactId,
+                           DocumentPayload.write(documentInput),
                            existingDraft.fold(by)(_.createdBy),
                            existingDraft.fold(now)(_.createdAt),
                            now
                          )
                        )
-        } yield DraftResponse(savedDraft, saveDocumentRequest)
+        } yield DraftView(savedDraft, documentInput)
       }
     }
 
   /**
     * Drafts whose stored request can't be read any more are left out.
     */
-  def drafts(documentKind: DocumentKind): UIO[List[DraftResponse]] =
+  def drafts(documentKind: DocumentKind): UIO[List[DraftView]] =
     database
       .connectWithoutUser(WorkflowRepository.drafts(documentKind))
       .map(_.flatMap(d => view(d).toOption))
@@ -94,9 +88,9 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          draft               <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
-          saveDocumentRequest <- DocumentPayload.read(draft.payload)
-          issued              <- trade.createDocumentInTransaction(draft.kind, saveDocumentRequest, by, now)
+          draft         <- WorkflowRepository.takeDraft(draftId).toRight(LedgerError.DraftNotFound(draftId))
+          documentInput <- DocumentPayload.read(draft.payload)
+          issued        <- trade.createDocumentInTransaction(draft.kind, documentInput, by, now)
         } yield issued
       }
     }
@@ -142,14 +136,14 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
         .map(_ => WorkflowRepository.events(documentId))
     )
 
-  private def recurringDocumentResponse(
+  private def recurringDocumentView(
       recurringDocument: RecurringDocument
-  ): Option[RecurringDocumentResponse] =
+  ): Option[RecurringDocumentView] =
     DocumentPayload
       .read(recurringDocument.payload)
       .toOption
       .map(
-        RecurringDocumentResponse(
+        RecurringDocumentView(
           recurringDocument,
           _,
           Option
@@ -160,67 +154,67 @@ final class WorkflowService(database: UserDatabase, trade: TradeService) {
 
   def createRecurringDocument(
       documentKind: DocumentKind,
-      createRecurringDocumentRequest: CreateRecurringDocumentRequest,
+      newRecurringDocument: NewRecurringDocument,
       by: Subject
-  ): IO[LedgerError, RecurringDocumentResponse] =
+  ): IO[LedgerError, RecurringDocumentView] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _ <- checkContact(documentKind, createRecurringDocumentRequest.document.contactId)
+          _ <- checkContact(documentKind, newRecurringDocument.document.contactId)
           _ <- check(
-                 createRecurringDocumentRequest.interval.forall(i => i >= 1 && i <= 366),
+                 newRecurringDocument.interval.forall(i => i >= 1 && i <= 366),
                  LedgerError.InvalidDraft("interval must be 1-366")
                )
           _ <- check(
-                 createRecurringDocumentRequest.maxOccurrences.forall(_ > 0),
+                 newRecurringDocument.maxOccurrences.forall(_ > 0),
                  LedgerError.InvalidDraft("max occurrences must be positive")
                )
           _ <- check(
-                 createRecurringDocumentRequest.endDate.forall(
-                   !_.isBefore(createRecurringDocumentRequest.document.date)
+                 newRecurringDocument.endDate.forall(
+                   !_.isBefore(newRecurringDocument.document.date)
                  ),
                  LedgerError.InvalidDraft("the end date is before the first issue")
                )
-          _                <- check(createRecurringDocumentRequest.document.lines.nonEmpty, LedgerError.NoLines)
+          _                <- check(newRecurringDocument.document.lines.nonEmpty, LedgerError.NoLines)
           recurringDocument = WorkflowRepository.createRecurringDocument(
                                 RecurringDocument(
                                   RecurringDocumentId.assume(UUID.randomUUID()),
                                   documentKind,
-                                  createRecurringDocumentRequest.document.contactId,
-                                  DocumentPayload.write(createRecurringDocumentRequest.document),
-                                  createRecurringDocumentRequest.every,
-                                  createRecurringDocumentRequest.interval.getOrElse(1),
-                                  createRecurringDocumentRequest.document.date,
-                                  createRecurringDocumentRequest.endDate,
-                                  createRecurringDocumentRequest.maxOccurrences,
+                                  newRecurringDocument.document.contactId,
+                                  DocumentPayload.write(newRecurringDocument.document),
+                                  newRecurringDocument.every,
+                                  newRecurringDocument.interval.getOrElse(1),
+                                  newRecurringDocument.document.date,
+                                  newRecurringDocument.endDate,
+                                  newRecurringDocument.maxOccurrences,
                                   0,
                                   active = true,
                                   by,
                                   now
                                 )
                               )
-        } yield RecurringDocumentResponse(
+        } yield RecurringDocumentView(
           recurringDocument,
-          createRecurringDocumentRequest.document,
+          newRecurringDocument.document,
           recurringDocument.due(0)
         )
       }
     }
 
-  def recurringDocuments: UIO[List[RecurringDocumentResponse]] =
+  def recurringDocuments: UIO[List[RecurringDocumentView]] =
     database
       .connectWithoutUser(WorkflowRepository.recurringDocuments)
-      .map(_.flatMap(recurringDocumentResponse))
+      .map(_.flatMap(recurringDocumentView))
 
   def setRecurringDocumentActive(
       recurringDocumentId: RecurringDocumentId,
       active: Boolean
-  ): UIO[Option[RecurringDocumentResponse]] =
+  ): UIO[Option[RecurringDocumentView]] =
     database
       .connectWithoutUser(
         WorkflowRepository.setRecurringDocumentActive(recurringDocumentId, active)
       )
-      .map(_.flatMap(recurringDocumentResponse))
+      .map(_.flatMap(recurringDocumentView))
 
   /**
     * Issues every occurrence due on or before `asOf`, each in a transaction of its own that locks

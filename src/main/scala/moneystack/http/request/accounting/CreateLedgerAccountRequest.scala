@@ -10,4 +10,14 @@ final case class CreateLedgerAccountRequest(
     accountType: AccountType,
     currency: Option[CurrencyCode],
     parentId: Option[LedgerAccountId]
-)
+) {
+
+  def newLedgerAccount: NewLedgerAccount = NewLedgerAccount(
+    code = code,
+    name = name,
+    accountType = accountType,
+    currency = currency,
+    parentId = parentId
+  )
+
+}

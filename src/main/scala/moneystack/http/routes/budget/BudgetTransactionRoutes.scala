@@ -46,7 +46,7 @@ private[budget] final class BudgetTransactionRoutes(
           transactions <- money
                             .transactions(
                               user,
-                              Filter(
+                              TransactionFilter(
                                 budgetAccountIds.flatMap(_.headOption),
                                 cat,
                                 text,
@@ -66,12 +66,17 @@ private[budget] final class BudgetTransactionRoutes(
     ),
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
       withBody[SaveTransactionRequest, Transaction](req, Status.Created)(
-        (user, saveTransactionRequest) => money.addTransaction(user, saveTransactionRequest)
+        (user, saveTransactionRequest) =>
+          money.addTransaction(user, saveTransactionRequest.transactionInput)
       )
     ),
     Method.PUT / "budget" / "transactions" / uuid("id") -> handler((id: UUID, req: Request) =>
       withBody[SaveTransactionRequest, Transaction](req)((user, saveTransactionRequest) =>
-        money.updateTransaction(user, TransactionId.assume(id), saveTransactionRequest)
+        money.updateTransaction(
+          user,
+          TransactionId.assume(id),
+          saveTransactionRequest.transactionInput
+        )
       )
     ),
     Method.GET / "budget" / "transactions" / uuid("id") / "refund-suggestions" -> handler(
@@ -155,7 +160,7 @@ private[budget] final class BudgetTransactionRoutes(
     Method.GET / "budget" / "rules"  -> handler((_: Request) => respond(user => money.rules(user))),
     Method.POST / "budget" / "rules" -> handler((req: Request) =>
       withBody[CreateRuleRequest, Rule](req, Status.Created)((user, createRuleRequest) =>
-        money.createRule(user, createRuleRequest)
+        money.createRule(user, createRuleRequest.newRule)
       )
     ),
     Method.DELETE / "budget" / "rules" / uuid("id") -> handler((id: UUID, _: Request) =>

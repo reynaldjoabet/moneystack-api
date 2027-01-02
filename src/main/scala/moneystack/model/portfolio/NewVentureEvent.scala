@@ -1,0 +1,14 @@
+package moneystack.model.portfolio
+
+import java.time.LocalDate
+
+import moneystack.model.FreeText
+
+final case class NewVentureEvent(
+    kind: VentureEventKind,
+    date: LocalDate,
+    amount: Option[BigDecimal],
+    valueAfter: Option[BigDecimal],
+    manualCarry: Option[BigDecimal],
+    notes: Option[FreeText]
+)

@@ -456,8 +456,8 @@ what it is about, such as `http/routes/budget`, `service/budget` and `repository
 | `http/routes` | The routes of `portfolio`, `budget`, `accounting`, `notification` and `userdata` (deleting everything), which `FeatureRoutes` protects | `service`, and the rest of `http` |
 | `http/middleware` | `UsageLimitMiddleware`: how much one user may ask for and keep. `IdempotencyMiddleware`: answers a repeated request | `repository`, `config` |
 | `http/error` | What a caller is told for each error in `model/error`, with its HTTP status | `model` |
-| `service` | The rules of the features. `BankTokenCipher` encrypts the tokens of users' banks | `http/request`, `http/response`, `repository`, `client`, `attachments`, `config` |
-| `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. `RequestDecoder` checks every JSON field and uses jsoniter-scala with a ZIO JSON fallback. `ResponseEncoder` writes UTF-8 bytes directly. The services take and give these types too | `client/banks`, `model` |
+| `service` | The rules of the features. `BankTokenCipher` encrypts the tokens of users' banks | `repository`, `client`, `attachments`, `config` |
+| `http/request`, `http/response` | What a caller sends and what the routes answer, with their JSON. `RequestDecoder` checks every JSON field and uses jsoniter-scala with a ZIO JSON fallback. `ResponseEncoder` writes UTF-8 bytes directly. A request is turned into a type of `model` by a method of its own | `client/banks`, `model` |
 | `repository` | The data of the features, in PostgreSQL. All of it goes through `UserDatabase`, which says whose request it is. How a type is stored is in `repository/codecs`: in the folder of its topic, such as `repository/codecs/budget`, or in the `package.scala` of `codecs` for the types that topics share | `model` |
 | `config` | `ReferenceRateConfig`, `PriceConfig` and `NotificationConfig`: the settings of the programs in `job`. `ApplicationConfig`: the settings of the server (`ServerConfig`) and our own (`MoneyConfig`, `UsageConfig`, `MigrationConfig`, `AttachmentConfig` and `BankConfig`), read and checked at startup | `client`, `model` |
 | `client` | Calls other systems, each in a folder of its own | `infra` |
@@ -475,10 +475,15 @@ A package can also use what is below it in the table, but never what is above it
 Every type that others use has a file of its own, named after it. Only ids and other small types with a rule are together, in the
 `package.scala` of their topic.
 
-A type in `model` is in the folder of the topic that uses it, such as `model/budget`. What a service returns is in `model`
-too, and a route answers with it directly. A new setting goes in `ApplicationConfig`, in the class of its topic.
+A type in `model` is in the folder of the topic that uses it, such as `model/budget`. What a service takes and returns is
+in `model` too, because a service knows nothing about requests and answers. A route answers with what the service
+returned. A new setting goes in `ApplicationConfig`, in the class of its topic.
 
-`http/request` has what only a caller sends, with names such as `CreateGoalRequest`. `http/response` has how the types of
+`http/request` has what a caller sends, with names such as `CreateGoalRequest`. The route turns it into what the service
+takes: `createGoalRequest.newGoal` is a `NewGoal`. So a field can get a new name in `model` without changing the JSON that
+callers send. What makes something new is called `New…`, and what both makes and changes it `…Input`.
+
+`http/response` has how the types of
 `model` are written as JSON, and the few types that are only an answer, with names such as `PushKeyResponse`.
 
 The names of the fields in the JSON are those of the type in `model`. `ResponseFieldsSuite` compares them with

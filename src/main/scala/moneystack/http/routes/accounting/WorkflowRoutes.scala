@@ -7,7 +7,7 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
-import moneystack.http.response.accounting.{DraftResponse, RecurringDocumentResponse, given}
+import moneystack.http.response.accounting.given
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CashService, WorkflowService}
@@ -30,15 +30,19 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       respond(_ => workflow.drafts(documentKind))
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
-      withBody[SaveDocumentRequest, DraftResponse](req, Status.Created)(
-        (user, saveDocumentRequest) =>
-          workflow.saveDraft(documentKind, None, saveDocumentRequest, user)
+      withBody[SaveDocumentRequest, DraftView](req, Status.Created)((user, saveDocumentRequest) =>
+        workflow.saveDraft(documentKind, None, saveDocumentRequest.documentInput, user)
       )
     ),
     Method.PUT / "accountant" / segment / "drafts" / uuid("id") -> handler(
       (id: UUID, req: Request) =>
-        withBody[SaveDocumentRequest, DraftResponse](req)((user, saveDocumentRequest) =>
-          workflow.saveDraft(documentKind, Some(DraftId.assume(id)), saveDocumentRequest, user)
+        withBody[SaveDocumentRequest, DraftView](req)((user, saveDocumentRequest) =>
+          workflow.saveDraft(
+            documentKind,
+            Some(DraftId.assume(id)),
+            saveDocumentRequest.documentInput,
+            user
+          )
         )
     ),
     Method.POST / "accountant" / segment / uuid("id") / "sent" -> handler(
@@ -59,11 +63,15 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       (id: UUID, _: Request) => respond(_ => workflow.history(DocumentId.assume(id)))
     ),
     Method.POST / "accountant" / segment / "recurring" -> handler((req: Request) =>
-      withBody[CreateRecurringDocumentRequest, RecurringDocumentResponse](
+      withBody[CreateRecurringDocumentRequest, RecurringDocumentView](
         req,
         Status.Created
       )((user, createRecurringDocumentRequest) =>
-        workflow.createRecurringDocument(documentKind, createRecurringDocumentRequest, user)
+        workflow.createRecurringDocument(
+          documentKind,
+          createRecurringDocumentRequest.newRecurringDocument,
+          user
+        )
       )
     )
   )
@@ -113,17 +121,17 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
   private val cashMovements = Routes(
     Method.POST / "accountant" / "banking" / "money-in" -> handler((req: Request) =>
       withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
-        (user, createMovementRequest) => cash.moneyIn(createMovementRequest, user)
+        (user, createMovementRequest) => cash.moneyIn(createMovementRequest.newCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "money-out" -> handler((req: Request) =>
       withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
-        (user, createMovementRequest) => cash.moneyOut(createMovementRequest, user)
+        (user, createMovementRequest) => cash.moneyOut(createMovementRequest.newCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "transfers" -> handler((req: Request) =>
       withBody[CreateTransferRequest, JournalEntry](req, Status.Created)(
-        (user, createTransferRequest) => cash.transfer(createTransferRequest, user)
+        (user, createTransferRequest) => cash.transfer(createTransferRequest.newCashTransfer, user)
       )
     )
   )
@@ -144,7 +152,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     Method.POST / "accountant" / "reconciliations" -> handler((req: Request) =>
       withBody[CreateReconciliationRequest, ReconciliationView](req, Status.Created)(
         (user, createReconciliationRequest) =>
-          cash.startReconciliation(createReconciliationRequest, user)
+          cash.startReconciliation(createReconciliationRequest.newReconciliation, user)
       )
     ),
     Method.GET / "accountant" / "reconciliations" / uuid("id") -> handler((id: UUID, _: Request) =>

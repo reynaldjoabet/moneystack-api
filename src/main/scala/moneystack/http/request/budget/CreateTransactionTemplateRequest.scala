@@ -14,4 +14,19 @@ final case class CreateTransactionTemplateRequest(
     payeeId: Option[PayeeId],
     tags: Option[List[TagId]],
     toBudgetAccountId: Option[BudgetAccountId]
-)
+) {
+
+  def newTransactionTemplate: NewTransactionTemplate = NewTransactionTemplate(
+    name = name,
+    budgetAccountId = budgetAccountId,
+    kind = kind,
+    amountMinor = amountMinor,
+    title = title,
+    note = note,
+    categoryId = categoryId,
+    payeeId = payeeId,
+    tags = tags,
+    toBudgetAccountId = toBudgetAccountId
+  )
+
+}

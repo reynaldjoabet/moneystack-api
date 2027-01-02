@@ -10,4 +10,14 @@ final case class CreateInvestmentAccountRequest(
     tracking: Option[Tracking],
     currency: CurrencyCode,
     group: Option[Title]
-)
+) {
+
+  def newInvestmentAccount: NewInvestmentAccount = NewInvestmentAccount(
+    name = name,
+    kind = kind,
+    tracking = tracking,
+    currency = currency,
+    group = group
+  )
+
+}

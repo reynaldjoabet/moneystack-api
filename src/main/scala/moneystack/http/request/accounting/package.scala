@@ -8,25 +8,12 @@ import moneystack.model.money.Quantity
 import moneystack.model.JsonCodecs
 import moneystack.model.JsonCodecs.decimal
 import moneystack.model.JsonCodecs.keyed
-import com.github.plokhotnyuk.jsoniter_scala.core.{JsonReader, JsonValueCodec, JsonWriter}
+import com.github.plokhotnyuk.jsoniter_scala.core.JsonValueCodec
 import io.github.iltotore.iron.jsoniter.given
 import io.github.iltotore.iron.zioJson.given
 
-private def positive[A](
-    check: BigDecimal => Either[String, A],
-    valueOf: A => BigDecimal
-): JsonValueCodec[A] =
-  new JsonValueCodec[A] {
-    def nullValue: A                               = null.asInstanceOf[A]
-    def decodeValue(in: JsonReader, default: A): A = {
-      val number = decimal.decodeValue(in, decimal.nullValue)
-      check(number).fold(_ => in.decodeError("expected a positive decimal"), identity)
-    }
-    def encodeValue(value: A, out: JsonWriter): Unit = out.writeVal(valueOf(value))
-  }
-
-private given JsonValueCodec[ExchangeRate] = positive(ExchangeRate.positive, _.value)
-private given JsonValueCodec[Quantity]     = positive(Quantity.positive, _.value)
+private given JsonValueCodec[ExchangeRate] = JsonCodecs.positive(ExchangeRate.positive, _.value)
+private given JsonValueCodec[Quantity]     = JsonCodecs.positive(Quantity.positive, _.value)
 private given JsonValueCodec[AccountType]  = JsonCodecs.text(AccountType.parse, AccountType.render)
 private given JsonValueCodec[Side]         = JsonCodecs.text(Side.parse, Side.render)
 private given JsonValueCodec[ContactKind]  = JsonCodecs.text(ContactKind.parse, ContactKind.render)
@@ -71,7 +58,9 @@ given RequestDecoder[CreateTaxRateRequest] = RequestDecoder.derived[CreateTaxRat
 
 given RequestDecoder[CreateItemRequest] = RequestDecoder.derived[CreateItemRequest]
 
-given JsonDecoder[SaveDocumentRequest] = DocumentPayload.codec.decoder
+given JsonDecoder[NewDocumentLine] = DeriveJsonDecoder.gen[NewDocumentLine]
+
+given JsonDecoder[SaveDocumentRequest] = DeriveJsonDecoder.gen[SaveDocumentRequest]
 
 given RequestDecoder[SaveDocumentRequest] =
   RequestDecoder.direct(JsonCodecs.decoder[SaveDocumentRequest])

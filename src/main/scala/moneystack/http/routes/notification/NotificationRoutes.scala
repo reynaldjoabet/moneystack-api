@@ -92,7 +92,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
     Method.POST / "notifications" / "push-subscriptions" -> handler((req: Request) =>
       withBody[CreatePushSubscriptionRequest, PushDevice](req, Status.Created)(
         (user, createPushSubscriptionRequest) =>
-          notificationService.subscribe(user, createPushSubscriptionRequest.subscription)
+          notificationService.subscribe(user, createPushSubscriptionRequest.newPushSubscription)
       )
     ),
     Method.DELETE / "notifications" / "push-subscriptions" / uuid("id") -> handler(

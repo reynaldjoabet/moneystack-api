@@ -34,7 +34,7 @@ private[portfolio] final class PortfolioMarketRoutes(
         JsonBody
           .read[CreateInvestmentAccountRequest](req)
           .flatMap(createInvestmentAccountRequest =>
-            portfolio.createAccount(user, createInvestmentAccountRequest)
+            portfolio.createAccount(user, createInvestmentAccountRequest.newInvestmentAccount)
           )
           .map(JsonBody.created(_))
       )
@@ -80,7 +80,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
       withBody[CreateAssetRequest, Asset](req, Status.Created)((user, createAssetRequest) =>
-        portfolio.createOwnAsset(user, createAssetRequest)
+        portfolio.createOwnAsset(user, createAssetRequest.newAsset)
       )
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
@@ -110,7 +110,8 @@ private[portfolio] final class PortfolioMarketRoutes(
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
       (id: UUID, req: Request) =>
         withBody[SetPriceSourceRequest, PriceSource](req)((user, setPriceSourceRequest) =>
-          portfolio.setOwnPriceSource(user, AssetId.assume(id), setPriceSourceRequest)
+          portfolio
+            .setOwnPriceSource(user, AssetId.assume(id), setPriceSourceRequest.priceSourceInput)
         )
     ),
     Method.DELETE / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
@@ -121,7 +122,10 @@ private[portfolio] final class PortfolioMarketRoutes(
       withUser(user => priceAlerts.list(user).map(JsonBody.ok(_)))
     ),
     Method.POST / "portfolio" / "price-alerts" -> handler((req: Request) =>
-      withBody[CreatePriceAlertRequest, PriceAlert](req, Status.Created)(priceAlerts.create)
+      withBody[CreatePriceAlertRequest, PriceAlert](req, Status.Created)(
+        (user, createPriceAlertRequest) =>
+          priceAlerts.create(user, createPriceAlertRequest.newPriceAlert)
+      )
     ),
     Method.DELETE / "portfolio" / "price-alerts" / uuid("id") -> handler((id: UUID, _: Request) =>
       noContent(user => priceAlerts.delete(user, PriceAlertId.assume(id)))
@@ -143,7 +147,7 @@ private[portfolio] final class PortfolioMarketRoutes(
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.POST / "portfolio" / "shared-assets" -> handler((req: Request) =>
       withBody[CreateAssetRequest, Asset](req, Status.Created)((_, createAssetRequest) =>
-        portfolio.createSharedAsset(createAssetRequest)
+        portfolio.createSharedAsset(createAssetRequest.newAsset)
       )
     ),
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
@@ -162,7 +166,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     Method.PUT / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
       (id: UUID, req: Request) =>
         withBody[SetPriceSourceRequest, PriceSource](req)((_, setPriceSourceRequest) =>
-          portfolio.setSharedPriceSource(AssetId.assume(id), setPriceSourceRequest)
+          portfolio.setSharedPriceSource(AssetId.assume(id), setPriceSourceRequest.priceSourceInput)
         )
     ),
     Method.DELETE / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(

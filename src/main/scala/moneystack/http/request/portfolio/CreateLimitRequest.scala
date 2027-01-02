@@ -14,4 +14,16 @@ final case class CreateLimitRequest(
     accountIds: List[InvestmentAccountId],
     startDate: Option[LocalDate],
     endDate: Option[LocalDate]
-)
+) {
+
+  def newContributionLimit: NewContributionLimit = NewContributionLimit(
+    name = name,
+    year = year,
+    limitAmount = limitAmount,
+    currency = currency,
+    accountIds = accountIds,
+    startDate = startDate,
+    endDate = endDate
+  )
+
+}

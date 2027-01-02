@@ -6,7 +6,6 @@ import zio.*
 import zio.http.{Request, Response, Status}
 
 import moneystack.http.error.PortfolioApiError
-import moneystack.http.request.portfolio.NetWorthExclusions
 import moneystack.http.request.QueryReader
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.routes.RouteSupport
@@ -14,7 +13,7 @@ import moneystack.http.routes.RouteSupport.Handled
 import moneystack.http.JsonBody
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.CurrencyCode
-import moneystack.model.portfolio.{InvestmentAccountId, Taxonomy}
+import moneystack.model.portfolio.{InvestmentAccountId, NetWorthExclusions, Taxonomy}
 import resourceserver.model.jose.Subject
 
 private[portfolio] val portfolioSupport: RouteSupport[PortfolioError] =

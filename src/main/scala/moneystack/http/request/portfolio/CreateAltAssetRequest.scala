@@ -17,4 +17,19 @@ final case class CreateAltAssetRequest(
     vehicleClass: Option[VehicleClass],
     pace: Option[DepreciationPace],
     notes: Option[FreeText]
-)
+) {
+
+  def newAltAsset: NewAltAsset = NewAltAsset(
+    kind = kind,
+    name = name,
+    currency = currency,
+    purchasePrice = purchasePrice,
+    purchaseDate = purchaseDate,
+    ownershipBps = ownershipBps,
+    acquisitionCosts = acquisitionCosts,
+    vehicleClass = vehicleClass,
+    pace = pace,
+    notes = notes
+  )
+
+}

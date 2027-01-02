@@ -9,4 +9,13 @@ final case class CreateContactRequest(
     name: Title,
     email: Option[Email],
     currency: Option[CurrencyCode]
-)
+) {
+
+  def newContact: NewContact = NewContact(
+    kind = kind,
+    name = name,
+    email = email,
+    currency = currency
+  )
+
+}

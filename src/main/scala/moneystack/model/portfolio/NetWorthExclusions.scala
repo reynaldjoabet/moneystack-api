@@ -1,6 +1,4 @@
-package moneystack.http.request.portfolio
-
-import moneystack.model.portfolio.*
+package moneystack.model.portfolio
 
 /**
   * What to leave out of the net worth. The loans that paid for it stay.

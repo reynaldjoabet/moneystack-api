@@ -6,11 +6,6 @@ import moneystack.model.accounting.*
 import moneystack.model.money.PriceMinor
 import moneystack.model.FreeText
 
-/**
-  * Positive `quantity` adds stock at `valueMinor` (default: quantity x item cost price); negative
-  * removes it at moving average cost. The offset goes to `accountId` (default: Inventory
-  * adjustments).
-  */
 final case class CreateAdjustmentRequest(
     itemId: ItemId,
     date: LocalDate,
@@ -18,4 +13,15 @@ final case class CreateAdjustmentRequest(
     valueMinor: Option[PriceMinor],
     accountId: Option[LedgerAccountId],
     reason: FreeText
-)
+) {
+
+  def newInventoryAdjustment: NewInventoryAdjustment = NewInventoryAdjustment(
+    itemId = itemId,
+    date = date,
+    quantity = quantity,
+    valueMinor = valueMinor,
+    accountId = accountId,
+    reason = reason
+  )
+
+}

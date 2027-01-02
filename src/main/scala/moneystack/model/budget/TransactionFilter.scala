@@ -1,8 +1,7 @@
-package moneystack.http.request.budget
+package moneystack.model.budget
 
 import java.time.LocalDate
 
-import moneystack.model.budget.*
 import moneystack.model.money.CurrencyCode
 
 /**
@@ -11,7 +10,7 @@ import moneystack.model.money.CurrencyCode
   * it is absent. A transaction needs one of `tags`, if there are any, and none of `excludedTags`;
   * tags on its splits count.
   */
-final case class Filter(
+final case class TransactionFilter(
     budgetAccount: Option[BudgetAccountId],
     category: Option[CategoryId],
     search: Option[String],

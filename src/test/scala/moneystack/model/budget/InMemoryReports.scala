@@ -1,6 +1,5 @@
 package moneystack.model.budget
 
-import moneystack.http.request.budget.Filter
 import moneystack.model.error.BudgetError
 import moneystack.model.money.{CurrencyCode, FxTable}
 import resourceserver.model.jose.Subject
@@ -155,12 +154,12 @@ object InMemoryReports {
     * Those of `transactions` that `filter` lets through, newest first, at most its limit.
     */
   def select(
-      filter: Filter,
+      transactionFilter: TransactionFilter,
       transactions: List[Transaction],
       budgetAccounts: Map[BudgetAccountId, BudgetAccount],
       fxTable: FxTable
   ): Either[BudgetError, List[Transaction]] = {
-    import filter.*
+    import transactionFilter.*
     val text        = search.map(_.trim.toLowerCase).filter(_.nonEmpty)
     val searchMinor = text.flatMap(BudgetCsv.amount).map(_.abs * 100)
 

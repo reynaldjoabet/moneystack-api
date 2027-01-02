@@ -6,7 +6,6 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.accounting.{CreateLedgerAccountRequest, PostJournalEntryRequest}
 import moneystack.model.{FreeText, Title}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
@@ -29,7 +28,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
     JournalLine(systemAccount.id, Side.Credit, price(amount), None)
 
   private def draft(date: LocalDate, journalLine: JournalLine*) =
-    PostJournalEntryRequest(date, None, None, CurrencyCode.USD, None, journalLine.toList)
+    NewJournalEntry(date, None, None, CurrencyCode.USD, None, journalLine.toList)
 
   /**
     * The acting accountant.
@@ -153,7 +152,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       } yield assertTrue(locked == LedgerError.PeriodLocked(date(4, 15), date(5, 31)))
     },
     test("refused: an account code taken, also by requests at the same moment") {
-      val createLedgerAccountRequest = CreateLedgerAccountRequest(
+      val newLedgerAccount = NewLedgerAccount(
         AccountCode("1990"),
         Title("Petty cash"),
         AccountType.Cash,
@@ -163,7 +162,7 @@ object LedgerIntegrationSpec extends ZIOSpecDefault {
       for {
         ledger  <- ledger
         results <-
-          ZIO.foreachPar(1 to 6)(_ => ledger.createLedgerAccount(createLedgerAccountRequest).either)
+          ZIO.foreachPar(1 to 6)(_ => ledger.createLedgerAccount(newLedgerAccount).either)
       } yield assertTrue(
         results.count(_.isRight) == 1,
         results

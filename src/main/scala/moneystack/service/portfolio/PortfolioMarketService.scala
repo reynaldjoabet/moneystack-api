@@ -4,7 +4,6 @@ import java.time.{LocalDate, ZoneOffset}
 
 import zio.*
 
-import moneystack.http.request.portfolio.{CreateAssetRequest, SetPriceSourceRequest}
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.{Bps, FxQuote}
 import moneystack.model.portfolio.*
@@ -43,23 +42,23 @@ private[portfolio] final class PortfolioMarketService(
 
   def createOwnAsset(
       owner: Subject,
-      createAssetRequest: CreateAssetRequest
+      newAsset: NewAsset
   ): IO[PortfolioError, Asset] =
-    newAsset(createAssetRequest, shared = false).flatMap(market.createOwn(owner, _))
+    assetFrom(newAsset, shared = false).flatMap(market.createOwn(owner, _))
 
-  def createSharedAsset(createAssetRequest: CreateAssetRequest): IO[PortfolioError, Asset] =
-    newAsset(createAssetRequest, shared = true).flatMap(asset =>
+  def createSharedAsset(newAsset: NewAsset): IO[PortfolioError, Asset] =
+    assetFrom(newAsset, shared = true).flatMap(asset =>
       market.createShared(asset).someOrFail(PortfolioError.DuplicateSymbol(asset.symbol))
     )
 
-  private def newAsset(createAssetRequest: CreateAssetRequest, shared: Boolean): UIO[Asset] =
+  private def assetFrom(newAsset: NewAsset, shared: Boolean): UIO[Asset] =
     (newId <*> Clock.instant).map((id, now) =>
       Asset(
         AssetId.assume(id),
-        createAssetRequest.symbol,
-        createAssetRequest.name,
-        createAssetRequest.kind,
-        createAssetRequest.currency,
+        newAsset.symbol,
+        newAsset.name,
+        newAsset.kind,
+        newAsset.currency,
         now,
         shared
       )
@@ -146,18 +145,18 @@ private[portfolio] final class PortfolioMarketService(
 
   def setSharedPriceSource(
       assetId: AssetId,
-      setPriceSourceRequest: SetPriceSourceRequest
+      priceSourceInput: PriceSourceInput
   ): IO[PortfolioError, PriceSource] =
-    allShared(List(assetId)) *> checkedPriceSource(assetId, setPriceSourceRequest).tap(
+    allShared(List(assetId)) *> checkedPriceSource(assetId, priceSourceInput).tap(
       priceSources.save
     )
 
   def setOwnPriceSource(
       owner: Subject,
       assetId: AssetId,
-      setPriceSourceRequest: SetPriceSourceRequest
+      priceSourceInput: PriceSourceInput
   ): IO[PortfolioError, PriceSource] =
-    ownAsset(owner, assetId) *> checkedPriceSource(assetId, setPriceSourceRequest).tap(source =>
+    ownAsset(owner, assetId) *> checkedPriceSource(assetId, priceSourceInput).tap(source =>
       priceSources
         .saveOwn(owner, source, MaxPriceSourcesPerUser)
         .flatMap(check(_, PortfolioError.TooManyPriceSources))
@@ -165,21 +164,21 @@ private[portfolio] final class PortfolioMarketService(
 
   private def checkedPriceSource(
       assetId: AssetId,
-      setPriceSourceRequest: SetPriceSourceRequest
+      priceSourceInput: PriceSourceInput
   ): IO[PortfolioError, PriceSource] =
     for {
       now     <- Clock.instant
       today    = now.atZone(ZoneOffset.UTC).toLocalDate
       earliest = today.minusYears(MaxPriceYears)
-      since    = setPriceSourceRequest.since.getOrElse(today.minusYears(1))
+      since    = priceSourceInput.since.getOrElse(today.minusYears(1))
       _       <- check(
              !since.isBefore(earliest) && !since.isAfter(today),
              PortfolioError.InvalidInput(s"since should be between $earliest and $today")
            )
     } yield PriceSource(
       assetId,
-      setPriceSourceRequest.provider,
-      setPriceSourceRequest.symbol,
+      priceSourceInput.provider,
+      priceSourceInput.symbol,
       since,
       None,
       None,

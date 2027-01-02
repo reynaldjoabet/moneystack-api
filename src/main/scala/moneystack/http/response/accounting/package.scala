@@ -2,7 +2,6 @@ package moneystack.http.response.accounting
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.http.request.accounting.SaveDocumentRequest
 import moneystack.http.response.ResponseEncoder
 import moneystack.http.response.ResponseEncoder.keyed
 import moneystack.model.{FreeText, Frequency}
@@ -140,7 +139,7 @@ given ResponseEncoder[BankTransactionImportReport] = {
 }
 
 // ---- workflow & cash ----
-given ResponseEncoder[SaveDocumentRequest] = ResponseEncoder.derived[SaveDocumentRequest]
+given ResponseEncoder[DocumentInput] = ResponseEncoder.derived[DocumentInput]
 
 private final case class DraftFields(
     id: DraftId,
@@ -156,7 +155,7 @@ given ResponseEncoder[Draft] = ResponseEncoder[DraftFields].contramap(d =>
   DraftFields(d.id, d.kind, d.contactId, d.createdBy, d.createdAt, d.updatedAt)
 )
 
-given ResponseEncoder[DraftResponse] = ResponseEncoder.derived[DraftResponse]
+given ResponseEncoder[DraftView]     = ResponseEncoder.derived[DraftView]
 given ResponseEncoder[DocumentEvent] = ResponseEncoder.derived[DocumentEvent]
 
 private final case class RecurringDocumentFields(
@@ -189,8 +188,8 @@ given ResponseEncoder[RecurringDocument] = ResponseEncoder[RecurringDocumentFiel
   )
 )
 
-given ResponseEncoder[RecurringDocumentResponse] =
-  ResponseEncoder.derived[RecurringDocumentResponse]
+given ResponseEncoder[RecurringDocumentView] =
+  ResponseEncoder.derived[RecurringDocumentView]
 
 private final case class FailedRecurringDocument(
     recurringDocumentId: RecurringDocumentId,

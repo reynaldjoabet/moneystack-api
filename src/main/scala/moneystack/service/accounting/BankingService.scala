@@ -4,7 +4,6 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{CreateBankRuleRequest, NewBankTransaction}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.PriceMinor
@@ -23,16 +22,16 @@ final class BankingService(database: UserDatabase, posting: PostingService) {
 
   def rules: UIO[List[BankRule]] = database.connectWithoutUser(BankingRepository.rules)
 
-  def createRule(createBankRuleRequest: CreateBankRuleRequest): IO[LedgerError, BankRule] =
+  def createRule(newBankRule: NewBankRule): IO[LedgerError, BankRule] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         for {
-          _             <- BankRules.validate(createBankRuleRequest.conditions)
+          _             <- BankRules.validate(newBankRule.conditions)
           ledgerAccount <- posting.chart
-                             .get(createBankRuleRequest.accountId)
-                             .toRight(LedgerError.UnknownAccount(createBankRuleRequest.accountId))
+                             .get(newBankRule.accountId)
+                             .toRight(LedgerError.UnknownAccount(newBankRule.accountId))
           _ <- check(ledgerAccount.active, LedgerError.InactiveAccount(ledgerAccount.code))
-          _ <- createBankRuleRequest.contactId.fold(unit)(contactId =>
+          _ <- newBankRule.contactId.fold(unit)(contactId =>
                  ContactRepository
                    .find(contactId)
                    .toRight(LedgerError.UnknownContact(contactId))
@@ -41,14 +40,14 @@ final class BankingService(database: UserDatabase, posting: PostingService) {
         } yield BankingRepository.createRule(
           BankRule(
             BankRuleId.assume(UUID.randomUUID()),
-            createBankRuleRequest.name,
-            createBankRuleRequest.priority.getOrElse(100),
-            createBankRuleRequest.applyTo,
-            createBankRuleRequest.conjunction,
-            createBankRuleRequest.conditions,
-            createBankRuleRequest.accountId,
-            createBankRuleRequest.contactId,
-            createBankRuleRequest.autoCategorize,
+            newBankRule.name,
+            newBankRule.priority.getOrElse(100),
+            newBankRule.applyTo,
+            newBankRule.conjunction,
+            newBankRule.conditions,
+            newBankRule.accountId,
+            newBankRule.contactId,
+            newBankRule.autoCategorize,
             active = true,
             now
           )

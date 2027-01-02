@@ -130,12 +130,13 @@ class RequestDecoderSuite extends munit.FunSuite {
   }
 
   test("accounting drafts keep positive rates and quantities across both readers") {
-    import moneystack.http.request.accounting.{DocumentPayload, SaveDocumentRequest, given}
+    import moneystack.http.request.accounting.{SaveDocumentRequest, given}
+    import moneystack.model.accounting.DocumentPayload
     val decoder                               = summon[RequestDecoder[SaveDocumentRequest]]
     def draft(rate: String, quantity: String) =
       s"""{"contactId":"00000000-0000-0000-0000-000000000001","date":"2026-01-01","exchangeRate":$rate,"lines":[{"quantity":$quantity}]}"""
     val text  = draft("1.2345678901", "2.5")
-    val value = decoder.read(text.getBytes(UTF_8)).fold(fail(_), identity)
+    val value = decoder.read(text.getBytes(UTF_8)).fold(fail(_), _.documentInput)
     assertEquals(value.lines.head.quantity.value, BigDecimal("2.5"))
     assertEquals(value.exchangeRate.map[BigDecimal](_.value), Some(BigDecimal("1.2345678901")))
     assert(

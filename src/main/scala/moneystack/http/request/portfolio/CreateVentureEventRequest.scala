@@ -12,4 +12,15 @@ final case class CreateVentureEventRequest(
     valueAfter: Option[BigDecimal],
     manualCarry: Option[BigDecimal],
     notes: Option[FreeText]
-)
+) {
+
+  def newVentureEvent: NewVentureEvent = NewVentureEvent(
+    kind = kind,
+    date = date,
+    amount = amount,
+    valueAfter = valueAfter,
+    manualCarry = manualCarry,
+    notes = notes
+  )
+
+}

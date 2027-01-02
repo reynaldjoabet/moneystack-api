@@ -4,7 +4,6 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.http.request.portfolio.CreateGoalRequest
 import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{InvestmentAccountRepository, PortfolioPlanRepository}
@@ -20,30 +19,30 @@ final class GoalService(
     portfolioPlanRepository: PortfolioPlanRepository
 ) {
 
-  def createGoal(owner: Subject, createGoalRequest: CreateGoalRequest): IO[PortfolioError, Goal] =
+  def createGoal(owner: Subject, newGoal: NewGoal): IO[PortfolioError, Goal] =
     for {
       _ <- check(
-             isPositiveAmount(createGoalRequest.targetAmount),
+             isPositiveAmount(newGoal.targetAmount),
              PortfolioError.InvalidInput("the target must be positive")
            )
       _ <- check(
-             createGoalRequest.monthlyContribution.forall(_ >= 0),
+             newGoal.monthlyContribution.forall(_ >= 0),
              PortfolioError.InvalidInput("the monthly contribution must not be negative")
            )
       _ <- check(
-             validReturn(createGoalRequest.expectedAnnualReturn),
+             validReturn(newGoal.expectedAnnualReturn),
              PortfolioError.InvalidInput("expected return must be between -20% and 50%")
            )
       _ <-
         check(
-          createGoalRequest.funding
+          newGoal.funding
             .map(_.accountId)
             .distinct
-            .size == createGoalRequest.funding.size,
+            .size == newGoal.funding.size,
           PortfolioError.InvalidInput("each account may fund a goal once")
         )
       ownedInvestmentAccounts <- accounts.list(owner)
-      _                       <- ZIO.foreachDiscard(createGoalRequest.funding)(f =>
+      _                       <- ZIO.foreachDiscard(newGoal.funding)(f =>
              found(
                ownedInvestmentAccounts.find(_.id == f.accountId),
                PortfolioError.AccountNotFound(f.accountId)
@@ -55,13 +54,13 @@ final class GoalService(
                 Goal(
                   GoalId.assume(id),
                   owner,
-                  createGoalRequest.name,
-                  createGoalRequest.targetAmount,
-                  createGoalRequest.currency,
-                  createGoalRequest.targetDate,
-                  createGoalRequest.monthlyContribution.getOrElse(BigDecimal(0)),
-                  createGoalRequest.expectedAnnualReturn.getOrElse(BigDecimal(0)),
-                  createGoalRequest.funding,
+                  newGoal.name,
+                  newGoal.targetAmount,
+                  newGoal.currency,
+                  newGoal.targetDate,
+                  newGoal.monthlyContribution.getOrElse(BigDecimal(0)),
+                  newGoal.expectedAnnualReturn.getOrElse(BigDecimal(0)),
+                  newGoal.funding,
                   now
                 )
               )

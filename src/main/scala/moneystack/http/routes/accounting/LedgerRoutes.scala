@@ -28,7 +28,8 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
       withBody[CreateLedgerAccountRequest, LedgerAccount](req, Status.Created)(
-        (_, createLedgerAccountRequest) => ledger.createLedgerAccount(createLedgerAccountRequest)
+        (_, createLedgerAccountRequest) =>
+          ledger.createLedgerAccount(createLedgerAccountRequest.newLedgerAccount)
       )
     ),
     Method.POST / "accountant" / "ledger" / "accounts" / uuid("id") / "active" -> handler(
@@ -59,7 +60,8 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
       withBody[PostJournalEntryRequest, JournalEntry](req, Status.Created)(
-        (user, postJournalEntryRequest) => ledger.post(postJournalEntryRequest, user)
+        (user, postJournalEntryRequest) =>
+          ledger.post(postJournalEntryRequest.newJournalEntry, user)
       )
     ),
     Method.POST / "accountant" / "ledger" / "entries" / uuid("id") / "reverse" -> handler(

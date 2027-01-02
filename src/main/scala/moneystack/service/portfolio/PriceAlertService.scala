@@ -4,7 +4,6 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.portfolio.CreatePriceAlertRequest
 import moneystack.model.error.PortfolioError
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{MarketRepository, PriceAlertRepository}
@@ -22,15 +21,15 @@ final class PriceAlertService(
 
   def create(
       owner: Subject,
-      createPriceAlertRequest: CreatePriceAlertRequest
+      newPriceAlert: NewPriceAlert
   ): IO[PortfolioError, PriceAlert] =
     for {
       _ <- check(
-             createPriceAlertRequest.price > 0 && createPriceAlertRequest.price.bigDecimal.stripTrailingZeros.scale <= 10,
+             newPriceAlert.price > 0 && newPriceAlert.price.bigDecimal.stripTrailingZeros.scale <= 10,
              PortfolioError.InvalidInput("price should be positive, with 10 decimals at most")
            )
-      assets     <- marketRepository.assetsById(owner, List(createPriceAlertRequest.assetId))
-      _          <- check(assets.nonEmpty, PortfolioError.AssetNotFound(createPriceAlertRequest.assetId))
+      assets     <- marketRepository.assetsById(owner, List(newPriceAlert.assetId))
+      _          <- check(assets.nonEmpty, PortfolioError.AssetNotFound(newPriceAlert.assetId))
       now        <- Clock.instant
       id         <- ZIO.succeed(PriceAlertId.assume(UUID.randomUUID()))
       priceAlert <- priceAlertRepository
@@ -38,9 +37,9 @@ final class PriceAlertService(
                         owner,
                         PriceAlert(
                           id,
-                          createPriceAlertRequest.assetId,
-                          createPriceAlertRequest.direction,
-                          createPriceAlertRequest.price,
+                          newPriceAlert.assetId,
+                          newPriceAlert.direction,
+                          newPriceAlert.price,
                           now,
                           None
                         )

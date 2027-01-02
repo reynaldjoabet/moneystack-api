@@ -1,0 +1,11 @@
+package moneystack.model.accounting
+
+import moneystack.model.{Email, Title}
+import moneystack.model.money.CurrencyCode
+
+final case class NewContact(
+    kind: ContactKind,
+    name: Title,
+    email: Option[Email],
+    currency: Option[CurrencyCode]
+)

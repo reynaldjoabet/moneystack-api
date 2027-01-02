@@ -1,0 +1,11 @@
+package moneystack.model.budget
+
+import moneystack.model.money.CurrencyCode
+import moneystack.model.Title
+
+final case class NewBudgetAccount(
+    name: Title,
+    kind: BudgetAccountKind,
+    currency: CurrencyCode,
+    openingBalanceMinor: Option[Long]
+)

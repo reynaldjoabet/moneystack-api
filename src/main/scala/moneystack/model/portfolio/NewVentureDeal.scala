@@ -1,0 +1,29 @@
+package moneystack.model.portfolio
+
+import java.time.LocalDate
+
+import moneystack.model.{FreeText, Title}
+import moneystack.model.money.{Bps, CurrencyCode}
+
+/**
+  * What is left out of the fees comes from the platform, and is 0 without one.
+  *
+  * @param entryFee
+  *   as an amount, which wins over `entryFeeBps`
+  */
+final case class NewVentureDeal(
+    platformId: Option[VenturePlatformId],
+    name: Title,
+    structure: VentureStructure,
+    targetCompany: Option[Title],
+    currency: CurrencyCode,
+    principal: BigDecimal,
+    entryFee: Option[BigDecimal],
+    entryFeeBps: Option[Bps],
+    investmentDate: LocalDate,
+    expectedExit: Option[LocalDate],
+    managementFeeBps: Option[Bps],
+    carryBps: Option[Bps],
+    hurdleBps: Option[Bps],
+    notes: Option[FreeText]
+)

@@ -2,11 +2,6 @@ package moneystack.service.budget
 
 import zio.{Tag as _, *}
 
-import moneystack.http.request.budget.{
-  CreateBudgetAccountRequest,
-  CreateCategoryRequest,
-  CreatePayeeRequest
-}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.FxQuote
@@ -38,7 +33,7 @@ private[budget] final class BudgetAccountCatalogService(
 
   def createBudgetAccount(
       owner: Subject,
-      createBudgetAccountRequest: CreateBudgetAccountRequest
+      newBudgetAccount: NewBudgetAccount
   ): UIO[BudgetAccount] =
     for {
       id            <- newId
@@ -47,10 +42,10 @@ private[budget] final class BudgetAccountCatalogService(
                          BudgetAccount(
                            BudgetAccountId.assume(id),
                            owner,
-                           createBudgetAccountRequest.name,
-                           createBudgetAccountRequest.kind,
-                           createBudgetAccountRequest.currency,
-                           createBudgetAccountRequest.openingBalanceMinor.getOrElse(0L),
+                           newBudgetAccount.name,
+                           newBudgetAccount.kind,
+                           newBudgetAccount.currency,
+                           newBudgetAccount.openingBalanceMinor.getOrElse(0L),
                            archived = false,
                            now
                          )
@@ -143,38 +138,38 @@ private[budget] final class BudgetAccountCatalogService(
 
   def createCategory(
       owner: Subject,
-      createCategoryRequest: CreateCategoryRequest
+      newCategory: NewCategory
   ): IO[BudgetError, Category] =
     catalog.categories(owner).flatMap { categories =>
       for {
         _ <- check(
                !categories.exists(category =>
-                 category.kind == createCategoryRequest.kind && category.name == createCategoryRequest.name
+                 category.kind == newCategory.kind && category.name == newCategory.name
                ),
                BudgetError
                  .Invalid(
-                   s"a ${createCategoryRequest.kind.key} category named ${createCategoryRequest.name} exists"
+                   s"a ${newCategory.kind.key} category named ${newCategory.name} exists"
                  )
              )
-        _ <- ZIO.foreachDiscard(createCategoryRequest.parentId) { pid =>
+        _ <- ZIO.foreachDiscard(newCategory.parentId) { pid =>
                found(categories.find(_.id == pid), BudgetError.CategoryNotFound(pid)).flatMap(p =>
                  check(
-                   p.kind == createCategoryRequest.kind && p.parentId.isEmpty,
+                   p.kind == newCategory.kind && p.parentId.isEmpty,
                    BudgetError.Invalid("a parent must be a top-level category of the same kind")
                  )
                )
              }
         _ <- ZIO.foreachDiscard(
-               createCategoryRequest.parentId.flatMap(pid => categories.find(_.id == pid))
+               newCategory.parentId.flatMap(pid => categories.find(_.id == pid))
              )(p => ZIO.fromEither(TransactionDrafts.usable(p)))
         ownTags <- catalog.tags(owner)
-        tagIds   = createCategoryRequest.defaultTags.getOrElse(Nil).distinct
+        tagIds   = newCategory.defaultTags.getOrElse(Nil).distinct
         _       <- checkTagCount(tagIds)
         _       <- ZIO.foreachDiscard(tagIds)(t =>
                check(ownTags.exists(_.id == t), BudgetError.TagNotFound(t))
              )
         _ <- check(
-               createCategoryRequest.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")),
+               newCategory.colour.forall(_.matches("^#[0-9A-Fa-f]{6}$")),
                BudgetError.Invalid("colour must look like #1E88E5")
              )
         id       <- newId
@@ -182,10 +177,10 @@ private[budget] final class BudgetAccountCatalogService(
                       Category(
                         CategoryId.assume(id),
                         owner,
-                        createCategoryRequest.name,
-                        createCategoryRequest.kind,
-                        createCategoryRequest.parentId,
-                        createCategoryRequest.colour,
+                        newCategory.name,
+                        newCategory.kind,
+                        newCategory.parentId,
+                        newCategory.colour,
                         archived = false,
                         tagIds
                       )
@@ -225,19 +220,19 @@ private[budget] final class BudgetAccountCatalogService(
 
   def payees(owner: Subject): UIO[List[Payee]] = catalog.payees(owner)
 
-  def createPayee(owner: Subject, createPayeeRequest: CreatePayeeRequest): IO[BudgetError, Payee] =
+  def createPayee(owner: Subject, newPayee: NewPayee): IO[BudgetError, Payee] =
     catalog.payees(owner).zip(catalog.categories(owner)).flatMap { (payees, categories) =>
       for {
         _ <- check(
-               !payees.exists(_.name == createPayeeRequest.name),
-               BudgetError.Invalid(s"payee ${createPayeeRequest.name} exists")
+               !payees.exists(_.name == newPayee.name),
+               BudgetError.Invalid(s"payee ${newPayee.name} exists")
              )
-        _ <- ZIO.foreachDiscard(createPayeeRequest.defaultCategoryId)(id =>
+        _ <- ZIO.foreachDiscard(newPayee.defaultCategoryId)(id =>
                found(categories.find(_.id == id), BudgetError.CategoryNotFound(id))
                  .flatMap(c => ZIO.fromEither(TransactionDrafts.usable(c)))
              )
         _ <- check(
-               createPayeeRequest.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
+               newPayee.aliases.forall(_.forall(a => a.trim.nonEmpty && a.length <= 200)),
                BudgetError.Invalid("aliases must be 1-200 characters")
              )
         id    <- newId
@@ -245,9 +240,9 @@ private[budget] final class BudgetAccountCatalogService(
                    Payee(
                      PayeeId.assume(id),
                      owner,
-                     createPayeeRequest.name,
-                     createPayeeRequest.aliases.getOrElse(Nil).distinct,
-                     createPayeeRequest.defaultCategoryId
+                     newPayee.name,
+                     newPayee.aliases.getOrElse(Nil).distinct,
+                     newPayee.defaultCategoryId
                    )
                  )
       } yield payee

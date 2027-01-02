@@ -5,9 +5,6 @@ import java.time.LocalDate
 import moneystack.model.accounting.*
 import moneystack.model.FreeText
 
-/**
-  * `accountId` is the cash, bank or card account the money moved through.
-  */
 final case class CreateSettlementRequest(
     contactId: ContactId,
     date: LocalDate,
@@ -16,4 +13,16 @@ final case class CreateSettlementRequest(
     memo: Option[FreeText],
     exchangeRate: Option[ExchangeRate],
     allocations: List[NewAllocation]
-)
+) {
+
+  def newSettlement: NewSettlement = NewSettlement(
+    contactId = contactId,
+    date = date,
+    accountId = accountId,
+    reference = reference,
+    memo = memo,
+    exchangeRate = exchangeRate,
+    allocations = allocations
+  )
+
+}

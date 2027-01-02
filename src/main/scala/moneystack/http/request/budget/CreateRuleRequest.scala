@@ -9,4 +9,14 @@ final case class CreateRuleRequest(
     matchAll: Option[Boolean],
     conditions: List[RuleCondition],
     actions: List[Action]
-)
+) {
+
+  def newRule: NewRule = NewRule(
+    name = name,
+    position = position,
+    matchAll = matchAll,
+    conditions = conditions,
+    actions = actions
+  )
+
+}

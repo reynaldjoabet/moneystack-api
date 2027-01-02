@@ -2,7 +2,6 @@ package moneystack.service.budget
 
 import java.time.{Instant, LocalDate}
 
-import moneystack.http.request.budget.SaveTransactionRequest
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import resourceserver.model.jose.Subject
@@ -32,10 +31,10 @@ object TransactionDrafts {
     if (transactionKind == TransactionKind.Income) CategoryKind.Income else CategoryKind.Expense
 
   /**
-    * The purchases `saveTransactionRequest` gives money back for.
+    * The purchases `transactionInput` gives money back for.
     */
-  def refunded(saveTransactionRequest: SaveTransactionRequest): List[TransactionId] =
-    (saveTransactionRequest.refundOf.toList ++ saveTransactionRequest.splits
+  def refunded(transactionInput: TransactionInput): List[TransactionId] =
+    (transactionInput.refundOf.toList ++ transactionInput.splits
       .getOrElse(Nil)
       .flatMap(_.refundOf)).distinct
 
@@ -59,13 +58,13 @@ object TransactionDrafts {
   def transaction(
       owner: Subject,
       transactionId: TransactionId,
-      saveTransactionRequest: SaveTransactionRequest,
+      transactionInput: TransactionInput,
       ownedEntities: OwnedEntities,
       now: Instant,
       old: Option[Transaction]
   ): Either[BudgetError, Transaction] = {
-    val splits  = saveTransactionRequest.splits.getOrElse(Nil)
-    val catKind = kindOf(saveTransactionRequest.kind)
+    val splits  = transactionInput.splits.getOrElse(Nil)
+    val catKind = kindOf(transactionInput.kind)
     val before  = old.toList.flatMap(t => t.categoryId.toList ++ t.splits.map(_.categoryId)).toSet
 
     def category(categoryId: CategoryId, categoryKind: CategoryKind) =
@@ -74,7 +73,7 @@ object TransactionDrafts {
                            .find(_.id == categoryId)
                            .toRight(BudgetError.CategoryNotFound(categoryId))
         _ <- check(
-               saveTransactionRequest.kind != TransactionKind.Transfer && foundCategory.kind == categoryKind,
+               transactionInput.kind != TransactionKind.Transfer && foundCategory.kind == categoryKind,
                BudgetError.Invalid(
                  s"category ${foundCategory.name} is for ${foundCategory.kind.key}"
                )
@@ -85,16 +84,16 @@ object TransactionDrafts {
     for {
       budgetAccount <-
         ownedEntities.budgetAccounts
-          .find(_.id == saveTransactionRequest.budgetAccountId)
-          .toRight(BudgetError.BudgetAccountNotFound(saveTransactionRequest.budgetAccountId))
+          .find(_.id == transactionInput.budgetAccountId)
+          .toRight(BudgetError.BudgetAccountNotFound(transactionInput.budgetAccountId))
       _ <- check(
-             saveTransactionRequest.amountMinor > 0,
+             transactionInput.amountMinor > 0,
              BudgetError.Invalid("amount must be positive")
            )
       _ <- check(splits.sizeIs <= MaxSplits, BudgetError.Invalid(s"at most $MaxSplits splits"))
       _ <-
-        (saveTransactionRequest.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(checkTagCount)
-      _ <- saveTransactionRequest.categoryId.traverse_(category(_, catKind))
+        (transactionInput.tags.getOrElse(Nil) :: splits.map(_.tags)).traverse_(checkTagCount)
+      _ <- transactionInput.categoryId.traverse_(category(_, catKind))
       // The refund of a purchase takes money off the purchase's kind of category.
       _ <- splits.traverse_(s =>
              category(s.categoryId, if (s.refundOf.isDefined) CategoryKind.Expense else catKind)
@@ -102,37 +101,37 @@ object TransactionDrafts {
       _ <- check(
              splits.isEmpty || (splits.forall(_.amountMinor > 0) && splits
                .map(_.amountMinor)
-               .sum == saveTransactionRequest.amountMinor && saveTransactionRequest.categoryId.isEmpty),
+               .sum == transactionInput.amountMinor && transactionInput.categoryId.isEmpty),
              BudgetError.Invalid(
                "splits must be positive, add up to the amount, and replace the category"
              )
            )
       _ <-
-        saveTransactionRequest.payeeId.traverse_(p =>
+        transactionInput.payeeId.traverse_(p =>
           check(ownedEntities.payees.exists(_.id == p), BudgetError.PayeeNotFound(p))
         )
-      _ <- (saveTransactionRequest.tags.getOrElse(Nil) ++ splits.flatMap(_.tags)).traverse_(t =>
+      _ <- (transactionInput.tags.getOrElse(Nil) ++ splits.flatMap(_.tags)).traverse_(t =>
              check(ownedEntities.tags.exists(_.id == t), BudgetError.TagNotFound(t))
            )
-      _ <- saveTransactionRequest.objectiveId.traverse_(o =>
+      _ <- transactionInput.objectiveId.traverse_(o =>
              check(ownedEntities.objectives.exists(_.id == o), BudgetError.ObjectiveNotFound(o))
            )
       // An edit may keep one that was deleted since. Without the check, the owner of a shared account could take spending
       // out of the budgets of the people who can see it
       kept = old.toList.flatMap(_.excludedBudgets).toSet
       _   <-
-        saveTransactionRequest.excludedBudgets
+        transactionInput.excludedBudgets
           .getOrElse(Nil)
           .traverse_(g => check(ownedEntities.budgets(g) || kept(g), BudgetError.BudgetNotFound(g)))
-      _ <- destination(saveTransactionRequest, budgetAccount, ownedEntities.budgetAccounts)
+      _ <- destination(transactionInput, budgetAccount, ownedEntities.budgetAccounts)
       _ <- check(
-             saveTransactionRequest.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),
+             transactionInput.refundOf.isEmpty || splits.forall(_.refundOf.isEmpty),
              BudgetError.Invalid("refundOf goes on the transaction or on its splits, not both")
            )
       _ <-
-        refunded(saveTransactionRequest).traverse_(r =>
+        refunded(transactionInput).traverse_(r =>
           check(
-            saveTransactionRequest.kind == TransactionKind.Income,
+            transactionInput.kind == TransactionKind.Income,
             BudgetError.Invalid("a refund is income")
           ) *>
             check(
@@ -144,18 +143,18 @@ object TransactionDrafts {
             )
         )
     } yield {
-      val payeeId = saveTransactionRequest.payeeId.orElse(
+      val payeeId = transactionInput.payeeId.orElse(
         Option
-          .when(saveTransactionRequest.kind != TransactionKind.Transfer)(
-            ownedEntities.payeeOf(saveTransactionRequest.title).map(_.id)
+          .when(transactionInput.kind != TransactionKind.Transfer)(
+            ownedEntities.payeeOf(transactionInput.title).map(_.id)
           )
           .flatten
       )
-      val (categoryId, categorySource) = saveTransactionRequest.categoryId
+      val (categoryId, categorySource) = transactionInput.categoryId
         .map(_ -> CategorySource.Manual)
         .orElse(
           Option
-            .when(saveTransactionRequest.kind != TransactionKind.Transfer && splits.isEmpty)(
+            .when(transactionInput.kind != TransactionKind.Transfer && splits.isEmpty)(
               payeeId
                 .flatMap(p => ownedEntities.payees.find(_.id == p))
                 .flatMap(defaultCategory(_, catKind, ownedEntities.categories))
@@ -169,60 +168,60 @@ object TransactionDrafts {
       val transaction = Transaction(
         transactionId,
         owner,
-        saveTransactionRequest.budgetAccountId,
-        saveTransactionRequest.kind,
-        saveTransactionRequest.amountMinor,
-        saveTransactionRequest.date,
-        saveTransactionRequest.title,
-        saveTransactionRequest.note,
+        transactionInput.budgetAccountId,
+        transactionInput.kind,
+        transactionInput.amountMinor,
+        transactionInput.date,
+        transactionInput.title,
+        transactionInput.note,
         categoryId,
         categorySource,
         payeeId,
-        saveTransactionRequest.tags.getOrElse(Nil).distinct,
+        transactionInput.tags.getOrElse(Nil).distinct,
         splits.map(s => s.copy(tags = s.tags.distinct)),
-        saveTransactionRequest.toBudgetAccountId,
-        saveTransactionRequest.toAmountMinor.orElse(
-          Option.when(saveTransactionRequest.kind == TransactionKind.Transfer)(
-            saveTransactionRequest.amountMinor
+        transactionInput.toBudgetAccountId,
+        transactionInput.toAmountMinor.orElse(
+          Option.when(transactionInput.kind == TransactionKind.Transfer)(
+            transactionInput.amountMinor
           )
         ),
-        saveTransactionRequest.refundOf,
-        saveTransactionRequest.objectiveId,
+        transactionInput.refundOf,
+        transactionInput.objectiveId,
         old.flatMap(_.recurringTransactionId),
         old.flatMap(_.dueDate),
-        saveTransactionRequest.excludedBudgets.getOrElse(Nil).distinct,
+        transactionInput.excludedBudgets.getOrElse(Nil).distinct,
         old.flatMap(_.importKey),
         owner,
         old.fold(now)(_.createdAt),
         // The other side's key stays only while the money still goes to that account.
         toImportKey = old
-          .filter(_.toBudgetAccountId == saveTransactionRequest.toBudgetAccountId)
+          .filter(_.toBudgetAccountId == transactionInput.toBudgetAccountId)
           .flatMap(_.toImportKey)
       )
       val ruled = Rules.run(ownedEntities.usableRules, transaction).updatedTransaction
       // As with categories, what the author chose beats a rule. Left out, an edit keeps an earlier exclusion.
       val counted = ruled.copy(excludeFromStats =
-        saveTransactionRequest.excludeFromStats.getOrElse(
+        transactionInput.excludeFromStats.getOrElse(
           old.exists(_.excludeFromStats) || ruled.excludeFromStats
         )
       )
       // An edit says which tags stay, so only a new transaction that names none gets the defaults.
-      if (old.isEmpty && saveTransactionRequest.tags.isEmpty)
+      if (old.isEmpty && transactionInput.tags.isEmpty)
         withDefaultTags(counted, ownedEntities.categories)
       else counted
     }
   }
 
   private def destination(
-      saveTransactionRequest: SaveTransactionRequest,
+      transactionInput: TransactionInput,
       budgetAccount: BudgetAccount,
       budgetAccounts: List[BudgetAccount]
   ): Either[BudgetError, Unit] =
-    saveTransactionRequest.kind match {
+    transactionInput.kind match {
       case TransactionKind.Transfer =>
         for {
           toId <-
-            saveTransactionRequest.toBudgetAccountId.toRight(
+            transactionInput.toBudgetAccountId.toRight(
               BudgetError.Invalid("a transfer needs toBudgetAccountId")
             )
           toBudgetAccount <-
@@ -233,14 +232,14 @@ object TransactionDrafts {
               BudgetError.Invalid("a transfer needs two different accounts")
             )
           _ <- check(
-                 toBudgetAccount.currency == budgetAccount.currency || saveTransactionRequest.toAmountMinor
+                 toBudgetAccount.currency == budgetAccount.currency || transactionInput.toAmountMinor
                    .exists(_ > 0),
                  BudgetError.Invalid("a transfer between currencies needs toAmountMinor")
                )
         } yield ()
       case TransactionKind.Income | TransactionKind.Expense =>
         check(
-          saveTransactionRequest.toBudgetAccountId.isEmpty && saveTransactionRequest.toAmountMinor.isEmpty,
+          transactionInput.toBudgetAccountId.isEmpty && transactionInput.toAmountMinor.isEmpty,
           BudgetError.Invalid("only transfers have a destination account")
         )
     }

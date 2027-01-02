@@ -5,12 +5,6 @@ import java.time.LocalDate
 import moneystack.model.{FreeText, Title}
 import moneystack.model.budget.*
 
-/**
-  * Without `categoryId` an expense or income is categorised by its payee's default, then by rules.
-  * `toAmountMinor` is needed for transfers between currencies. A new transaction without `tags`
-  * starts with its category's default tags. To refund several purchases at once, split the income
-  * and give each split the purchase it refunds.
-  */
 final case class SaveTransactionRequest(
     budgetAccountId: BudgetAccountId,
     kind: TransactionKind,
@@ -27,8 +21,26 @@ final case class SaveTransactionRequest(
     refundOf: Option[TransactionId],
     objectiveId: Option[ObjectiveId],
     excludedBudgets: Option[List[BudgetId]],
-    /**
-      * Left out of reports and budgets. On an update, left as it was when absent.
-      */
     excludeFromStats: Option[Boolean] = None
-)
+) {
+
+  def transactionInput: TransactionInput = TransactionInput(
+    budgetAccountId = budgetAccountId,
+    kind = kind,
+    amountMinor = amountMinor,
+    date = date,
+    title = title,
+    note = note,
+    categoryId = categoryId,
+    payeeId = payeeId,
+    tags = tags,
+    splits = splits,
+    toBudgetAccountId = toBudgetAccountId,
+    toAmountMinor = toAmountMinor,
+    refundOf = refundOf,
+    objectiveId = objectiveId,
+    excludedBudgets = excludedBudgets,
+    excludeFromStats = excludeFromStats
+  )
+
+}

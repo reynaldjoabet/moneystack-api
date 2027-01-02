@@ -21,4 +21,23 @@ final case class CreateBudgetRequest(
     rollover: Option[Boolean],
     categoryLimits: Option[List[CategoryLimit]],
     pinned: Option[Boolean]
-)
+) {
+
+  def newBudget: NewBudget = NewBudget(
+    name = name,
+    amountMinor = amountMinor,
+    currency = currency,
+    recurrence = recurrence,
+    periodLength = periodLength,
+    startDate = startDate,
+    endDate = endDate,
+    budgetAccountIds = budgetAccountIds,
+    categoryIds = categoryIds,
+    excludedCategoryIds = excludedCategoryIds,
+    income = income,
+    rollover = rollover,
+    categoryLimits = categoryLimits,
+    pinned = pinned
+  )
+
+}

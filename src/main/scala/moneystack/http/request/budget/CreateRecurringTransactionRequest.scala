@@ -21,12 +21,28 @@ final case class CreateRecurringTransactionRequest(
     maxOccurrences: Option[Int],
     autoPay: Option[Boolean],
     remindDaysBefore: Option[Int],
-    /**
-      * Due on the last day of the month, for monthly and yearly recurring transactions.
-      */
     lastDayOfMonth: Option[Boolean] = None,
-    /**
-      * Payments it already had, such as those of a suggestion. They become part of it.
-      */
     pastTransactionIds: Option[List[TransactionId]] = None
-)
+) {
+
+  def newRecurringTransaction: NewRecurringTransaction = NewRecurringTransaction(
+    kind = kind,
+    title = title,
+    budgetAccountId = budgetAccountId,
+    txKind = txKind,
+    amountMinor = amountMinor,
+    categoryId = categoryId,
+    payeeId = payeeId,
+    note = note,
+    frequency = frequency,
+    interval = interval,
+    startDate = startDate,
+    endDate = endDate,
+    maxOccurrences = maxOccurrences,
+    autoPay = autoPay,
+    remindDaysBefore = remindDaysBefore,
+    lastDayOfMonth = lastDayOfMonth,
+    pastTransactionIds = pastTransactionIds
+  )
+
+}

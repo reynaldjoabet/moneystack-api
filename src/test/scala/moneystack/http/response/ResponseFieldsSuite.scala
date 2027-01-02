@@ -4,7 +4,6 @@ import java.nio.file.{Files, Path}
 
 import scala.jdk.CollectionConverters.*
 
-import moneystack.http.request.accounting.SaveDocumentRequest
 import moneystack.model.{Period, UserDeletion}
 
 /**
@@ -47,7 +46,7 @@ class ResponseFieldsSuite extends munit.FunSuite {
   }
 
   private def accounting: List[ResponseFields] = {
-    import moneystack.http.response.accounting.{given, *}
+    import moneystack.http.response.accounting.given
     import moneystack.model.accounting.*
     List(
       ResponseFields.of[Aging],
@@ -67,7 +66,7 @@ class ResponseFieldsSuite extends munit.FunSuite {
       ResponseFields.of[DocumentLine],
       ResponseFields.of[DocumentSummary],
       ResponseFields.of[Draft],
-      ResponseFields.of[DraftResponse],
+      ResponseFields.of[DraftView],
       ResponseFields.of[FxRate],
       ResponseFields.of[GeneralLedger],
       ResponseFields.of[GeneralLedgerAccount],
@@ -86,13 +85,13 @@ class ResponseFieldsSuite extends munit.FunSuite {
       ResponseFields.of[ReconciliationLine],
       ResponseFields.of[ReconciliationView],
       ResponseFields.of[RecurringDocument],
-      ResponseFields.of[RecurringDocumentResponse],
+      ResponseFields.of[RecurringDocumentView],
       ResponseFields.of[RecurringDocumentRunReport],
       ResponseFields.of[ReportLine],
       ResponseFields.of[ReportSection],
       ResponseFields.of[SalesTax],
       ResponseFields.of[SalesTaxLine],
-      ResponseFields.of[SaveDocumentRequest],
+      ResponseFields.of[DocumentInput],
       ResponseFields.of[Settlement],
       ResponseFields.of[SettlementDetails],
       ResponseFields.of[TaxRate],

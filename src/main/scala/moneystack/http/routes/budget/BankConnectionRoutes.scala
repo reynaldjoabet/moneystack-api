@@ -41,7 +41,7 @@ final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
             user,
             BankConnectionId.assume(id),
             ConnectedBankAccountId.assume(accountId),
-            linkBankAccountRequest
+            linkBankAccountRequest.bankAccountLink
           )
         )
       ),

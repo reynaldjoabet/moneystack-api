@@ -16,8 +16,20 @@ final case class CreateLiabilityRequest(
     startDate: LocalDate,
     extraMonthlyPayment: Option[BigDecimal],
     securedBy: Option[AltAssetId],
-    /**
-      * `annuity` unless given.
-      */
     repayment: Option[Repayment] = None
-)
+) {
+
+  def newLiability: NewLiability = NewLiability(
+    kind = kind,
+    name = name,
+    currency = currency,
+    principal = principal,
+    annualRate = annualRate,
+    termMonths = termMonths,
+    startDate = startDate,
+    extraMonthlyPayment = extraMonthlyPayment,
+    securedBy = securedBy,
+    repayment = repayment
+  )
+
+}

@@ -4,9 +4,6 @@ import moneystack.model.accounting.*
 import moneystack.model.money.PriceMinor
 import moneystack.model.Title
 
-/**
-  * Accounts default to Sales / COGS or G&A / Inventory from the system chart.
-  */
 final case class CreateItemRequest(
     sku: Sku,
     name: Title,
@@ -16,4 +13,17 @@ final case class CreateItemRequest(
     incomeAccountId: Option[LedgerAccountId],
     expenseAccountId: Option[LedgerAccountId],
     inventoryAccountId: Option[LedgerAccountId]
-)
+) {
+
+  def newItem: NewItem = NewItem(
+    sku = sku,
+    name = name,
+    kind = kind,
+    sellPriceMinor = sellPriceMinor,
+    costPriceMinor = costPriceMinor,
+    incomeAccountId = incomeAccountId,
+    expenseAccountId = expenseAccountId,
+    inventoryAccountId = inventoryAccountId
+  )
+
+}

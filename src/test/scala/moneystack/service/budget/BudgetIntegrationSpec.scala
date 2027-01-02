@@ -6,12 +6,6 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.budget.{
-  CreateBudgetAccountRequest,
-  CreateRecurringTransactionRequest,
-  Filter,
-  SaveTransactionRequest
-}
 import moneystack.model.{Frequency, Period, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -35,12 +29,12 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     module.flatMap(
       _.money.createBudgetAccount(
         owner,
-        CreateBudgetAccountRequest(name, BudgetAccountKind.Checking, usd, Some(opening))
+        NewBudgetAccount(name, BudgetAccountKind.Checking, usd, Some(opening))
       )
     )
 
   private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
-    SaveTransactionRequest(
+    TransactionInput(
       budgetAccount.id,
       TransactionKind.Expense,
       amount,
@@ -58,7 +52,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
       None
     )
 
-  private def all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
+  private def all = TransactionFilter(None, None, None, date(1, 1), date(12, 31), 100)
 
   private def income(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
     expense(budgetAccount, amount, date, title).copy(kind = TransactionKind.Income)
@@ -86,15 +80,15 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         euros          <-
           budgetServices.money.createBudgetAccount(
             testUser,
-            CreateBudgetAccountRequest(
+            NewBudgetAccount(
               Title("Euros"),
               BudgetAccountKind.Checking,
               CurrencyCode.EUR,
               None
             )
           )
-        add = (owner: Subject, saveTransactionRequest: SaveTransactionRequest) =>
-                budgetServices.money.addTransaction(owner, saveTransactionRequest)
+        add = (owner: Subject, transactionInput: TransactionInput) =>
+                budgetServices.money.addTransaction(owner, transactionInput)
         near <- add(testUser, expense(mine, 9_000, date(6, 9), Title("near")))
         same <- add(testUser, expense(mine, 5_000, date(3, 1), Title("same amount")))
         far  <- add(testUser, expense(mine, 9_000, date(5, 1), Title("far")))
@@ -215,7 +209,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         listedTransactions <-
           budgetServices.money.transactions(
             testUser,
-            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+            TransactionFilter(None, None, None, date(1, 1), date(12, 31), 100)
           )
       } yield assertTrue(
         trash.map(_.transaction.id) == List(transaction.id),
@@ -233,7 +227,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         mainBudgetAccount    <- budgetAccount(testUser, Title("Main"))
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
                                   testUser,
-                                  CreateRecurringTransactionRequest(
+                                  NewRecurringTransaction(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
                                     mainBudgetAccount.id,
@@ -258,7 +252,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         transactions <-
           budgetServices.money.transactions(
             testUser,
-            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+            TransactionFilter(None, None, None, date(1, 1), date(12, 31), 100)
           )
         paid = transactions
                  .filter(_.recurringTransactionId.contains(recurringTransaction.id))
@@ -289,7 +283,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         remainingTransactions <-
           budgetServices.money.transactions(
             testUser,
-            Filter(None, None, None, date(1, 1), date(12, 31), 100)
+            TransactionFilter(None, None, None, date(1, 1), date(12, 31), 100)
           )
       } yield assertTrue(
         firstTransactionReport.imported == 2,
@@ -542,7 +536,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
         mainBudgetAccount    <- budgetAccount(testUser, Title("Main"), opening = 10_000)
         recurringTransaction <- budgetServices.plans.createRecurringTransaction(
                                   testUser,
-                                  CreateRecurringTransactionRequest(
+                                  NewRecurringTransaction(
                                     RecurringTransactionKind.Bill,
                                     Title("Rent"),
                                     mainBudgetAccount.id,
@@ -589,7 +583,7 @@ object BudgetIntegrationSpec extends ZIOSpecDefault with JavaTimeEquality {
     test("due payments are recorded once each, 100 at most, also while the user pays by hand") {
       val testUser                                                     = newUser
       def daily(title: String, budgetAccount: BudgetAccount, day: Int) =
-        CreateRecurringTransactionRequest(
+        NewRecurringTransaction(
           RecurringTransactionKind.Bill,
           Title.assume(title),
           budgetAccount.id,

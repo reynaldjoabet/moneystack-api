@@ -1,6 +1,5 @@
 package moneystack.service.accounting
 
-import moneystack.http.request.accounting.NewLine
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.model.money.AmountMinor
@@ -16,14 +15,14 @@ object DocumentLines {
     */
   def resolve(
       documentKind: DocumentKind,
-      newLines: List[NewLine],
+      newDocumentLines: List[NewDocumentLine],
       items: Map[ItemId, Item],
       rates: Map[TaxRateId, TaxRate]
   ): Either[LedgerError, List[DocumentLine]] =
-    newLines.zipWithIndex.traverse { case (newLine, index) =>
+    newDocumentLines.zipWithIndex.traverse { case (newDocumentLine, index) =>
       val lineNumber = index + 1
       for {
-        item <- newLine.itemId.traverse(id =>
+        item <- newDocumentLine.itemId.traverse(id =>
                   items
                     .get(id)
                     .toRight(LedgerError.UnknownItem(id))
@@ -37,17 +36,17 @@ object DocumentLines {
                                )
                              case Some(item) =>
                                Right(
-                                 newLine.accountId.getOrElse(
+                                 newDocumentLine.accountId.getOrElse(
                                    if (documentKind == DocumentKind.Invoice) item.incomeAccountId
                                    else item.expenseAccountId
                                  )
                                )
                              case None =>
-                               newLine.accountId.toRight(
+                               newDocumentLine.accountId.toRight(
                                  LedgerError.LineAccountRequired(lineNumber)
                                )
                            }
-        price <- newLine.unitPriceMinor
+        price <- newDocumentLine.unitPriceMinor
                    .orElse(
                      item.flatMap(it =>
                        if (documentKind == DocumentKind.Invoice) it.sellPriceMinor
@@ -55,24 +54,24 @@ object DocumentLines {
                      )
                    )
                    .toRight(LedgerError.LinePriceRequired(lineNumber))
-        taxRate <- newLine.taxRateId.traverse(id =>
+        taxRate <- newDocumentLine.taxRateId.traverse(id =>
                      rates
                        .get(id)
                        .toRight(LedgerError.UnknownTaxRate(id))
                        .flatMap(r => Either.cond(r.active, r, LedgerError.InactiveTaxRate(r.code)))
                    )
-        amount = Trade.lineAmount(newLine.quantity.value, price.value)
+        amount = Trade.lineAmount(newDocumentLine.quantity.value, price.value)
         _     <- Either.cond(amount <= Ledger.MaxMinor, (), LedgerError.AmountTooLarge)
       } yield {
         val tax = Trade.lineTax(amount, taxRate.map(_.rateBps))
         DocumentLine(
           lineNumber,
-          newLine.itemId,
-          newLine.description,
-          newLine.quantity,
+          newDocumentLine.itemId,
+          newDocumentLine.description,
+          newDocumentLine.quantity,
           price,
           ledgerAccountId,
-          newLine.taxRateId,
+          newDocumentLine.taxRateId,
           taxRate.map(_.rateBps),
           AmountMinor.assume(amount),
           AmountMinor.assume(tax)

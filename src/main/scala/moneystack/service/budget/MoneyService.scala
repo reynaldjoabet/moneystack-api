@@ -4,14 +4,6 @@ import java.time.LocalDate
 
 import zio.{Tag as _, *}
 
-import moneystack.http.request.budget.{
-  CreateBudgetAccountRequest,
-  CreateCategoryRequest,
-  CreatePayeeRequest,
-  CreateRuleRequest,
-  Filter,
-  SaveTransactionRequest
-}
 import moneystack.model.{Period, StorageUnits, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -69,9 +61,9 @@ final class MoneyService(
 
   def createBudgetAccount(
       owner: Subject,
-      createBudgetAccountRequest: CreateBudgetAccountRequest
+      newBudgetAccount: NewBudgetAccount
   ): UIO[BudgetAccount] =
-    accountsCatalog.createBudgetAccount(owner, createBudgetAccountRequest)
+    accountsCatalog.createBudgetAccount(owner, newBudgetAccount)
 
   def setBudgetAccountArchived(
       owner: Subject,
@@ -104,9 +96,9 @@ final class MoneyService(
 
   def createCategory(
       owner: Subject,
-      createCategoryRequest: CreateCategoryRequest
+      newCategory: NewCategory
   ): IO[BudgetError, Category] =
-    accountsCatalog.createCategory(owner, createCategoryRequest)
+    accountsCatalog.createCategory(owner, newCategory)
 
   def setCategoryArchived(
       owner: Subject,
@@ -125,8 +117,8 @@ final class MoneyService(
 
   def payees(owner: Subject): UIO[List[Payee]] = accountsCatalog.payees(owner)
 
-  def createPayee(owner: Subject, createPayeeRequest: CreatePayeeRequest): IO[BudgetError, Payee] =
-    accountsCatalog.createPayee(owner, createPayeeRequest)
+  def createPayee(owner: Subject, newPayee: NewPayee): IO[BudgetError, Payee] =
+    accountsCatalog.createPayee(owner, newPayee)
 
   def tags(owner: Subject): UIO[List[Tag]] = accountsCatalog.tags(owner)
 
@@ -139,28 +131,34 @@ final class MoneyService(
 
   // ---- transactions ----
 
-  def transactions(user: Subject, filter: Filter): IO[BudgetError, List[Transaction]] =
+  def transactions(
+      user: Subject,
+      transactionFilter: TransactionFilter
+  ): IO[BudgetError, List[Transaction]] =
     for {
       budgetAccounts  <- accountsCatalog.accessibleBudgetAccounts(user)
       visible          = budgetAccounts.map(_.id)
-      period           = Period(filter.from, filter.to)
+      period           = Period(transactionFilter.from, transactionFilter.to)
       transactionQuery = TransactionQuery(
                            user,
-                           filter.budgetAccount.fold(visible)(id => visible.filter(_ == id)),
+                           transactionFilter.budgetAccount.fold(visible)(id =>
+                             visible.filter(_ == id)
+                           ),
                            visible,
                            period,
-                           filter.category,
-                           filter.search.flatMap(TransactionSearch.parse),
-                           filter.tags,
-                           filter.excludedTags,
-                           filter.minAmountMinor,
-                           filter.maxAmountMinor,
+                           transactionFilter.category,
+                           transactionFilter.search.flatMap(TransactionSearch.parse),
+                           transactionFilter.tags,
+                           transactionFilter.excludedTags,
+                           transactionFilter.minAmountMinor,
+                           transactionFilter.maxAmountMinor,
                            Nil,
-                           filter.limit
+                           transactionFilter.limit
                          )
-      targetCurrency = filter.currency.filter(_ =>
-                         filter.minAmountMinor.isDefined || filter.maxAmountMinor.isDefined
-                       )
+      targetCurrency =
+        transactionFilter.currency.filter(_ =>
+          transactionFilter.minAmountMinor.isDefined || transactionFilter.maxAmountMinor.isDefined
+        )
       foreign =
         targetCurrency.fold(Nil)(to =>
           budgetAccounts.filter(_.currency != to).groupMap(_.currency)(_.id).toList
@@ -202,7 +200,7 @@ final class MoneyService(
 
   private def ownedBy(
       owner: Subject,
-      saveTransactionRequest: Option[SaveTransactionRequest]
+      transactionInput: Option[TransactionInput]
   ): UIO[OwnedEntities] =
     for {
       budgetAccounts       <- budgetAccountRepository.owned(owner)
@@ -214,9 +212,9 @@ final class MoneyService(
       refundedTransactions <-
         transactionRepository.byIds(
           owner,
-          saveTransactionRequest.fold(Nil)(TransactionDrafts.refunded)
+          transactionInput.fold(Nil)(TransactionDrafts.refunded)
         )
-      budgets <- if (saveTransactionRequest.exists(_.excludedBudgets.exists(_.nonEmpty)))
+      budgets <- if (transactionInput.exists(_.excludedBudgets.exists(_.nonEmpty)))
                    plans.budgets(owner)
                  else ZIO.succeed(Nil)
     } yield OwnedEntities(
@@ -232,19 +230,19 @@ final class MoneyService(
 
   private def draft(
       owner: Subject,
-      saveTransactionRequest: SaveTransactionRequest
+      transactionInput: TransactionInput
   ): IO[BudgetError, Transaction] =
     for {
       id            <- newId
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(saveTransactionRequest))
+      ownedEntities <- ownedBy(owner, Some(transactionInput))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
             .transaction(
               owner,
               TransactionId.assume(id),
-              saveTransactionRequest,
+              transactionInput,
               ownedEntities,
               now,
               None
@@ -254,32 +252,32 @@ final class MoneyService(
 
   def checkTransaction(
       owner: Subject,
-      saveTransactionRequest: SaveTransactionRequest
+      transactionInput: TransactionInput
   ): IO[BudgetError, Unit] =
-    draft(owner, saveTransactionRequest).unit
+    draft(owner, transactionInput).unit
 
   def addTransaction(
       owner: Subject,
-      saveTransactionRequest: SaveTransactionRequest
+      transactionInput: TransactionInput
   ): IO[BudgetError, Transaction] =
-    draft(owner, saveTransactionRequest).flatMap(transactionRepository.insert)
+    draft(owner, transactionInput).flatMap(transactionRepository.insert)
 
   def updateTransaction(
       owner: Subject,
       transactionId: TransactionId,
-      saveTransactionRequest: SaveTransactionRequest
+      transactionInput: TransactionInput
   ): IO[BudgetError, Transaction] =
     for {
       old           <- transfersReview.findOwned(owner, transactionId)
       now           <- Clock.instant
-      ownedEntities <- ownedBy(owner, Some(saveTransactionRequest))
+      ownedEntities <- ownedBy(owner, Some(transactionInput))
       transaction   <-
         ZIO.fromEither(
           TransactionDrafts
             .transaction(
               owner,
               transactionId,
-              saveTransactionRequest,
+              transactionInput,
               ownedEntities,
               now,
               Some(old)
@@ -375,8 +373,8 @@ final class MoneyService(
 
   def rules(owner: Subject): UIO[List[Rule]] = rulesAndImports.rules(owner)
 
-  def createRule(owner: Subject, createRuleRequest: CreateRuleRequest): IO[BudgetError, Rule] =
-    rulesAndImports.createRule(owner, createRuleRequest)
+  def createRule(owner: Subject, newRule: NewRule): IO[BudgetError, Rule] =
+    rulesAndImports.createRule(owner, newRule)
 
   def deleteRule(owner: Subject, ruleId: RuleId): IO[BudgetError, Unit] =
     rulesAndImports.deleteRule(owner, ruleId)

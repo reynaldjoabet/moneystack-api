@@ -4,7 +4,6 @@ import java.time.{Instant, LocalDate}
 
 import zio.*
 
-import moneystack.http.request.budget.{CreateRuleRequest, SaveTransactionRequest}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.repository.budget.{
@@ -27,7 +26,7 @@ private[budget] final class BudgetRuleImportService(
     plans: BudgetPlanRepository,
     importRepository: ImportRepository,
     accounts: BudgetAccountCatalogService,
-    ownedBy: (Subject, Option[SaveTransactionRequest]) => UIO[OwnedEntities]
+    ownedBy: (Subject, Option[TransactionInput]) => UIO[OwnedEntities]
 ) {
 
   import MoneyService.*
@@ -36,13 +35,13 @@ private[budget] final class BudgetRuleImportService(
 
   def rules(owner: Subject): UIO[List[Rule]] = plans.rules(owner)
 
-  def createRule(owner: Subject, createRuleRequest: CreateRuleRequest): IO[BudgetError, Rule] =
+  def createRule(owner: Subject, newRule: NewRule): IO[BudgetError, Rule] =
     for {
-      _          <- ZIO.fromEither(Rules.validate(createRuleRequest.conditions, createRuleRequest.actions))
+      _          <- ZIO.fromEither(Rules.validate(newRule.conditions, newRule.actions))
       categories <- catalog.categories(owner)
       payees     <- catalog.payees(owner)
       tags       <- catalog.tags(owner)
-      _          <- ZIO.foreachDiscard(createRuleRequest.actions) {
+      _          <- ZIO.foreachDiscard(newRule.actions) {
              case Action.SetCategory(c) =>
                found(categories.find(_.id == c), BudgetError.CategoryNotFound(c)).flatMap(x =>
                  ZIO.fromEither(TransactionDrafts.usable(x))
@@ -62,14 +61,14 @@ private[budget] final class BudgetRuleImportService(
                 Rule(
                   RuleId.assume(id),
                   owner,
-                  createRuleRequest.name,
-                  createRuleRequest.position.getOrElse(
+                  newRule.name,
+                  newRule.position.getOrElse(
                     rules.map(_.position).maxOption.fold(1)(_ + 1)
                   ),
                   enabled = true,
-                  createRuleRequest.matchAll.getOrElse(true),
-                  createRuleRequest.conditions,
-                  createRuleRequest.actions,
+                  newRule.matchAll.getOrElse(true),
+                  newRule.conditions,
+                  newRule.actions,
                   0L,
                   now
                 )

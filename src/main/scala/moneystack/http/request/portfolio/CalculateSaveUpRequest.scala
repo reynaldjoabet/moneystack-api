@@ -12,12 +12,12 @@ final case class CalculateSaveUpRequest(
     expectedAnnualReturn: BigDecimal
 ) {
 
-  def input: SaveUpInput = SaveUpInput(
-    currentValue,
-    targetAmount,
-    targetDate,
-    monthlyContribution,
-    expectedAnnualReturn
+  def saveUpInput: SaveUpInput = SaveUpInput(
+    currentValue = currentValue,
+    targetAmount = targetAmount,
+    targetDate = targetDate,
+    monthlyContribution = monthlyContribution,
+    expectedAnnualReturn = expectedAnnualReturn
   )
 
 }

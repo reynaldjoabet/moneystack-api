@@ -9,4 +9,13 @@ final case class CreateBudgetAccountRequest(
     kind: BudgetAccountKind,
     currency: CurrencyCode,
     openingBalanceMinor: Option[Long]
-)
+) {
+
+  def newBudgetAccount: NewBudgetAccount = NewBudgetAccount(
+    name = name,
+    kind = kind,
+    currency = currency,
+    openingBalanceMinor = openingBalanceMinor
+  )
+
+}

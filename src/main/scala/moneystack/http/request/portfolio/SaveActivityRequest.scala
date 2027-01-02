@@ -6,9 +6,6 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.FreeText
 
-/**
-  * `symbol` may stand in for `assetId`; an unknown symbol is an error (create the asset first).
-  */
 final case class SaveActivityRequest(
     accountId: InvestmentAccountId,
     assetId: Option[AssetId],
@@ -23,4 +20,22 @@ final case class SaveActivityRequest(
     external: Option[Boolean],
     counterAccountId: Option[InvestmentAccountId],
     note: Option[FreeText]
-)
+) {
+
+  def activityInput: ActivityInput = ActivityInput(
+    accountId = accountId,
+    assetId = assetId,
+    symbol = symbol,
+    kind = kind,
+    date = date,
+    quantity = quantity,
+    unitPrice = unitPrice,
+    amount = amount,
+    fee = fee,
+    currency = currency,
+    external = external,
+    counterAccountId = counterAccountId,
+    note = note
+  )
+
+}

@@ -13,4 +13,15 @@ final case class CreateObjectiveRequest(
     currency: CurrencyCode,
     dueDate: Option[LocalDate],
     counterparty: Option[Title]
-)
+) {
+
+  def newObjective: NewObjective = NewObjective(
+    kind = kind,
+    name = name,
+    targetMinor = targetMinor,
+    currency = currency,
+    dueDate = dueDate,
+    counterparty = counterparty
+  )
+
+}

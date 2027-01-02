@@ -9,4 +9,13 @@ final case class CreateAssetRequest(
     name: Title,
     kind: AssetKind,
     currency: CurrencyCode
-)
+) {
+
+  def newAsset: NewAsset = NewAsset(
+    symbol = symbol,
+    name = name,
+    kind = kind,
+    currency = currency
+  )
+
+}

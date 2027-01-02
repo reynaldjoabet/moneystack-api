@@ -8,7 +8,6 @@ import scala.util.Random as Draw
 import zio.{Tag as _, *}
 import zio.test.*
 
-import moneystack.http.request.budget.Filter
 import moneystack.model.{FreeText, Period, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -257,8 +256,8 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
     )
   }
 
-  private def filters(world: World): List[Filter] = {
-    val allFilter = Filter(None, None, None, year.from, year.to, 1000)
+  private def filters(world: World): List[TransactionFilter] = {
+    val allFilter = TransactionFilter(None, None, None, year.from, year.to, 1000)
     val single    = List(
       allFilter,
       allFilter.copy(from = spring.from, to = spring.to),
@@ -334,28 +333,30 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
         world <- world
         wrong <-
           ZIO.filter(List(eve, anna).flatMap(user => filters(world).map(user -> _))) {
-            (user, filter) =>
+            (user, transactionFilter) =>
               world.money
-                .transactions(user, filter)
+                .transactions(user, transactionFilter)
                 .either
                 .map { found =>
                   val visible = world
                     .seen(user)
                     .filter(transaction =>
-                      !transaction.date.isBefore(filter.from) && !transaction.date
-                        .isAfter(filter.to) && filter.budgetAccount.forall(budgetAccountId =>
-                        world.ids(user)(
-                          budgetAccountId
-                        ) && (transaction.budgetAccountId == budgetAccountId || transaction.toBudgetAccountId
-                          .contains(budgetAccountId))
+                      !transaction.date.isBefore(transactionFilter.from) && !transaction.date
+                        .isAfter(transactionFilter.to) && transactionFilter.budgetAccount.forall(
+                        budgetAccountId =>
+                          world.ids(user)(
+                            budgetAccountId
+                          ) && (transaction.budgetAccountId == budgetAccountId || transaction.toBudgetAccountId
+                            .contains(budgetAccountId))
                       )
                     )
-                  found != InMemoryReports.select(filter, visible, world.byId(user), world.fx)
+                  found != InMemoryReports
+                    .select(transactionFilter, visible, world.byId(user), world.fx)
                 }
           }
         secret <- world.money.transactions(
                     anna,
-                    Filter(None, None, Some("note"), year.from, year.to, 1000)
+                    TransactionFilter(None, None, Some("note"), year.from, year.to, 1000)
                   )
       } yield assertTrue(
         wrong.isEmpty,
@@ -654,8 +655,8 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
     },
     test("a missing rate is an error only when a transaction needs it") {
-      val chf    = CurrencyCode("CHF")
-      val filter = Filter(
+      val chf               = CurrencyCode("CHF")
+      val transactionFilter = TransactionFilter(
         None,
         None,
         None,
@@ -667,8 +668,9 @@ object BudgetQueriesSpec extends ZIOSpecDefault with JavaTimeEquality {
       )
       for {
         world  <- world
-        needed <- world.money.transactions(eve, filter).either
-        other  <- world.money.transactions(eve, filter.copy(search = Some("nothing"))).either
+        needed <- world.money.transactions(eve, transactionFilter).either
+        other  <-
+          world.money.transactions(eve, transactionFilter.copy(search = Some("nothing"))).either
         report <- world.insights.summary(eve, year, chf, None).either
       } yield assertTrue(
         needed.left.exists { case BudgetError.MissingFxRate(_, to) => to == chf; case _ => false },

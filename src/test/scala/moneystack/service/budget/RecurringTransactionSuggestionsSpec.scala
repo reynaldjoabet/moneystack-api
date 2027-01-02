@@ -6,14 +6,6 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.budget.{
-  CreateBudgetAccountRequest,
-  CreatePayeeRequest,
-  CreateRecurringTransactionRequest,
-  CreateRejectedRecurringTransactionRequest,
-  Filter,
-  SaveTransactionRequest
-}
 import moneystack.model.{Frequency, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -36,12 +28,12 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     module.flatMap(
       _.money.createBudgetAccount(
         owner,
-        CreateBudgetAccountRequest(name, BudgetAccountKind.Checking, CurrencyCode.USD, None)
+        NewBudgetAccount(name, BudgetAccountKind.Checking, CurrencyCode.USD, None)
       )
     )
 
   private def expense(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
-    SaveTransactionRequest(
+    TransactionInput(
       budgetAccount.id,
       TransactionKind.Expense,
       amount,
@@ -62,7 +54,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
   private def income(budgetAccount: BudgetAccount, amount: Long, date: LocalDate, title: Title) =
     expense(budgetAccount, amount, date, title).copy(kind = TransactionKind.Income)
 
-  private def all = Filter(None, None, None, date(1, 1), date(12, 31), 100)
+  private def all = TransactionFilter(None, None, None, date(1, 1), date(12, 31), 100)
 
   private def pay(
       owner: Subject,
@@ -87,7 +79,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     * The recurring transaction of a suggestion, with the payments it was found by.
     */
   private def accepted(suggestion: RecurringTransactionSuggestion) =
-    CreateRecurringTransactionRequest(
+    NewRecurringTransaction(
       RecurringTransactionKind.Subscription,
       suggestion.title,
       suggestion.budgetAccountId,
@@ -107,7 +99,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
     )
 
   private def rejected(suggestion: RecurringTransactionSuggestion) =
-    CreateRejectedRecurringTransactionRequest(
+    NewRejectedRecurringTransaction(
       suggestion.budgetAccountId,
       suggestion.txKind,
       suggestion.payeeId,
@@ -157,7 +149,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         _           <-
           budgetServices.plans.createRecurringTransaction(
             testUser,
-            CreateRecurringTransactionRequest(
+            NewRecurringTransaction(
               RecurringTransactionKind.Subscription,
               suggestion.title,
               suggestion.budgetAccountId,
@@ -192,9 +184,9 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         budgetServices    <- module
         mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         apple             <-
-          budgetServices.money.createPayee(testUser, CreatePayeeRequest(Title("Apple"), None, None))
-        addTransaction = (saveTransactionRequest: SaveTransactionRequest) =>
-                           budgetServices.money.addTransaction(testUser, saveTransactionRequest)
+          budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
+        addTransaction = (transactionInput: TransactionInput) =>
+                           budgetServices.money.addTransaction(testUser, transactionInput)
         pay =
           (title: Title, amount: Long, days: List[LocalDate]) =>
             ZIO.foreachDiscard(days)(day =>
@@ -271,7 +263,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         budgetServices    <- module
         mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         apple             <-
-          budgetServices.money.createPayee(testUser, CreatePayeeRequest(Title("Apple"), None, None))
+          budgetServices.money.createPayee(testUser, NewPayee(Title("Apple"), None, None))
         pay =
           (title: Title, amount: Long, months: List[Int]) =>
             ZIO.foreach(months)(month =>
@@ -310,8 +302,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         mainBudgetAccount   <- budgetAccount(testUser, Title("Main"))
         secondBudgetAccount <- budgetAccount(testUser, Title("Second"))
         otherBudgetAccount  <- budgetAccount(otherUser, Title("Theirs"))
-        addedId              = (owner: Subject, saveTransactionRequest: SaveTransactionRequest) =>
-                    budgetServices.money.addTransaction(owner, saveTransactionRequest).map(_.id)
+        addedId              = (owner: Subject, transactionInput: TransactionInput) =>
+                    budgetServices.money.addTransaction(owner, transactionInput).map(_.id)
         gymId                 <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
         sameDayId             <- addedId(testUser, expense(mainBudgetAccount, 500, date(1, 1), Title("Gym")))
         incomeId              <- addedId(testUser, income(mainBudgetAccount, 500, date(1, 2), Title("Gym")))
@@ -323,7 +315,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         createWith = (transactionIds: List[TransactionId]) =>
                        budgetServices.plans.createRecurringTransaction(
                          testUser,
-                         CreateRecurringTransactionRequest(
+                         NewRecurringTransaction(
                            RecurringTransactionKind.Bill,
                            Title("Gym"),
                            mainBudgetAccount.id,
@@ -587,7 +579,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         categories        <- budgetServices.money.categories(testUser)
         category           = categories.find(_.kind != CategoryKind.Income).get
         shop              <-
-          budgetServices.money.createPayee(testUser, CreatePayeeRequest(Title("Shop"), None, None))
+          budgetServices.money.createPayee(testUser, NewPayee(Title("Shop"), None, None))
         _ <-
           pay(testUser, mainBudgetAccount, Title("Three"), 1_000, (4 to 6).toList.map(date(_, 1)))
         _ <- pay(testUser, mainBudgetAccount, Title("Five"), 1_000, (2 to 6).toList.map(date(_, 1)))
@@ -792,7 +784,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
           mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
           apple             <- budgetServices.money.createPayee(
                      testUser,
-                     CreatePayeeRequest(Title("Apple"), None, None)
+                     NewPayee(Title("Apple"), None, None)
                    )
           _ <- ZIO.foreachDiscard(monthly)(day =>
                  budgetServices.money.addTransaction(
@@ -804,7 +796,7 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
                )
           _ <- budgetServices.plans.rejectRecurringTransaction(
                  testUser,
-                 CreateRejectedRecurringTransactionRequest(
+                 NewRejectedRecurringTransaction(
                    mainBudgetAccount.id,
                    TransactionKind.Expense,
                    Some(apple.id),
@@ -827,8 +819,8 @@ object RecurringTransactionSuggestionsSpec extends ZIOSpecDefault with JavaTimeE
         mainBudgetAccount <- budgetAccount(testUser, Title("Main"))
         theirPayee        <-
           budgetServices.money
-            .createPayee(otherUser, CreatePayeeRequest(Title("Doctor"), None, None))
-        valid = CreateRejectedRecurringTransactionRequest(
+            .createPayee(otherUser, NewPayee(Title("Doctor"), None, None))
+        valid = NewRejectedRecurringTransaction(
                   mainBudgetAccount.id,
                   TransactionKind.Expense,
                   None,

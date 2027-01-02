@@ -4,12 +4,6 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.http.request.budget.{
-  CreateBudgetRequest,
-  CreateObjectiveRequest,
-  CreateRecurringTransactionRequest,
-  CreateRejectedRecurringTransactionRequest
-}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
 import moneystack.model.money.CurrencyCode
@@ -47,44 +41,43 @@ final class BudgetPlanService(
 
   def createBudget(
       owner: Subject,
-      createBudgetRequest: CreateBudgetRequest
+      newBudget: NewBudget
   ): IO[BudgetError, Budget] =
     for {
       ownBudgetAccounts <- budgetAccounts.owned(owner)
       categories        <- catalog.categories(owner)
-      len                = createBudgetRequest.periodLength.getOrElse(1)
+      len                = newBudget.periodLength.getOrElse(1)
       _                 <- check(
-             createBudgetRequest.amountMinor > 0,
+             newBudget.amountMinor > 0,
              BudgetError.Invalid("the amount must be positive")
            )
       _ <- check(len >= 1 && len <= 366, BudgetError.Invalid("the period length must be 1-366"))
       _ <-
         check(
-          createBudgetRequest.recurrence != Recurrence.Custom || createBudgetRequest.endDate.isDefined,
+          newBudget.recurrence != Recurrence.Custom || newBudget.endDate.isDefined,
           BudgetError.Invalid("a custom budget needs an end date")
         )
       _ <- check(
-             createBudgetRequest.endDate.forall(!_.isBefore(createBudgetRequest.startDate)),
+             newBudget.endDate.forall(!_.isBefore(newBudget.startDate)),
              BudgetError.Invalid("the end date is before the start")
            )
-      _ <- ZIO.foreachDiscard(createBudgetRequest.budgetAccountIds.getOrElse(Nil))(
-             budgetAccountId =>
-               check(
-                 ownBudgetAccounts.exists(_.id == budgetAccountId),
-                 BudgetError.BudgetAccountNotFound(budgetAccountId)
-               )
+      _ <- ZIO.foreachDiscard(newBudget.budgetAccountIds.getOrElse(Nil))(budgetAccountId =>
+             check(
+               ownBudgetAccounts.exists(_.id == budgetAccountId),
+               BudgetError.BudgetAccountNotFound(budgetAccountId)
+             )
            )
       chosenCategoryIds =
-        createBudgetRequest.categoryIds.getOrElse(Nil) ++ createBudgetRequest.excludedCategoryIds
+        newBudget.categoryIds.getOrElse(Nil) ++ newBudget.excludedCategoryIds
           .getOrElse(
             Nil
-          ) ++ createBudgetRequest.categoryLimits.getOrElse(Nil).map(_.categoryId)
+          ) ++ newBudget.categoryLimits.getOrElse(Nil).map(_.categoryId)
       _ <-
         ZIO.foreachDiscard(chosenCategoryIds)(c =>
           check(categories.exists(_.id == c), BudgetError.CategoryNotFound(c))
         )
       _ <- check(
-             createBudgetRequest.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
+             newBudget.categoryLimits.getOrElse(Nil).forall(_.amountMinor > 0),
              BudgetError.Invalid("category limits must be positive")
            )
       id          <- newId
@@ -93,20 +86,20 @@ final class BudgetPlanService(
                        Budget(
                          BudgetId.assume(id),
                          owner,
-                         createBudgetRequest.name,
-                         createBudgetRequest.amountMinor,
-                         createBudgetRequest.currency,
-                         createBudgetRequest.recurrence,
+                         newBudget.name,
+                         newBudget.amountMinor,
+                         newBudget.currency,
+                         newBudget.recurrence,
                          len,
-                         createBudgetRequest.startDate,
-                         createBudgetRequest.endDate,
-                         createBudgetRequest.budgetAccountIds.getOrElse(Nil).distinct,
-                         createBudgetRequest.categoryIds.getOrElse(Nil).distinct,
-                         createBudgetRequest.excludedCategoryIds.getOrElse(Nil).distinct,
-                         createBudgetRequest.income.getOrElse(false),
-                         createBudgetRequest.rollover.getOrElse(false),
-                         createBudgetRequest.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
-                         createBudgetRequest.pinned.getOrElse(false),
+                         newBudget.startDate,
+                         newBudget.endDate,
+                         newBudget.budgetAccountIds.getOrElse(Nil).distinct,
+                         newBudget.categoryIds.getOrElse(Nil).distinct,
+                         newBudget.excludedCategoryIds.getOrElse(Nil).distinct,
+                         newBudget.income.getOrElse(false),
+                         newBudget.rollover.getOrElse(false),
+                         newBudget.categoryLimits.getOrElse(Nil).distinctBy(_.categoryId),
+                         newBudget.pinned.getOrElse(false),
                          archived = false,
                          now
                        )
@@ -434,9 +427,9 @@ final class BudgetPlanService(
 
   def createRecurringTransaction(
       owner: Subject,
-      createRecurringTransactionRequest: CreateRecurringTransactionRequest
+      newRecurringTransaction: NewRecurringTransaction
   ): IO[BudgetError, RecurringTransaction] =
-    recurring.createRecurringTransaction(owner, createRecurringTransactionRequest)
+    recurring.createRecurringTransaction(owner, newRecurringTransaction)
 
   def setRecurringTransactionActive(
       owner: Subject,
@@ -471,9 +464,9 @@ final class BudgetPlanService(
 
   def rejectRecurringTransaction(
       owner: Subject,
-      createRejectedRecurringTransactionRequest: CreateRejectedRecurringTransactionRequest
+      newRejectedRecurringTransaction: NewRejectedRecurringTransaction
   ): IO[BudgetError, RejectedRecurringTransaction] =
-    recurring.rejectRecurringTransaction(owner, createRejectedRecurringTransactionRequest)
+    recurring.rejectRecurringTransaction(owner, newRejectedRecurringTransaction)
 
   def rejectedRecurringTransactions(owner: Subject): UIO[List[RejectedRecurringTransaction]] =
     recurring.rejectedRecurringTransactions(owner)
@@ -513,11 +506,11 @@ final class BudgetPlanService(
 
   def createObjective(
       owner: Subject,
-      createObjectiveRequest: CreateObjectiveRequest
+      newObjective: NewObjective
   ): IO[BudgetError, Objective] =
     for {
       _ <- check(
-             createObjectiveRequest.targetMinor > 0,
+             newObjective.targetMinor > 0,
              BudgetError.Invalid("the target must be positive")
            )
       id        <- newId
@@ -526,12 +519,12 @@ final class BudgetPlanService(
                      Objective(
                        ObjectiveId.assume(id),
                        owner,
-                       createObjectiveRequest.kind,
-                       createObjectiveRequest.name,
-                       createObjectiveRequest.targetMinor,
-                       createObjectiveRequest.currency,
-                       createObjectiveRequest.dueDate,
-                       createObjectiveRequest.counterparty,
+                       newObjective.kind,
+                       newObjective.name,
+                       newObjective.targetMinor,
+                       newObjective.currency,
+                       newObjective.dueDate,
+                       newObjective.counterparty,
                        archived = false,
                        now
                      )

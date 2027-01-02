@@ -6,7 +6,6 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.accounting.{CreateBankRuleRequest, NewBankTransaction}
 import moneystack.model.{FreeText, Title}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
@@ -35,7 +34,7 @@ object BankingIntegrationSpec extends ZIOSpecDefault {
       ledgerAccountId: LedgerAccountId,
       bankRuleCondition: BankRuleCondition*
   ) =
-    CreateBankRuleRequest(
+    NewBankRule(
       name,
       Some(priority),
       BankRuleApplyTo.Both,

@@ -14,4 +14,16 @@ final case class CreateGoalRequest(
     monthlyContribution: Option[BigDecimal],
     expectedAnnualReturn: Option[BigDecimal],
     funding: List[GoalFunding]
-)
+) {
+
+  def newGoal: NewGoal = NewGoal(
+    name = name,
+    targetAmount = targetAmount,
+    currency = currency,
+    targetDate = targetDate,
+    monthlyContribution = monthlyContribution,
+    expectedAnnualReturn = expectedAnnualReturn,
+    funding = funding
+  )
+
+}

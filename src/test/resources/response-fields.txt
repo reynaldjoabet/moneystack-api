@@ -48,10 +48,11 @@ Disposal: accountId, activityId, assetId, cost, costBase, currency, date, procee
 Document: contactId, controlBaseMinor, createdAt, createdBy, currency, date, dueDate, entryId, exchangeRate, id, kind, memo, number, reference, subtotalMinor, taxMinor, totalMinor, voidedOn
 DocumentDetails: document, lines, paidMinor, status
 DocumentEvent: at, by, documentId, kind, note
+DocumentInput: contactId, date, dueDate, exchangeRate, lines(accountId, description, itemId, quantity, taxRateId, unitPriceMinor), memo, reference
 DocumentLine: accountId, amountMinor, description, itemId, lineNo, quantity, taxBps, taxMinor, taxRateId, unitPriceMinor
 DocumentSummary: document, paidMinor, status
 Draft: contactId, createdAt, createdBy, id, kind, updatedAt
-DraftResponse: document, draft
+DraftView: document, draft
 EmailAddress: email, verified
 FirePercentiles: age, p10, p50, p90
 FireResult: fiAge, fireNumber, percentiles, projection, reachedFiRate, realReturn, retireAt, successRate, yearsToFi
@@ -117,8 +118,8 @@ Reconciliation: accountId, closedAt, closingMinor, createdAt, createdBy, id, ope
 ReconciliationLine: amountMinor, cleared, date, entryId, lineNo, memo, reference
 ReconciliationView: clearedMinor, differenceMinor, lines, reconciliation
 RecurringDocument: active, contactId, createdAt, endDate, every, id, interval, issued, kind, maxOccurrences, startDate
-RecurringDocumentResponse: document, nextDue, recurringDocument
 RecurringDocumentRunReport: failed(error, recurringDocumentId), issued
+RecurringDocumentView: document, nextDue, recurringDocument
 RecurringTransaction: active, amountMinor, autoPay, budgetAccountId, categoryId, createdAt, endDate, frequency, id, interval, kind, lastDayOfMonth, maxOccurrences, movedTo, nextIndex, note, ownerId, payeeId, remindDaysBefore, startDate, title, txKind
 RecurringTransactionSuggestion: amountMinor, budgetAccountId, categoryId, count, currency, frequency, interval, lastDate, nextDue, payeeId, title, transactionIds, txKind
 RecurringTransactionView: monthlyCostMinor, nextDue, recurringTransaction
@@ -132,7 +133,6 @@ Rule: actions(categoryId, mode, payeeId, tagIds, type, value), conditions(field,
 RuleRunReport: applied, changed, matched, transactions
 SalesTax: currency, from, netPayableMinor, rows, to, totalCollectedMinor, totalPaidMinor
 SalesTaxLine: code, name, netMinor, purchasesTaxableMinor, rateBps, salesTaxableMinor, taxCollectedMinor, taxPaidMinor, taxRateId
-SaveDocumentRequest: contactId, date, dueDate, exchangeRate, lines(accountId, description, itemId, quantity, taxRateId, unitPriceMinor), memo, reference
 SaveUpOverview: health, progress, projectedAtTargetDate, projectedCompletion, requiredMonthlyContribution, trajectory
 SaveUpPoint: month, nominal, optimistic, pessimistic, target
 ScheduledBill: amountMinor, covered, due, paid, recurringTransactionId, title

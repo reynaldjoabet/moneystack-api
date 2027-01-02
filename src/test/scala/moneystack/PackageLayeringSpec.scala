@@ -58,6 +58,9 @@ class PackageLayeringSpec extends FunSuite {
     else if (from == Layer.Job && targetImport == "moneystack.Main") true
     else if (from == Layer.Job)
       targetLayer.rank >= Layer.Service.rank && targetLayer != Layer.HttpDto
+    else if (from == Layer.Service)
+      // A service works for jobs too, so it knows nothing about requests, answers and their JSON
+      from.rank < targetLayer.rank && targetLayer != Layer.HttpDto
     else if (from == Layer.HttpDto)
       targetLayer == Layer.Model || targetImport.startsWith("moneystack.client.banks")
     else if (from == Layer.HttpMiddleware)

@@ -1,0 +1,14 @@
+package moneystack.model.accounting
+
+import moneystack.model.Title
+
+final case class NewBankRule(
+    name: Title,
+    priority: Option[Int],
+    applyTo: BankRuleApplyTo,
+    conjunction: Conjunction,
+    conditions: List[BankRuleCondition],
+    accountId: LedgerAccountId,
+    contactId: Option[ContactId],
+    autoCategorize: Boolean
+)

@@ -9,4 +9,14 @@ final case class CreateCategoryRequest(
     parentId: Option[CategoryId],
     colour: Option[String],
     defaultTags: Option[List[TagId]] = None
-)
+) {
+
+  def newCategory: NewCategory = NewCategory(
+    name = name,
+    kind = kind,
+    parentId = parentId,
+    colour = colour,
+    defaultTags = defaultTags
+  )
+
+}

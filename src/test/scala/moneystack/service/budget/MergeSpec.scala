@@ -6,17 +6,6 @@ import java.util.UUID
 import zio.*
 import zio.test.*
 
-import moneystack.http.request.budget.{
-  CreateBudgetAccountRequest,
-  CreateBudgetRequest,
-  CreateCategoryRequest,
-  CreatePayeeRequest,
-  CreateRecurringTransactionRequest,
-  CreateRejectedRecurringTransactionRequest,
-  CreateRuleRequest,
-  Filter,
-  SaveTransactionRequest
-}
 import moneystack.model.{Frequency, Title}
 import moneystack.model.budget.*
 import moneystack.model.error.BudgetError
@@ -39,7 +28,9 @@ object MergeSpec extends ZIOSpecDefault {
   private val usd            = CurrencyCode.USD
   private def date(day: Int) = LocalDate.of(2026, 1, day)
   private def newUser        = Subject.assume(UUID.randomUUID().toString)
-  private val everything     = Filter(None, None, None, date(1), LocalDate.of(2026, 12, 31), 100)
+
+  private val everything =
+    TransactionFilter(None, None, None, date(1), LocalDate.of(2026, 12, 31), 100)
 
   private val module = ZIO.service[BudgetServices]
 
@@ -51,7 +42,7 @@ object MergeSpec extends ZIOSpecDefault {
   ) = module.flatMap(
     _.money.createBudgetAccount(
       owner,
-      CreateBudgetAccountRequest(name, BudgetAccountKind.Checking, currency, Some(opening))
+      NewBudgetAccount(name, BudgetAccountKind.Checking, currency, Some(opening))
     )
   )
 
@@ -59,7 +50,7 @@ object MergeSpec extends ZIOSpecDefault {
       budgetAccount: BudgetAccount,
       amountMinor: Long,
       kind: TransactionKind = TransactionKind.Expense
-  ) = SaveTransactionRequest(
+  ) = TransactionInput(
     budgetAccount.id,
     kind,
     amountMinor,
@@ -85,11 +76,11 @@ object MergeSpec extends ZIOSpecDefault {
     module.flatMap(
       _.money.createCategory(
         owner,
-        CreateCategoryRequest(name, CategoryKind.Expense, parent.map(_.id), None)
+        NewCategory(name, CategoryKind.Expense, parent.map(_.id), None)
       )
     )
 
-  private def budget(name: Title) = CreateBudgetRequest(
+  private def budget(name: Title) = NewBudget(
     name = name,
     amountMinor = 10_000,
     currency = usd,
@@ -106,7 +97,7 @@ object MergeSpec extends ZIOSpecDefault {
     pinned = None
   )
 
-  private def recurring(budgetAccount: BudgetAccount) = CreateRecurringTransactionRequest(
+  private def recurring(budgetAccount: BudgetAccount) = NewRecurringTransaction(
     kind = RecurringTransactionKind.Bill,
     title = Title("Rent"),
     budgetAccountId = budgetAccount.id,
@@ -125,7 +116,7 @@ object MergeSpec extends ZIOSpecDefault {
   )
 
   private def rule(conditions: List[RuleCondition], actions: List[Action]) =
-    CreateRuleRequest(Title("Rule"), None, None, conditions, actions)
+    NewRule(Title("Rule"), None, None, conditions, actions)
 
   private val anyTitle =
     RuleCondition.Text(TextField.Title, TextOperator.ContainsAny, List("nothing has this"))
@@ -145,7 +136,7 @@ object MergeSpec extends ZIOSpecDefault {
         child    <- category(testUser, Title("Lunch"), Some(goes))
         payee    <- services.money.createPayee(
                    testUser,
-                   CreatePayeeRequest(Title("Cafe"), None, Some(goes.id))
+                   NewPayee(Title("Cafe"), None, Some(goes.id))
                  )
         plain <- services.money.addTransaction(
                    testUser,
@@ -261,10 +252,10 @@ object MergeSpec extends ZIOSpecDefault {
         food     <- category(testUser, Title("Eating"))
         into     <-
           services.money
-            .createPayee(testUser, CreatePayeeRequest(Title("Cafe"), Some(List("CAFE 1")), None))
+            .createPayee(testUser, NewPayee(Title("Cafe"), Some(List("CAFE 1")), None))
         goes <- services.money.createPayee(
                   testUser,
-                  CreatePayeeRequest(
+                  NewPayee(
                     Title("Coffee Shop"),
                     Some(List("CAFE 1", "COFFEE LTD")),
                     Some(food.id)
@@ -280,7 +271,7 @@ object MergeSpec extends ZIOSpecDefault {
         rejected = (payeeId: PayeeId, amountMinor: Long) =>
                      services.plans.rejectRecurringTransaction(
                        testUser,
-                       CreateRejectedRecurringTransactionRequest(
+                       NewRejectedRecurringTransaction(
                          main.id,
                          TransactionKind.Expense,
                          Some(payeeId),
@@ -511,9 +502,9 @@ object MergeSpec extends ZIOSpecDefault {
         myCategory    <- category(testUser, Title("Eating"))
         theirCategory <- category(other, Title("Eating"))
         myPayee       <-
-          services.money.createPayee(testUser, CreatePayeeRequest(Title("Cafe"), None, None))
+          services.money.createPayee(testUser, NewPayee(Title("Cafe"), None, None))
         theirPayee <-
-          services.money.createPayee(other, CreatePayeeRequest(Title("Cafe"), None, None))
+          services.money.createPayee(other, NewPayee(Title("Cafe"), None, None))
         myTag        <- services.money.createTag(testUser, Title("trip"))
         theirTag     <- services.money.createTag(other, Title("trip"))
         merges        = services.merges

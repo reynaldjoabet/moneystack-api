@@ -4,11 +4,6 @@ import java.util.UUID
 
 import zio.*
 
-import moneystack.http.request.accounting.{
-  CreateContactRequest,
-  CreateItemRequest,
-  CreateTaxRateRequest
-}
 import moneystack.model.accounting.*
 import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.{ContactRepository, ItemRepository, TaxRateRepository}
@@ -23,17 +18,17 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
   def contacts(contactKind: Option[ContactKind]): UIO[List[Contact]] =
     database.connectWithoutUser(ContactRepository.list(contactKind))
 
-  def createContact(createContactRequest: CreateContactRequest): UIO[Contact] =
+  def createContact(newContact: NewContact): UIO[Contact] =
     Clock.instant.flatMap { now =>
       val contactId = ContactId.assume(UUID.randomUUID())
       database.connectWithoutUser(
         ContactRepository.create(
           Contact(
             contactId,
-            createContactRequest.kind,
-            createContactRequest.name,
-            createContactRequest.email,
-            createContactRequest.currency.getOrElse(posting.baseCurrency),
+            newContact.kind,
+            newContact.name,
+            newContact.email,
+            newContact.currency.getOrElse(posting.baseCurrency),
             active = true,
             now
           )
@@ -49,7 +44,7 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
   /**
     * A code taken, also by a request at the same moment, is `DuplicateCode`.
     */
-  def createTaxRate(createTaxRateRequest: CreateTaxRateRequest): IO[LedgerError, TaxRate] =
+  def createTaxRate(newTaxRate: NewTaxRate): IO[LedgerError, TaxRate] =
     Clock.instant.flatMap { now =>
       val taxRateId = TaxRateId.assume(UUID.randomUUID())
       database
@@ -57,15 +52,15 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
           TaxRateRepository.create(
             TaxRate(
               taxRateId,
-              createTaxRateRequest.code,
-              createTaxRateRequest.name,
-              createTaxRateRequest.rateBps,
+              newTaxRate.code,
+              newTaxRate.name,
+              newTaxRate.rateBps,
               active = true,
               now
             )
           )
         )
-        .someOrFail(LedgerError.DuplicateCode("tax rate", createTaxRateRequest.code.value))
+        .someOrFail(LedgerError.DuplicateCode("tax rate", newTaxRate.code.value))
     }
 
   def setTaxRateActive(taxRateId: TaxRateId, active: Boolean): UIO[Option[TaxRate]] =
@@ -73,12 +68,12 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
 
   def items: UIO[List[Item]] = database.connectWithoutUser(ItemRepository.list)
 
-  def createItem(createItemRequest: CreateItemRequest): IO[LedgerError, Item] =
+  def createItem(newItem: NewItem): IO[LedgerError, Item] =
     Clock.instant.flatMap { now =>
       database.transactOrRollbackWithoutUser {
         val chart     = posting.chart
-        val inventory = createItemRequest.kind == ItemKind.Inventory
-        val duplicate = LedgerError.DuplicateCode("item", createItemRequest.sku.value)
+        val inventory = newItem.kind == ItemKind.Inventory
+        val duplicate = LedgerError.DuplicateCode("item", newItem.sku.value)
 
         def ledgerAccount(ledgerAccountId: LedgerAccountId, expected: String)(
             accountType: AccountType => Boolean
@@ -93,13 +88,13 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
         for {
           incomeAccountId <-
             ledgerAccount(
-              createItemRequest.incomeAccountId.getOrElse(SystemAccounts.Sales.id),
+              newItem.incomeAccountId.getOrElse(SystemAccounts.Sales.id),
               "income"
             )(
               _.root == RootType.Income
             )
           expenseAccountId <- ledgerAccount(
-                                createItemRequest.expenseAccountId.getOrElse(
+                                newItem.expenseAccountId.getOrElse(
                                   if (inventory) SystemAccounts.CostOfGoodsSold.id
                                   else SystemAccounts.GeneralExpenses.id
                                 ),
@@ -110,7 +105,7 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
           stock <-
             if (inventory)
               ledgerAccount(
-                createItemRequest.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
+                newItem.inventoryAccountId.getOrElse(SystemAccounts.Inventory.id),
                 "inventory"
               )(
                 _ == AccountType.Inventory
@@ -120,11 +115,11 @@ final class CatalogService(database: UserDatabase, posting: PostingService) {
                     .create(
                       Item(
                         ItemId.assume(UUID.randomUUID()),
-                        createItemRequest.sku,
-                        createItemRequest.name,
-                        createItemRequest.kind,
-                        createItemRequest.sellPriceMinor,
-                        createItemRequest.costPriceMinor,
+                        newItem.sku,
+                        newItem.name,
+                        newItem.kind,
+                        newItem.sellPriceMinor,
+                        newItem.costPriceMinor,
                         incomeAccountId,
                         expenseAccountId,
                         stock,

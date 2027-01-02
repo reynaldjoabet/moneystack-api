@@ -4,11 +4,6 @@ import java.time.LocalDate
 
 import zio.*
 
-import moneystack.http.request.portfolio.{
-  CreateVentureDealRequest,
-  CreateVentureEventRequest,
-  CreateVenturePlatformRequest
-}
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.Bps
 import moneystack.model.portfolio.*
@@ -27,14 +22,14 @@ final class VentureService(ventureRepository: VentureRepository) {
 
   def createPlatform(
       owner: Subject,
-      createVenturePlatformRequest: CreateVenturePlatformRequest
+      newVenturePlatform: NewVenturePlatform
   ): IO[PortfolioError, VenturePlatform] =
     for {
       _ <- checkFees(
-             createVenturePlatformRequest.entryFeeBps,
-             createVenturePlatformRequest.managementFeeBps,
-             createVenturePlatformRequest.carryBps,
-             createVenturePlatformRequest.hurdleBps
+             newVenturePlatform.entryFeeBps,
+             newVenturePlatform.managementFeeBps,
+             newVenturePlatform.carryBps,
+             newVenturePlatform.hurdleBps
            )
       id              <- newId
       now             <- Clock.instant
@@ -43,12 +38,12 @@ final class VentureService(ventureRepository: VentureRepository) {
           VenturePlatform(
             VenturePlatformId.assume(id),
             owner,
-            createVenturePlatformRequest.name,
-            createVenturePlatformRequest.entryFeeBps.getOrElse(NoFee),
-            createVenturePlatformRequest.managementFeeBps.getOrElse(NoFee),
-            createVenturePlatformRequest.carryBps.getOrElse(NoFee),
-            createVenturePlatformRequest.hurdleBps.getOrElse(NoFee),
-            createVenturePlatformRequest.notes,
+            newVenturePlatform.name,
+            newVenturePlatform.entryFeeBps.getOrElse(NoFee),
+            newVenturePlatform.managementFeeBps.getOrElse(NoFee),
+            newVenturePlatform.carryBps.getOrElse(NoFee),
+            newVenturePlatform.hurdleBps.getOrElse(NoFee),
+            newVenturePlatform.notes,
             now
           )
         )
@@ -91,30 +86,30 @@ final class VentureService(ventureRepository: VentureRepository) {
 
   def createDeal(
       owner: Subject,
-      createVentureDealRequest: CreateVentureDealRequest
+      newVentureDeal: NewVentureDeal
   ): IO[PortfolioError, VentureDeal] =
     for {
       _ <- check(
-             isPositiveAmount(createVentureDealRequest.principal),
+             isPositiveAmount(newVentureDeal.principal),
              PortfolioError.InvalidInput("the principal must be positive")
            )
       _ <- check(
-             createVentureDealRequest.entryFee.forall(_ >= 0),
+             newVentureDeal.entryFee.forall(_ >= 0),
              PortfolioError.InvalidInput("the entry fee must not be negative")
            )
       _ <- checkFees(
-             createVentureDealRequest.entryFeeBps,
-             createVentureDealRequest.managementFeeBps,
-             createVentureDealRequest.carryBps,
-             createVentureDealRequest.hurdleBps
+             newVentureDeal.entryFeeBps,
+             newVentureDeal.managementFeeBps,
+             newVentureDeal.carryBps,
+             newVentureDeal.hurdleBps
            )
       _ <- check(
-             createVentureDealRequest.expectedExit.forall(
-               !_.isBefore(createVentureDealRequest.investmentDate)
+             newVentureDeal.expectedExit.forall(
+               !_.isBefore(newVentureDeal.investmentDate)
              ),
              PortfolioError.InvalidInput("the expected exit is before the investment")
            )
-      venturePlatform <- ZIO.foreach(createVentureDealRequest.platformId)(venturePlatformId =>
+      venturePlatform <- ZIO.foreach(newVentureDeal.platformId)(venturePlatformId =>
                            ventureRepository
                              .platforms(owner)
                              .map(_.find(_.id == venturePlatformId))
@@ -122,10 +117,10 @@ final class VentureService(ventureRepository: VentureRepository) {
                          )
       feeOf = (ownFee: Option[Bps], ofPlatform: VenturePlatform => Bps) =>
                 ownFee.orElse(venturePlatform.map(ofPlatform)).getOrElse(NoFee)
-      entryFee = createVentureDealRequest.entryFee.getOrElse(
+      entryFee = newVentureDeal.entryFee.getOrElse(
                    money(
-                     createVentureDealRequest.principal *
-                       feeOf(createVentureDealRequest.entryFeeBps, _.entryFeeBps).value / 10_000
+                     newVentureDeal.principal *
+                       feeOf(newVentureDeal.entryFeeBps, _.entryFeeBps).value / 10_000
                    )
                  )
       id          <- newId
@@ -134,19 +129,19 @@ final class VentureService(ventureRepository: VentureRepository) {
                        VentureDeal(
                          VentureDealId.assume(id),
                          owner,
-                         createVentureDealRequest.platformId,
-                         createVentureDealRequest.name,
-                         createVentureDealRequest.structure,
-                         createVentureDealRequest.targetCompany,
-                         createVentureDealRequest.currency,
-                         createVentureDealRequest.principal,
+                         newVentureDeal.platformId,
+                         newVentureDeal.name,
+                         newVentureDeal.structure,
+                         newVentureDeal.targetCompany,
+                         newVentureDeal.currency,
+                         newVentureDeal.principal,
                          entryFee,
-                         createVentureDealRequest.investmentDate,
-                         createVentureDealRequest.expectedExit,
-                         feeOf(createVentureDealRequest.managementFeeBps, _.managementFeeBps),
-                         feeOf(createVentureDealRequest.carryBps, _.carryBps),
-                         feeOf(createVentureDealRequest.hurdleBps, _.hurdleBps),
-                         createVentureDealRequest.notes,
+                         newVentureDeal.investmentDate,
+                         newVentureDeal.expectedExit,
+                         feeOf(newVentureDeal.managementFeeBps, _.managementFeeBps),
+                         feeOf(newVentureDeal.carryBps, _.carryBps),
+                         feeOf(newVentureDeal.hurdleBps, _.hurdleBps),
+                         newVentureDeal.notes,
                          now
                        )
                      )
@@ -163,29 +158,29 @@ final class VentureService(ventureRepository: VentureRepository) {
   def addEvent(
       owner: Subject,
       ventureDealId: VentureDealId,
-      createVentureEventRequest: CreateVentureEventRequest
+      newVentureEvent: NewVentureEvent
   ): IO[PortfolioError, VentureEvent] = {
-    val kind = createVentureEventRequest.kind
+    val kind = newVentureEvent.kind
     for {
       _ <- check(
-             createVentureEventRequest.amount.isDefined == kind.hasAmount &&
-               createVentureEventRequest.amount.forall(isPositiveAmount),
+             newVentureEvent.amount.isDefined == kind.hasAmount &&
+               newVentureEvent.amount.forall(isPositiveAmount),
              PortfolioError.InvalidInput(
                if (kind.hasAmount) s"${kind.key} needs a positive amount"
                else s"${kind.key} has no amount"
              )
            )
       _ <- check(
-             createVentureEventRequest.valueAfter.isDefined == kind.hasValue &&
-               createVentureEventRequest.valueAfter.forall(_ >= 0),
+             newVentureEvent.valueAfter.isDefined == kind.hasValue &&
+               newVentureEvent.valueAfter.forall(_ >= 0),
              PortfolioError.InvalidInput(
                if (kind.hasValue) s"${kind.key} needs the value afterwards, 0 or more"
                else s"${kind.key} has no value afterwards"
              )
            )
       _ <- check(
-             createVentureEventRequest.manualCarry.forall(carry =>
-               kind.hasCarry && carry >= 0 && createVentureEventRequest.amount.exists(carry <= _)
+             newVentureEvent.manualCarry.forall(carry =>
+               kind.hasCarry && carry >= 0 && newVentureEvent.amount.exists(carry <= _)
              ),
              PortfolioError.InvalidInput(
                "only a distribution and an exit have carry, from 0 to their amount"
@@ -199,11 +194,11 @@ final class VentureService(ventureRepository: VentureRepository) {
                           VentureEventId.assume(id),
                           ventureDealId,
                           kind,
-                          createVentureEventRequest.date,
-                          createVentureEventRequest.amount,
-                          createVentureEventRequest.valueAfter,
-                          createVentureEventRequest.manualCarry,
-                          createVentureEventRequest.notes,
+                          newVentureEvent.date,
+                          newVentureEvent.amount,
+                          newVentureEvent.valueAfter,
+                          newVentureEvent.manualCarry,
+                          newVentureEvent.notes,
                           now
                         )
                       )
