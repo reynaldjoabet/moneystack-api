@@ -14,7 +14,7 @@ import moneystack.http.error.AttachmentApiError
 import moneystack.http.middleware.UsageLimitMiddleware
 import moneystack.http.request.QueryReader
 import moneystack.http.response.budget.given
-import moneystack.http.routes.RouteSupport
+import moneystack.http.routes.UserRequestHandler
 import moneystack.http.JsonBody
 import moneystack.model.budget.*
 import moneystack.model.error.AttachmentError
@@ -42,8 +42,8 @@ final class AttachmentRoutes(
 
   import AttachmentRoutes.*
 
-  private val support = RouteSupport[AttachmentError](AttachmentApiError.of)
-  import support.*
+  private val userRequestHandler = UserRequestHandler[AttachmentError](AttachmentApiError.of)
+  import userRequestHandler.*
 
   private val list = Routes(
     Method.GET / "budget" / "attachments" -> handler((req: Request) =>

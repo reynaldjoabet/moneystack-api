@@ -8,16 +8,16 @@ import zio.http.{Request, Response, Status}
 import moneystack.http.error.PortfolioApiError
 import moneystack.http.request.QueryReader
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.RouteSupport
-import moneystack.http.routes.RouteSupport.Handled
+import moneystack.http.routes.UserRequestHandler
+import moneystack.http.routes.UserRequestHandler.Handled
 import moneystack.http.JsonBody
 import moneystack.model.error.PortfolioError
 import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.{InvestmentAccountId, NetWorthExclusions, Taxonomy}
 import resourceserver.model.jose.Subject
 
-private[portfolio] val portfolioSupport: RouteSupport[PortfolioError] =
-  RouteSupport[PortfolioError](PortfolioApiError.of)
+private[portfolio] val portfolioUserRequestHandler: UserRequestHandler[PortfolioError] =
+  UserRequestHandler[PortfolioError](PortfolioApiError.of)
 
 private[portfolio] def currency(
     req: Request,
@@ -55,11 +55,12 @@ private[portfolio] def reportForPeriod[A: ResponseEncoder](
       A
     ]
 ): Handled =
-  portfolioSupport.withUser(user =>
+  portfolioUserRequestHandler.withUser(user =>
     for {
       ids        <- accountFilter(req)
       (from, to) <- QueryReader.period(req)
       ccy        <- currency(req, defaultCurrency)
-      out        <- read(user, ids, from, to, ccy).mapBoth(portfolioSupport.errorResponse, JsonBody.ok(_))
+      out        <- read(user, ids, from, to, ccy)
+               .mapBoth(portfolioUserRequestHandler.errorResponse, JsonBody.ok(_))
     } yield out
   )

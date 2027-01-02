@@ -24,7 +24,7 @@ private[budget] final class BudgetInsightRoutes(
     insights: InsightService
 ) {
 
-  import budgetSupport.*
+  import budgetUserRequestHandler.*
 
   val routes: Routes[AccessTokenClaims, Response] = Routes(
     Method.GET / "budget" / "insights" / "summary" -> handler((req: Request) =>

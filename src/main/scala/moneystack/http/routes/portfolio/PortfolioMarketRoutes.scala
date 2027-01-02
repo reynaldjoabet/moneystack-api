@@ -23,7 +23,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     priceAlerts: PriceAlertService
 ) {
 
-  import portfolioSupport.*
+  import portfolioUserRequestHandler.*
 
   private val accounts = Routes(
     Method.GET / "portfolio" / "accounts" -> handler((_: Request) =>

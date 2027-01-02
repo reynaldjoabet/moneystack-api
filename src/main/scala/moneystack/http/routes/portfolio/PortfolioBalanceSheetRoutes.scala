@@ -25,7 +25,7 @@ private[portfolio] final class PortfolioBalanceSheetRoutes(
     ventures: VentureService
 ) {
 
-  import portfolioSupport.*
+  import portfolioUserRequestHandler.*
 
   private val planningRoutes = Routes(
     Method.POST / "portfolio" / "goals" -> handler((req: Request) =>

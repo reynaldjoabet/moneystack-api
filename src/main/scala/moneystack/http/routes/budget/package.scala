@@ -9,8 +9,8 @@ import moneystack.http.error.BudgetApiError
 import moneystack.http.request.QueryReader
 import moneystack.http.request.QueryReader.badRequest
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.{FeatureRoutes, RouteSupport}
-import moneystack.http.routes.RouteSupport.Handled
+import moneystack.http.routes.{FeatureRoutes, UserRequestHandler}
+import moneystack.http.routes.UserRequestHandler.Handled
 import moneystack.http.JsonBody
 import moneystack.model.budget.{BudgetAccountId, CalendarLoanPayment}
 import moneystack.model.error.BudgetError
@@ -25,8 +25,8 @@ import resourceserver.model.OAuthScope
 
 private val PortfolioScope = OAuthScope(FeatureRoutes.PortfolioRead)
 
-private[budget] val budgetSupport: RouteSupport[BudgetError] =
-  RouteSupport[BudgetError](BudgetApiError.of)
+private[budget] val budgetUserRequestHandler: UserRequestHandler[BudgetError] =
+  UserRequestHandler[BudgetError](BudgetApiError.of)
 
 private[budget] def currency(
     req: Request,
@@ -79,7 +79,7 @@ private[budget] def withLoans(req: Request, netWorth: NetWorthService)(
             .response
         )
         .when(loans && !claims.scope.exists(_.includes(PortfolioScope))) *>
-        budgetSupport.withUser(user =>
+        budgetUserRequestHandler.withUser(user =>
           work(
             user,
             (from, until) =>
@@ -103,10 +103,10 @@ private[budget] def insight[A: ResponseEncoder](
 )(
     report: (Subject, Period, CurrencyCode, Option[List[BudgetAccountId]]) => IO[BudgetError, A]
 ): Handled =
-  budgetSupport.withUser(user =>
+  budgetUserRequestHandler.withUser(user =>
     reportFilters(req, defaultCurrency, withAccountFilter).flatMap(
       (period, ccy, budgetAccountIds) =>
         report(user, period, ccy, budgetAccountIds)
-          .mapBoth(budgetSupport.errorResponse, JsonBody.ok(_))
+          .mapBoth(budgetUserRequestHandler.errorResponse, JsonBody.ok(_))
     )
   )

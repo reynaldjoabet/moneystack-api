@@ -23,7 +23,7 @@ private[budget] final class BudgetTransactionRoutes(
     money: MoneyService
 ) {
 
-  import budgetSupport.*
+  import budgetUserRequestHandler.*
 
   private def updatedCount(n: Int): Map[String, Int] = Map("updated" -> n)
 

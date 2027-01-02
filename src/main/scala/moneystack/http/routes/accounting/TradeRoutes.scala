@@ -9,7 +9,7 @@ import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.accounting.{given, *}
 import moneystack.http.response.accounting.given
 import moneystack.http.response.ResponseEncoder
-import moneystack.http.routes.RouteSupport.Handled
+import moneystack.http.routes.UserRequestHandler.Handled
 import moneystack.http.JsonBody
 import moneystack.model.accounting.*
 import moneystack.service.accounting.{CatalogService, TradeService}
@@ -21,8 +21,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
 
-  private val support = AccountingRoutes.support
-  import support.*
+  import accountingUserRequestHandler.*
 
   /**
     * `POST .../{id}/active` with `{"active": ...}`: 200 with the row, 404 without one.

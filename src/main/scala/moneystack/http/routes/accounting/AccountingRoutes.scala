@@ -3,10 +3,7 @@ package moneystack.http.routes.accounting
 import zio.*
 import zio.http.*
 
-import moneystack.http.error.LedgerApiError
 import moneystack.http.middleware.IdempotencyMiddleware
-import moneystack.http.routes.RouteSupport
-import moneystack.model.error.LedgerError
 import moneystack.repository.accounting.AccountantRepository
 import moneystack.service.accounting.*
 import resourceserver.http.error.ApiError
@@ -60,12 +57,5 @@ final class AccountingRoutes(
         Routes.fromIterable(allRoutes.routes.filterNot(_.routePattern.method == Method.GET))
       )
     )
-
-}
-
-object AccountingRoutes {
-
-  private[accounting] def support: RouteSupport[LedgerError] =
-    RouteSupport[LedgerError](LedgerApiError.of)
 
 }

@@ -8,7 +8,7 @@ import zio.http.*
 import moneystack.http.error.NotificationApiError
 import moneystack.http.request.notification.{given, *}
 import moneystack.http.response.notification.{given, *}
-import moneystack.http.routes.RouteSupport
+import moneystack.http.routes.UserRequestHandler
 import moneystack.http.JsonBody
 import moneystack.model.error.NotificationError
 import moneystack.model.notification.*
@@ -20,8 +20,8 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class NotificationRoutes(notificationService: NotificationService) {
 
-  private val support = RouteSupport[NotificationError](NotificationApiError.of)
-  import support.*
+  private val userRequestHandler = UserRequestHandler[NotificationError](NotificationApiError.of)
+  import userRequestHandler.*
 
   private val list = Routes(
     Method.GET / "notifications" -> handler((_: Request) =>

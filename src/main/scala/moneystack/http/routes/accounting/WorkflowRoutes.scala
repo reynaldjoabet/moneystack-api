@@ -19,8 +19,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
 
-  private val support = AccountingRoutes.support
-  import support.*
+  import accountingUserRequestHandler.*
 
   /**
     * Drafts, history and recurring templates under `/accountant/invoices` or `/accountant/bills`.

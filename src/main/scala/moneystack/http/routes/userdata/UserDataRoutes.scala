@@ -4,7 +4,7 @@ import zio.http.*
 
 import moneystack.http.request.QueryReader
 import moneystack.http.response.userdata.{SharedAccountsResponse, given}
-import moneystack.http.routes.RouteSupport
+import moneystack.http.routes.UserRequestHandler
 import moneystack.http.JsonBody
 import moneystack.model.error.UserDeletionError
 import moneystack.service.userdata.UserDeletionService
@@ -17,8 +17,8 @@ final class UserDataRoutes(userDeletionService: UserDeletionService) {
 
   import UserDataRoutes.*
 
-  private val support = RouteSupport[Nothing](identity)
-  import support.*
+  private val userRequestHandler = UserRequestHandler[Nothing](identity)
+  import userRequestHandler.*
 
   /**
     * Can't be undone. When others can see accounts of the user, it is refused with a list of them,

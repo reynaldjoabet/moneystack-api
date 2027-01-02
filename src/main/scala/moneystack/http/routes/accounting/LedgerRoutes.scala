@@ -19,8 +19,7 @@ import resourceserver.model.token.AccessTokenClaims
   */
 final class LedgerRoutes(ledger: LedgerService) {
 
-  private val support = AccountingRoutes.support
-  import support.*
+  import accountingUserRequestHandler.*
 
   private val accounts = Routes(
     Method.GET / "accountant" / "ledger" / "accounts" -> handler((_: Request) =>
