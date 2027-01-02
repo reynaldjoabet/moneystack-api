@@ -46,7 +46,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.POST / "accountant" / "contacts" -> handler((req: Request) =>
-      withBody[CreateContactRequest, Contact](req, Status.Created)((_, createContactRequest) =>
+      withJsonBody[CreateContactRequest, Contact](req, Status.Created)((_, createContactRequest) =>
         catalog.createContact(createContactRequest.toNewContact)
       )
     ),
@@ -57,7 +57,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       respond(_ => catalog.taxRates)
     ),
     Method.POST / "accountant" / "tax-rates" -> handler((req: Request) =>
-      withBody[CreateTaxRateRequest, TaxRate](req, Status.Created)((_, createTaxRateRequest) =>
+      withJsonBody[CreateTaxRateRequest, TaxRate](req, Status.Created)((_, createTaxRateRequest) =>
         catalog.createTaxRate(createTaxRateRequest.toNewTaxRate)
       )
     ),
@@ -66,7 +66,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.GET / "accountant" / "items"  -> handler((_: Request) => respond(_ => catalog.items)),
     Method.POST / "accountant" / "items" -> handler((req: Request) =>
-      withBody[CreateItemRequest, Item](req, Status.Created)((_, createItemRequest) =>
+      withJsonBody[CreateItemRequest, Item](req, Status.Created)((_, createItemRequest) =>
         catalog.createItem(createItemRequest.toNewItem)
       )
     ),
@@ -77,7 +77,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       withUser(_ => QueryReader.limit(req).flatMap(trade.adjustments).map(JsonResponse.ok(_)))
     ),
     Method.POST / "accountant" / "inventory" / "adjustments" -> handler((req: Request) =>
-      withBody[CreateAdjustmentRequest, InventoryAdjustment](req, Status.Created)(
+      withJsonBody[CreateAdjustmentRequest, InventoryAdjustment](req, Status.Created)(
         (user, createAdjustmentRequest) =>
           trade.adjustStock(createAdjustmentRequest.toNewInventoryAdjustment, user)
       )
@@ -100,7 +100,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
-      withBody[SaveDocumentRequest, DocumentDetails](req, Status.Created)(
+      withJsonBody[SaveDocumentRequest, DocumentDetails](req, Status.Created)(
         (user, saveDocumentRequest) =>
           trade.createDocument(documentKind, saveDocumentRequest.toSaveDocument, user)
       )
@@ -114,7 +114,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ReversePostingRequest, DocumentDetails](req)((user, reversePostingRequest) =>
+        withJsonBody[ReversePostingRequest, DocumentDetails](req)((user, reversePostingRequest) =>
           trade.voidDocument(DocumentId.assume(id), reversePostingRequest.date, user)
         )
     )
@@ -134,7 +134,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.POST / "accountant" / segment -> handler((req: Request) =>
-      withBody[CreateSettlementRequest, SettlementDetails](req, Status.Created)(
+      withJsonBody[CreateSettlementRequest, SettlementDetails](req, Status.Created)(
         (user, createSettlementRequest) =>
           trade.settle(documentKind, createSettlementRequest.toNewSettlement, user)
       )
@@ -148,7 +148,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "void" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ReversePostingRequest, SettlementDetails](req)((user, reversePostingRequest) =>
+        withJsonBody[ReversePostingRequest, SettlementDetails](req)((user, reversePostingRequest) =>
           trade.voidSettlement(SettlementId.assume(id), reversePostingRequest.date, user)
         )
     )
@@ -166,7 +166,7 @@ final class TradeRoutes(catalog: CatalogService, trade: TradeService) {
       )
     ),
     Method.GET / "accountant" / "reports" / "sales-tax" -> handler((req: Request) =>
-      withUser(_ => QueryReader.period(req).flatMap((f, t) => responseOf(trade.salesTax(f, t))))
+      withUser(_ => QueryReader.period(req).flatMap((f, t) => toResponse(trade.salesTax(f, t))))
     ),
     Method.GET / "accountant" / "reports" / "inventory-valuation" -> handler((req: Request) =>
       withUser(_ => QueryReader.asOf(req).flatMap(trade.inventoryValuation).map(JsonResponse.ok(_)))

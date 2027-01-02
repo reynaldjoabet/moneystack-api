@@ -32,7 +32,7 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => money.budgetAccounts(user))
     ),
     Method.POST / "budget" / "accounts" -> handler((req: Request) =>
-      withBody[CreateBudgetAccountRequest, BudgetAccount](req, Status.Created)(
+      withJsonBody[CreateBudgetAccountRequest, BudgetAccount](req, Status.Created)(
         (user, createBudgetAccountRequest) =>
           money.createBudgetAccount(user, createBudgetAccountRequest.toNewBudgetAccount)
       )
@@ -92,7 +92,7 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => money.categories(user))
     ),
     Method.POST / "budget" / "categories" -> handler((req: Request) =>
-      withBody[CreateCategoryRequest, Category](req, Status.Created)(
+      withJsonBody[CreateCategoryRequest, Category](req, Status.Created)(
         (user, createCategoryRequest) =>
           money.createCategory(user, createCategoryRequest.toNewCategory)
       )
@@ -111,7 +111,7 @@ private[budget] final class BudgetAccountRoutes(
     ),
     Method.PUT / "budget" / "categories" / uuid("id") / "default-tags" -> handler(
       (id: UUID, req: Request) =>
-        withBody[SetCategoryDefaultTagsRequest, DefaultTags](req)(
+        withJsonBody[SetCategoryDefaultTagsRequest, DefaultTags](req)(
           (user, setCategoryDefaultTagsRequest) =>
             money.setDefaultTags(
               user,
@@ -125,18 +125,18 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => money.payees(user))
     ),
     Method.POST / "budget" / "payees" -> handler((req: Request) =>
-      withBody[CreatePayeeRequest, Payee](req, Status.Created)((user, createPayeeRequest) =>
+      withJsonBody[CreatePayeeRequest, Payee](req, Status.Created)((user, createPayeeRequest) =>
         money.createPayee(user, createPayeeRequest.toNewPayee)
       )
     ),
     Method.GET / "budget" / "tags"  -> handler((_: Request) => respond(user => money.tags(user))),
     Method.POST / "budget" / "tags" -> handler((req: Request) =>
-      withBody[CreateTagRequest, Tag](req, Status.Created)((user, createTagRequest) =>
+      withJsonBody[CreateTagRequest, Tag](req, Status.Created)((user, createTagRequest) =>
         money.createTag(user, createTagRequest.name)
       )
     ),
     Method.PUT / "budget" / "tags" / uuid("id") / "target" -> handler((id: UUID, req: Request) =>
-      withBody[SetTagTargetRequest, Tag](req)((user, setTagTargetRequest) =>
+      withJsonBody[SetTagTargetRequest, Tag](req)((user, setTagTargetRequest) =>
         money.setTagTarget(user, TagId.assume(id), setTagTargetRequest.targetPct)
       )
     )
@@ -145,29 +145,30 @@ private[budget] final class BudgetAccountRoutes(
   private val merging = Routes(
     Method.POST / "budget" / "categories" / uuid("id") / "merge" -> handler(
       (id: UUID, req: Request) =>
-        withBody[MergeCategoryRequest, MergeReport](req)((user, mergeCategoryRequest) =>
+        withJsonBody[MergeCategoryRequest, MergeReport](req)((user, mergeCategoryRequest) =>
           merges.mergeCategories(user, CategoryId.assume(id), mergeCategoryRequest.into)
         )
     ),
     Method.POST / "budget" / "payees" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
-      withBody[MergePayeeRequest, MergeReport](req)((user, mergePayeeRequest) =>
+      withJsonBody[MergePayeeRequest, MergeReport](req)((user, mergePayeeRequest) =>
         merges.mergePayees(user, PayeeId.assume(id), mergePayeeRequest.into)
       )
     ),
     Method.POST / "budget" / "tags" / uuid("id") / "merge" -> handler((id: UUID, req: Request) =>
-      withBody[MergeTagRequest, MergeReport](req)((user, mergeTagRequest) =>
+      withJsonBody[MergeTagRequest, MergeReport](req)((user, mergeTagRequest) =>
         merges.mergeTags(user, TagId.assume(id), mergeTagRequest.into)
       )
     ),
     Method.POST / "budget" / "accounts" / uuid("id") / "merge" -> handler(
       (id: UUID, req: Request) =>
-        withBody[MergeBudgetAccountRequest, MergeReport](req)((user, mergeBudgetAccountRequest) =>
-          merges.mergeBudgetAccounts(
-            user,
-            BudgetAccountId.assume(id),
-            mergeBudgetAccountRequest.into,
-            mergeBudgetAccountRequest.deleteTransfersBetween.getOrElse(false)
-          )
+        withJsonBody[MergeBudgetAccountRequest, MergeReport](req)(
+          (user, mergeBudgetAccountRequest) =>
+            merges.mergeBudgetAccounts(
+              user,
+              BudgetAccountId.assume(id),
+              mergeBudgetAccountRequest.into,
+              mergeBudgetAccountRequest.deleteTransfersBetween.getOrElse(false)
+            )
         )
     )
   )
@@ -177,7 +178,7 @@ private[budget] final class BudgetAccountRoutes(
       respond(user => templates.list(user))
     ),
     Method.POST / "budget" / "templates" -> handler((req: Request) =>
-      withBody[CreateTransactionTemplateRequest, TransactionTemplate](req, Status.Created)(
+      withJsonBody[CreateTransactionTemplateRequest, TransactionTemplate](req, Status.Created)(
         (user, createTransactionTemplateRequest) =>
           templates.create(user, createTransactionTemplateRequest.toNewTransactionTemplate)
       )
@@ -186,17 +187,23 @@ private[budget] final class BudgetAccountRoutes(
       noContent(user => templates.delete(user, TransactionTemplateId.assume(id)))
     ),
     Method.POST / "budget" / "templates" / uuid("id") / "use" -> handler((id: UUID, req: Request) =>
-      withBody[UseTemplateRequest, Transaction](req, Status.Created)((user, useTemplateRequest) =>
-        QueryReader.today.flatMap(
-          templates.use(user, TransactionTemplateId.assume(id), useTemplateRequest.toTemplateUse, _)
-        )
+      withJsonBody[UseTemplateRequest, Transaction](req, Status.Created)(
+        (user, useTemplateRequest) =>
+          QueryReader.today.flatMap(
+            templates.use(
+              user,
+              TransactionTemplateId.assume(id),
+              useTemplateRequest.toTemplateUse,
+              _
+            )
+          )
       )
     )
   )
 
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.PUT / "budget" / "fx-rates" -> handler((req: Request) =>
-      withBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
+      withJsonBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
         money.addRates(body.rates).map(n => Map("saved" -> n))
       )
     )

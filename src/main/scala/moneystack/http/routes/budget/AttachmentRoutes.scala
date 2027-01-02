@@ -70,7 +70,7 @@ final class AttachmentRoutes(
           QueryReader
             .withDefault(req, "name", FileName("attachment"))(text => Right(FileName.cleaned(text)))
             .flatMap(fileName =>
-              responseOf(
+              toResponse(
                 attachmentService
                   .add(user, TransactionId.assume(id), fileName)(content(req)),
                 Status.Created

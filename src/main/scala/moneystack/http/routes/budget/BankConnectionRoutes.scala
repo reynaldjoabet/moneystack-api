@@ -38,13 +38,14 @@ final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
     ),
     Method.PUT / "budget" / "bank-connections" / uuid("id") / "accounts" / uuid("accountId") ->
       handler((id: UUID, accountId: UUID, req: Request) =>
-        withBody[LinkBankAccountRequest, BankConnectionView](req)((user, linkBankAccountRequest) =>
-          bankConnectionService.link(
-            user,
-            BankConnectionId.assume(id),
-            ConnectedBankAccountId.assume(accountId),
-            linkBankAccountRequest.toBankAccountLink
-          )
+        withJsonBody[LinkBankAccountRequest, BankConnectionView](req)(
+          (user, linkBankAccountRequest) =>
+            bankConnectionService.link(
+              user,
+              BankConnectionId.assume(id),
+              ConnectedBankAccountId.assume(accountId),
+              linkBankAccountRequest.toBankAccountLink
+            )
         )
       ),
     Method.POST / "budget" / "bank-connections" / uuid("id") / "sync" -> handler(
@@ -52,7 +53,7 @@ final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
         noContent(user => bankConnectionService.requestSync(user, BankConnectionId.assume(id)))
     ),
     Method.POST / "budget" / "bank-connections" -> handler((req: Request) =>
-      withBody[NewBankConnection, BankConnectionView](req, Status.Accepted)(
+      withJsonBody[NewBankConnection, BankConnectionView](req, Status.Accepted)(
         (user, newBankConnection) =>
           bankConnectionService.connect(
             user,
@@ -64,14 +65,14 @@ final class BankConnectionRoutes(bankConnectionService: BankConnectionService) {
     ),
     Method.PUT / "budget" / "bank-connections" / uuid("id") / "tokens" -> handler(
       (id: UUID, req: Request) =>
-        withBody[BankTokens, BankConnectionView](req, Status.Accepted)((user, bankTokens) =>
+        withJsonBody[BankTokens, BankConnectionView](req, Status.Accepted)((user, bankTokens) =>
           bankConnectionService.replaceTokens(user, BankConnectionId.assume(id), bankTokens)
         )
     ),
     Method.POST / "budget" / "bank-connections" / uuid("id") / "refresh" -> handler(
       (id: UUID, _: Request) =>
         withUser(user =>
-          responseOf(
+          toResponse(
             bankConnectionService.refresh(user, BankConnectionId.assume(id)),
             Status.Accepted
           )

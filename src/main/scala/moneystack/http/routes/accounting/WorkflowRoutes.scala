@@ -30,13 +30,14 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       respond(_ => workflow.drafts(documentKind))
     ),
     Method.POST / "accountant" / segment / "drafts" -> handler((req: Request) =>
-      withBody[SaveDocumentRequest, DraftView](req, Status.Created)((user, saveDocumentRequest) =>
-        workflow.saveDraft(documentKind, None, saveDocumentRequest.toSaveDocument, user)
+      withJsonBody[SaveDocumentRequest, DraftView](req, Status.Created)(
+        (user, saveDocumentRequest) =>
+          workflow.saveDraft(documentKind, None, saveDocumentRequest.toSaveDocument, user)
       )
     ),
     Method.PUT / "accountant" / segment / "drafts" / uuid("id") -> handler(
       (id: UUID, req: Request) =>
-        withBody[SaveDocumentRequest, DraftView](req)((user, saveDocumentRequest) =>
+        withJsonBody[SaveDocumentRequest, DraftView](req)((user, saveDocumentRequest) =>
           workflow.saveDraft(
             documentKind,
             Some(DraftId.assume(id)),
@@ -47,14 +48,14 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / segment / uuid("id") / "sent" -> handler(
       (id: UUID, req: Request) =>
-        withBody[CreateDocumentEventRequest, DocumentEvent](req)(
+        withJsonBody[CreateDocumentEventRequest, DocumentEvent](req)(
           (user, createDocumentEventRequest) =>
             workflow.markSent(DocumentId.assume(id), createDocumentEventRequest.note, user)
         )
     ),
     Method.POST / "accountant" / segment / uuid("id") / "remind" -> handler(
       (id: UUID, req: Request) =>
-        withBody[CreateDocumentEventRequest, DocumentEvent](req)(
+        withJsonBody[CreateDocumentEventRequest, DocumentEvent](req)(
           (user, createDocumentEventRequest) =>
             workflow.remind(DocumentId.assume(id), createDocumentEventRequest.note, user)
         )
@@ -63,7 +64,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       (id: UUID, _: Request) => respond(_ => workflow.history(DocumentId.assume(id)))
     ),
     Method.POST / "accountant" / segment / "recurring" -> handler((req: Request) =>
-      withBody[CreateRecurringDocumentRequest, RecurringDocumentView](
+      withJsonBody[CreateRecurringDocumentRequest, RecurringDocumentView](
         req,
         Status.Created
       )((user, createRecurringDocumentRequest) =>
@@ -82,7 +83,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / "drafts" / uuid("id") / "issue" -> handler(
       (id: UUID, _: Request) =>
-        withUser(user => responseOf(workflow.issueDraft(DraftId.assume(id), user), Status.Created))
+        withUser(user => toResponse(workflow.issueDraft(DraftId.assume(id), user), Status.Created))
     )
   )
 
@@ -120,18 +121,18 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
 
   private val cashMovements = Routes(
     Method.POST / "accountant" / "banking" / "money-in" -> handler((req: Request) =>
-      withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
+      withJsonBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
         (user, createMovementRequest) => cash.moneyIn(createMovementRequest.toNewCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "money-out" -> handler((req: Request) =>
-      withBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
+      withJsonBody[CreateMovementRequest, JournalEntry](req, Status.Created)(
         (user, createMovementRequest) =>
           cash.moneyOut(createMovementRequest.toNewCashMovement, user)
       )
     ),
     Method.POST / "accountant" / "banking" / "transfers" -> handler((req: Request) =>
-      withBody[CreateTransferRequest, JournalEntry](req, Status.Created)(
+      withJsonBody[CreateTransferRequest, JournalEntry](req, Status.Created)(
         (user, createTransferRequest) =>
           cash.transfer(createTransferRequest.toNewCashTransfer, user)
       )
@@ -152,17 +153,17 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
       )
     ),
     Method.POST / "accountant" / "reconciliations" -> handler((req: Request) =>
-      withBody[CreateReconciliationRequest, ReconciliationView](req, Status.Created)(
+      withJsonBody[CreateReconciliationRequest, ReconciliationView](req, Status.Created)(
         (user, createReconciliationRequest) =>
           cash.startReconciliation(createReconciliationRequest.toNewReconciliation, user)
       )
     ),
     Method.GET / "accountant" / "reconciliations" / uuid("id") -> handler((id: UUID, _: Request) =>
-      withUser(_ => responseOf(cash.reconciliation(reconciliation(id))))
+      withUser(_ => toResponse(cash.reconciliation(reconciliation(id))))
     ),
     Method.POST / "accountant" / "reconciliations" / uuid("id") / "lines" -> handler(
       (id: UUID, req: Request) =>
-        withBody[SetReconciliationLinesClearedRequest, ReconciliationView](req)(
+        withJsonBody[SetReconciliationLinesClearedRequest, ReconciliationView](req)(
           (_, setReconciliationLinesClearedRequest) =>
             cash.setCleared(
               reconciliation(id),
@@ -173,7 +174,7 @@ final class WorkflowRoutes(workflow: WorkflowService, cash: CashService) {
     ),
     Method.POST / "accountant" / "reconciliations" / uuid("id") / "close" -> handler(
       (id: UUID, _: Request) =>
-        withUser(_ => responseOf(cash.closeReconciliation(reconciliation(id))))
+        withUser(_ => toResponse(cash.closeReconciliation(reconciliation(id))))
     )
   )
 

@@ -43,7 +43,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
       withUser(user => notificationService.preferences(user).map(JsonResponse.ok(_)))
     ),
     Method.PUT / "notifications" / "preferences" -> handler((req: Request) =>
-      withBody[UpdateNotificationPreferenceRequest, NotificationPreference](req)(
+      withJsonBody[UpdateNotificationPreferenceRequest, NotificationPreference](req)(
         (user, updateNotificationPreferenceRequest) =>
           notificationService.savePreference(
             user,
@@ -61,7 +61,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val emailWrites = Routes(
     Method.PUT / "notifications" / "email" -> handler((req: Request) =>
-      withBody[SetEmailRequest, EmailAddress](req)((user, setEmailRequest) =>
+      withJsonBody[SetEmailRequest, EmailAddress](req)((user, setEmailRequest) =>
         notificationService.setEmail(user, setEmailRequest.email)
       )
     ),
@@ -94,7 +94,7 @@ final class NotificationRoutes(notificationService: NotificationService) {
 
   private val pushWrites = Routes(
     Method.POST / "notifications" / "push-subscriptions" -> handler((req: Request) =>
-      withBody[CreatePushSubscriptionRequest, PushDevice](req, Status.Created)(
+      withJsonBody[CreatePushSubscriptionRequest, PushDevice](req, Status.Created)(
         (user, createPushSubscriptionRequest) =>
           notificationService.subscribe(user, createPushSubscriptionRequest.toNewPushSubscription)
       )

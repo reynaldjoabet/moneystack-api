@@ -54,7 +54,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     ),
     Method.PUT / "portfolio" / "accounts" / uuid("id") / "balances" -> handler(
       (id: UUID, req: Request) =>
-        withBody[RecordAccountBalanceRequest, BalanceSnapshot](req)(
+        withJsonBody[RecordAccountBalanceRequest, BalanceSnapshot](req)(
           (user, recordAccountBalanceRequest) =>
             portfolio.recordBalance(
               user,
@@ -80,13 +80,13 @@ private[portfolio] final class PortfolioMarketRoutes(
       )
     ),
     Method.POST / "portfolio" / "assets" -> handler((req: Request) =>
-      withBody[CreateAssetRequest, Asset](req, Status.Created)((user, createAssetRequest) =>
+      withJsonBody[CreateAssetRequest, Asset](req, Status.Created)((user, createAssetRequest) =>
         portfolio.createOwnAsset(user, createAssetRequest.toNewAsset)
       )
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ImportClosePricesRequest, Map[String, Int]](req)((user, body) =>
+        withJsonBody[ImportClosePricesRequest, Map[String, Int]](req)((user, body) =>
           portfolio.addOwnQuotes(user, AssetId.assume(id), body.prices).map(n => Map("saved" -> n))
         )
     ),
@@ -94,7 +94,7 @@ private[portfolio] final class PortfolioMarketRoutes(
       "taxonomy"
     ) -> handler((id: UUID, taxonomyText: String, req: Request) =>
       taxonomy(taxonomyText).flatMap(taxonomy =>
-        withBody[SetCategoryWeightsRequest, List[Classification]](req)((user, body) =>
+        withJsonBody[SetCategoryWeightsRequest, List[Classification]](req)((user, body) =>
           portfolio.classifyOwn(
             user,
             AssetId.assume(id),
@@ -110,7 +110,7 @@ private[portfolio] final class PortfolioMarketRoutes(
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "price-source" -> handler(
       (id: UUID, req: Request) =>
-        withBody[SetPriceSourceRequest, PriceSource](req)((user, setPriceSourceRequest) =>
+        withJsonBody[SetPriceSourceRequest, PriceSource](req)((user, setPriceSourceRequest) =>
           portfolio
             .setOwnPriceSource(user, AssetId.assume(id), setPriceSourceRequest.toSetPriceSource)
         )
@@ -123,7 +123,7 @@ private[portfolio] final class PortfolioMarketRoutes(
       withUser(user => priceAlerts.list(user).map(JsonResponse.ok(_)))
     ),
     Method.POST / "portfolio" / "price-alerts" -> handler((req: Request) =>
-      withBody[CreatePriceAlertRequest, PriceAlert](req, Status.Created)(
+      withJsonBody[CreatePriceAlertRequest, PriceAlert](req, Status.Created)(
         (user, createPriceAlertRequest) =>
           priceAlerts.create(user, createPriceAlertRequest.toNewPriceAlert)
       )
@@ -147,14 +147,14 @@ private[portfolio] final class PortfolioMarketRoutes(
 
   val sharedRoutes: Routes[AccessTokenClaims, Response] = Routes(
     Method.POST / "portfolio" / "shared-assets" -> handler((req: Request) =>
-      withBody[CreateAssetRequest, Asset](req, Status.Created)((_, createAssetRequest) =>
+      withJsonBody[CreateAssetRequest, Asset](req, Status.Created)((_, createAssetRequest) =>
         portfolio.createSharedAsset(createAssetRequest.toNewAsset)
       )
     ),
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
       handler((id: UUID, taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[SetCategoryWeightsRequest, List[Classification]](req)((_, body) =>
+          withJsonBody[SetCategoryWeightsRequest, List[Classification]](req)((_, body) =>
             portfolio
               .classifyShared(
                 AssetId.assume(id),
@@ -166,7 +166,7 @@ private[portfolio] final class PortfolioMarketRoutes(
       ),
     Method.PUT / "portfolio" / "assets" / uuid("id") / "price-source" -> handler(
       (id: UUID, req: Request) =>
-        withBody[SetPriceSourceRequest, PriceSource](req)((_, setPriceSourceRequest) =>
+        withJsonBody[SetPriceSourceRequest, PriceSource](req)((_, setPriceSourceRequest) =>
           portfolio
             .setSharedPriceSource(AssetId.assume(id), setPriceSourceRequest.toSetPriceSource)
         )
@@ -176,12 +176,12 @@ private[portfolio] final class PortfolioMarketRoutes(
         noContent(_ => portfolio.deleteSharedPriceSource(AssetId.assume(id)))
     ),
     Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
-      withBody[ImportQuotesRequest, Map[String, Int]](req)((_, body) =>
+      withJsonBody[ImportQuotesRequest, Map[String, Int]](req)((_, body) =>
         portfolio.addSharedQuotes(body.quotes).map(n => Map("saved" -> n))
       )
     ),
     Method.PUT / "portfolio" / "fx-rates" -> handler((req: Request) =>
-      withBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
+      withJsonBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
         portfolio.addFxRates(body.rates).map(n => Map("saved" -> n))
       )
     )

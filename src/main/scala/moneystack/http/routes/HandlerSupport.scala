@@ -31,7 +31,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
       work: Subject => IO[Response, Response]
   ): ZIO[AccessTokenClaims, Response, Response] =
     ZIO.serviceWithZIO[AccessTokenClaims](claims =>
-      refuseOverflow(refuseCollision(refuseSlow(work(claims.sub))))
+      handleOverflow(handleConflict(handleTimeout(work(claims.sub))))
     )
 
   /**
@@ -39,7 +39,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
     * times a price, or all amounts of a report. That is the caller's to correct. The cause is
     * logged, because it could also be a mistake in our calculation.
     */
-  private def refuseOverflow(work: IO[Response, Response]): IO[Response, Response] =
+  private def handleOverflow(work: IO[Response, Response]): IO[Response, Response] =
     work.catchSomeCause {
       case cause if cause.defects.exists(isOverflow) =>
         ZIO.logWarningCause("A calculated amount is too large", cause) *>
@@ -47,19 +47,19 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
     }
 
   private def isOverflow(defect: Throwable): Boolean =
-    causes(defect).exists {
+    causeChain(defect).exists {
       case _: ArithmeticException => true
       case _                      => false
-    } || hasState(defect, Set(NumberOutOfRange))
+    } || hasSqlState(defect, Set(NumberOutOfRange))
 
   /**
     * Two requests at the same moment that make the same thing, or one that deletes what the other
     * uses. The check before found nothing wrong, and the database refuses the second one. It is no
     * mistake of ours, so nobody has to be woken up for it, but the cause is logged.
     */
-  private def refuseCollision(work: IO[Response, Response]): IO[Response, Response] =
+  private def handleConflict(work: IO[Response, Response]): IO[Response, Response] =
     work.catchSomeCause {
-      case cause if cause.defects.exists(hasState(_, Collisions)) =>
+      case cause if cause.defects.exists(hasSqlState(_, Collisions)) =>
         ZIO.logWarningCause("Two requests changed the same thing", cause) *>
           ZIO.fail(
             ApiError.Conflict("Something else changed this at the same moment. Try again").response
@@ -69,7 +69,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
   /**
     * What takes the database too long, because of how much it is or because the database is busy.
     */
-  private def refuseSlow(work: IO[Response, Response]): IO[Response, Response] =
+  private def handleTimeout(work: IO[Response, Response]): IO[Response, Response] =
     work.catchSomeCause {
       case cause if cause.defects.exists(isTimeout) =>
         ZIO.logWarningCause("The database took too long", cause) *>
@@ -78,18 +78,18 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
     }
 
   private def isTimeout(defect: Throwable): Boolean =
-    causes(defect).exists {
+    causeChain(defect).exists {
       case _: TimeoutException => true
       case _                   => false
-    } || hasState(defect, Set(QueryCanceled))
+    } || hasSqlState(defect, Set(QueryCanceled))
 
-  private def hasState(defect: Throwable, states: Set[String]): Boolean =
-    causes(defect)
+  private def hasSqlState(defect: Throwable, states: Set[String]): Boolean =
+    causeChain(defect)
       .collect { case error: SQLException => Option(error.getSQLState) }
       .flatten
       .exists(states)
 
-  private def causes(defect: Throwable): List[Throwable] =
+  private def causeChain(defect: Throwable): List[Throwable] =
     Iterator
       .iterate(Option(defect))(_.flatMap(cause => Option(cause.getCause)))
       .takeWhile(_.isDefined)
@@ -97,7 +97,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
       .flatten
       .toList
 
-  def responseOf[A: ResponseEncoder](
+  def toResponse[A: ResponseEncoder](
       work: IO[E, A],
       status: Status = Status.Ok
   ): IO[Response, Response] =
@@ -106,16 +106,19 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
   def respond[A: ResponseEncoder](
       work: Subject => IO[E, A]
   ): ZIO[AccessTokenClaims, Response, Response] =
-    withUser(user => responseOf(work(user)))
+    withUser(user => toResponse(work(user)))
 
   /**
-    * The body is read first.
+    * Decode the JSON body before passing it and the authenticated user to the handler.
     */
-  def withBody[B: RequestDecoder, A: ResponseEncoder](request: Request, status: Status = Status.Ok)(
+  def withJsonBody[B: RequestDecoder, A: ResponseEncoder](
+      request: Request,
+      status: Status = Status.Ok
+  )(
       work: (Subject, B) => IO[E, A]
   ): ZIO[AccessTokenClaims, Response, Response] =
     withUser(user =>
-      JsonBodyReader.read[B](request).flatMap(body => responseOf(work(user, body), status))
+      JsonBodyReader.read[B](request).flatMap(body => toResponse(work(user, body), status))
     )
 
   def noContent(work: Subject => IO[E, Unit]): ZIO[AccessTokenClaims, Response, Response] =
@@ -124,7 +127,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
   /**
     * For a result that was only calculated.
     */
-  def eitherResponse[A: ResponseEncoder](result: Either[E, A]): Response =
+  def fromEither[A: ResponseEncoder](result: Either[E, A]): Response =
     result.fold(errorResponse, JsonResponse.ok(_))
 
   def orNotFound[A: ResponseEncoder](found: Option[A]): Response =
@@ -133,7 +136,7 @@ final class HandlerSupport[E](toApiError: E => ApiError) {
   /**
     * The body as text, such as a CSV file.
     */
-  def bodyText(request: Request): IO[Response, String] =
+  def readTextBody(request: Request): IO[Response, String] =
     request.body.asString
       .mapError(_ => ApiError.BadRequest("The body could not be read").response)
       .flatMap(body => QueryReader.orBadRequest(InputLimits.text(body)))

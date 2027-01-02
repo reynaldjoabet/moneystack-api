@@ -42,7 +42,7 @@ private[budget] final class BudgetPlanRoutes(
       )
     ),
     Method.POST / "budget" / "budgets" -> handler((req: Request) =>
-      withBody[CreateBudgetRequest, Budget](req, Status.Created)((user, createBudgetRequest) =>
+      withJsonBody[CreateBudgetRequest, Budget](req, Status.Created)((user, createBudgetRequest) =>
         plans.createBudget(user, createBudgetRequest.toNewBudget)
       )
     ),
@@ -52,7 +52,7 @@ private[budget] final class BudgetPlanRoutes(
     Method.PUT / "budget" / "budgets" / uuid("id") / "periods" / string("start") / "note" ->
       handler((id: UUID, start: String, req: Request) =>
         periodStart(start).flatMap(day =>
-          withBody[SetBudgetPeriodNoteRequest, BudgetPeriodMark](req)(
+          withJsonBody[SetBudgetPeriodNoteRequest, BudgetPeriodMark](req)(
             (user, setBudgetPeriodNoteRequest) =>
               plans.setPeriodNote(user, BudgetId.assume(id), day, setBudgetPeriodNoteRequest.note)
           )
@@ -63,7 +63,7 @@ private[budget] final class BudgetPlanRoutes(
     ) / "rollover-reset" ->
       handler((id: UUID, start: String, req: Request) =>
         periodStart(start).flatMap(day =>
-          withBody[SetRolloverResetRequest, BudgetPeriodMark](req)(
+          withJsonBody[SetRolloverResetRequest, BudgetPeriodMark](req)(
             (user, setRolloverResetRequest) =>
               plans.setRolloverReset(user, BudgetId.assume(id), day, setRolloverResetRequest.reset)
           )
@@ -98,7 +98,7 @@ private[budget] final class BudgetPlanRoutes(
       respond(user => plans.recurringTransactions(user))
     ),
     Method.POST / "budget" / "recurring-transactions" -> handler((req: Request) =>
-      withBody[CreateRecurringTransactionRequest, RecurringTransaction](
+      withJsonBody[CreateRecurringTransactionRequest, RecurringTransaction](
         req,
         Status.Created
       )((user, createRecurringTransactionRequest) =>
@@ -112,7 +112,7 @@ private[budget] final class BudgetPlanRoutes(
       respond(user => plans.rejectedRecurringTransactions(user))
     ),
     Method.POST / "budget" / "recurring-transactions" / "rejected" -> handler((req: Request) =>
-      withBody[CreateRejectedRecurringTransactionRequest, RejectedRecurringTransaction](
+      withJsonBody[CreateRejectedRecurringTransactionRequest, RejectedRecurringTransaction](
         req,
         Status.Created
       )((user, createRejectedRecurringTransactionRequest) =>
@@ -159,7 +159,7 @@ private[budget] final class BudgetPlanRoutes(
     ),
     Method.POST / "budget" / "recurring-transactions" / uuid("id") / "pay" -> handler(
       (id: UUID, req: Request) =>
-        withBody[PayRecurringTransactionRequest, Transaction](req, Status.Created)(
+        withJsonBody[PayRecurringTransactionRequest, Transaction](req, Status.Created)(
           (user, payRecurringTransactionRequest) =>
             plans
               .pay(
@@ -178,7 +178,7 @@ private[budget] final class BudgetPlanRoutes(
     ),
     Method.PUT / "budget" / "recurring-transactions" / uuid("id") / "next-date" -> handler(
       (id: UUID, req: Request) =>
-        withBody[SetNextTransactionDateRequest, RecurringTransaction](req)(
+        withJsonBody[SetNextTransactionDateRequest, RecurringTransaction](req)(
           (user, setNextTransactionDateRequest) =>
             plans
               .moveNext(user, RecurringTransactionId.assume(id), setNextTransactionDateRequest.date)
@@ -228,7 +228,7 @@ private[budget] final class BudgetPlanRoutes(
       respond(user => plans.objectives(user))
     ),
     Method.POST / "budget" / "objectives" -> handler((req: Request) =>
-      withBody[CreateObjectiveRequest, Objective](req, Status.Created)(
+      withJsonBody[CreateObjectiveRequest, Objective](req, Status.Created)(
         (user, createObjectiveRequest) =>
           plans.createObjective(user, createObjectiveRequest.toNewObjective)
       )

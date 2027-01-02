@@ -43,7 +43,7 @@ private[portfolio] final class PortfolioActivityRoutes(
     Method.PUT / "portfolio" / "targets" / string("taxonomy") -> handler(
       (taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[SetCategoryWeightsRequest, List[AllocationTarget]](req)((user, body) =>
+          withJsonBody[SetCategoryWeightsRequest, List[AllocationTarget]](req)((user, body) =>
             portfolio.setTargets(
               user,
               taxonomy,
@@ -56,7 +56,7 @@ private[portfolio] final class PortfolioActivityRoutes(
 
   private val limits = Routes(
     Method.POST / "portfolio" / "limits" -> handler((req: Request) =>
-      withBody[CreateLimitRequest, ContributionLimit](req, Status.Created)(
+      withJsonBody[CreateLimitRequest, ContributionLimit](req, Status.Created)(
         (user, createLimitRequest) =>
           portfolio.createLimit(user, createLimitRequest.toNewContributionLimit)
       )
@@ -68,12 +68,13 @@ private[portfolio] final class PortfolioActivityRoutes(
 
   private val activityChanges = Routes(
     Method.POST / "portfolio" / "activities" -> handler((req: Request) =>
-      withBody[SaveActivityRequest, Activity](req, Status.Created)((user, saveActivityRequest) =>
-        portfolio.addActivity(user, saveActivityRequest.toSaveActivity)
+      withJsonBody[SaveActivityRequest, Activity](req, Status.Created)(
+        (user, saveActivityRequest) =>
+          portfolio.addActivity(user, saveActivityRequest.toSaveActivity)
       )
     ),
     Method.PUT / "portfolio" / "activities" / uuid("id") -> handler((id: UUID, req: Request) =>
-      withBody[SaveActivityRequest, Activity](req)((user, saveActivityRequest) =>
+      withJsonBody[SaveActivityRequest, Activity](req)((user, saveActivityRequest) =>
         portfolio.updateActivity(user, ActivityId.assume(id), saveActivityRequest.toSaveActivity)
       )
     ),
@@ -128,7 +129,7 @@ private[portfolio] final class PortfolioActivityRoutes(
         withUser(user =>
           for {
             dry <- QueryReader.withDefault(req, "dryRun", false)(QueryReader.boolean)
-            csv <- bodyText(req)
+            csv <- readTextBody(req)
             out <- portfolio
                      .importCsv(user, InvestmentAccountId.assume(id), csv, dry)
                      .mapBoth(errorResponse, JsonResponse.ok(_))

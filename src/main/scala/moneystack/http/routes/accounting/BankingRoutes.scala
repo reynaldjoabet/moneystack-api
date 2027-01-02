@@ -26,8 +26,8 @@ final class BankingRoutes(banking: BankingService) {
       respond(_ => banking.rules)
     ),
     Method.POST / "accountant" / "banking" / "rules" -> handler((req: Request) =>
-      withBody[CreateBankRuleRequest, BankRule](req, Status.Created)((_, createBankRuleRequest) =>
-        banking.createRule(createBankRuleRequest.toNewBankRule)
+      withJsonBody[CreateBankRuleRequest, BankRule](req, Status.Created)(
+        (_, createBankRuleRequest) => banking.createRule(createBankRuleRequest.toNewBankRule)
       )
     ),
     Method.POST / "accountant" / "banking" / "rules" / "run" -> handler((_: Request) =>
@@ -52,8 +52,9 @@ final class BankingRoutes(banking: BankingService) {
   private val feed = Routes(
     Method.POST / "accountant" / "banking" / "accounts" / uuid("id") / "transactions" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ImportBankTransactionsRequest, BankTransactionImportReport](req)((user, body) =>
-          banking.importTransactions(LedgerAccountId.assume(id), body.transactions, user)
+        withJsonBody[ImportBankTransactionsRequest, BankTransactionImportReport](req)(
+          (user, body) =>
+            banking.importTransactions(LedgerAccountId.assume(id), body.transactions, user)
         )
     ),
     Method.GET / "accountant" / "banking" / "transactions" -> handler((req: Request) =>
@@ -71,7 +72,7 @@ final class BankingRoutes(banking: BankingService) {
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "categorize" -> handler(
       (id: UUID, req: Request) =>
-        withBody[CategorizeBankTransactionRequest, BankTransaction](req)(
+        withJsonBody[CategorizeBankTransactionRequest, BankTransaction](req)(
           (user, categorizeBankTransactionRequest) =>
             banking
               .categorize(
@@ -85,13 +86,13 @@ final class BankingRoutes(banking: BankingService) {
     Method.POST / "accountant" / "banking" / "transactions" / uuid(
       "id"
     ) / "uncategorize" -> handler((id: UUID, _: Request) =>
-      withUser(user => responseOf(banking.uncategorize(transaction(id), user)))
+      withUser(user => toResponse(banking.uncategorize(transaction(id), user)))
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "exclude" -> handler(
-      (id: UUID, _: Request) => withUser(_ => responseOf(banking.exclude(transaction(id))))
+      (id: UUID, _: Request) => withUser(_ => toResponse(banking.exclude(transaction(id))))
     ),
     Method.POST / "accountant" / "banking" / "transactions" / uuid("id") / "restore" -> handler(
-      (id: UUID, _: Request) => withUser(_ => responseOf(banking.restore(transaction(id))))
+      (id: UUID, _: Request) => withUser(_ => toResponse(banking.restore(transaction(id))))
     )
   )
 

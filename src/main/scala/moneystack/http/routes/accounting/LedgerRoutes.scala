@@ -27,7 +27,7 @@ final class LedgerRoutes(ledger: LedgerService) {
       respond(_ => ledger.accounts)
     ),
     Method.POST / "accountant" / "ledger" / "accounts" -> handler((req: Request) =>
-      withBody[CreateLedgerAccountRequest, LedgerAccount](req, Status.Created)(
+      withJsonBody[CreateLedgerAccountRequest, LedgerAccount](req, Status.Created)(
         (_, createLedgerAccountRequest) =>
           ledger.createLedgerAccount(createLedgerAccountRequest.toNewLedgerAccount)
       )
@@ -59,14 +59,14 @@ final class LedgerRoutes(ledger: LedgerService) {
         withUser(_ => ledger.entry(JournalEntryId.assume(id)).map(orNotFound))
     ),
     Method.POST / "accountant" / "ledger" / "entries" -> handler((req: Request) =>
-      withBody[PostJournalEntryRequest, JournalEntry](req, Status.Created)(
+      withJsonBody[PostJournalEntryRequest, JournalEntry](req, Status.Created)(
         (user, postJournalEntryRequest) =>
           ledger.post(postJournalEntryRequest.toNewJournalEntry, user)
       )
     ),
     Method.POST / "accountant" / "ledger" / "entries" / uuid("id") / "reverse" -> handler(
       (id: UUID, req: Request) =>
-        withBody[ReversePostingRequest, JournalEntry](req, Status.Created)(
+        withJsonBody[ReversePostingRequest, JournalEntry](req, Status.Created)(
           (user, reversePostingRequest) =>
             ledger.reverse(JournalEntryId.assume(id), reversePostingRequest.date, user)
         )
@@ -147,7 +147,7 @@ final class LedgerRoutes(ledger: LedgerService) {
     ),
     Method.GET / "accountant" / "reports" / "profit-and-loss" -> handler((req: Request) =>
       withUser(_ =>
-        QueryReader.period(req).flatMap((f, t) => responseOf(ledger.profitAndLoss(f, t)))
+        QueryReader.period(req).flatMap((f, t) => toResponse(ledger.profitAndLoss(f, t)))
       )
     ),
     // `from` defaults to the first of this month here, not of the year.
@@ -161,7 +161,7 @@ final class LedgerRoutes(ledger: LedgerService) {
             QueryReader.optional(req, "account")(
               QueryReader.uuid("account id", LedgerAccountId.assume)
             )
-          out <- responseOf(ledger.generalLedger(from, to, ledgerAccountId))
+          out <- toResponse(ledger.generalLedger(from, to, ledgerAccountId))
         } yield out
       )
     )

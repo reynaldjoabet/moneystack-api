@@ -65,13 +65,13 @@ private[budget] final class BudgetTransactionRoutes(
       )
     ),
     Method.POST / "budget" / "transactions" -> handler((req: Request) =>
-      withBody[SaveTransactionRequest, Transaction](req, Status.Created)(
+      withJsonBody[SaveTransactionRequest, Transaction](req, Status.Created)(
         (user, saveTransactionRequest) =>
           money.addTransaction(user, saveTransactionRequest.toSaveTransaction)
       )
     ),
     Method.PUT / "budget" / "transactions" / uuid("id") -> handler((id: UUID, req: Request) =>
-      withBody[SaveTransactionRequest, Transaction](req)((user, saveTransactionRequest) =>
+      withJsonBody[SaveTransactionRequest, Transaction](req)((user, saveTransactionRequest) =>
         money.updateTransaction(
           user,
           TransactionId.assume(id),
@@ -92,7 +92,7 @@ private[budget] final class BudgetTransactionRoutes(
         )
     ),
     Method.POST / "budget" / "transactions" / "exclude-from-stats" -> handler((req: Request) =>
-      withBody[SetTransactionStatsExclusionRequest, Map[String, Int]](req)(
+      withJsonBody[SetTransactionStatsExclusionRequest, Map[String, Int]](req)(
         (user, setTransactionStatsExclusionRequest) =>
           money
             .setExcludeFromStats(
@@ -115,23 +115,24 @@ private[budget] final class BudgetTransactionRoutes(
       )
     ),
     Method.POST / "budget" / "review" / "done" -> handler((req: Request) =>
-      withBody[MarkTransactionsReviewedRequest, Map[String, Int]](req)(
+      withJsonBody[MarkTransactionsReviewedRequest, Map[String, Int]](req)(
         (user, markTransactionsReviewedRequest) =>
           money.markReviewed(user, markTransactionsReviewedRequest.ids).map(updatedCount)
       )
     ),
     Method.POST / "budget" / "transactions" / "to-transfers" -> handler((req: Request) =>
-      withBody[ConvertToTransfersRequest, BulkTransfer](req)((user, convertToTransfersRequest) =>
-        money.convertToTransfers(
-          user,
-          convertToTransfersRequest.ids,
-          convertToTransfersRequest.budgetAccountId,
-          convertToTransfersRequest.dryRun.getOrElse(false)
-        )
+      withJsonBody[ConvertToTransfersRequest, BulkTransfer](req)(
+        (user, convertToTransfersRequest) =>
+          money.convertToTransfers(
+            user,
+            convertToTransfersRequest.ids,
+            convertToTransfersRequest.budgetAccountId,
+            convertToTransfersRequest.dryRun.getOrElse(false)
+          )
       )
     ),
     Method.POST / "budget" / "transfers" / "link" -> handler((req: Request) =>
-      withBody[ReviewTransferPairsRequest, LinkedTransfers](req)(
+      withJsonBody[ReviewTransferPairsRequest, LinkedTransfers](req)(
         (user, reviewTransferPairsRequest) =>
           money.linkTransfers(user, reviewTransferPairsRequest.pairs)
       )
@@ -140,7 +141,7 @@ private[budget] final class BudgetTransactionRoutes(
       respond(user => money.rejectedTransfers(user))
     ),
     Method.POST / "budget" / "transfers" / "rejected" -> handler((req: Request) =>
-      withBody[ReviewTransferPairsRequest, Map[String, Int]](req)(
+      withJsonBody[ReviewTransferPairsRequest, Map[String, Int]](req)(
         (user, reviewTransferPairsRequest) =>
           money.rejectTransfers(user, reviewTransferPairsRequest.pairs).map(updatedCount)
       )
@@ -159,7 +160,7 @@ private[budget] final class BudgetTransactionRoutes(
   private val rules = Routes(
     Method.GET / "budget" / "rules"  -> handler((_: Request) => respond(user => money.rules(user))),
     Method.POST / "budget" / "rules" -> handler((req: Request) =>
-      withBody[CreateRuleRequest, Rule](req, Status.Created)((user, createRuleRequest) =>
+      withJsonBody[CreateRuleRequest, Rule](req, Status.Created)((user, createRuleRequest) =>
         money.createRule(user, createRuleRequest.toNewRule)
       )
     ),
@@ -196,7 +197,7 @@ private[budget] final class BudgetTransactionRoutes(
             statementFormat <-
               QueryReader.withDefault(req, "format", StatementFormat.Csv)(StatementFormat.parse)
             dateOrder <- QueryReader.optional(req, "dateOrder")(DateOrder.parse)
-            body      <- bodyText(req)
+            body      <- readTextBody(req)
             found     <-
               money
                 .importStatement(
