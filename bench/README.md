@@ -183,3 +183,25 @@ same:
 - The search for transfers loaded all transactions whole. Now only the five columns it compares, and the whole ones of
   the pairs that are shown.
 - What is left of the trend and of the suggestions for recurring transactions is nearly all in the database.
+
+On January 2, 2027, two seconds for each request, measured in turn (old, new, new, old; the middle of each pair). All
+26 answers are byte for byte the same:
+
+| Request | Before | After | Memory before | Memory after |
+|---|---|---|---|---|
+| Performance over 5 years | 104 ms | 63 ms | 190 MB | 85 MB |
+| Net worth over 5 years | 39 ms | 31 ms | 34 MB | 33 MB |
+| Portfolio history of a year | 36 ms | 28 ms | 49 MB | 32 MB |
+| Income over 5 years | 15 ms | 9 ms | 13 MB | 5 MB |
+| Summary of a month | 11 ms | 9 ms | 0.8 MB | 0.8 MB |
+
+- A daily history went through all positions of all accounts on every day. `OpenHoldings` has one running total for each
+  asset and changes only those that were traded. The totals are exact: rounding each step to 34 digits means counting
+  digits, which took most of the time of the additions.
+- Income replayed every trade since the first one. It now reads only the dividends and interest.
+- Prices were sorted by day, though the database nearly always answers them in that order. `DatedValues` checks first.
+- The database answers most statements in less than a millisecond, but each way to it and back costs about 0.4 ms. What
+  doesn't need another answer is now asked for at the same time (exchange rates with prices, the net worth's two
+  halves, the summary's sums and counts), and two queries that always go together share a transaction.
+- What is left of income and of the summary is mostly what every request costs, about 7 ms for `/me`. That includes
+  the work of the client, which runs in the same JVM and signs a proof for each request.

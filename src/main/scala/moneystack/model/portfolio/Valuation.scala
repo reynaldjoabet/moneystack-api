@@ -80,16 +80,18 @@ object Valuation {
     else {
       val replayDates = (dates ++ eventDates).toList
 
-      type ReplayState = (Map[InvestmentAccountId, Book], BigDecimal, List[DailyValue])
+      type ReplayState =
+        (Map[InvestmentAccountId, Book], OpenHoldings, BigDecimal, List[DailyValue])
       val initialState: ReplayState = (
         activityAccounts.map(account => account.id -> Book.empty(account.id)).toMap,
+        OpenHoldings.empty,
         BigDecimal(0),
         Nil
       )
 
       replayDates
         .foldLeft[Either[PortfolioError, ReplayState]](Right(initialState)) { (acc, day) =>
-          acc.flatMap { case (previousBooks, netContribution, dailyValues) =>
+          acc.flatMap { case (previousBooks, previousHoldings, netContribution, dailyValues) =>
             for {
               updatedBooks <-
                 activityAccounts.foldLeft[Either[PortfolioError, Map[InvestmentAccountId, Book]]](
@@ -97,16 +99,25 @@ object Valuation {
                 ) { (booksSoFar, investmentAccount) =>
                   booksSoFar.flatMap { booksByAccount =>
                     activitiesByAccountAndDate(investmentAccount.id)
-                      .getOrElse(day, Nil)
-                      .foldLeft[Either[PortfolioError, Book]](
-                        Right(booksByAccount(investmentAccount.id))
-                      )((bookResult, activity) =>
-                        bookResult.flatMap(ActivityReplay.applyActivity(_, activity, replayContext))
+                      .get(day)
+                      .fold(Right(booksByAccount))(
+                        _.foldLeft[Either[PortfolioError, Book]](
+                          Right(booksByAccount(investmentAccount.id))
+                        )((bookResult, activity) =>
+                          bookResult.flatMap(
+                            ActivityReplay.applyActivity(_, activity, replayContext)
+                          )
+                        ).map(booksByAccount.updated(investmentAccount.id, _))
                       )
-                      .map(booksByAccount.updated(investmentAccount.id, _))
                   }
                 }
               currentBooks = updatedBooks.values.toList
+              tradedAssets =
+                activityAccounts
+                  .flatMap(account => activitiesByAccountAndDate(account.id).getOrElse(day, Nil))
+                  .flatMap(_.assetId)
+                  .distinct
+              openHoldings = previousHoldings.updated(tradedAssets, currentBooks)
               isReportDate = dates(day)
               // Only a book that changed today has new flows.
               changedBooks         = currentBooks.filter(book => book ne previousBooks(book.accountId))
@@ -116,7 +127,7 @@ object Valuation {
                   .filter(valuationScope.isExternal)
                   .map(_.amountBase)
                   .sum
-              positions <- if (isReportDate) positionTotals(currentBooks, replayContext, day)
+              positions <- if (isReportDate) positionTotals(openHoldings, replayContext, day)
                            else Right(zeroPositionTotals)
               cash <-
                 if (isReportDate) cashValue(currentBooks, replayContext, day)
@@ -139,10 +150,10 @@ object Valuation {
                     round2(dailyNetFlow)
                   ) :: dailyValues
                 else dailyValues
-            } yield (updatedBooks, netContribution + dailyNetFlow, updatedDailyValues)
+            } yield (updatedBooks, openHoldings, netContribution + dailyNetFlow, updatedDailyValues)
           }
         }
-        .map((_, _, values) => values.reverse)
+        .map((_, _, _, values) => values.reverse)
     }
   }
 
@@ -157,7 +168,7 @@ object Valuation {
   ): Either[PortfolioError, BigDecimal] = {
     val balanceAccounts = valuationScope.accounts.filter(_.tracking == Tracking.Balances)
     for {
-      positions <- positionTotals(books, replayContext, date)
+      positions <- positionTotals(OpenHoldings.of(books), replayContext, date)
       cash      <- cashValue(books, replayContext, date)
       snapshots <- snapshotTotals(
                      balanceAccounts,
@@ -183,21 +194,13 @@ object Valuation {
       .toMap
 
   private def positionTotals(
-      books: List[Book],
+      openHoldings: OpenHoldings,
       replayContext: ReplayContext,
       day: LocalDate
-  ): Either[PortfolioError, PositionTotals] = {
-    val marketValues = books
-      .flatMap(_.openPositionsByCurrency)
-      .map((currency, positions) =>
-        currency -> positions.foldLeft(BigDecimal(0))((sum, position) =>
-          sum + position.valueAt(priceOf(position, replayContext, day).price)
-        )
-      )
-    sumInBase(marketValues, replayContext, day).map(marketValue =>
-      (marketValue = marketValue, costBasis = books.map(_.openCostBase).sum)
+  ): Either[PortfolioError, PositionTotals] =
+    sumInBase(openHoldings.marketValues(replayContext, day), replayContext, day).map(marketValue =>
+      (marketValue = marketValue, costBasis = openHoldings.costBase)
     )
-  }
 
   /**
     * Adds up what is in the same currency before converting it. A rate through the euro has 34

@@ -80,6 +80,22 @@ final class ActivityRepository(database: UserDatabase) {
     else
       database.readAs(user)(ActivityRepository.findByAccounts(investmentAccountIds))
 
+  /**
+    * Only the dividends and interest.
+    */
+  def incomeForAccounts(
+      user: Subject,
+      investmentAccountIds: List[InvestmentAccountId]
+  ): UIO[List[Activity]] =
+    if (investmentAccountIds.isEmpty) ZIO.succeed(Nil)
+    else
+      database.readAs(user)(
+        sql"""SELECT ${ActivityRepository.Columns} FROM portfolio.activities
+              WHERE account_id = ANY($investmentAccountIds)
+                AND kind IN (${ActivityType.Dividend}, ${ActivityType.Interest})
+              ORDER BY activity_date, created_at, id""".query[Activity].run().toList
+      )
+
 }
 
 object ActivityRepository {

@@ -8,9 +8,10 @@ import zio.*
 
 import moneystack.model.{Period, Title}
 import moneystack.model.error.PortfolioError
-import moneystack.model.money.{Bps, CurrencyCode}
+import moneystack.model.money.{Bps, CurrencyCode, FxTable}
 import moneystack.model.portfolio.*
 import moneystack.repository.portfolio.{
+  ActivityRepository,
   InvestmentAccountRepository,
   MarketRepository,
   PortfolioPlanRepository
@@ -26,6 +27,11 @@ private[portfolio] final class PortfolioAnalyticsService(
     accountRepository: InvestmentAccountRepository,
     market: MarketRepository,
     portfolioPlanRepository: PortfolioPlanRepository,
+    activityRepository: ActivityRepository,
+    chosenAccounts: (
+        Subject,
+        Option[List[InvestmentAccountId]]
+    ) => IO[PortfolioError, List[InvestmentAccount]],
     loadScope: (
         Subject,
         Option[List[InvestmentAccountId]],
@@ -111,10 +117,28 @@ private[portfolio] final class PortfolioAnalyticsService(
       base: CurrencyCode
   ): IO[PortfolioError, IncomeSummary] =
     for {
-      _                               <- checkPeriod(from, to)
-      (valuationScope, replayContext) <- loadScope(owner, accounts, base, ValuedDays.Never, Nil)
-      accountBooks                    <- books(valuationScope, replayContext, LocalDate.MAX)
-    } yield Analytics.income(accountBooks.flatMap(_.income), from, to, to)
+      _                  <- checkPeriod(from, to)
+      investmentAccounts <-
+        chosenAccounts(owner, accounts).map(_.filter(_.tracking == Tracking.Activities))
+      // Not the books, which need every trade since the first one
+      activities <- activityRepository.incomeForAccounts(owner, investmentAccounts.map(_.id))
+      fxTable    <- Period
+                   .around(activities.map(_.date))
+                   .fold(ZIO.succeed(FxTable.empty))(
+                     market.fxRates(base, activities.map(_.currency), _)
+                   )
+      incomeEvents <- ZIO.foreach(activities)(activity =>
+                        fromEither(ActivityReplay.incomeOf(activity, fxTable, base))
+                      )
+    } yield {
+      val incomeEventsByAccount = incomeEvents.groupBy(_.accountId)
+      Analytics.income(
+        investmentAccounts.flatMap(account => incomeEventsByAccount.getOrElse(account.id, Nil)),
+        from,
+        to,
+        to
+      )
+    }
 
   def realized(
       owner: Subject,

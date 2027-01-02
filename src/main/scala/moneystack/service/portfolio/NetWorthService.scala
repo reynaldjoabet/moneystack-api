@@ -474,9 +474,9 @@ final class NetWorthService(
           .map(_.atEndOfMonth)
           .filter(date => !date.isAfter(to))
           .toList :+ to).distinct
-      totals     <- portfolio.totalsOn(owner, SortedSet.from(dates), base)
-      otherParts <- parts(owner, base, Period(from, to), without)
-      points     <- ZIO.foreach(dates) { date =>
+      (totals, otherParts) <- portfolio.totalsOn(owner, SortedSet.from(dates), base) <&>
+                                parts(owner, base, Period(from, to), without)
+      points <- ZIO.foreach(dates) { date =>
                   otherLines(otherParts, base, date).map { (ownedLines, owing) =>
                     val investments = totals.getOrElse(date, BigDecimal(0))
                     val otherAssets = ownedLines.map(_.value).sum

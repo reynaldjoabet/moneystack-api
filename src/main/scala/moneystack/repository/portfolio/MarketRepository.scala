@@ -138,7 +138,7 @@ final class MarketRepository(database: UserDatabase) {
   def classifications(assetIds: List[AssetId]): UIO[List[Classification]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactWithoutUser(
+      database.connectWithoutUser(
         sql"""SELECT asset_id, taxonomy, category, weight_bps FROM portfolio.classifications
               WHERE asset_id = ANY($assetIds) ORDER BY asset_id, taxonomy, category"""
           .query[Classification]
@@ -163,17 +163,21 @@ final class MarketRepository(database: UserDatabase) {
   def quotes(assetIds: List[AssetId], period: Period): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactWithoutUser(
+      database.connectWithoutUser(
         // All assets at once. The quotes of a day are next to each other in the table, those of an asset are not, so
-        // asking for one asset after the other read the whole table again for each
-        sql"""SELECT asset_id, quote_date, trim_scale(close) FROM portfolio.quotes
-              WHERE asset_id = ANY($assetIds) AND quote_date BETWEEN ${period.from} AND ${period.to}
-              UNION ALL
-              SELECT previous.asset_id, previous.quote_date, trim_scale(previous.close) FROM unnest($assetIds) AS asset(id)
+        // asking for one asset after the other read the whole table again for each. The ones before the period come
+        // first, so that an asset's quotes are nearly always in the order of their days, which saves sorting them
+        sql"""SELECT previous.asset_id, previous.quote_date, trim_scale(previous.close) FROM unnest($assetIds) AS asset(id)
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
                 WHERE asset_id = asset.id AND quote_date < ${period.from} ORDER BY quote_date DESC LIMIT 1
-              ) AS previous""".query[Quote].run().toList
+              ) AS previous
+              UNION ALL
+              SELECT asset_id, quote_date, trim_scale(close) FROM portfolio.quotes
+              WHERE asset_id = ANY($assetIds) AND quote_date BETWEEN ${period.from} AND ${period.to}"""
+          .query[Quote]
+          .run()
+          .toList
       )
 
   /**
@@ -183,7 +187,7 @@ final class MarketRepository(database: UserDatabase) {
     if (assetDays.isEmpty) ZIO.succeed(Nil)
     else {
       val (assetIds, days) = assetDays.unzip
-      database.transactWithoutUser(
+      database.connectWithoutUser(
         sql"""SELECT DISTINCT latest.asset_id, latest.quote_date, latest.close
               FROM unnest($assetIds, $days) AS asked(asset_id, day)
               CROSS JOIN LATERAL (
@@ -199,7 +203,7 @@ final class MarketRepository(database: UserDatabase) {
   def recentQuotes(assetIds: List[AssetId], date: LocalDate, perAsset: Int): UIO[List[Quote]] =
     if (assetIds.isEmpty) ZIO.succeed(Nil)
     else
-      database.transactWithoutUser(
+      database.connectWithoutUser(
         sql"""SELECT q.asset_id, q.quote_date, q.close FROM portfolio.assets a
               CROSS JOIN LATERAL (
                 SELECT asset_id, quote_date, close FROM portfolio.quotes
@@ -272,7 +276,7 @@ final class MarketRepository(database: UserDatabase) {
           )
         )
       database
-        .transactWithoutUser(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
+        .connectWithoutUser(FxRateQuery.ratesFor(FxRateQuery.PortfolioRates, pairs, period))
         .map(FxTable(_, period))
     }
   }

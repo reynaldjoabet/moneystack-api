@@ -40,7 +40,16 @@ object DatedValues {
     * In any order. Of two for the same day, the last one counts.
     */
   def apply(datedValues: Iterable[(LocalDate, BigDecimal)]): DatedValues = {
-    val sorted                        = datedValues.toArray.sortBy((date, _) => date.toEpochDay) // Keeps the order of equal days
+    val inGivenOrder = datedValues.toArray
+    val epochDays    = inGivenOrder.map((date, _) => date.toEpochDay)
+    // What the database answers nearly always is, and sorting was a large part of a long report
+    if ((1 until epochDays.length).forall(n => epochDays(n - 1) < epochDays(n)))
+      new DatedValues(epochDays, inGivenOrder.map((_, amount) => amount))
+    else sortedByDay(inGivenOrder)
+  }
+
+  private def sortedByDay(datedValues: Array[(LocalDate, BigDecimal)]): DatedValues = {
+    val sorted                        = datedValues.sortBy((date, _) => date.toEpochDay) // Keeps the order of equal days
     def dateAt(index: Int): LocalDate = {
       val (date, _) = sorted(index)
       date

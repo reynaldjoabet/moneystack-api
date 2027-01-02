@@ -189,6 +189,65 @@ object PortfolioIntegrationSpec extends ZIOSpecDefault {
         )
       }
     },
+    test("income is that of the chosen accounts, each payment at the rate of its own day") {
+      val testUser = newUser
+      for {
+        portfolio     <- portfolio
+        firstAccount  <- account(testUser, Title("First"))
+        secondAccount <- account(testUser, Title("Second"))
+        usdAsset      <- asset(Symbol("INCUSD"), AssetKind.Equity, usd)
+        gbpAsset      <- asset(Symbol("INCGBP"), AssetKind.Equity, CurrencyCode.GBP)
+        _             <- portfolio.addFxRates(
+               List(
+                 FxQuote(CurrencyCode.GBP, usd, date(2, 1), BigDecimal("1.20")),
+                 FxQuote(CurrencyCode.GBP, usd, date(3, 1), BigDecimal("1.30"))
+               )
+             )
+        _ <- ZIO.foreachDiscard(
+               List(
+                 activity(firstAccount, ActivityType.Deposit, date(1, 1), amount = Some("5000")),
+                 activity(
+                   firstAccount,
+                   ActivityType.Dividend,
+                   date(2, 10),
+                   Some(gbpAsset),
+                   amount = Some("10")
+                 ),
+                 activity(
+                   firstAccount,
+                   ActivityType.Dividend,
+                   date(3, 10),
+                   Some(gbpAsset),
+                   amount = Some("10")
+                 ),
+                 activity(firstAccount, ActivityType.Interest, date(3, 11), amount = Some("3")),
+                 // After the period
+                 activity(firstAccount, ActivityType.Interest, date(4, 1), amount = Some("100")),
+                 activity(
+                   secondAccount,
+                   ActivityType.Dividend,
+                   date(3, 12),
+                   Some(usdAsset),
+                   amount = Some("7")
+                 )
+               )
+             )(portfolio.addActivity(testUser, _))
+        ofAll   <- portfolio.income(testUser, None, date(1, 1), date(3, 31), usd)
+        ofFirst <-
+          portfolio.income(testUser, Some(List(firstAccount.id)), date(1, 1), date(3, 31), usd)
+      } yield assertTrue(
+        ofAll.total == BigDecimal("35.00"), // 12 + 13 + 3 + 7
+        ofAll.dividends == BigDecimal("32.00"),
+        ofAll.interest == BigDecimal("3.00"),
+        ofAll.trailingTwelveMonths == BigDecimal("35.00"),
+        ofAll.byAsset == List(
+          gbpAsset.id -> BigDecimal("25.00"),
+          usdAsset.id -> BigDecimal("7.00")
+        ),
+        ofFirst.total == BigDecimal("28.00"),
+        ofFirst.byAsset == List(gbpAsset.id -> BigDecimal("25.00"))
+      )
+    },
     test("refused: an edit or delete that would leave a later sale without its shares") {
       val testUser = newUser
       for {

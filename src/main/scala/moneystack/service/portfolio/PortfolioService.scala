@@ -38,7 +38,15 @@ final class PortfolioService(
   private val marketService = PortfolioMarketService(market, priceSources)
 
   private val analyticsService =
-    PortfolioAnalyticsService(accountRepository, market, portfolioPlanRepository, loadScope, books)
+    PortfolioAnalyticsService(
+      accountRepository,
+      market,
+      portfolioPlanRepository,
+      activityRepository,
+      chosenAccounts,
+      loadScope,
+      books
+    )
 
   // ---- accounts ----
 
@@ -176,6 +184,23 @@ final class PortfolioService(
   // ---- loading ----
 
   /**
+    * All accounts of the owner, or those of `subset`, which must all be theirs.
+    */
+  private def chosenAccounts(
+      owner: Subject,
+      subset: Option[List[InvestmentAccountId]]
+  ): IO[PortfolioError, List[InvestmentAccount]] =
+    accountRepository
+      .list(owner)
+      .flatMap(allInvestmentAccounts =>
+        subset.fold(ZIO.succeed(allInvestmentAccounts))(investmentAccountIds =>
+          ZIO.foreach(investmentAccountIds)(id =>
+            found(allInvestmentAccounts.find(_.id == id), PortfolioError.AccountNotFound(id))
+          )
+        )
+      )
+
+  /**
     * The owner's accounts (optionally a subset), their data, and the pricing context in `base`.
     * Only the assets, prices and exchange rates that are used are loaded, however many there are.
     *
@@ -193,30 +218,24 @@ final class PortfolioService(
       alsoIn: List[CurrencyCode] = Nil
   ): IO[PortfolioError, (ValuationScope, ReplayContext)] =
     for {
-      allInvestmentAccounts    <- accountRepository.list(owner)
-      chosenInvestmentAccounts <-
-        subset.fold(ZIO.succeed(allInvestmentAccounts))(investmentAccountIds =>
-          ZIO.foreach(investmentAccountIds)(id =>
-            found(allInvestmentAccounts.find(_.id == id), PortfolioError.AccountNotFound(id))
-          )
-        )
-      ids                      = chosenInvestmentAccounts.map(_.id)
-      (activities, snapshots) <-
+      chosenInvestmentAccounts <- chosenAccounts(owner, subset)
+      ids                       = chosenInvestmentAccounts.map(_.id)
+      (activities, snapshots)  <-
         activityRepository.forAccounts(owner, ids) <&> accountRepository.snapshots(owner, ids)
       held         = activities.flatMap(_.assetId).distinct
       transferDays = activities
                        .filter(ActivityReplay.needsQuote)
                        .flatMap(activity => activity.assetId.map(_ -> activity.date))
-      (assets, quotes) <- market.assetsById(owner, held) <&> quotes(held, valuedDays, transferDays)
-      currencies        =
-        chosenInvestmentAccounts.map(_.currency) ++ activities.map(_.currency) ++ assets.map(
-          _.currency
-        ) ++ alsoIn
-      valued    = valuedDays.span.toList.flatMap(period => List(period.from, period.to))
-      converted = valued ++ activities.map(_.date) ++ snapshots.map(_.date)
-      fxTable  <- Period
-                   .around(converted)
-                   .fold(ZIO.succeed(FxTable.empty))(market.fxRates(base, currencies, _))
+      // Without those of the assets: an activity has the currency of its asset (ActivityReplay.validate)
+      currencies =
+        chosenInvestmentAccounts.map(_.currency) ++ activities.map(_.currency) ++ alsoIn
+      valued                     = valuedDays.span.toList.flatMap(period => List(period.from, period.to))
+      converted                  = valued ++ activities.map(_.date) ++ snapshots.map(_.date)
+      (assets, quotes, fxTable) <-
+        market.assetsById(owner, held) <&> quotes(held, valuedDays, transferDays) <&>
+          Period
+            .around(converted)
+            .fold(ZIO.succeed(FxTable.empty))(market.fxRates(base, currencies, _))
     } yield (
       ValuationScope(
         chosenInvestmentAccounts,

@@ -1,6 +1,7 @@
 package moneystack.model.portfolio
 
 import moneystack.model.error.PortfolioError
+import moneystack.model.money.{CurrencyCode, FxTable}
 
 /**
   * Replays activities into positions, cash, realised gains, income and flows.
@@ -68,6 +69,31 @@ object ActivityReplay {
     } yield ()
   }
 
+  /**
+    * What a dividend or interest brings in, which needs nothing of the activities before it.
+    */
+  def incomeOf(
+      activity: Activity,
+      fxTable: FxTable,
+      base: CurrencyCode
+  ): Either[PortfolioError, IncomeEvent] = {
+    val amount = activity.amount.getOrElse(BigDecimal(0))
+    fxTable
+      .convert(amount, activity.currency, base, activity.date)
+      .map(amountBase =>
+        IncomeEvent(
+          activity.id,
+          activity.accountId,
+          activity.assetId,
+          activity.kind,
+          activity.date,
+          activity.currency,
+          amount,
+          amountBase
+        )
+      )
+  }
+
   def applyActivity(
       book: Book,
       activity: Activity,
@@ -122,20 +148,8 @@ object ActivityReplay {
           )
 
         case ActivityType.Dividend | ActivityType.Interest =>
-          toBase(amount).map(b =>
-            book.copy(
-              cash = cash(amount - activity.fee),
-              income = book.income :+ IncomeEvent(
-                activity.id,
-                book.accountId,
-                activity.assetId,
-                activity.kind,
-                activity.date,
-                activity.currency,
-                amount,
-                b
-              )
-            )
+          incomeOf(activity, replayContext.fx, replayContext.base).map(incomeEvent =>
+            book.copy(cash = cash(amount - activity.fee), income = book.income :+ incomeEvent)
           )
 
         case ActivityType.Deposit =>

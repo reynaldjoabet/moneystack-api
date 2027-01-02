@@ -20,11 +20,6 @@ final case class Position private (
     splits: Int
 ) {
 
-  // For a daily history, which multiplies with it for every day: much faster without the zeros at the end
-  private lazy val shortQuantity: BigDecimal = BigDecimal(quantity.bigDecimal.stripTrailingZeros)
-
-  def valueAt(price: BigDecimal): BigDecimal = shortQuantity * price
-
   def averageCost: Option[BigDecimal] = Option.when(quantity > 0)(cost / quantity)
 
   def traded(price: BigDecimal): Position = copy(lastTradePrice = Some(price))
