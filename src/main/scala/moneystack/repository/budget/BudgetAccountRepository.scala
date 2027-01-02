@@ -34,22 +34,30 @@ final class BudgetAccountRepository(database: UserDatabase) {
         .head
     )
 
-  def owned(owner: Subject): UIO[List[BudgetAccount]] =
-    database.readAs(owner)(
-      sql"SELECT $Columns FROM budget.accounts WHERE owner_id = $owner ORDER BY archived, name"
-        .query[BudgetAccount]
-        .run()
-        .toList
-    )
+  def owned(owner: Subject): UIO[List[BudgetAccount]] = database.readAs(owner)(findOwned(owner))
 
   /**
     * Accounts other users shared with `user`.
     */
   def sharedWith(user: Subject): UIO[List[BudgetAccount]] =
-    database.readAs(user)(
-      sql"""SELECT $BudgetAccountColumns FROM budget.accounts a JOIN budget.account_shares s ON s.account_id = a.id
-            WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
-    )
+    database.readAs(user)(findSharedWith(user))
+
+  /**
+    * Those of `user`, and then those shared with them. In one transaction, because nearly every
+    * page of the budget starts with it.
+    */
+  def visibleTo(user: Subject): UIO[List[BudgetAccount]] =
+    database.readAs(user)(findOwned(user) ++ findSharedWith(user))
+
+  private def findOwned(owner: Subject)(using DbCon): List[BudgetAccount] =
+    sql"SELECT $Columns FROM budget.accounts WHERE owner_id = $owner ORDER BY archived, name"
+      .query[BudgetAccount]
+      .run()
+      .toList
+
+  private def findSharedWith(user: Subject)(using DbCon): List[BudgetAccount] =
+    sql"""SELECT $BudgetAccountColumns FROM budget.accounts a JOIN budget.account_shares s ON s.account_id = a.id
+          WHERE s.user_id = $user ORDER BY a.name""".query[BudgetAccount].run().toList
 
   /**
     * The accounts that became part of this one.

@@ -55,9 +55,15 @@ final class InsightService(loader: BudgetDataLoader) {
       budgetAccounts: Option[List[BudgetAccountId]]
   ): IO[BudgetError, Summary] =
     for {
-      (budgetSnapshot, foundEntries) <-
-        entries(user, period, currency, List(period.from), budgetAccounts, categories = false)
-      recorded <- loader.transactionCounts(budgetSnapshot, period, budgetAccounts)
+      budgetSnapshot           <- loader.loadSnapshot(user, List(currency), period)
+      (foundEntries, recorded) <-
+        loader.entries(
+          budgetSnapshot,
+          period,
+          currency,
+          EntryGroups(EntryDays.From(List(period.from)), categories = false),
+          budgetAccounts
+        ) <&> loader.transactionCounts(budgetSnapshot, period, budgetAccounts)
     } yield Reports.summary(foundEntries, period, currency, recorded.values.sum)
 
   def categories(

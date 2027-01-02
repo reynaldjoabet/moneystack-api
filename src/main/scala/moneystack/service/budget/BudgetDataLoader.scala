@@ -32,7 +32,7 @@ final class BudgetDataLoader(
     * The user's own accounts plus those shared with them.
     */
   def budgetAccountsOf(user: Subject): UIO[List[BudgetAccount]] =
-    budgetAccounts.owned(user).zipWith(budgetAccounts.sharedWith(user))(_ ++ _)
+    budgetAccounts.visibleTo(user)
 
   /**
     * What the user sees, with the rates between their accounts and `currencies` on the days of
