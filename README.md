@@ -273,6 +273,8 @@ Only the key and the request stay the same: each try needs a new DPoP proof.
 
 ## Adding a route
 
+[How access token claims reach `withUser`](docs/access-token-claims.md) follows a budget account request from token verification to the stored owner.
+
 ```scala
 val routes: ApiRoutes = authMiddleware.protect(OAuthScope(ScopeToken("accounts:read")))(Routes(
   Method.GET / "accounts" -> handler { (_: Request) =>
