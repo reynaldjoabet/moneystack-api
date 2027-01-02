@@ -108,5 +108,7 @@ given JsonDecoder[LineRef] = DeriveJsonDecoder.gen[LineRef]
 given RequestDecoder[SetReconciliationLinesClearedRequest] =
   RequestDecoder.derived[SetReconciliationLinesClearedRequest]
 
-given newBankTransactionRows: RequestDecoder[List[NewBankTransaction]] =
-  RequestDecoder.direct(JsonCodecs.decoder[List[NewBankTransaction]])
+given newBankTransactionRows: RequestDecoder[ImportBankTransactionsRequest] =
+  RequestDecoder
+    .direct(JsonCodecs.decoder[List[NewBankTransaction]])
+    .map(ImportBankTransactionsRequest.apply)

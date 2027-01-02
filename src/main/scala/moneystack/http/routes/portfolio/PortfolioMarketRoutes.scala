@@ -7,9 +7,9 @@ import zio.http.*
 
 import moneystack.http.request.{QueryReader, SetActiveRequest}
 import moneystack.http.request.portfolio.{given, *}
+import moneystack.http.request.ImportFxRatesRequest
 import moneystack.http.response.portfolio.given
 import moneystack.http.JsonBody
-import moneystack.model.money.FxQuote
 import moneystack.model.portfolio.*
 import moneystack.service.portfolio.{PortfolioService, PriceAlertService}
 import resourceserver.model.token.AccessTokenClaims
@@ -85,20 +85,20 @@ private[portfolio] final class PortfolioMarketRoutes(
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "quotes" -> handler(
       (id: UUID, req: Request) =>
-        withBody[List[ClosePrice], Map[String, Int]](req)((user, closePrices) =>
-          portfolio.addOwnQuotes(user, AssetId.assume(id), closePrices).map(n => Map("saved" -> n))
+        withBody[ImportClosePricesRequest, Map[String, Int]](req)((user, body) =>
+          portfolio.addOwnQuotes(user, AssetId.assume(id), body.prices).map(n => Map("saved" -> n))
         )
     ),
     Method.PUT / "portfolio" / "own-assets" / uuid("id") / "classifications" / string(
       "taxonomy"
     ) -> handler((id: UUID, taxonomyText: String, req: Request) =>
       taxonomy(taxonomyText).flatMap(taxonomy =>
-        withBody[List[CategoryWeight], List[Classification]](req)((user, categoryWeights) =>
+        withBody[SetCategoryWeightsRequest, List[Classification]](req)((user, body) =>
           portfolio.classifyOwn(
             user,
             AssetId.assume(id),
             taxonomy,
-            categoryWeights.map(c => c.category -> c.weightBps)
+            body.allocations
           )
         )
       )
@@ -149,12 +149,12 @@ private[portfolio] final class PortfolioMarketRoutes(
     Method.PUT / "portfolio" / "assets" / uuid("id") / "classifications" / string("taxonomy") ->
       handler((id: UUID, taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[List[CategoryWeight], List[Classification]](req)((_, categoryWeights) =>
+          withBody[SetCategoryWeightsRequest, List[Classification]](req)((_, body) =>
             portfolio
               .classifyShared(
                 AssetId.assume(id),
                 taxonomy,
-                categoryWeights.map(c => c.category -> c.weightBps)
+                body.allocations
               )
           )
         )
@@ -170,13 +170,13 @@ private[portfolio] final class PortfolioMarketRoutes(
         noContent(_ => portfolio.deleteSharedPriceSource(AssetId.assume(id)))
     ),
     Method.PUT / "portfolio" / "quotes" -> handler((req: Request) =>
-      withBody[List[Quote], Map[String, Int]](req)((_, quotes) =>
-        portfolio.addSharedQuotes(quotes).map(n => Map("saved" -> n))
+      withBody[ImportQuotesRequest, Map[String, Int]](req)((_, body) =>
+        portfolio.addSharedQuotes(body.quotes).map(n => Map("saved" -> n))
       )
     ),
     Method.PUT / "portfolio" / "fx-rates" -> handler((req: Request) =>
-      withBody[List[FxQuote], Map[String, Int]](req)((_, fxQuotes) =>
-        portfolio.addFxRates(fxQuotes).map(n => Map("saved" -> n))
+      withBody[ImportFxRatesRequest, Map[String, Int]](req)((_, body) =>
+        portfolio.addFxRates(body.rates).map(n => Map("saved" -> n))
       )
     )
   )

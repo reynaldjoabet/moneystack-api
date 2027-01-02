@@ -18,6 +18,8 @@ trait RequestDecoder[A] { self =>
   final def read(bytes: Array[Byte]): Either[String, A] =
     DocumentCheck.validate(bytes).flatMap(_ => decode(bytes))
 
+  final def map[B](f: A => B): RequestDecoder[B] = mapOrFail(a => Right(f(a)))
+
   final def mapOrFail[B](check: A => Either[String, B]): RequestDecoder[B] = new RequestDecoder[B] {
     protected def decode(bytes: Array[Byte]): Either[String, B] = self.decode(bytes).flatMap(check)
   }
@@ -35,9 +37,9 @@ object RequestDecoder {
       JsonCodecs.decode[A](bytes)(using codec).orElse(LegacyReader.read[A](bytes))
   }
 
-  given rates: RequestDecoder[List[FxQuote]] = {
+  given rates: RequestDecoder[ImportFxRatesRequest] = {
     import io.github.iltotore.iron.jsoniter.given
-    direct(JsonCodecs.decoder[List[FxQuote]])
+    direct(JsonCodecs.decoder[List[FxQuote]]).map(ImportFxRatesRequest.apply)
   }
 
 }

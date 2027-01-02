@@ -3,15 +3,34 @@ package moneystack.http.request
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.LocalDate
 
-import moneystack.http.request.portfolio.{CategoryWeight, SaveActivityRequest, given}
+import moneystack.http.request.accounting.{ImportBankTransactionsRequest, given}
+import moneystack.http.request.portfolio.{
+  ImportClosePricesRequest,
+  ImportQuotesRequest,
+  SaveActivityRequest,
+  SetCategoryWeightsRequest,
+  given
+}
 import moneystack.model.{InputLimits, JsonCodecs}
 import moneystack.model.portfolio.{ActivityType, ClosePrice}
 import resourceserver.model.JsonReader
 
 class RequestDecoderSuite extends munit.FunSuite {
 
-  private val prices             = summon[RequestDecoder[List[ClosePrice]]]
-  private def read(text: String) = prices.read(text.getBytes(UTF_8))
+  private val prices             = summon[RequestDecoder[ImportClosePricesRequest]]
+  private def read(text: String) = prices.read(text.getBytes(UTF_8)).map(_.prices)
+
+  test("bulk requests accept bare arrays and reject object envelopes") {
+    def check[A](field: String)(using decoder: RequestDecoder[A]): Unit = {
+      assert(decoder.read("[]".getBytes(UTF_8)).isRight)
+      assert(decoder.read(s"""{"$field":[]}""".getBytes(UTF_8)).isLeft)
+    }
+    check[ImportFxRatesRequest]("rates")
+    check[ImportClosePricesRequest]("prices")
+    check[ImportQuotesRequest]("quotes")
+    check[SetCategoryWeightsRequest]("weights")
+    check[ImportBankTransactionsRequest]("transactions")
+  }
 
   test("bulk prices keep all decimal places and do not confuse missing fields with zero") {
     val amount = BigDecimal("12345678901234.1234567891")
@@ -99,7 +118,7 @@ class RequestDecoderSuite extends munit.FunSuite {
     )
     assert(decode("usd", "buy").isLeft)
     assert(decode("USD", "unknown").isLeft)
-    val weights = summon[RequestDecoder[List[CategoryWeight]]]
+    val weights = summon[RequestDecoder[SetCategoryWeightsRequest]]
     assert(weights.read("""[{"category":"A","weightBps":-1}]""".getBytes(UTF_8)).isLeft)
   }
 

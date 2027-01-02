@@ -4,7 +4,7 @@ import java.nio.charset.StandardCharsets.UTF_8
 import java.time.LocalDate
 import java.util.concurrent.TimeUnit
 
-import moneystack.http.request.portfolio.given
+import moneystack.http.request.portfolio.{ImportClosePricesRequest, given}
 import moneystack.http.request.RequestDecoder
 import moneystack.model.portfolio.ClosePrice
 import moneystack.model.InputLimits
@@ -22,7 +22,7 @@ class JsonImportBench {
   @Param(Array("1", "1000"))
   var rows: Int = 0
 
-  private val decoder = summon[RequestDecoder[List[ClosePrice]]]
+  private val decoder = summon[RequestDecoder[ImportClosePricesRequest]]
   private var bytes   = Array.emptyByteArray
 
   @Setup
@@ -45,6 +45,6 @@ class JsonImportBench {
       .flatMap(_ => JsonReader.read[List[ClosePrice]](bytes))
 
   @Benchmark
-  def direct(): Either[String, List[ClosePrice]] = decoder.read(bytes)
+  def direct(): Either[String, List[ClosePrice]] = decoder.read(bytes).map(_.prices)
 
 }

@@ -63,11 +63,13 @@ given RequestDecoder[AddLiabilityStatementRequest] =
 
 given RequestDecoder[SimulateFireRequest] = RequestDecoder.derived[SimulateFireRequest]
 
-given categoryWeightRows: RequestDecoder[List[CategoryWeight]] =
-  RequestDecoder.direct(JsonCodecs.decoder[List[CategoryWeight]])
+given categoryWeightRows: RequestDecoder[SetCategoryWeightsRequest] =
+  RequestDecoder
+    .direct(JsonCodecs.decoder[List[CategoryWeight]])
+    .map(SetCategoryWeightsRequest.apply)
 
-given quoteRows: RequestDecoder[List[Quote]] =
-  RequestDecoder.direct(JsonCodecs.decoder[List[Quote]])
+given quoteRows: RequestDecoder[ImportQuotesRequest] =
+  RequestDecoder.direct(JsonCodecs.decoder[List[Quote]]).map(ImportQuotesRequest.apply)
 
-given closePriceRows: RequestDecoder[List[ClosePrice]] =
-  RequestDecoder.direct(JsonCodecs.decoder[List[ClosePrice]])
+given closePriceRows: RequestDecoder[ImportClosePricesRequest] =
+  RequestDecoder.direct(JsonCodecs.decoder[List[ClosePrice]]).map(ImportClosePricesRequest.apply)

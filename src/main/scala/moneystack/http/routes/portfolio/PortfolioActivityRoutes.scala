@@ -43,11 +43,11 @@ private[portfolio] final class PortfolioActivityRoutes(
     Method.PUT / "portfolio" / "targets" / string("taxonomy") -> handler(
       (taxonomyText: String, req: Request) =>
         taxonomy(taxonomyText).flatMap(taxonomy =>
-          withBody[List[CategoryWeight], List[AllocationTarget]](req)((user, categoryWeights) =>
+          withBody[SetCategoryWeightsRequest, List[AllocationTarget]](req)((user, body) =>
             portfolio.setTargets(
               user,
               taxonomy,
-              categoryWeights.map(c => c.category -> c.weightBps)
+              body.allocations
             )
           )
         )
