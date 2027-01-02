@@ -6,6 +6,12 @@ import moneystack.model.{FreeText, Title}
 import moneystack.model.money.{Bps, CurrencyCode}
 import moneystack.model.portfolio.*
 
+/**
+  * What is left out of the fees comes from the platform, and is 0 without one.
+  *
+  * @param entryFee
+  *   as an amount, which wins over `entryFeeBps`
+  */
 final case class CreateVentureDealRequest(
     platformId: Option[VenturePlatformId],
     name: Title,

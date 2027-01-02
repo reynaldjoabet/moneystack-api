@@ -6,8 +6,10 @@ import moneystack.model.{FreeText, Title}
 import resourceserver.model.jose.Subject
 
 /**
-  * What a transaction that is recorded often starts from. Without `amountMinor` it is asked for
-  * each time.
+  * What a transaction that is recorded often starts from.
+  *
+  * @param amountMinor
+  *   without it, the amount is asked for each time
   */
 final case class TransactionTemplate(
     id: TransactionTemplateId,

@@ -8,9 +8,16 @@ import java.util.HexFormat
 import moneystack.model.{FreeText, InputLimits, Title}
 
 /**
-  * A transaction in a file of a bank; `category` and `payee` are names, resolved by the service.
-  * `line` is its line in the file, or its position among the transactions when the format has no
-  * lines.
+  * A transaction in a file of a bank.
+  *
+  * @param line
+  *   its line in the file, or its position among the transactions when the format has no lines
+  * @param category
+  *   a name, resolved by the service
+  * @param payee
+  *   a name, resolved by the service
+  * @param bankTransactionId
+  *   the bank's own id of it, unique within the account
   */
 final case class StatementRow(
     line: Int,
@@ -21,9 +28,6 @@ final case class StatementRow(
     category: Option[String],
     payee: Option[String],
     note: Option[FreeText],
-    /**
-      * The bank's own id of it, unique within the account.
-      */
     bankTransactionId: Option[String] = None
 ) {
 

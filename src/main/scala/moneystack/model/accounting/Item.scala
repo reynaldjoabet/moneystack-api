@@ -6,8 +6,10 @@ import moneystack.model.money.PriceMinor
 import moneystack.model.Title
 
 /**
-  * `expenseAccountId` is cost of goods sold for inventory items and the purchase expense otherwise;
-  * `inventoryAccountId` is set for inventory items only.
+  * @param expenseAccountId
+  *   cost of goods sold for inventory items, the purchase expense otherwise
+  * @param inventoryAccountId
+  *   set for inventory items only
   */
 final case class Item(
     id: ItemId,

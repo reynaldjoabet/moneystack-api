@@ -4,8 +4,11 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.Title
 
 /**
-  * A position as of a date. Market values fall back to the last trade price, then to cost (`priced =
-  * false`).
+  * A position as of a date.
+  *
+  * @param priced
+  *   false when there is no market price: market values then fall back to the last trade price,
+  *   then to cost
   */
 final case class HoldingView(
     assetId: AssetId,

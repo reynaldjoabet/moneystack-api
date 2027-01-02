@@ -1,8 +1,8 @@
 package moneystack.model.budget
 
 /**
-  * `importId` names the import in the history, to undo it; a dry run, or one that added nothing,
-  * has none.
+  * @param importId
+  *   names the import in the history, to undo it; a dry run, or one that added nothing, has none
   */
 final case class TransactionImportReport(
     rows: Int,

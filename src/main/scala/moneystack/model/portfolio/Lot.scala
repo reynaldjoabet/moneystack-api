@@ -3,7 +3,10 @@ package moneystack.model.portfolio
 import java.time.LocalDate
 
 /**
-  * An open tax lot; `costBase` is the cost in base currency at the acquisition-date rate.
+  * An open tax lot.
+  *
+  * @param costBase
+  *   the cost in base currency at the acquisition-date rate
   */
 final case class Lot(
     activityId: ActivityId,

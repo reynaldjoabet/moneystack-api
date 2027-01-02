@@ -5,8 +5,9 @@ import java.time.LocalDate
 import moneystack.model.Frequency
 
 /**
-  * `document.date` and `dueDate` give the first issue and its payment terms; later issues keep the
-  * same gap.
+  * @param document
+  *   its `date` and `dueDate` give the first issue and its payment terms; later issues keep the
+  *   same gap
   */
 final case class NewRecurringDocument(
     every: Frequency,

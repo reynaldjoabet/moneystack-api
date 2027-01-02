@@ -4,6 +4,14 @@ import moneystack.model.accounting.*
 import moneystack.model.money.PriceMinor
 import moneystack.model.Title
 
+/**
+  * @param incomeAccountId
+  *   None is Sales of the system chart
+  * @param expenseAccountId
+  *   None is COGS or G&A of the system chart
+  * @param inventoryAccountId
+  *   None is Inventory of the system chart
+  */
 final case class CreateItemRequest(
     sku: Sku,
     name: Title,

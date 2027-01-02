@@ -5,8 +5,14 @@ import java.time.Instant
 import moneystack.model.Title
 
 /**
-  * Lower `priority` runs first. A matching rule tags the transaction; with `autoCategorize` it also
-  * posts it to `accountId`.
+  * A matching rule tags the transaction.
+  *
+  * @param priority
+  *   the lower one runs first
+  * @param accountId
+  *   where `autoCategorize` posts the transaction
+  * @param autoCategorize
+  *   a matching rule also posts the transaction to `accountId`
   */
 final case class BankRule(
     id: BankRuleId,

@@ -6,9 +6,14 @@ import moneystack.model.money.{CurrencyCode, PriceMinor}
 import moneystack.model.FreeText
 
 /**
-  * Money into (or out of) `accountId`, a cash, bank or card account, against `counterAccountId`
-  * (income for money in, expense for money out, or any other non-money account). `currency`
-  * defaults to the money account's.
+  * Money into or out of an account.
+  *
+  * @param accountId
+  *   a cash, bank or card account
+  * @param counterAccountId
+  *   income for money in, expense for money out, or any other non-money account
+  * @param currency
+  *   None is that of the money account
   */
 final case class NewCashMovement(
     accountId: LedgerAccountId,

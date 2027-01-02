@@ -8,7 +8,9 @@ package moneystack.model.budget
   *   - schedule: the budget's scheduled payments due by today, plus the share of days elapsed of
   *     whatever the scheduled payments leave of the available amount;
   *   - even: the share of days elapsed.
-  * `aheadMinor` is how far spending runs ahead of `expectedMinor`.
+  *
+  * @param aheadMinor
+  *   how far spending runs ahead of `expectedMinor`
   */
 final case class Pace(
     source: String,

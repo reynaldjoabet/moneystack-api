@@ -11,10 +11,14 @@ import moneystack.model.FreeText
   *   - Buy/Sell: `quantity` at `unitPrice`, plus `fee`.
   *   - Dividend/Interest/Deposit/Withdrawal/Fee/Tax/Credit: `amount` of cash.
   *   - TransferIn/TransferOut: `quantity` at `unitPrice` cost basis for an asset, or `amount` of
-  *     cash. Internal unless `external`, in which case it is a contribution; `counterAccountId`
-  *     names the other side.
+  *     cash.
   *   - Split: `amount` is the ratio (2 for a 2-for-1 split).
   *   - Adjustment: signed `quantity` change at no cash cost.
+  *
+  * @param external
+  *   makes a transfer a contribution; without it, a transfer is internal
+  * @param counterAccountId
+  *   the other side of a transfer
   */
 final case class Activity(
     id: ActivityId,

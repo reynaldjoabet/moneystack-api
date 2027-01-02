@@ -4,7 +4,8 @@ import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 /**
-  * `targetPct` is the most of income its spending should take, for the tag analysis.
+  * @param targetPct
+  *   the most of income its spending should take, for the tag analysis
   */
 final case class Tag(id: TagId, ownerId: Subject, name: Title, targetPct: Option[BigDecimal] = None)
 

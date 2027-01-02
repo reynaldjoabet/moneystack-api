@@ -4,7 +4,10 @@ import moneystack.model.money.{AmountMinor, Bps, PriceMinor, Quantity}
 import moneystack.model.FreeText
 
 /**
-  * Amounts are in the document currency; `taxBps` snapshots the rate at issue.
+  * Amounts are in the document currency.
+  *
+  * @param taxBps
+  *   the tax rate as it was at issue
   */
 final case class DocumentLine(
     lineNo: Int,

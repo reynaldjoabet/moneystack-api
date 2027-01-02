@@ -6,6 +6,10 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.Title
 
+/**
+  * @param repayment
+  *   None is `annuity`
+  */
 final case class CreateLiabilityRequest(
     kind: LiabilityKind,
     name: Title,

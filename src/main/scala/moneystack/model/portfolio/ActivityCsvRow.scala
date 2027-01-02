@@ -9,7 +9,10 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.FreeText
 
 /**
-  * One parsed activity row. `symbol` is resolved to an asset by the service.
+  * One parsed activity row.
+  *
+  * @param symbol
+  *   resolved to an asset by the service
   */
 final case class ActivityCsvRow(
     line: Int,

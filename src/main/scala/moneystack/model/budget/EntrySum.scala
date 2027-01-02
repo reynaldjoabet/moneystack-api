@@ -7,8 +7,12 @@ import moneystack.model.money.{CurrencyCode, FxTable}
 import cats.syntax.all.*
 
 /**
-  * Entries added up by the database. `single` is the amount of each of them when they still have to
-  * be converted, with the rate of `rateDay`.
+  * Entries added up by the database.
+  *
+  * @param rateDay
+  *   the day whose rate converts `single`
+  * @param single
+  *   the amount of each entry, when they still have to be converted
   */
 final case class EntrySum(
     transaction: Option[TransactionId],

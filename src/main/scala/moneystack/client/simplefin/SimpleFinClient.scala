@@ -33,7 +33,10 @@ import resourceserver.model.{ByteLimit, HttpsUrl, NonNegativeDuration}
   * Loads transactions from a SimpleFIN server (https://www.simplefin.org/protocol.html, version 2).
   *
   * The user brings a token, which is the address where we get, once, the real address and password.
-  * So users choose which server we call: `httpClient` has to refuse addresses inside our network.
+  * So users choose which server we call.
+  *
+  * @param httpClient
+  *   has to refuse addresses inside our network, because users choose the server
   */
 final class SimpleFinClient(httpClient: HttpClient) extends BankClient {
 
@@ -194,12 +197,15 @@ object SimpleFinClient {
 
   private final case class Connection(@named("conn_id") id: String, name: String)
 
+  /**
+    * @param payee
+    *   not in the protocol, but the SimpleFIN Bridge has it
+    */
   private final case class SimpleFinTransaction(
       id: String,
       posted: Long,
       amount: String,
       description: Option[String],
-      // Not in the protocol, but the SimpleFIN Bridge has it
       payee: Option[String],
       @named("transacted_at") transactedAt: Option[Long],
       pending: Option[Boolean]

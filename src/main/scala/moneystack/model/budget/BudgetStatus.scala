@@ -4,8 +4,12 @@ import moneystack.model.{Period, Title}
 import moneystack.model.money.CurrencyCode
 
 /**
-  * `availableMinor` is the amount plus any rollover; the daily allowance spreads what's left over
-  * the remaining days; `projectedMinor` extrapolates the pace so far.
+  * @param availableMinor
+  *   the amount plus any rollover
+  * @param dailyAllowanceMinor
+  *   what's left over, spread over the remaining days
+  * @param projectedMinor
+  *   extrapolates the pace so far
   */
 final case class BudgetStatus(
     budgetId: BudgetId,

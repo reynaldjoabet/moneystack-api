@@ -3,13 +3,16 @@ package moneystack.model.portfolio
 import java.time.LocalDate
 
 /**
-  * Returns over a valuation series. Rates are fractions (0.05 = 5%).
+  * Returns over a valuation series. Rates are fractions (0.05 = 5%). Annualised figures need at
+  * least 30 days.
   *
-  *   - `twr`: time-weighted, linking daily returns with flows at end of day, so contributions don't
-  *     count as performance.
-  *   - `mwr`: money-weighted (XIRR, annualised) from the investor's cash flows.
-  *   - Annualised figures need at least 30 days; volatility is the annualised standard deviation of
-  *     daily returns.
+  * @param twr
+  *   time-weighted, linking daily returns with flows at end of day, so contributions don't count as
+  *   performance
+  * @param mwr
+  *   money-weighted (XIRR, annualised) from the investor's cash flows
+  * @param volatility
+  *   the annualised standard deviation of daily returns
   */
 final case class Returns(
     from: LocalDate,

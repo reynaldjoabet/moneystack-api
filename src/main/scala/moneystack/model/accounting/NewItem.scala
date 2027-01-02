@@ -4,7 +4,12 @@ import moneystack.model.money.PriceMinor
 import moneystack.model.Title
 
 /**
-  * Accounts default to Sales / COGS or G&A / Inventory from the system chart.
+  * @param incomeAccountId
+  *   None is Sales of the system chart
+  * @param expenseAccountId
+  *   None is COGS or G&A of the system chart
+  * @param inventoryAccountId
+  *   None is Inventory of the system chart
   */
 final case class NewItem(
     sku: Sku,

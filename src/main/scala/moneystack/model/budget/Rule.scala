@@ -6,7 +6,10 @@ import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 /**
-  * Rules run in `position` order; with `matchAll` every condition must hold, otherwise any.
+  * @param position
+  *   the order the rules run in
+  * @param matchAll
+  *   every condition must hold, otherwise any
   */
 final case class Rule(
     id: RuleId,

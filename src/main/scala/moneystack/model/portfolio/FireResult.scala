@@ -1,8 +1,8 @@
 package moneystack.model.portfolio
 
 /**
-  * `successRate`: share of simulations whose money lasts to the horizon when retiring at
-  * `retireAt`.
+  * @param successRate
+  *   share of simulations whose money lasts to the horizon when retiring at `retireAt`
   */
 final case class FireResult(
     fireNumber: BigDecimal,

@@ -6,7 +6,7 @@ import resourceserver.model.jose.Subject
 /**
   * Which transactions `user` asks for.
   *
-  * @param accounts
+  * @param budgetAccounts
   *   where they are looked for: some of `visible`
   * @param visible
   *   all accounts the user can see. What a transaction says about another account is not searched

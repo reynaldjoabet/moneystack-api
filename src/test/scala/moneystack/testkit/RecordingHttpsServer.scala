@@ -12,8 +12,10 @@ import resourceserver.testkit.TestHttpsServer
 import resourceserver.testkit.TestHttpsServer.{Answer, Received}
 
 /**
-  * A server that gives every request the same status, and keeps what it received. `httpClient` is a
-  * client that trusts it.
+  * A server that gives every request the same status, and keeps what it received.
+  *
+  * @param httpClient
+  *   a client that trusts it
   */
 final case class RecordingHttpsServer(
     httpClient: HttpClient,

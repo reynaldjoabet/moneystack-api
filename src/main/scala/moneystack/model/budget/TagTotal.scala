@@ -2,7 +2,9 @@ package moneystack.model.budget
 
 /**
   * Spending under one tag; a transaction with several of the asked tags counts under each.
-  * `overTarget` compares `pctOfIncome` with the tag's target, when there is both.
+  *
+  * @param overTarget
+  *   compares `pctOfIncome` with the tag's target, when there is both
   */
 final case class TagTotal(
     tagId: TagId,

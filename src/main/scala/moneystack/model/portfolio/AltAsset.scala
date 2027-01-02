@@ -8,8 +8,10 @@ import resourceserver.model.jose.Subject
 
 /**
   * Property, vehicles, collectibles, private businesses. Valued from manual valuations; vehicles
-  * without one depreciate from the purchase price. `ownershipBps` is the owner's share (joint
-  * property).
+  * without one depreciate from the purchase price.
+  *
+  * @param ownershipBps
+  *   the owner's share (joint property)
   */
 final case class AltAsset(
     id: AltAssetId,

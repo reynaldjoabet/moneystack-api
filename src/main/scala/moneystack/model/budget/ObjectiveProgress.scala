@@ -1,7 +1,8 @@
 package moneystack.model.budget
 
 /**
-  * For goals `amountMinor` is saved; for loans it is outstanding.
+  * @param amountMinor
+  *   saved so far for a goal, outstanding for a loan
   */
 final case class ObjectiveProgress(
     objective: Objective,

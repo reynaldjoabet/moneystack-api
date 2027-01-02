@@ -3,7 +3,10 @@ package moneystack.model.portfolio
 import java.time.LocalDate
 
 /**
-  * A statement balance for a `Balances` account; `invested` is the cumulative amount paid in.
+  * A statement balance for a `Balances` account.
+  *
+  * @param invested
+  *   the cumulative amount paid in
   */
 final case class BalanceSnapshot(
     accountId: InvestmentAccountId,

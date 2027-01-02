@@ -6,10 +6,21 @@ import moneystack.model.{FreeText, Title}
 import resourceserver.model.jose.Subject
 
 /**
-  * Income or expense on an account, or a transfer from `budgetAccountId` to `toBudgetAccountId`
-  * (`toAmountMinor` differs across currencies). `refundOf` marks income that gives back an earlier
-  * expense; `objectiveId` counts the money toward a goal or loan;
-  * `recurringTransactionId`/`dueDate` tie it to a recurring payment.
+  * Income or expense on an account, or a transfer from `budgetAccountId` to `toBudgetAccountId`.
+  * `recurringTransactionId` and `dueDate` tie it to a recurring payment.
+  *
+  * @param toAmountMinor
+  *   differs from `amountMinor` across currencies
+  * @param refundOf
+  *   marks income that gives back an earlier expense
+  * @param objectiveId
+  *   counts the money toward a goal or loan
+  * @param excludeFromStats
+  *   left out of reports and budgets, still counted in balances
+  * @param needsReview
+  *   imported or paid automatically, and not looked at yet
+  * @param toImportKey
+  *   on a transfer, the import key of its receiving side, when that was imported too
   */
 final case class Transaction(
     id: TransactionId,
@@ -35,17 +46,8 @@ final case class Transaction(
     importKey: Option[String],
     createdBy: Subject,
     createdAt: Instant,
-    /**
-      * Left out of reports and budgets, still counted in balances.
-      */
     excludeFromStats: Boolean = false,
-    /**
-      * Imported or paid automatically, and not looked at yet.
-      */
     needsReview: Boolean = false,
-    /**
-      * On a transfer, the import key of its receiving side, when that was imported too.
-      */
     toImportKey: Option[String] = None
 ) derives CanEqual {
 

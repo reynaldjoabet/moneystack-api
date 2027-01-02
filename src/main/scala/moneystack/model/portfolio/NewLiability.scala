@@ -5,6 +5,10 @@ import java.time.LocalDate
 import moneystack.model.money.CurrencyCode
 import moneystack.model.Title
 
+/**
+  * @param repayment
+  *   None is `annuity`
+  */
 final case class NewLiability(
     kind: LiabilityKind,
     name: Title,
@@ -15,8 +19,5 @@ final case class NewLiability(
     startDate: LocalDate,
     extraMonthlyPayment: Option[BigDecimal],
     securedBy: Option[AltAssetId],
-    /**
-      * `annuity` unless given.
-      */
     repayment: Option[Repayment] = None
 )

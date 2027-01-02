@@ -6,8 +6,10 @@ import resourceserver.model.jose.Subject
 
 /**
   * An invoice or bill still being written. Nothing is posted or numbered until it is issued, which
-  * turns it into a [[Document]] and removes the draft. `payload` is the JSON of the document
-  * request.
+  * turns it into a [[Document]] and removes the draft.
+  *
+  * @param payload
+  *   the JSON of the document request
   */
 final case class Draft(
     id: DraftId,

@@ -7,7 +7,12 @@ import moneystack.model.money.CurrencyCode
 
 /**
   * A recurring transaction the user may want to make: it has what `NewRecurringTransaction` asks
-  * for, and starts on `nextDue`. `transactionIds` can be its `pastTransactionIds`.
+  * for.
+  *
+  * @param nextDue
+  *   the day it starts on
+  * @param transactionIds
+  *   can be the `pastTransactionIds` of the `NewRecurringTransaction`
   */
 final case class RecurringTransactionSuggestion(
     budgetAccountId: BudgetAccountId,

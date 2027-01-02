@@ -7,8 +7,12 @@ import moneystack.model.Title
 
 /**
   * A line from a bank feed, in the bank account's currency. Positive amounts are deposits, negative
-  * withdrawals. Categorising posts a journal entry against `categoryAccountId`; `postingId` is that
-  * posting's source id.
+  * withdrawals. Categorising posts a journal entry.
+  *
+  * @param categoryAccountId
+  *   the account that categorising posts the journal entry against
+  * @param postingId
+  *   the source id of that posting
   */
 final case class BankTransaction(
     id: BankTransactionId,

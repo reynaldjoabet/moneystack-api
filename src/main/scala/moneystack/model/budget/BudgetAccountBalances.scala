@@ -5,8 +5,8 @@ import java.time.LocalDate
 import moneystack.model.money.CurrencyCode
 
 /**
-  * `netWorthMinor` sums every account (credit cards and loans count as they stand, usually
-  * negative).
+  * @param netWorthMinor
+  *   the sum of every account (credit cards and loans count as they stand, usually negative)
   */
 final case class BudgetAccountBalances(
     asOf: LocalDate,

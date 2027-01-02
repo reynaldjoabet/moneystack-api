@@ -6,7 +6,8 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.FreeText
 
 /**
-  * `symbol` may stand in for `assetId`; an unknown symbol is an error (create the asset first).
+  * @param symbol
+  *   may stand in for `assetId`; an unknown symbol is an error (create the asset first)
   */
 final case class ActivityInput(
     accountId: InvestmentAccountId,

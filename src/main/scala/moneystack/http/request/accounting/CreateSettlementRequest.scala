@@ -5,6 +5,10 @@ import java.time.LocalDate
 import moneystack.model.accounting.*
 import moneystack.model.FreeText
 
+/**
+  * @param accountId
+  *   the cash, bank or card account the money moved through
+  */
 final case class CreateSettlementRequest(
     contactId: ContactId,
     date: LocalDate,

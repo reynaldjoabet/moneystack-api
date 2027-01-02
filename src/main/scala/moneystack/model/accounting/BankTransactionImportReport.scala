@@ -1,8 +1,8 @@
 package moneystack.model.accounting
 
 /**
-  * `failed` lists auto-categorisations that a rule matched but posting rejected (e.g. a locked
-  * period).
+  * @param failed
+  *   auto-categorisations that a rule matched but posting rejected (e.g. a locked period)
   */
 final case class BankTransactionImportReport(
     imported: Int,

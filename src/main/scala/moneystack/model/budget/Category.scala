@@ -4,9 +4,12 @@ import moneystack.model.Title
 import resourceserver.model.jose.Subject
 
 /**
-  * One level of nesting: a subcategory's totals roll up into its parent. An archived category keeps
-  * its transactions but takes no new ones. New transactions in the category start with
-  * `defaultTags`.
+  * One level of nesting: a subcategory's totals roll up into its parent.
+  *
+  * @param archived
+  *   it keeps its transactions but takes no new ones
+  * @param defaultTags
+  *   what new transactions in the category start with
   */
 final case class Category(
     id: CategoryId,

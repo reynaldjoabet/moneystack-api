@@ -7,8 +7,9 @@ import moneystack.model.FreeText
 import resourceserver.model.jose.Subject
 
 /**
-  * `controlBaseMinor` is what the receivable/payable line was booked at in base currency;
-  * settlements draw it down exactly so fully paid documents leave no rounding residue.
+  * @param controlBaseMinor
+  *   what the receivable/payable line was booked at in base currency; settlements draw it down
+  *   exactly so fully paid documents leave no rounding residue
   */
 final case class Document(
     id: DocumentId,

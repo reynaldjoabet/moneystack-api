@@ -9,8 +9,10 @@ import resourceserver.model.jose.Subject
 /**
   * A spending (or, with `income`, earning) target per period. Periods are `periodLength` units of
   * `recurrence` from `startDate`. Empty filters mean all accounts / all categories of the right
-  * kind; a category filter takes its subcategories with it. With `rollover`, the previous period's
-  * unspent amount is added.
+  * kind; a category filter takes its subcategories with it.
+  *
+  * @param rollover
+  *   the previous period's unspent amount is added
   */
 final case class Budget(
     id: BudgetId,

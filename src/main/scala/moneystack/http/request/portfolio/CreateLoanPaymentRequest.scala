@@ -4,6 +4,9 @@ import java.time.LocalDate
 
 import moneystack.model.portfolio.NewLoanPayment
 
+/**
+  * A payment of `amount`; the parts left out are worked out (see `Amortization.splitPayment`).
+  */
 final case class CreateLoanPaymentRequest(
     date: LocalDate,
     amount: BigDecimal,

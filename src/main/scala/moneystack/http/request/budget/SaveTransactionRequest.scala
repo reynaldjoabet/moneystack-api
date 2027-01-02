@@ -5,6 +5,19 @@ import java.time.LocalDate
 import moneystack.model.{FreeText, Title}
 import moneystack.model.budget.*
 
+/**
+  * To refund several purchases at once, split the income and give each split the purchase it
+  * refunds.
+  *
+  * @param categoryId
+  *   without it, an expense or income is categorised by its payee's default, then by rules
+  * @param tags
+  *   a new transaction without them starts with its category's default tags
+  * @param toAmountMinor
+  *   needed for transfers between currencies
+  * @param excludeFromStats
+  *   left out of reports and budgets. On an update, left as it was when absent
+  */
 final case class SaveTransactionRequest(
     budgetAccountId: BudgetAccountId,
     kind: TransactionKind,

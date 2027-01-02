@@ -3,7 +3,10 @@ package moneystack.model.accounting
 import moneystack.model.money.{AmountMinor, PriceMinor}
 
 /**
-  * `baseMinor` is the allocation at the settlement rate, `documentBaseMinor` at the document's.
+  * @param baseMinor
+  *   the allocation at the settlement rate
+  * @param documentBaseMinor
+  *   the allocation at the document's rate
   */
 final case class Allocation(
     documentId: DocumentId,

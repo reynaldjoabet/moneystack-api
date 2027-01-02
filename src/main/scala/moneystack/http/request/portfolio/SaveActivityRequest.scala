@@ -6,6 +6,10 @@ import moneystack.model.money.CurrencyCode
 import moneystack.model.portfolio.*
 import moneystack.model.FreeText
 
+/**
+  * @param symbol
+  *   may stand in for `assetId`; an unknown symbol is an error (create the asset first)
+  */
 final case class SaveActivityRequest(
     accountId: InvestmentAccountId,
     assetId: Option[AssetId],

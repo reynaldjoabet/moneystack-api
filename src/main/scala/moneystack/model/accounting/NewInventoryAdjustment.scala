@@ -6,9 +6,12 @@ import moneystack.model.money.PriceMinor
 import moneystack.model.FreeText
 
 /**
-  * Positive `quantity` adds stock at `valueMinor` (default: quantity x item cost price); negative
-  * removes it at moving average cost. The offset goes to `accountId` (default: Inventory
-  * adjustments).
+  * @param quantity
+  *   positive adds stock, and negative removes it at moving average cost
+  * @param valueMinor
+  *   what added stock is worth. None is `quantity` times the cost price of the item
+  * @param accountId
+  *   where the offset goes. None is Inventory adjustments
   */
 final case class NewInventoryAdjustment(
     itemId: ItemId,

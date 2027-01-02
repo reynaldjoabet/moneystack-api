@@ -3,8 +3,10 @@ package moneystack.model.budget
 import java.time.Instant
 
 /**
-  * One CSV import into an account. `remaining` of the transactions it added are still there to
-  * undo.
+  * One CSV import into an account.
+  *
+  * @param remaining
+  *   how many of the transactions it added are still there to undo
   */
 final case class ImportRecord(
     id: ImportId,

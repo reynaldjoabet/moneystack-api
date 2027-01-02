@@ -5,6 +5,12 @@ import java.time.LocalDate
 import moneystack.model.{FreeText, Frequency, Title}
 import moneystack.model.budget.*
 
+/**
+  * @param lastDayOfMonth
+  *   due on the last day of the month, for monthly and yearly recurring transactions
+  * @param pastTransactionIds
+  *   payments it already had, such as those of a suggestion. They become part of it
+  */
 final case class CreateRecurringTransactionRequest(
     kind: RecurringTransactionKind,
     title: Title,
