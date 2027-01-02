@@ -76,6 +76,33 @@ sbt "bench/Jmh/run -f 2 -wi 3 -i 5 -w 1 -r 1 -prof gc JsonImportBench"
 decoding on the same arrays of 1 and 1,000 closing prices. It checks that the results agree before
 timing. Throughput counts complete arrays per second. The benchmark excludes HTTP and PostgreSQL.
 
+### Jsoniter versus ZIO JSON
+
+In a local run on JDK 25.0.5.1 with JMH 1.37 and one benchmark thread, the direct jsoniter
+decoder processed about twice as many imports per second as the previous ZIO JSON path.
+The comparison includes the change from tree-based validation to direct validation.
+
+| Benchmark | ZIO JSON | Jsoniter | Improvement |
+|---|---:|---:|---:|
+| Single-row imports/s | 1,230,656 | 2,555,571 | **2.08×** |
+| 1,000-row imports/s | 1,567 | 3,042 | **1.94×** |
+| Memory allocated per single-row import | 2,048 B | 960 B | **53% less** |
+| Memory allocated per 1,000-row import | 1,558 KB | 896 KB | **42% less** |
+
+Each chart uses its own scale. Allocation figures use `gc.alloc.rate.norm` with 1 KB = 1,000 bytes.
+
+```text
+Single-row imports per second
+
+ZIO JSON   ████████████              1.23M
+Jsoniter   █████████████████████████ 2.56M
+
+1,000-row imports per second
+
+ZIO JSON   █████████████             1,567
+Jsoniter   █████████████████████████ 3,042
+```
+
 ## Attachment staging
 
 ```
